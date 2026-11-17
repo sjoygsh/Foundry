@@ -168,8 +168,28 @@ fn describeStats3d(view: *View, stats: render3d.Stats) Allocator.Error!void {
     } else {
         try view.line("3D: no environment  sky {s}", .{if (stats.sky_drawn) "drawn" else "not drawn"});
     }
+    try describeTone(view, stats);
     try view.line("3D: {d} mesh updates  {d} texture writes  {d} KiB uploaded", .{ stats.mesh_updates, stats.texture_writes, stats.uploaded_bytes / 1024 });
     try view.line("3D: {d} particles in {d} emitters  {d} culled  {d} dropped  {d} refused", .{ stats.particles, stats.particle_emitters, stats.particle_emitters_culled, stats.particles_dropped, stats.particle_emitters_refused });
+}
+
+/// `tone.md` §9: the frame's tone beside its environment, the EV100 it drew with, its bloom
+/// levels, and the latest measurement with its age.
+fn describeTone(view: *View, stats: render3d.Stats) Allocator.Error!void {
+    const curve = stats.curve orelse {
+        try view.line("3D: no tone", .{});
+        return;
+    };
+    var name_buffer: [80]u8 = undefined;
+    const name = if (stats.tone) |id| std.fmt.bufPrint(&name_buffer, "{f}", .{id}) catch "?" else "unnamed";
+    var ev_buffer: [24]u8 = undefined;
+    const ev = if (stats.exposure_ev100) |e| std.fmt.bufPrint(&ev_buffer, "EV100 {d:.2}", .{e}) catch "?" else "unexposed";
+    try view.line("3D: tone {s}  {s}  {s}  {d} bloom levels", .{ name, @tagName(curve), ev, stats.bloom_levels });
+    if (stats.measured_luminance) |l| {
+        try view.line("3D: measured {d:.3} cd/m2  {d} frames ago", .{ l, stats.measurement_age orelse 0 });
+    } else {
+        try view.line("3D: not measured", .{});
+    }
 }
 
 /// The frame's `assets.pump` (`background.md` §8): what background loading finished on the
@@ -224,7 +244,7 @@ test "render3d's frame counts are a line beside render2d's" {
     ctx.begin(.{}, .init(0, 0, 400, 300));
     var view: View = .{ .ui = &ctx, .arena = test_arena.allocator(), .frame = .{}, .sources = .{} };
     // A renderer needs a device, which `debug` has no way to make; the line is its stats.
-    try describeStats3d(&view, .{ .draws = 12, .culled = 3, .blended = 2, .triangles = 4096, .pipeline_binds = 5, .lights = 3, .shadow_draws = 41, .shadow_culled = 17, .shadow_cascades = 4, .shadow_cascade_draws = .{ 12, 9, 11, 9 }, .shadow_tiles = 13, .shadow_local_lights = 2, .shadow_local_draws = 210, .shadow_translucent_draws = 4, .skinned_draws = 2, .skinned_vertices = 600, .skin_budget_dropped = 1, .mesh_updates = 1, .texture_writes = 3, .uploaded_bytes = 5 * 1024, .particles = 900, .particle_emitters = 4, .particle_emitters_culled = 1, .particles_dropped = 6, .particle_emitters_refused = 2, .environment = .fromString("test:yard"), .sky_drawn = true });
+    try describeStats3d(&view, .{ .draws = 12, .culled = 3, .blended = 2, .triangles = 4096, .pipeline_binds = 5, .lights = 3, .shadow_draws = 41, .shadow_culled = 17, .shadow_cascades = 4, .shadow_cascade_draws = .{ 12, 9, 11, 9 }, .shadow_tiles = 13, .shadow_local_lights = 2, .shadow_local_draws = 210, .shadow_translucent_draws = 4, .skinned_draws = 2, .skinned_vertices = 600, .skin_budget_dropped = 1, .mesh_updates = 1, .texture_writes = 3, .uploaded_bytes = 5 * 1024, .particles = 900, .particle_emitters = 4, .particle_emitters_culled = 1, .particles_dropped = 6, .particle_emitters_refused = 2, .environment = .fromString("test:yard"), .sky_drawn = true, .tone = .fromString("test:tones.day"), .curve = .agx, .exposure_ev100 = 11.5, .measured_luminance = 312.25, .measurement_age = 2, .bloom_levels = 6 });
     try describeStats3d(&view, .{ .lights = 1 });
     ctx.end();
 
@@ -238,9 +258,12 @@ test "render3d's frame counts are a line beside render2d's" {
     try testing.expect(overlay.findText(&ctx, "3D: 0 models pending"));
     try testing.expect(overlay.findText(&ctx, "3D: 1 mesh updates  3 texture writes  5 KiB uploaded"));
     try testing.expect(overlay.findText(&ctx, "3D: 900 particles in 4 emitters  1 culled  6 dropped  2 refused"));
-    var expected: [64]u8 = undefined;
+    var expected: [128]u8 = undefined;
     try testing.expect(overlay.findText(&ctx, try std.fmt.bufPrint(&expected, "3D: environment {f}  sky drawn", .{core.ContentId.fromString("test:yard")})));
     try testing.expect(overlay.findText(&ctx, "3D: no environment  sky not drawn"));
+    try testing.expect(overlay.findText(&ctx, try std.fmt.bufPrint(&expected, "3D: tone {f}  agx  EV100 11.50  6 bloom levels", .{core.ContentId.fromString("test:tones.day")})));
+    try testing.expect(overlay.findText(&ctx, "3D: measured 312.250 cd/m2  2 frames ago"));
+    try testing.expect(overlay.findText(&ctx, "3D: no tone"));
 }
 
 test "the frame's asset pump is a line of counts, and absent without an answer" {

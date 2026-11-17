@@ -1,7 +1,16 @@
 # Foundry Project State
 
 **Last updated:** 2026-11-17
-**Current handoff: M42 Step 4 of 9 is complete** (2026-11-17). Stop before Step 5: the measurement and the overlay (§5.1's copy of a bloom level into the slot's readback buffer, `measurement()`, and §9's statistics and lines). Nothing measures luminance yet. After M42: M43, M44, then M45 resumes at its Step 10.
+**Current handoff: M42 Step 5 of 9 is complete** (2026-11-17). Stop before Step 6: sandbox3d on Metal (§10's `day` and `room` tones with automatic exposure and bloom, `--tone=off`, the `dusk` mod's AgX, grade and `.cube` table made by `scripts/m42/`, and the tour's check). No sample names a tone yet. After M42: M43, M44, then M45 resumes at its Step 10.
+
+**M42 Step 5 is done (2026-11-17): the measurement and the overlay** (ADR-0092).
+- **The copy:** a tone with automatic exposure has its chain's first level no wider than 128 texels copied into its frame slot's readback buffer. The chain is drawn down as far as that level even with bloom off.
+- **`measurement()`:** `prepare` meters the copy when the slot returns, so a frame's measurement arrives two frames later.
+- **`Stats` and the overlay:** they name the tone, its curve, the EV100, the bloom levels, and the latest measured luminance with its age.
+- **`tone.measure`:** each bin now answers its texels' own mean EV, not its centre. The centre was 19% coarse, and the exit asks for 1%.
+- **Readbacks:** a uniform sky at three luminances, under three exposures, is measured within 1% on Metal at 1× and 4×.
+- **Guards:** eight broken, each failing.
+- **Bar:** null 3,251/3,261 (ten skips), Metal 3,284/3,305 (21 skips), every check, the four samples, `fdt-check`, `sandbox3d-test` 80/81, `court-test` 97/99, `integration-test` 172/180, and the five Vulkan checks.
 
 **M42 Step 4 is done (2026-11-17): bloom.**
 - **`render3d/tone.zig`:** `bloomChain`, the CPU reference. It does Jimenez's 13-tap down and 3×3 tent up, at most six half-size levels, none below 8 texels a side.

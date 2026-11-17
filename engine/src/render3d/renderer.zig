@@ -363,6 +363,9 @@ pub const ToneDesc = struct {
     lut: ?*const asset.color_lut.ColorLut = null,
     /// Null, or a strength of 0, draws no chain (`tone.md` §6).
     bloom: ?asset.tone.Bloom = null,
+    /// Non-null measures each frame drawn with this tone (`tone.md` §5.1): an automatic
+    /// exposure's percentiles and centre weight.
+    metering: ?tone_mod.Metering = null,
 };
 
 /// One granted tile, as a host reports it (`shadows-local.md` §11).
@@ -440,6 +443,16 @@ pub const Stats = struct {
     environment: ?core.ContentId = null,
     /// Whether the sky pass drew: exactly when a written environment lit the frame.
     sky_drawn: bool = false,
+    /// The frame's tone (`tone.md` §9): its content ID, null when none or made without one;
+    /// its curve, null when no tone; the exposure the frame drew with; the latest measurement's
+    /// mean luminance in cd/m² and how many frames ago it was drawn, null before the first; and
+    /// how many bloom levels were drawn, down to the measured one when only measuring.
+    tone: ?core.ContentId = null,
+    curve: ?asset.tone.Curve = null,
+    exposure_ev100: ?f32 = null,
+    measured_luminance: ?f32 = null,
+    measurement_age: ?u64 = null,
+    bloom_levels: u32 = 0,
 };
 
 /// What `Particles.prepare` reports for the frame that follows it.
@@ -710,6 +723,19 @@ const FrameSlot = struct {
     /// The cube both groups bind at binding 5: an environment's, or the black fallback. A cube
     /// no environment owns any more is destroyed once no slot binds it (`orphan_cubes`).
     bound_cube: rhi.TextureHandle,
+    /// Where this slot's frame copied its measured level (`tone.md` §5.1), and what it needs to
+    /// be read when the slot comes round again.
+    readback: rhi.BufferHandle = .none,
+    readback_bytes: u64 = 0,
+    pending: ?PendingMeasurement = null,
+};
+
+const PendingMeasurement = struct {
+    frame: u64,
+    width: u32,
+    height: u32,
+    exposure_scale: f32,
+    metering: tone_mod.Metering,
 };
 
 /// One environment (`environment.md` §7.4). `cube` is `.none` until it is first written, and
@@ -732,6 +758,8 @@ const ToneState = struct {
     lut_group: rhi.BindGroupHandle = .none,
     /// The tent's radius in its source level's texels; `constants.bloom[0]` is the strength.
     bloom_radius: f32 = 1,
+    curve: asset.tone.Curve = .neutral,
+    metering: ?tone_mod.Metering = null,
     doomed: bool = false,
 };
 
@@ -766,6 +794,12 @@ pub fn toneConstants(desc: ToneDesc) ToneConstants {
     if (desc.lut) |l| out.mode[2] = l.size;
     if (desc.bloom) |b| out.bloom[0] = b.strength;
     return out;
+}
+
+fn validMetering(m: tone_mod.Metering) bool {
+    return std.math.isFinite(m.low_percent) and std.math.isFinite(m.high_percent) and m.low_percent >= 0 and
+        m.low_percent < m.high_percent and m.high_percent <= 100 and
+        std.math.isFinite(m.centre_weight) and m.centre_weight >= 0 and m.centre_weight <= 1;
 }
 
 fn validBloom(b: asset.tone.Bloom) bool {
@@ -1112,8 +1146,12 @@ pub const Renderer = struct {
     bloom_sampler: rhi.SamplerHandle,
     /// The tone pass's third group when a frame draws no bloom: the empty table's texel.
     bloom_fallback_group: rhi.BindGroupHandle,
-    /// Made on the first frame that blooms, for the HDR target's size, and dropped with it.
+    /// Made on the first frame that blooms or measures, for the HDR target's size, and dropped
+    /// with it.
     bloom: BloomChain = .{},
+    /// The latest measurement read back (`tone.md` §5.1), and a buffer to convert it in.
+    latest_measurement: ?tone_mod.Measurement = null,
+    measure_texels: std.ArrayList([3]f32) = .empty,
     /// The sky pass (`environment.md` §9): the frame group alone and the inverse
     /// view-projection, so it needs no material group bound.
     sky_pipeline_layout: rhi.PipelineLayoutHandle,
@@ -1605,7 +1643,9 @@ pub const Renderer = struct {
         if (!self.tone_group.isNone()) self.device.destroyBindGroup(self.tone_group);
         if (!self.hdr_target.isNone()) self.device.destroyTexture(self.hdr_target);
         if (!self.depth_target.isNone()) self.device.destroyTexture(self.depth_target);
+        self.measure_texels.deinit(self.gpa);
         for (self.slots) |slot| {
+            if (!slot.readback.isNone()) self.device.destroyBuffer(slot.readback);
             self.device.destroyBindGroup(slot.group);
             if (!slot.shadow_group.isNone()) self.device.destroyBindGroup(slot.shadow_group);
             self.device.destroyBuffer(slot.uniform);
@@ -2370,7 +2410,14 @@ pub const Renderer = struct {
         if (self.recording) return error.InFrame;
         if (desc.grade) |g| if (!validGrade(g)) return error.InvalidTone;
         if (desc.bloom) |b| if (!validBloom(b)) return error.InvalidTone;
-        var state: ToneState = .{ .name = desc.name, .constants = toneConstants(desc), .bloom_radius = if (desc.bloom) |b| b.radius else 1 };
+        if (desc.metering) |m| if (!validMetering(m)) return error.InvalidTone;
+        var state: ToneState = .{
+            .name = desc.name,
+            .constants = toneConstants(desc),
+            .bloom_radius = if (desc.bloom) |b| b.radius else 1,
+            .curve = desc.curve,
+            .metering = desc.metering,
+        };
         if (desc.lut) |lut| {
             if (!validLut(lut.*)) return error.InvalidTone;
             const strip = try lutStripBytes(self.gpa, lut.*);
@@ -2616,7 +2663,13 @@ pub const Renderer = struct {
             .particle_emitters_culled = self.particle_counts.culled,
             .particles_dropped = self.particle_counts.dropped,
             .particle_emitters_refused = self.particle_counts.refused,
+            .exposure_ev100 = view.exposure_ev100,
         };
+        if (view.tone) |handle| {
+            const state = self.tones.getConst(handle).?;
+            self.stats.tone = state.name;
+            self.stats.curve = state.curve;
+        }
         self.uploads = .{};
         self.particle_counts = .{};
         self.light_count = 0;
@@ -2856,7 +2909,13 @@ pub const Renderer = struct {
         if (self.planned_draws == null or self.planned_draws.? != self.draws.items.len) try self.plan();
         try self.prepareSkin(cmd, frame);
         try self.ensureTargets(self.view.target_size);
-        if (self.bloomStrength() > 0 and self.bloom.count == 0) {
+        // The slot's last frame is complete (`beginFrame` waited for it): its copy can be read.
+        self.collectMeasurement(&self.slots[frame.slot]);
+        if (self.latest_measurement) |m| {
+            self.stats.measured_luminance = m.luminance();
+            self.stats.measurement_age = frame.index -| m.frame;
+        }
+        if ((self.bloomStrength() > 0 or self.frameMetering() != null) and self.bloom.count == 0) {
             self.bloom = try BloomChain.init(self.device, self.tone_layout, self.bloom_sampler, self.hdr_target, self.target_size);
         }
         for (self.order.items) |draw_index| _ = try self.ensurePipeline(self.draws.items[draw_index].pipeline_key);
@@ -2990,7 +3049,17 @@ pub const Renderer = struct {
             try self.recordWorld(pass);
         }
         const bloom = self.bloomStrength() > 0 and self.bloom.count != 0;
-        if (bloom) try self.recordBloom(cmd, &self.bloom, self.tones.getConst(self.view.tone.?).?.bloom_radius, true);
+        const metering = if (self.bloom.count != 0) self.frameMetering() else null;
+        if (bloom or metering != null) {
+            const state = self.tones.getConst(self.view.tone.?).?;
+            const measured = tone_mod.measureLevel(self.bloom.size.width, self.bloom.size.height);
+            // Only measuring: the chain down as far as the measured level, and no further.
+            const down = if (bloom) self.bloom.count else measured + 1;
+            try self.recordBloomDown(cmd, &self.bloom, down, true);
+            if (metering) |m| try self.copyMeasurement(cmd, frame, measured, m);
+            if (bloom) try self.recordBloomUp(cmd, &self.bloom, state.bloom_radius);
+            self.stats.bloom_levels = down;
+        }
         const tone = try cmd.beginRenderPass(.{
             .label = "render3d tone map",
             .color = &.{.{ .texture = frame.surface_texture, .load = .discard, .store = .store, .initial_state = .undefined, .final_state = if (overlay) .render_target else .present }},
@@ -3019,11 +3088,80 @@ pub const Renderer = struct {
         return state.constants.bloom[0];
     }
 
+    /// The frame's tone's metering, when it measures and the target has a chain.
+    fn frameMetering(self: *const Self) ?tone_mod.Metering {
+        const handle = self.view.tone orelse return null;
+        const state = self.tones.getConst(handle) orelse return null;
+        if (tone_mod.bloomLevels(self.view.target_size.width, self.view.target_size.height) == 0) return null;
+        return state.metering;
+    }
+
+    /// Copies chain level `level` into the slot's readback buffer, grown to fit, and records what
+    /// reading it needs: the frame, the size and the exposure scale it was drawn with.
+    fn copyMeasurement(self: *Self, cmd: *rhi.CommandBuffer, frame: rhi.FrameContext, level: u32, metering: tone_mod.Metering) Error!void {
+        const slot = &self.slots[frame.slot];
+        const size = self.bloom.levelSize(level);
+        const bytes = @as(u64, size.width) * size.height * 8;
+        if (slot.readback_bytes < bytes) {
+            const buffer = try self.device.createBuffer(.{ .label = "render3d measurement", .size = bytes, .usage = .{ .copy_dst = true }, .memory = .readback });
+            if (!slot.readback.isNone()) self.device.destroyBuffer(slot.readback);
+            slot.readback = buffer;
+            slot.readback_bytes = bytes;
+        }
+        const texture = self.bloom.levels[level];
+        try cmd.textureBarrier(&.{.{ .texture = texture, .from = .shader_read, .to = .copy_src }});
+        try cmd.copyTextureToBuffer(.{ .src = texture, .size = .{ .width = size.width, .height = size.height }, .dst = slot.readback });
+        try cmd.textureBarrier(&.{.{ .texture = texture, .from = .copy_src, .to = .shader_read }});
+        slot.pending = .{
+            .frame = frame.index,
+            .width = size.width,
+            .height = size.height,
+            .exposure_scale = lighting.exposureScale(self.view.exposure_ev100),
+            .metering = metering,
+        };
+    }
+
+    /// Reads the slot's copy, if its frame made one, into `latest_measurement`. A copy that
+    /// meters nothing (all black, say) leaves the last measurement standing.
+    fn collectMeasurement(self: *Self, slot: *FrameSlot) void {
+        const pending = slot.pending orelse return;
+        slot.pending = null;
+        const count = @as(usize, pending.width) * pending.height;
+        self.measure_texels.resize(self.gpa, count) catch {
+            log.warn("no memory to read a measurement; the last one stands", .{});
+            return;
+        };
+        const mapped = self.device.mapBuffer(slot.readback) catch {
+            log.warn("a measurement's buffer could not be mapped; the last one stands", .{});
+            return;
+        };
+        defer self.device.unmapBuffer(slot.readback);
+        for (self.measure_texels.items, 0..) |*t, i| {
+            const texel = std.mem.bytesAsValue([4]f16, mapped[i * 8 ..][0..8]).*;
+            t.* = .{ texel[0], texel[1], texel[2] };
+        }
+        if (tone_mod.measure(self.measure_texels.items, pending.width, pending.height, pending.exposure_scale, pending.metering, pending.frame)) |m| {
+            self.latest_measurement = m;
+        }
+    }
+
+    /// The latest frame's luminance read back (`tone.md` §5.1), `frames_in_flight` frames after
+    /// it was drawn; null before the first. Read it once a frame; it changes only what is drawn.
+    pub fn measurement(self: *const Self) ?tone_mod.Measurement {
+        return self.latest_measurement;
+    }
+
     /// `chain`'s passes over its source (`tone.md` §6): each level from the one above it, the
     /// first with Karis's average when `karis`, then from the smallest each level's tent added
     /// into the next larger, ending at level 0, every level left in `shader_read`.
     fn recordBloom(self: *Self, cmd: *rhi.CommandBuffer, chain: *const BloomChain, radius: f32, karis: bool) Error!void {
-        for (0..chain.count) |i| {
+        try self.recordBloomDown(cmd, chain, chain.count, karis);
+        try self.recordBloomUp(cmd, chain, radius);
+    }
+
+    /// The first `levels` of the down chain.
+    fn recordBloomDown(self: *Self, cmd: *rhi.CommandBuffer, chain: *const BloomChain, levels: u32, karis: bool) Error!void {
+        for (0..levels) |i| {
             const size = chain.levelSize(@intCast(i));
             const pass = try cmd.beginRenderPass(.{
                 .label = "render3d bloom down",
@@ -3034,10 +3172,14 @@ pub const Renderer = struct {
             pass.setScissor(.{ .width = size.width, .height = size.height });
             pass.setPipeline(self.bloom_down_pipeline);
             pass.setBindGroup(0, if (i == 0) chain.source else chain.groups[i - 1]);
-            const constants: BloomConstants = .{ .parameters = .{ radius, if (karis and i == 0) 1 else 0, 0, 0 } };
+            const constants: BloomConstants = .{ .parameters = .{ 0, if (karis and i == 0) 1 else 0, 0, 0 } };
             pass.setInlineConstants(std.mem.asBytes(&constants));
             pass.draw(.{ .vertex_count = 3 });
         }
+    }
+
+    /// From the smallest level up, each level's tent added into the next larger.
+    fn recordBloomUp(self: *Self, cmd: *rhi.CommandBuffer, chain: *const BloomChain, radius: f32) Error!void {
         var i = chain.count;
         while (i > 1) : (i -= 1) {
             const target = i - 2;
@@ -6240,6 +6382,101 @@ test "a target too small for one bloom level draws its tone without bloom" {
     defer fx.device.unmapBuffer(readback);
     const expected = displayToned(fx.device.capabilities().surface_format, tone_mod.tonePixel(.neutral, null, null, .{ 0.5, 0.3, 0.2 }));
     try testing.expect(texelMatches(expected, bytes[(5 * material_test_size + 5) * 4 ..][0..4].*));
+}
+
+/// A sky the same in every direction: a gradient whose three colours are one white.
+fn uniformSky(gpa: Allocator) !asset.environment.Prefiltered {
+    const white: asset.environment.Colour = .{ .rgb = .{ 1, 1, 1 }, .l = 1 };
+    return asset.environment.prefilter(gpa, .{ .source = .{ .gradient = .{ .zenith = white, .horizon = white, .ground = white, .sharpness = 1 } }, .size = 16 }, &.{});
+}
+
+test "a measuring tone reads a uniform frame's luminance back within 1%, two frames after it is drawn" {
+    for ([_]u32{ 1, 4 }) |samples| {
+        var fx = try TestFixture.init(samples, material_test_size);
+        defer fx.deinit();
+        var sky = try uniformSky(testing.allocator);
+        defer sky.deinit(testing.allocator);
+        const environment = try fx.renderer.createEnvironment(null);
+        defer fx.renderer.destroyEnvironment(environment);
+        try fx.renderer.writeEnvironment(environment, &sky, "uniform sky");
+        const radiance = sky.sample(.{ 0, 1, 0 }, 0);
+        const unit = tone_mod.luma[0] * radiance[0] + tone_mod.luma[1] * radiance[1] + tone_mod.luma[2] * radiance[2];
+        const tone = try fx.renderer.createTone(.{ .name = .fromString("test:tones.metered"), .curve = .agx, .metering = .{} });
+        defer fx.renderer.destroyTone(tone);
+        try testing.expect(fx.renderer.measurement() == null);
+        // Three luminances a hundredfold apart, each drawn at its own exposure, so the
+        // measurement is right only if it divides by the scale its own frame used.
+        for ([_]struct { intensity: f32, ev: f32 }{ .{ .intensity = 1, .ev = 0 }, .{ .intensity = 100, .ev = 6 }, .{ .intensity = 10000, .ev = 12 } }) |case| {
+            var first: u64 = 0;
+            for (0..4) |n| {
+                var view = testView(material_test_size);
+                view.environment = environment;
+                view.environment_intensity = case.intensity;
+                view.exposure_ev100 = case.ev;
+                view.tone = tone;
+                try fx.renderer.begin(view);
+                const frame = try fx.device.beginFrame();
+                if (n == 0) first = frame.index;
+                const cmd = try fx.device.beginCommandBuffer();
+                try fx.renderer.prepare(cmd, frame);
+                const m = fx.renderer.measurement();
+                if (n >= 2) {
+                    // With two frames in flight, a frame's copy is read when its slot returns.
+                    try testing.expectEqual(first + n - 2, m.?.frame);
+                    if (rhi.backend != .null) try testing.expectApproxEqRel(unit * case.intensity, m.?.luminance(), 0.01);
+                } else if (m) |earlier| try testing.expect(earlier.frame < first);
+                try fx.renderer.recordFrame(cmd, frame, false);
+                try cmd.submit();
+                try fx.device.endFrame();
+                fx.device.waitIdle();
+                const stats = fx.renderer.frameStats();
+                try testing.expectEqual(core.ContentId.fromString("test:tones.metered"), stats.tone.?);
+                try testing.expectEqual(asset.tone.Curve.agx, stats.curve.?);
+                try testing.expectEqual(case.ev, stats.exposure_ev100.?);
+                // Only measuring: the chain down to level 1, which is 16 texels wide here.
+                try testing.expectEqual(@as(u32, 1), stats.bloom_levels);
+                if (n >= 2) try testing.expectEqual(@as(u64, 2), stats.measurement_age.?);
+            }
+        }
+        if (rhi.backend == .null) try testing.expectEqual(@as(usize, 0), fx.device.violationCount());
+    }
+}
+
+test "a frame that does not measure leaves the measurement standing and makes no chain" {
+    var fx = try TestFixture.init(1, material_test_size);
+    defer fx.deinit();
+    const plain = try fx.renderer.createTone(.{});
+    defer fx.renderer.destroyTone(plain);
+    for ([_]?ToneHandle{ null, plain }) |tone| {
+        var view = testView(material_test_size);
+        view.tone = tone;
+        try fx.renderer.begin(view);
+        const frame = try fx.device.beginFrame();
+        const cmd = try fx.device.beginCommandBuffer();
+        try fx.renderer.prepare(cmd, frame);
+        try fx.renderer.recordFrame(cmd, frame, false);
+        try cmd.submit();
+        try fx.device.endFrame();
+        fx.device.waitIdle();
+        try testing.expect(fx.renderer.measurement() == null);
+        try testing.expectEqual(@as(u32, 0), fx.renderer.bloom.count);
+        const stats = fx.renderer.frameStats();
+        try testing.expectEqual(@as(u32, 0), stats.bloom_levels);
+        try testing.expectEqual(tone != null, stats.curve != null);
+        try testing.expect(stats.tone == null and stats.measured_luminance == null);
+    }
+}
+
+test "a tone refuses metering outside its record's ranges" {
+    var fx = try TestFixture.init(1, material_test_size);
+    defer fx.deinit();
+    for ([_]tone_mod.Metering{
+        .{ .low_percent = 60, .high_percent = 50 },
+        .{ .low_percent = -1 },
+        .{ .high_percent = 101 },
+        .{ .low_percent = std.math.nan(f32) },
+        .{ .centre_weight = 1.5 },
+    }) |metering| try testing.expectError(error.InvalidTone, fx.renderer.createTone(.{ .metering = metering }));
 }
 
 test "a tone whose bloom has no strength draws the no-tone frame bit for bit and makes no chain" {

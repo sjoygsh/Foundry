@@ -662,3 +662,59 @@ corrected.
 **Bar:** null 3,247/3,257 (ten skips), Metal 3,280/3,301 (21 skips), `zig fmt`, every check,
 the four samples, `fdt-check`, `sandbox3d-test` 80/81, `court-test` 97/99, `integration-test`
 on Metal 172/180 (eight skips), the five Vulkan checks, and `dist -Dapp=court`.
+
+## Resolution — Step 5: the measurement and the overlay (2026-11-17)
+
+**Added.**
+- **`ToneDesc.metering`:** an automatic exposure's percentiles and centre weight, refused outside
+  the record's ranges. `Content` sets it from a record whose exposure is `auto`.
+- **The measurement:**
+  - **Where:** a tone that measures has the chain made for it even with bloom off. The chain is
+    then drawn down only as far as the measured level, and not up. `tone.measureLevel` picks that
+    level: the first no wider than 128 texels.
+  - **The copy:** after the down chain and before the up chain (which would add into the level),
+    the level is copied into its frame slot's readback buffer. The buffer is grown to fit, and the
+    slot records the frame index, the size and the exposure scale the frame used.
+  - **The read:** `prepare` reads the slot's last copy when the slot comes round again, which is
+    when `beginFrame` has waited for it. It meters the copy with `tone.measure`.
+  - **The answer:** `Renderer.measurement()` gives the latest result.
+- **`Stats`:** the tone's ID and curve, `exposure_ev100`, `measured_luminance`,
+  `measurement_age` and `bloom_levels`.
+- **The overlay:** two renderer lines, `3D: tone <id>  <curve>  EV100 <ev>  <n> bloom levels`
+  and `3D: measured <L> cd/m2  <age> frames ago`, or `3D: no tone` and `3D: not measured`.
+
+**What the design had not settled, and the answers.**
+- **Each bin answers its texels' own mean EV, not its centre.** Step 2's reference was only
+  good to a quarter EV (19%) for a uniform frame, so §11's "within 1%" could not be met. Binning
+  now decides only what the percentiles leave out. Step 2's uniform-frame test is tightened to
+  1%, and passes at three luminances under three exposures.
+- **The measured level at 1080p is 120×67, 64 KB**, not §5.1's "64×36, 18 KB": the first level
+  no wider than 128 is the fourth.
+- **A copy that meters nothing** (no finite texel) leaves the last measurement standing, as a
+  missing one holds `Exposure`.
+- **`bloom_levels` counts the down levels drawn:** all of them with bloom, only as far as the
+  measured level when just measuring.
+
+**Readbacks (Metal, 1× and 4×):**
+- **The frame:** a sky the same in every direction, at 1, 100 and 10,000 times its radiance, drawn
+  at EV100 0, 6 and 12. Each is measured within 1% of its absolute luminance, and its
+  measurement arrives exactly two frames after it is drawn (two frames in flight).
+- **The stats** name the tone, its curve, the EV, one level drawn and an age of 2.
+- **A frame with no tone, or a tone that does not measure,** leaves the measurement as it was
+  and makes no chain.
+
+All passed first time.
+
+**Guards broken, each failing a test (8):**
+- the division by the frame's exposure scale;
+- bin centres in place of bin means;
+- the measured level off by one;
+- the slot's copy never collected;
+- the copy's exposure scale taken as 1;
+- `Content` dropping an automatic record's metering;
+- the centre weight's range check;
+- the whole chain drawn when only measuring.
+
+**Bar:** null 3,251/3,261 (ten skips), Metal 3,284/3,305 (21 skips), `zig fmt`, every check,
+the four samples, `fdt-check`, `sandbox3d-test` 80/81, `court-test` 97/99, `integration-test`
+on Metal 172/180 (eight skips), and the five Vulkan checks.

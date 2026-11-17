@@ -353,6 +353,18 @@ pub fn bloomLevels(width: u32, height: u32) u32 {
     return n;
 }
 
+/// The widest texels the measurement reads (§5.1).
+pub const measure_max_width: u32 = 128;
+
+/// The chain index (0 is level 1) the measurement copies: the first no wider than
+/// `measure_max_width`, or the smallest when none is. Only meaningful when `bloomLevels` is not 0.
+pub fn measureLevel(width: u32, height: u32) u32 {
+    const count = bloomLevels(width, height);
+    var i: u32 = 0;
+    while (i + 1 < count and bloomSize(width, height, i + 1)[0] > measure_max_width) : (i += 1) {}
+    return i;
+}
+
 /// An image of linear RGB, row 0 first, as a bloom level holds it.
 pub const Image = struct {
     width: u32,
@@ -542,6 +554,8 @@ pub fn measure(texels: []const [3]f32, width: u32, height: u32, exposure_scale: 
     if (width == 0 or height == 0 or texels.len != @as(usize, width) * height) return null;
     if (!std.math.isFinite(exposure_scale) or exposure_scale <= 0) return null;
     var bins: [histogram_bins]f64 = @splat(0);
+    // Each bin's weighted sum of EV, so a bin answers its own texels' mean, not its centre.
+    var ev_sums: [histogram_bins]f64 = @splat(0);
     var total: f64 = 0;
     const span = histogram_max_ev100 - histogram_min_ev100;
     for (0..height) |y| for (0..width) |x| {
@@ -553,10 +567,12 @@ pub fn measure(texels: []const [3]f32, width: u32, height: u32, exposure_scale: 
         const bin: u32 = @min(@as(u32, @intFromFloat(position)), histogram_bins - 1);
         const w = weightAt(x, y, width, height, metering.centre_weight);
         bins[bin] += w;
+        ev_sums[bin] += w * std.math.clamp(ev, histogram_min_ev100, histogram_max_ev100);
         total += w;
     };
     if (total <= 0) return null;
-    // The mean of the bins' centres over the mass between the two percentiles.
+    // The mean of each bin's own mean EV over the mass between the two percentiles: binning
+    // only decides what the percentiles leave out.
     const low = total * metering.low_percent / 100;
     const high = total * metering.high_percent / 100;
     var below: f64 = 0;
@@ -566,8 +582,8 @@ pub fn measure(texels: []const [3]f32, width: u32, height: u32, exposure_scale: 
         const start = below;
         below += count;
         const taken = @max(@min(below, high) - @max(start, low), 0);
-        const centre = histogram_min_ev100 + (@as(f32, @floatFromInt(i)) + 0.5) * span / @as(f32, histogram_bins);
-        sum += taken * centre;
+        if (taken <= 0) continue;
+        sum += taken * ev_sums[i] / count;
         mass += taken;
     }
     if (mass <= 0) return null;
@@ -746,8 +762,8 @@ test "a uniform frame meters at its own luminance, whatever exposure drew it" {
             const scale = @import("lighting.zig").exposureScale(ev);
             uniformFrame(&texels, cd * scale);
             const m = measure(&texels, 64, 36, scale, .{}, 7).?;
-            // Within half a bin (a quarter EV) of the truth, that is within 19%.
-            try testing.expectApproxEqAbs(ev100OfLuminance(cd), m.ev100, 0.25);
+            // Within 1% of the truth: each bin answers its texels' own mean.
+            try testing.expectApproxEqRel(cd, m.luminance(), 0.01);
             try testing.expectEqual(@as(u64, 7), m.frame);
         }
     }
@@ -789,6 +805,15 @@ test "the bloom chain's levels halve and stop before a side falls below 8" {
     try testing.expectEqual(@as(u32, 1), bloomLevels(16, 17));
     try testing.expectEqual(@as(u32, 0), bloomLevels(15, 1000));
     try testing.expectEqual(@as(u32, 6), bloomLevels(8192, 8192));
+}
+
+test "the measurement reads the first level no wider than 128 texels" {
+    // 1080p: 960, 480, 240, then 120 by 67, chain index 3.
+    try testing.expectEqual(@as(u32, 3), measureLevel(1920, 1080));
+    try testing.expectEqual(@as(u32, 0), measureLevel(32, 32));
+    try testing.expectEqual(@as(u32, 0), measureLevel(256, 64));
+    // One level, 150 wide: the smallest there is.
+    try testing.expectEqual(@as(u32, 0), measureLevel(300, 20));
 }
 
 fn pointImage(gpa: std.mem.Allocator, size: u32, block: u32, value: [3]f32) !Image {
