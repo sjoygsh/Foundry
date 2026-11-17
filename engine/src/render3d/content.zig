@@ -26,6 +26,7 @@ const asset = @import("asset");
 
 const loader = @import("loader.zig");
 const renderer_mod = @import("renderer.zig");
+const tone_mod = @import("tone.zig");
 
 const Allocator = std.mem.Allocator;
 const ContentId = core.ContentId;
@@ -151,6 +152,11 @@ pub const Error = error{
     /// An acquired environment whose record, faces or prefilter refused it: said once, by
     /// field or face, and nothing is held.
     InvalidEnvironmentRecord,
+    ToneNotFound,
+    NotATone,
+    /// A tone whose record, grade or table refused it: said once, by name, and nothing is held
+    /// (`tone.md` §8).
+    InvalidToneRecord,
 } || renderer_mod.Error;
 
 /// Magenta, opaque and untextured: visible, and not a colour a real material is taken for.
@@ -161,6 +167,15 @@ const material_label = "render3d content material";
 const environment_label = "render3d content environment";
 
 const MaterialTag = opaque {};
+const ToneTag = opaque {};
+
+/// A tone by content ID: its renderer handle, kept across reloads (`tone.md` §8).
+const ToneEntry = struct {
+    id: ContentId,
+    refs: u32,
+    handle: render3d_ToneHandle,
+};
+const render3d_ToneHandle = renderer_mod.ToneHandle;
 const EnvironmentTag = opaque {};
 const EntryHandle = core.Handle(MaterialTag);
 
@@ -279,6 +294,7 @@ pub const Content = struct {
     materials: core.HandlePool(MaterialTag, MaterialEntry) = .empty,
     models: core.HandlePool(Model, ModelEntry) = .empty,
     environments: core.HandlePool(EnvironmentTag, EnvironmentEntry) = .empty,
+    tones: core.HandlePool(ToneTag, ToneEntry) = .empty,
     /// Prefilters still running for environments released since; freed once each finishes.
     abandoned: std.ArrayList(*PrefilterJob) = .empty,
 
@@ -319,9 +335,13 @@ pub const Content = struct {
             self.renderer.destroyEnvironment(entry.value.handle);
         }
         self.environments.deinit(self.gpa);
+        var tones = self.tones.iterator();
+        while (tones.next()) |entry| self.renderer.destroyTone(entry.value.handle);
+        self.tones.deinit(self.gpa);
         for (self.abandoned.items) |job| job.destroy();
         self.abandoned.deinit(self.gpa);
         _ = self.assets.unloadWith(self.gpa, loader.faceLoader());
+        _ = self.assets.unloadWith(self.gpa, asset.color_lut.colorLutLoader());
         _ = self.assets.unloadWith(self.gpa, loader.meshLoader(self.renderer));
         _ = self.assets.unloadWith(self.gpa, loader.textureLoader(self.renderer));
         self.* = undefined;
@@ -574,6 +594,74 @@ pub const Content = struct {
             return;
         };
         self.releaseEntry(entry);
+    }
+
+    // -- tones (`tone.md` §8) -----------------------------------------------------------
+
+    /// A `foundry:tone` by content ID, its grade and table resolved and uploaded now: the handle
+    /// a frame names in `FrameView.tone`. The same ID again is the same handle with one more
+    /// reference. A tone naming a grade that is not a `foundry:color_grade`, or a grade naming a
+    /// table that is not a loadable `foundry:color_lut`, is said by name and returns
+    /// `InvalidToneRecord`, holding nothing. A reload re-reads it behind the same handle.
+    pub fn acquireTone(self: *Self, id: ContentId) Error!render3d_ToneHandle {
+        var existing = self.tones.iterator();
+        while (existing.next()) |entry| if (entry.value.id.eql(id)) {
+            entry.value.refs += 1;
+            return entry.value.handle;
+        };
+        const record = self.assets.store.lookup(id) orelse return error.ToneNotFound;
+        if (!record.schema_id.eql(asset.tone.tone_schema.id)) return error.NotATone;
+        const handle = try self.makeTone(id, null);
+        errdefer self.renderer.destroyTone(handle);
+        _ = try self.tones.add(self.gpa, .{ .id = id, .refs = 1, .handle = handle });
+        return handle;
+    }
+
+    pub fn releaseTone(self: *Self, handle: render3d_ToneHandle) void {
+        var it = self.tones.iterator();
+        while (it.next()) |entry| if (entry.value.handle.eql(handle)) {
+            entry.value.refs -= 1;
+            if (entry.value.refs == 0) {
+                self.renderer.destroyTone(handle);
+                _ = self.tones.remove(entry.id);
+            }
+            return;
+        };
+        log.warn("release of a tone handle Content did not issue", .{});
+    }
+
+    /// Reads the record, its grade and its table, and makes the renderer's tone, or writes it
+    /// over `into`. The table's asset is released once the renderer has copied it.
+    fn makeTone(self: *Self, id: ContentId, into: ?render3d_ToneHandle) Error!render3d_ToneHandle {
+        var lut_asset: asset.AssetHandle = .none;
+        defer if (!lut_asset.isNone()) self.assets.release(lut_asset);
+        const why: []const u8 = blk: {
+            const record = self.assets.store.lookup(id) orelse break :blk "its record is not in any loaded package";
+            if (!record.schema_id.eql(asset.tone.tone_schema.id)) break :blk "its record is not a foundry:tone";
+            const decoded = asset.tone.decodeTone(record.fields) catch |err| break :blk asset.tone.describe(err);
+            var desc: renderer_mod.ToneDesc = .{ .name = id, .curve = decoded.curve };
+            if (decoded.grade) |grade_id| {
+                const grade_record = self.assets.store.lookup(grade_id) orelse break :blk "names a grade that is not in any loaded package";
+                if (!grade_record.schema_id.eql(asset.tone.grade_schema.id)) break :blk "names a grade that is not a foundry:color_grade";
+                const grade = asset.tone.decodeGrade(grade_record.fields) catch |err| break :blk asset.tone.describe(err);
+                desc.grade = tone_mod.fold(grade);
+                if (grade.lut) |lut_id| {
+                    lut_asset = self.obtain(.acquire, lut_id, asset.color_lut.colorLutLoader()) catch |err| switch (err) {
+                        error.OutOfMemory => return error.OutOfMemory,
+                        else => break :blk "names a grade whose table is not a loadable foundry:color_lut",
+                    };
+                    const payload = self.assets.payloadOf(lut_asset) orelse break :blk "names a grade whose table did not load";
+                    desc.lut = asset.color_lut.fromPayload(payload);
+                }
+            }
+            if (into) |handle| {
+                try self.renderer.writeTone(handle, desc);
+                return handle;
+            }
+            return self.renderer.createTone(desc);
+        };
+        log.warn("tone {f}: {s}", .{ id, why });
+        return error.InvalidToneRecord;
     }
 
     // -- environments (`environment.md` §7.4) ------------------------------------------
@@ -840,6 +928,13 @@ pub const Content = struct {
             try self.readEnvironment(entry.id, entry.value.mode);
             try self.settleEnvironment(entry.id);
         }
+
+        // A tone that no longer reads keeps drawing as it did, said once.
+        var tones = self.tones.iterator();
+        while (tones.next()) |entry| _ = self.makeTone(entry.value.id, entry.value.handle) catch |err| switch (err) {
+            error.InvalidToneRecord => {},
+            else => return err,
+        };
 
         var models = self.models.iterator();
         while (models.next()) |entry| {

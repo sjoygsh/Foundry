@@ -1,6 +1,6 @@
 # Design: M42 — Tone and exposure: a second tone map, auto-exposure, bloom and colour grading
 
-**Status:** Accepted 2026-11-17, when the owner asked for Step 1, with §13 as written. Steps 1–2 are done; each step's Resolution follows §14.
+**Status:** Accepted 2026-11-17, when the owner asked for Step 1, with §13 as written. Steps 1–3 are done; each step's Resolution follows §14.
 **Date:** 2026-11-17
 **Baseline:** `1ddb888`, tag `m41`. M0–M41 are complete; M45 is parked after its Step 9
 (ADR-0091).
@@ -521,3 +521,66 @@ from `render3d`. All are pure, on null.
 - the compensation's sign.
 
 **Bar:** null 3,230/3,240 (ten skips), Metal 3,263/3,284 (21 skips), `zig fmt`, every check, the four samples, `fdt-check`, `sandbox3d-test` 80/81 and `court-test` 97/99. No shader, content or asset kind changed, so no Vulkan check or `dist`.
+
+## Resolution — Step 3: tones, the curve, the grade and the LUT (2026-11-17)
+
+**Added.**
+- **`render3d.Renderer`:**
+  - `ToneHandle` and `ToneDesc`: a name, a curve, an optional folded grade and an optional
+    table, all copied;
+  - `createTone`, `writeTone` (in place, keeping the handle), `destroyTone` (deferred inside a
+    frame's window, as an environment's is), `toneLive` and `toneName`;
+  - `FrameView.tone`, refused by `begin` when stale, with the new `Error.InvalidTone`.
+- **The tone pass:**
+  - gains a second group, the table and a linear sampler, with a one-texel fallback when the
+    tone has no table;
+  - gains 112 bytes of inline constants, `ToneConstants`: the white balance's rows carrying
+    contrast and saturation, slope, offset, power, and a `mode` holding the curve, whether to
+    grade, and the table's size.
+- **`lutStripBytes`** lays a table out as the `d2` strip, `size²` by `size`.
+- **The shaders:** `tone.metal` and `tone.frag.glsl` gain AgX, the grade, sRGB encode and decode,
+  and the strip's lookup, line for line with `render3d/tone.zig`.
+- **`render3d.Content`:**
+  - `acquireTone` resolves the tone, its grade and the grade's table by ID, uploads the table and
+    releases the asset; `releaseTone` gives it back;
+  - `contentChanged` re-reads every tone behind its handle;
+  - the new errors are `ToneNotFound`, `NotATone` and `InvalidToneRecord`;
+  - `engine/tests/tone_residency.zig` runs it over the real compiler, store and registry.
+
+**What the design had not settled, and the answers.**
+- **"A frame naming no tone is M41's frame bit for bit" is now a test.** Before the shader
+  changed, the tone-map readback's scene was hashed on Metal from tag `m41`'s pass: 1× at
+  `0xe1059dc091493fb9` and 4× at `0x2f12d08685906bbe`. Afterwards both hashes hold with no tone,
+  and also with a tone that has no grade and no table. With every constant zero the shader runs
+  M22's Neutral expression unchanged.
+- **One pipeline, a uniform branch**, as §13 #2 accepted: Neutral or AgX by `mode.x`, the grade
+  by `mode.y`, the table by `mode.z`.
+- **References are resolved and refused here, as Step 1 moved them.** These are refused by name,
+  holding nothing:
+  - a tone naming a grade that is missing, or is not a `foundry:color_grade`;
+  - a grade naming a table that is missing, or is not a loadable `foundry:color_lut`.
+- **A tone is acquired whole, on the calling thread.** The table is at most 64³ texels and is
+  uploaded at once, so there is no requested state, and §8's "a LUT not yet resident draws
+  without it" does not arise.
+- **A reload re-reads a tone behind its handle** (`writeTone`). A record that no longer resolves
+  keeps drawing as it did, said once, as an environment does.
+- **Not here yet:** bloom's two fields wait for Step 4, and `Stats`' tone lines for Step 5.
+
+**Readbacks (Metal, 1× and 4×), each against `tone.tonePixel` within ±2/255:**
+- four tones: AgX alone; Neutral with a grade (3200 K, tint 0.2, contrast 1.2, saturation 0.8,
+  and slope, offset and power); AgX with the grade and a 17³ table; Neutral with the table;
+- six colours each, from 0.01 grey to (100, 10, 1).
+
+All passed first time.
+
+**Guards broken, each failing a test (8):**
+- the strip's slice stride in `tone.metal`;
+- the curve's branch inverted, which failed 24 tests, the no-tone hash among them;
+- the grade skipped;
+- the tone's table group not bound;
+- `begin`'s stale-tone check;
+- `mode`'s table size unset;
+- `Content`'s grade-kind check;
+- the reload's re-read.
+
+**Bar:** null 3,238/3,248 (ten skips), Metal 3,271/3,292 (21 skips), `zig fmt`, every check, the four samples, `fdt-check`, `sandbox3d-test` 80/81, `court-test` 97/99, `integration-test` on Metal 172/180 (eight skips), the five Vulkan checks (both `vulkan-check` targets and the three `check -Drhi=vulkan`), and `dist -Dapp=court`.

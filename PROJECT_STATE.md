@@ -1,7 +1,16 @@
 # Foundry Project State
 
 **Last updated:** 2026-11-17
-**Current handoff: M42 Step 2 of 9 is complete** (2026-11-17). Stop before Step 3: `render3d`'s tone handles, `FrameView.tone`, the tone uniform and the LUT binding, the curve, grade and table on Metal and in GLSL. No renderer pass reads a tone yet. After M42: M43, M44, then M45 resumes at its Step 10.
+**Current handoff: M42 Step 3 of 9 is complete** (2026-11-17). Stop before Step 4: bloom (§6's down and up chain, rebuilt with the HDR target, and its mix in the tone pass), on Metal and in GLSL. Nothing measures luminance yet; that is Step 5. After M42: M43, M44, then M45 resumes at its Step 10.
+
+**M42 Step 3 is done (2026-11-17): tones in the tone pass** (ADR-0093).
+- **`Renderer`:** gains `ToneHandle`, `ToneDesc`, `createTone`, `writeTone` and `destroyTone`, plus `FrameView.tone`.
+- **The tone pass:** gains a table group (a `d2` strip, with a one-texel fallback) and 112 bytes of `ToneConstants`. `tone.metal` and `tone.frag.glsl` gain AgX, the grade and the table.
+- **`Content`:** `acquireTone` resolves the tone, its grade and the grade's table by ID, refusing a missing or wrong-kind reference by name. It re-reads tones on reload behind the same handle.
+- **No tone is M41's frame, bit for bit:** the readback scene hashed from tag `m41`'s shader on Metal holds at 1× and 4×, with no tone and with an empty one.
+- **Readbacks:** four tones by six colours, at 1× and 4×, match `tone.tonePixel` within ±2/255.
+- **Guards:** eight broken, each failing.
+- **Bar:** null 3,238/3,248 (ten skips), Metal 3,271/3,292 (21 skips), every check, the four samples, `fdt-check`, `sandbox3d-test` 80/81, `court-test` 97/99, `integration-test` 172/180, the five Vulkan checks, and `dist -Dapp=court`.
 
 **M42 Step 2 is done (2026-11-17): the CPU references and `Exposure`** (ADR-0092, ADR-0093).
 - **`render3d/tone.zig`:**

@@ -11,6 +11,7 @@ const skinning = @import("skinning.zig");
 const camera_mod = @import("camera.zig");
 const frustum_mod = @import("frustum.zig");
 const lighting = @import("lighting.zig");
+const tone_mod = @import("tone.zig");
 const shadow_atlas = @import("shadow_atlas.zig");
 pub const Light = lighting.Light;
 pub const max_lights = lighting.max_lights;
@@ -328,12 +329,30 @@ pub const FrameView = struct {
     environment_intensity: f32 = 1,
     /// Radians about +Y that the environment is turned by.
     environment_rotation: f32 = 0,
+    /// The camera's response this frame (`tone.md` §8): its curve, grade and table. Null is
+    /// M41's frame exactly, Neutral with no grade.
+    tone: ?ToneHandle = null,
 };
 
 /// A prefiltered environment on the GPU (`environment.md` §7.4): its specular cube and its
 /// harmonics, owned by its creator, written whole and replaced in place behind its handle.
 pub const Environment = opaque {};
 pub const EnvironmentHandle = core.Handle(Environment);
+
+/// A camera's response on the GPU (`tone.md` §8, ADR-0093): its curve, its grade folded into
+/// the tone pass's constants, and its display table as a `d2` strip. Owned by its creator.
+pub const Tone = opaque {};
+pub const ToneHandle = core.Handle(Tone);
+
+/// What a tone is made from. The renderer copies everything: the caller may free `lut` at once.
+pub const ToneDesc = struct {
+    /// What `Stats` reports while this tone draws a frame, `Content`'s record ID.
+    name: ?core.ContentId = null,
+    curve: asset.tone.Curve = .neutral,
+    /// Null grades nothing; `tone.fold` makes one from a `foundry:color_grade`.
+    grade: ?tone_mod.Folded = null,
+    lut: ?*const asset.color_lut.ColorLut = null,
+};
 
 /// One granted tile, as a host reports it (`shadows-local.md` §11).
 pub const ShadowTile = struct {
@@ -466,6 +485,9 @@ pub const Error = error{
     /// A stale environment handle, or a prefiltered environment whose shape is not one
     /// `asset.environment.prefilter` makes (`environment.md` §7.4).
     InvalidEnvironment,
+    /// A stale tone handle, or a grade whose values are not finite, or a table whose size is
+    /// not 2 to 64 or whose texels disagree with it (`tone.md` §8).
+    InvalidTone,
 } || asset.MeshError || rhi.ResourceError || rhi.MapError || rhi.CommandError || rhi.VertexUpdateError || Allocator.Error;
 
 /// A kept upload buffer (M27 Step 10). `reusable_from` is the first frame in which no
@@ -691,6 +713,97 @@ const EnvironmentState = struct {
     doomed: bool = false,
 };
 
+const ToneState = struct {
+    name: ?core.ContentId = null,
+    constants: ToneConstants,
+    /// `.none` without a table; the pass then binds the fallback.
+    lut: rhi.TextureHandle = .none,
+    lut_group: rhi.BindGroupHandle = .none,
+    doomed: bool = false,
+};
+
+/// The tone pass's inline constants, `tone.metal`'s and `tone.frag.glsl`'s `ToneConstants`:
+/// the white balance's rows with contrast and saturation in their fourth components, ASC CDL's
+/// three, and `mode`: the curve (0 Neutral, 1 AgX), whether to grade, and the table's size (0
+/// for none). All zero is M41's pass.
+pub const ToneConstants = extern struct {
+    white_balance: [3][4]f32 = @splat(@splat(0)),
+    slope: [4]f32 = @splat(0),
+    offset: [4]f32 = @splat(0),
+    power: [4]f32 = @splat(0),
+    mode: [4]u32 = @splat(0),
+
+    pub const none: ToneConstants = .{};
+};
+
+pub fn toneConstants(desc: ToneDesc) ToneConstants {
+    var out: ToneConstants = .{};
+    out.mode[0] = @intFromEnum(desc.curve);
+    if (desc.grade) |g| {
+        out.mode[1] = 1;
+        for (0..3) |i| out.white_balance[i] = .{ g.white_balance[i][0], g.white_balance[i][1], g.white_balance[i][2], 0 };
+        out.white_balance[0][3] = g.contrast;
+        out.white_balance[1][3] = g.saturation;
+        out.slope = .{ g.slope[0], g.slope[1], g.slope[2], 0 };
+        out.offset = .{ g.offset[0], g.offset[1], g.offset[2], 0 };
+        out.power = .{ g.power[0], g.power[1], g.power[2], 0 };
+    }
+    if (desc.lut) |l| out.mode[2] = l.size;
+    return out;
+}
+
+fn validGrade(g: tone_mod.Folded) bool {
+    for (g.white_balance) |row| for (row) |v| if (!std.math.isFinite(v)) return false;
+    inline for (.{ g.slope, g.offset, g.power }) |v3| for (v3) |v| if (!std.math.isFinite(v)) return false;
+    for (g.power) |v| if (v <= 0) return false;
+    return std.math.isFinite(g.contrast) and std.math.isFinite(g.saturation);
+}
+
+fn validLut(lut: asset.color_lut.ColorLut) bool {
+    if (lut.size < asset.color_lut.min_size or lut.size > asset.color_lut.max_size) return false;
+    return lut.texels.len == @as(usize, lut.size) * lut.size * lut.size * 4;
+}
+
+/// A single-level `rgba16_float` 2D texture from tightly packed rows, top first: one staging
+/// buffer, one copy, one submit, the buffer retired behind the copy.
+fn createTexture2d(device: *rhi.Device, label: []const u8, width: u32, height: u32, bytes: []const u8) Error!rhi.TextureHandle {
+    const texture = try device.createTexture(.{
+        .label = label,
+        .size = .{ .width = width, .height = height },
+        .format = .rgba16_float,
+        .usage = .{ .sampled = true, .copy_dst = true },
+    });
+    errdefer device.destroyTexture(texture);
+    const staging = try device.createBuffer(.{ .label = label, .size = bytes.len, .usage = .{ .copy_src = true }, .memory = .upload });
+    defer device.destroyBuffer(staging);
+    const mapped = try device.mapBuffer(staging);
+    @memcpy(mapped[0..bytes.len], bytes);
+    device.unmapBuffer(staging);
+    const cmd = try device.beginCommandBuffer();
+    var consumed = false;
+    errdefer if (!consumed) cmd.discard();
+    try cmd.textureBarrier(&.{.{ .texture = texture, .from = .undefined, .to = .copy_dst }});
+    try cmd.copyBufferToTexture(.{ .src = staging, .dst = texture, .size = .{ .width = width, .height = height } });
+    try cmd.textureBarrier(&.{.{ .texture = texture, .from = .copy_dst, .to = .shader_read }});
+    consumed = true;
+    try cmd.submit();
+    return texture;
+}
+
+/// The table as the pass reads it (`tone.md` §7.2): `size²` wide and `size` high, blue slices
+/// side by side, so texel `(r + size·b, g)` is entry `(r, g, b)`. The caller owns the bytes.
+pub fn lutStripBytes(gpa: Allocator, lut: asset.color_lut.ColorLut) Allocator.Error![]u8 {
+    const n: usize = lut.size;
+    const out = try gpa.alloc(u8, n * n * n * 8);
+    const source = lut.bytes();
+    for (0..n) |b| for (0..n) |g| for (0..n) |r| {
+        const from = ((b * n + g) * n + r) * 8;
+        const to = (g * n * n + b * n + r) * 8;
+        @memcpy(out[to..][0..8], source[from..][0..8]);
+    };
+    return out;
+}
+
 const DrawConstants = extern struct {
     world: Mat4,
     cofactor: [3][4]f32,
@@ -889,6 +1002,12 @@ pub const Renderer = struct {
     light_tiles: [max_lights][2]u32 = undefined,
     shadow_order: std.ArrayList(u32) = .empty,
     tone_layout: rhi.BindGroupLayoutHandle,
+    /// The tone pass's second group: the display table and its linear sampler (`tone.md` §7.2).
+    tone_lut_layout: rhi.BindGroupLayoutHandle,
+    tone_lut_sampler: rhi.SamplerHandle,
+    /// One texel, bound when a frame's tone has no table, so the group's shape never varies.
+    tone_lut_fallback: rhi.TextureHandle,
+    tone_lut_fallback_group: rhi.BindGroupHandle,
     tone_pipeline_layout: rhi.PipelineLayoutHandle,
     tone_vertex: rhi.ShaderModuleHandle,
     tone_fragment: rhi.ShaderModuleHandle,
@@ -930,6 +1049,8 @@ pub const Renderer = struct {
     doomed_materials: std.ArrayList(MaterialHandle) = .empty,
     doomed_environments: std.ArrayList(EnvironmentHandle) = .empty,
     environments: core.HandlePool(Environment, EnvironmentState) = .empty,
+    doomed_tones: std.ArrayList(ToneHandle) = .empty,
+    tones: core.HandlePool(Tone, ToneState) = .empty,
     /// One black texel a face, one level: what binding 5 holds with no environment, so the
     /// frame group's shape never varies (`environment.md` §8).
     environment_fallback: rhi.TextureHandle,
@@ -1075,7 +1196,32 @@ pub const Renderer = struct {
             },
         });
         errdefer device.destroyBindGroupLayout(tone_layout);
-        const tone_pipeline_layout = try device.createPipelineLayout(.{ .label = "render3d tone map", .bind_group_layouts = &.{tone_layout} });
+        const tone_lut_layout = try device.createBindGroupLayout(.{
+            .label = "render3d tone table",
+            .entries = &.{
+                .{ .binding = 0, .type = .sampled_texture, .visibility = .{ .fragment = true } },
+                .{ .binding = 1, .type = .sampler, .visibility = .{ .fragment = true } },
+            },
+        });
+        errdefer device.destroyBindGroupLayout(tone_lut_layout);
+        const tone_lut_sampler = try device.createSampler(.{ .label = "render3d tone table", .min_filter = .linear, .mag_filter = .linear });
+        errdefer device.destroySampler(tone_lut_sampler);
+        const tone_lut_fallback = try createTexture2d(device, "render3d empty tone table", 1, 1, &blackTexels()[0..8].*);
+        errdefer device.destroyTexture(tone_lut_fallback);
+        const tone_lut_fallback_group = try device.createBindGroup(.{
+            .label = "render3d empty tone table",
+            .layout = tone_lut_layout,
+            .entries = &.{
+                .{ .binding = 0, .resource = .{ .sampled_texture = tone_lut_fallback } },
+                .{ .binding = 1, .resource = .{ .sampler = tone_lut_sampler } },
+            },
+        });
+        errdefer device.destroyBindGroup(tone_lut_fallback_group);
+        const tone_pipeline_layout = try device.createPipelineLayout(.{
+            .label = "render3d tone map",
+            .bind_group_layouts = &.{ tone_layout, tone_lut_layout },
+            .inline_constant_bytes = @sizeOf(ToneConstants),
+        });
         errdefer device.destroyPipelineLayout(tone_pipeline_layout);
         const tone_vertex_stage = toneStage("tone_vertex_spirv", "toneVertex");
         const tone_fragment_stage = toneStage("tone_fragment_spirv", "toneFragment");
@@ -1180,6 +1326,10 @@ pub const Renderer = struct {
             // With shadows off nothing is granted, but the allocator still has a valid shape.
             .shadow_atlas = .init(@max(shadowPageSide(config), 2 * shadow_atlas.min_side), config.shadow_atlas_pages),
             .tone_layout = tone_layout,
+            .tone_lut_layout = tone_lut_layout,
+            .tone_lut_sampler = tone_lut_sampler,
+            .tone_lut_fallback = tone_lut_fallback,
+            .tone_lut_fallback_group = tone_lut_fallback_group,
             .tone_pipeline_layout = tone_pipeline_layout,
             .tone_vertex = tone_vertex,
             .tone_fragment = tone_fragment,
@@ -1228,6 +1378,14 @@ pub const Renderer = struct {
         self.doomed_meshes.deinit(self.gpa);
         self.doomed_materials.deinit(self.gpa);
         self.doomed_environments.deinit(self.gpa);
+        self.doomed_tones.deinit(self.gpa);
+        var tones = self.tones.iterator();
+        while (tones.next()) |entry| self.destroyToneState(entry.value);
+        self.tones.deinit(self.gpa);
+        self.device.destroyBindGroup(self.tone_lut_fallback_group);
+        self.device.destroyTexture(self.tone_lut_fallback);
+        self.device.destroySampler(self.tone_lut_sampler);
+        self.device.destroyBindGroupLayout(self.tone_lut_layout);
         var environments = self.environments.iterator();
         while (environments.next()) |entry| if (!entry.value.cube.isNone()) self.device.destroyTexture(entry.value.cube);
         self.environments.deinit(self.gpa);
@@ -2018,6 +2176,97 @@ pub const Renderer = struct {
         _ = self.meshes.remove(handle);
     }
 
+    // -- tones (`tone.md` §8) ---------------------------------------------------------
+
+    /// A tone from `desc`, its table uploaded now. Refused inside a frame's submission window,
+    /// and for a grade or table `validGrade` and `validLut` refuse; a refusal holds nothing.
+    pub fn createTone(self: *Self, desc: ToneDesc) Error!ToneHandle {
+        var state = try self.toneState(desc);
+        errdefer self.destroyToneState(&state);
+        return self.tones.add(self.gpa, state);
+    }
+
+    /// Replaces the tone behind `handle` with `desc`'s, keeping the handle, as a reload of its
+    /// record does. Refused as `createTone` is, and for a stale handle; a refusal changes nothing.
+    /// The old table is retired by the device once no frame in flight reads it (ADR-0035).
+    pub fn writeTone(self: *Self, handle: ToneHandle, desc: ToneDesc) Error!void {
+        if (self.recording) return error.InFrame;
+        const current = self.tones.get(handle) orelse return error.InvalidTone;
+        if (current.doomed) return error.InvalidTone;
+        var next = try self.toneState(desc);
+        self.destroyToneState(current);
+        current.* = next;
+        next = undefined;
+    }
+
+    fn toneState(self: *Self, desc: ToneDesc) Error!ToneState {
+        if (self.recording) return error.InFrame;
+        if (desc.grade) |g| if (!validGrade(g)) return error.InvalidTone;
+        var state: ToneState = .{ .name = desc.name, .constants = toneConstants(desc) };
+        if (desc.lut) |lut| {
+            if (!validLut(lut.*)) return error.InvalidTone;
+            const strip = try lutStripBytes(self.gpa, lut.*);
+            defer self.gpa.free(strip);
+            state.lut = try createTexture2d(self.device, "render3d tone table", lut.size * lut.size, lut.size, strip);
+            errdefer self.device.destroyTexture(state.lut);
+            self.uploads.uploaded_bytes += strip.len;
+            state.lut_group = try self.device.createBindGroup(.{
+                .label = "render3d tone table",
+                .layout = self.tone_lut_layout,
+                .entries = &.{
+                    .{ .binding = 0, .resource = .{ .sampled_texture = state.lut } },
+                    .{ .binding = 1, .resource = .{ .sampler = self.tone_lut_sampler } },
+                },
+            });
+        }
+        return state;
+    }
+
+    /// The content ID a live tone was made with, for `Stats` and the overlay.
+    pub fn toneName(self: *const Self, handle: ToneHandle) ?core.ContentId {
+        const state = self.tones.getConst(handle) orelse return null;
+        return state.name;
+    }
+
+    /// Inside a frame's submission window the tone is only doomed: the frame naming it still
+    /// draws with it, and it is freed when the window closes, as an environment is.
+    pub fn destroyTone(self: *Self, handle: ToneHandle) void {
+        const state = self.tones.get(handle) orelse return;
+        if (state.doomed) return;
+        if (self.recording) {
+            if (self.doomed_tones.append(self.gpa, handle)) |_| {
+                state.doomed = true;
+                return;
+            } else |_| {
+                log.warn("tone destroyed mid-frame without room to defer it; freed now", .{});
+                if (self.view.tone) |named| if (named.eql(handle)) {
+                    self.view.tone = null;
+                };
+            }
+        }
+        self.freeTone(handle);
+    }
+
+    /// Whether a tone handle is live: false for one destroyed or never made.
+    pub fn toneLive(self: *const Self, handle: ToneHandle) bool {
+        const state = self.tones.getConst(handle) orelse return false;
+        return !state.doomed;
+    }
+
+    /// Its group and table go now; the device retires them once no frame in flight reads them
+    /// (ADR-0035).
+    fn freeTone(self: *Self, handle: ToneHandle) void {
+        self.destroyToneState(self.tones.get(handle).?);
+        _ = self.tones.remove(handle);
+    }
+
+    fn destroyToneState(self: *Self, state: *ToneState) void {
+        if (!state.lut_group.isNone()) self.device.destroyBindGroup(state.lut_group);
+        if (!state.lut.isNone()) self.device.destroyTexture(state.lut);
+        state.lut_group = .none;
+        state.lut = .none;
+    }
+
     // -- environments (`environment.md` §7.4) ------------------------------------------
 
     /// An environment with nothing written yet: a frame naming it lights nothing until
@@ -2151,6 +2400,8 @@ pub const Renderer = struct {
         self.doomed_meshes.clearRetainingCapacity();
         for (self.doomed_environments.items) |handle| self.freeEnvironment(handle);
         self.doomed_environments.clearRetainingCapacity();
+        for (self.doomed_tones.items) |handle| self.freeTone(handle);
+        self.doomed_tones.clearRetainingCapacity();
     }
 
     pub fn begin(self: *Self, view: FrameView) Error!void {
@@ -2173,6 +2424,9 @@ pub const Renderer = struct {
         // destroyed handle is stale here and no doomed one survives to be named.
         if (view.environment) |handle| {
             if (self.environments.getConst(handle) == null) return error.InvalidEnvironment;
+        }
+        if (view.tone) |handle| {
+            if (self.tones.getConst(handle) == null) return error.InvalidTone;
         }
         self.view = view;
         self.view_matrix = view.camera.viewMatrix();
@@ -2573,6 +2827,11 @@ pub const Renderer = struct {
         tone.setScissor(.{ .width = self.view.target_size.width, .height = self.view.target_size.height });
         tone.setPipeline(self.tone_pipeline);
         tone.setBindGroup(0, self.tone_group);
+        const named = if (self.view.tone) |handle| self.tones.getConst(handle) else null;
+        const lut_group = if (named) |t| (if (t.lut_group.isNone()) self.tone_lut_fallback_group else t.lut_group) else self.tone_lut_fallback_group;
+        tone.setBindGroup(1, lut_group);
+        const constants = if (named) |t| t.constants else ToneConstants.none;
+        tone.setInlineConstants(std.mem.asBytes(&constants));
         tone.draw(.{ .vertex_count = 3 });
     }
 
@@ -5465,6 +5724,198 @@ test "HDR tone map reads back toe midtones highlights and unexposed unlit output
             try expectDisplayTexel(displayTexel(format, case.color), bytes[upper..][0..4].*);
         }
     }
+}
+
+/// Renders the tone-map readback's scene (a cleared HDR colour behind an unlit triangle) at four
+/// colours and exposures and hashes every byte the surface held. M42 pins it on Metal from tag
+/// `m41`'s shader, so a frame naming no tone is M41's frame bit for bit (`tone.md` §3).
+fn toneSceneHash(samples: u32, tone: ?ToneHandle, fx: *TestFixture) !u64 {
+    const mesh = try testMesh(&fx.renderer, false);
+    defer fx.renderer.destroyMesh(mesh);
+    const material = try fx.renderer.createMaterial(.{ .base_color = .{ 0.4, 0.2, 0.1, 1 } }, "unexposed unlit");
+    defer fx.renderer.destroyMaterial(material);
+    const readback = try fx.device.createBuffer(.{ .size = material_test_bytes, .usage = .{ .copy_dst = true }, .memory = .readback });
+    defer fx.device.destroyBuffer(readback);
+    _ = samples;
+    var hasher = std.hash.Wyhash.init(0);
+    const cases = [_]struct { color: [3]f32, ev: ?f32 }{
+        .{ .color = .{ 0.04, 0.04, 0.04 }, .ev = null },
+        .{ .color = .{ 0.5, 0.3, 0.2 }, .ev = 0 },
+        .{ .color = .{ 1, 1, 1 }, .ev = 15 },
+        .{ .color = .{ 100, 10, 1 }, .ev = -4 },
+    };
+    for (cases) |case| {
+        var view = testView(material_test_size);
+        view.clear_color = .{ case.color[0], case.color[1], case.color[2], 1 };
+        view.exposure_ev100 = case.ev;
+        view.tone = tone;
+        try fx.renderer.begin(view);
+        try fx.renderer.drawMesh(.{ .mesh = mesh, .material = material, .world = .identity });
+        const frame = try fx.device.beginFrame();
+        const cmd = try fx.device.beginCommandBuffer();
+        try fx.renderer.prepare(cmd, frame);
+        try fx.renderer.recordFrame(cmd, frame, false);
+        try cmd.textureBarrier(&.{.{ .texture = frame.surface_texture, .from = .present, .to = .copy_src }});
+        try cmd.copyTextureToBuffer(.{ .src = frame.surface_texture, .size = .{ .width = material_test_size, .height = material_test_size }, .dst = readback });
+        try cmd.textureBarrier(&.{.{ .texture = frame.surface_texture, .from = .copy_src, .to = .present }});
+        try cmd.submit();
+        try fx.device.endFrame();
+        fx.device.waitIdle();
+        const bytes = try fx.device.mapBuffer(readback);
+        defer fx.device.unmapBuffer(readback);
+        hasher.update(bytes[0..material_test_bytes]);
+    }
+    return hasher.final();
+}
+
+test "a frame naming no tone is tag m41's frame bit for bit on Metal" {
+    if (rhi.backend != .metal) return;
+    for ([_]struct { samples: u32, hash: u64 }{ .{ .samples = 1, .hash = 0xe1059dc091493fb9 }, .{ .samples = 4, .hash = 0x2f12d08685906bbe } }) |case| {
+        var fx = try TestFixture.init(case.samples, material_test_size);
+        defer fx.deinit();
+        const got = try toneSceneHash(case.samples, null, &fx);
+        try testing.expectEqual(case.hash, got);
+    }
+}
+
+/// A texel of already-toned linear output as the surface stores it.
+fn displayToned(format: rhi.TextureFormat, toned: [3]f32) [4]u8 {
+    var out: [4]u8 = .{ 0, 0, 0, 255 };
+    const srgb = format == .rgba8_unorm_srgb or format == .bgra8_unorm_srgb;
+    for (toned, 0..) |v, i| {
+        const encoded = if (srgb) tone_mod.srgbEncode(v) else std.math.clamp(v, 0, 1);
+        out[i] = @intFromFloat(@round(encoded * 255));
+    }
+    if (format == .bgra8_unorm or format == .bgra8_unorm_srgb) std.mem.swap(u8, &out[0], &out[2]);
+    return out;
+}
+
+fn toneTestLut(c: [3]f32) [3]f32 {
+    return .{ @min(c[0] * 1.1, 1), c[1] * c[1], 0.2 + 0.6 * c[2] };
+}
+
+fn makeTestLut(gpa: Allocator, size: u32) !asset.color_lut.ColorLut {
+    const rgb = try gpa.alloc([3]f32, @as(usize, size) * size * size);
+    defer gpa.free(rgb);
+    const top: f32 = @floatFromInt(size - 1);
+    for (rgb, 0..) |*e, i| e.* = toneTestLut(.{
+        @as(f32, @floatFromInt(i % size)) / top,
+        @as(f32, @floatFromInt((i / size) % size)) / top,
+        @as(f32, @floatFromInt(i / (size * size))) / top,
+    });
+    const bytes = try asset.color_lut.write(gpa, size, rgb);
+    defer gpa.free(bytes);
+    return asset.color_lut.read(gpa, bytes);
+}
+
+test "each curve, the grade and the table read back as their CPU references at 1x and 4x" {
+    if (rhi.backend == .null) return;
+    var lut = try makeTestLut(testing.allocator, 17);
+    defer lut.deinit(testing.allocator);
+    const graded = tone_mod.fold(.{ .temperature = 3200, .tint = 0.2, .contrast = 1.2, .saturation = 0.8, .slope = .{ 1.1, 1, 0.9 }, .offset = .{ 0.01, 0, -0.01 }, .power = .{ 1, 1.1, 0.9 } });
+    const descs = [_]ToneDesc{
+        .{ .curve = .agx },
+        .{ .curve = .neutral, .grade = graded },
+        .{ .curve = .agx, .grade = graded, .lut = &lut },
+        .{ .curve = .neutral, .lut = &lut },
+    };
+    const colors = [_][3]f32{ .{ 0.01, 0.01, 0.01 }, .{ 0.18, 0.18, 0.18 }, .{ 0.5, 0.3, 0.2 }, .{ 2, 1, 0.5 }, .{ 16, 0, 0 }, .{ 100, 10, 1 } };
+    for ([_]u32{ 1, 4 }) |samples| {
+        var fx = try TestFixture.init(samples, material_test_size);
+        defer fx.deinit();
+        const readback = try fx.device.createBuffer(.{ .size = material_test_bytes, .usage = .{ .copy_dst = true }, .memory = .readback });
+        defer fx.device.destroyBuffer(readback);
+        const format = fx.device.capabilities().surface_format;
+        for (descs) |desc| {
+            const handle = try fx.renderer.createTone(desc);
+            defer fx.renderer.destroyTone(handle);
+            for (colors) |color| {
+                var view = testView(material_test_size);
+                view.clear_color = .{ color[0], color[1], color[2], 1 };
+                view.tone = handle;
+                try fx.renderer.begin(view);
+                const frame = try fx.device.beginFrame();
+                const cmd = try fx.device.beginCommandBuffer();
+                try fx.renderer.prepare(cmd, frame);
+                try fx.renderer.recordFrame(cmd, frame, false);
+                try cmd.textureBarrier(&.{.{ .texture = frame.surface_texture, .from = .present, .to = .copy_src }});
+                try cmd.copyTextureToBuffer(.{ .src = frame.surface_texture, .size = .{ .width = material_test_size, .height = material_test_size }, .dst = readback });
+                try cmd.textureBarrier(&.{.{ .texture = frame.surface_texture, .from = .copy_src, .to = .present }});
+                try cmd.submit();
+                try fx.device.endFrame();
+                fx.device.waitIdle();
+                const bytes = try fx.device.mapBuffer(readback);
+                defer fx.device.unmapBuffer(readback);
+                const expected = displayToned(format, tone_mod.tonePixel(desc.curve, desc.grade, if (desc.lut) |l| l.* else null, color));
+                if (!texelMatches(expected, bytes[0..4].*)) {
+                    std.debug.print("tone readback: curve {s} grade {} lut {} colour {any}: expected {any}, read {any}\n", .{ @tagName(desc.curve), desc.grade != null, desc.lut != null, color, expected, bytes[0..4].* });
+                    return error.TestUnexpectedResult;
+                }
+            }
+        }
+    }
+}
+
+test "a tone with no grade and no table draws the no-tone frame bit for bit" {
+    if (rhi.backend != .metal) return;
+    for ([_]struct { samples: u32, hash: u64 }{ .{ .samples = 1, .hash = 0xe1059dc091493fb9 }, .{ .samples = 4, .hash = 0x2f12d08685906bbe } }) |case| {
+        var fx = try TestFixture.init(case.samples, material_test_size);
+        defer fx.deinit();
+        const plain = try fx.renderer.createTone(.{});
+        defer fx.renderer.destroyTone(plain);
+        try testing.expectEqual(case.hash, try toneSceneHash(case.samples, plain, &fx));
+    }
+}
+
+test "a tone refuses a bad grade, a bad table, a stale handle and the submission window" {
+    var fx = try TestFixture.init(1, 8);
+    defer fx.deinit();
+    var bad = tone_mod.Folded.identity;
+    bad.contrast = std.math.nan(f32);
+    try testing.expectError(error.InvalidTone, fx.renderer.createTone(.{ .grade = bad }));
+    bad = tone_mod.Folded.identity;
+    bad.power = .{ 1, 0, 1 };
+    try testing.expectError(error.InvalidTone, fx.renderer.createTone(.{ .grade = bad }));
+    var texels = [_]u16{0} ** 8;
+    const tiny: asset.color_lut.ColorLut = .{ .size = 1, .texels = &texels };
+    try testing.expectError(error.InvalidTone, fx.renderer.createTone(.{ .lut = &tiny }));
+    const short: asset.color_lut.ColorLut = .{ .size = 2, .texels = &texels };
+    try testing.expectError(error.InvalidTone, fx.renderer.createTone(.{ .lut = &short }));
+
+    const handle = try fx.renderer.createTone(.{ .curve = .agx });
+    try testing.expect(fx.renderer.toneLive(handle));
+    var view = testView(8);
+    view.tone = handle;
+    try fx.renderer.begin(view);
+    // Inside the window: refused to make, doomed rather than freed, and still drawn.
+    try testing.expectError(error.InFrame, fx.renderer.createTone(.{}));
+    fx.renderer.destroyTone(handle);
+    try testing.expect(!fx.renderer.toneLive(handle));
+    const frame = try fx.device.beginFrame();
+    const cmd = try fx.device.beginCommandBuffer();
+    try fx.renderer.prepare(cmd, frame);
+    try fx.renderer.recordFrame(cmd, frame, false);
+    try cmd.submit();
+    try fx.device.endFrame();
+    try testing.expectError(error.InvalidTone, fx.renderer.begin(view));
+}
+
+test "the table's strip puts slice b's row g at texels (r + size b, g)" {
+    var lut = try makeTestLut(testing.allocator, 3);
+    defer lut.deinit(testing.allocator);
+    const strip = try lutStripBytes(testing.allocator, lut);
+    defer testing.allocator.free(strip);
+    for (0..3) |b| for (0..3) |g| for (0..3) |r| {
+        const at = (g * 9 + b * 3 + r) * 8;
+        const want = lut.texels[((b * 3 + g) * 3 + r) * 4 ..][0..4];
+        try testing.expectEqualSlices(u8, std.mem.sliceAsBytes(want), strip[at..][0..8]);
+    };
+    try testing.expectEqual(@as(usize, 112), @sizeOf(ToneConstants));
+    try testing.expectEqual(@as(usize, 96), @offsetOf(ToneConstants, "mode"));
+    const constants = toneConstants(.{ .curve = .agx, .grade = tone_mod.Folded.identity, .lut = &lut });
+    try testing.expectEqual([4]u32{ 1, 1, 3, 0 }, constants.mode);
+    try testing.expectEqual(@as(f32, 1), constants.white_balance[0][3]);
+    try testing.expectEqual(ToneConstants.none, toneConstants(.{}));
 }
 
 test "draw constants pin the world and cofactor columns including singular transforms" {
