@@ -1,7 +1,14 @@
 # Foundry Project State
 
 **Last updated:** 2026-11-18
-**Current handoff: M42 Step 7 of 9 is complete** (2026-11-18). Stop before Step 8: Windows/Vulkan on the PC (readbacks within ±3/255, every pin and byte equal to the Mac's, and windowed runs of both samples, from `scripts/m42/windows.ps1`). After M42: M43, M44, then M45 resumes at its Step 10.
+**Current handoff: M42 Step 8 of 9 is complete** (2026-11-18). Stop before Step 9: close M42 (resolve the originating documents' discrepancies, ADR-0092/0093 implemented in CLAUDE.md §4.1, §4.3 and §9, the roadmap and design index, clean the PC's `src\Foundry-m42` and `m42` scratch, tag `m42`). After M42: M43, M44, then M45 resumes at its Step 10.
+
+**M42 Step 8 is done (2026-11-18): Windows/Vulkan,** on the Arc PC, by `scripts/m42/windows.ps1`.
+- **Found and fixed:** the bloom up chain read wrong on Vulkan when it followed the down chain in one command buffer. It had loaded and blended into levels sampled earlier in that buffer. Up levels are now their own textures, each written once with no blend or load; the sum is the same.
+- **Native suites:** Vulkan with validation 3,548/3,578, every tone readback within ±3/255. The ReleaseSafe pins passed 961/966.
+- **The install:** 229 of 230 content files equal the Mac's; the odd one is the native `.dll`.
+- **Desktop:** all 21 runs clean: tours on and off and under validation, room, orbit and yard on and off at pacing p95 16.67 ms with nothing skipped, and the court's endings. The exposure measured within 0.1 EV of the Mac's.
+- **Mac bar after the fix:** null 3,255/3,265, Metal 3,288/3,309, every check, the samples, `fdt-check`, `sandbox3d-test` 83/84, `court-test` 98/100, `integration-test` 172/180, the five Vulkan checks, `dist -Dapp=court`.
 
 **M42 Step 7 is done (2026-11-18): the court.**
 - **The night's tone:** the config names `court:tones.night`, Neutral and automatic within a stop of EV100 4, with bloom for the beacons. `noon` names its own.

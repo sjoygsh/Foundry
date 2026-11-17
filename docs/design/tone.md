@@ -852,3 +852,73 @@ The input span read p95 1.32 ms against its 0.05 ms budget. That is M45's known 
 **Bar:** null 3,255/3,265 (ten skips), Metal 3,288/3,309 (21 skips), `zig fmt`, every check,
 the four samples, `fdt-check`, `sandbox3d-test` 83/84, `court-test` 98/100, `integration-test` on
 Metal 172/180, Vulkan `check` for Windows, and `dist -Dapp=court`.
+
+## Resolution — Step 8: Windows/Vulkan (2026-11-18)
+
+**Run on the Intel Arc PC**, from a clone at `462ea25` with the fix below overlaid and
+hash-checked. Everything ran at `-j2` and below-normal priority, by `scripts/m42/windows.ps1` and
+its setup and launch scripts. The scripts are M41's with tones in place of environments.
+
+**Found and fixed: the up chain read wrong on Vulkan.** On the first run, the bloom chain's
+readback failed on the Arc: the glow above and to the left of the bright texel was up to 12
+times too dim, and below and to the right it was exact. Diagnosed:
+- every down level matched, read back level by level;
+- the up chain matched when it ran in its own command buffer;
+- it went wrong only when it followed the down chain in the same one.
+
+Step 4's up passes loaded and blended into the down levels, which earlier passes in that buffer
+had sampled. The barriers in between (attachment to sampled, then sampled to attachment with
+`LOAD_OP_LOAD`) are what the backend declares, and validation reported nothing. So this is an
+Intel driver behaviour or a hazard the layers do not see; it is not settled which.
+
+The fix avoids the pattern rather than chasing it:
+- each up level is now its own texture, written once from undefined;
+- each is its down level, read at its own texel centre, plus the tent of the next smaller up
+  level, in one shader with no blend and no load;
+- every level now only ever goes from attachment to sampled.
+
+This is the sum `tone.bloomChain` computes, so the CPU reference is unchanged. It costs one
+texture per level except the smallest, about a sixth of the HDR target at 1080p. It also leaves
+the down levels intact, so the measurement could equally be copied after the up chain. The
+up shader's SPIR-V profile now checks its second texture.
+
+**Native suites (Vulkan, validation with synchronization on):**
+- null: 3,247/3,257;
+- Vulkan: 261/261 steps, 3,548/3,578 (30 skips), every tone, bloom and measurement readback
+  among them, within ±3/255.
+- The first Vulkan run also failed `os.zig`'s "sleeping advances real time". That is the PC's
+  timer anomaly, recorded in M14 and M20; the rerun passed.
+
+**The ReleaseSafe pins on x86_64:** 188/188 steps, 961/966 (five skips): physics3d, nav, anim,
+rigs, scene, both samples and `integration-test`.
+
+**The install's bytes:** 229 of its 230 content files equal the Mac's ReleaseSafe install byte
+for byte. The odd one is the orbiter mod's native library, a `.dll` here and a `.dylib` there,
+as in every milestone.
+
+**Desktop, from the relocated, read-only install,** in the desktop session from a scheduled
+task. All 21 runs passed, and the install's hashes were unchanged after them:
+- **The tour:** with tones on and off, under validation, tilted, and twice more, every pin
+  holding. It drew 1,604 frames with the yard's tone and 488 with the room's.
+- **The budget** (900 frames each, the last 240):
+
+| Run | Tone | Frame work median / p95 | Pacing p95 | Skipped |
+| --- | --- | --- | --- | --- |
+| The room | room's, EV 5.85 to 8.55 | 1.555 / 2.071 ms | 16.665 ms | 0 |
+| The room, `--tone=off` | none | 1.760 / 1.921 ms | 16.665 ms | 0 |
+| The orbit | day's, EV 5.98 to 8.71 | 1.898 / 2.223 ms | 16.665 ms | 0 |
+| The orbit, `--tone=off` | none | 1.569 / 1.955 ms | 16.666 ms | 0 |
+| The yard | day's, EV 5.98 to 9.05 | 1.239 / 1.395 ms | 16.665 ms | 0 |
+| The yard, `--tone=off` | none | 0.957 / 1.130 ms | 16.665 ms | 0 |
+
+  The room and the yard also passed under validation, and a second time each.
+- **The adaptation:** the cut into the yard reached 90% in 2.20 s, against `ln 10` = 2.30 s,
+  settling at EV 8.97. The orbit took 2.43 s to 8.62.
+- **The measurement agrees across machines:** the M5 read the room's EV at 5.94 to 8.55 and the
+  yard's settled at 8.98; the Arc read 5.85 to 8.55 and 8.97.
+- **The court:** win, caught and fell, each under validation and without, with replay and its
+  night's tone on every frame, EV 4.00 to 5.00. The win's frame work was p95 0.574 ms.
+
+**The Mac's bar after the fix:** null 3,255/3,265 (ten skips), Metal 3,288/3,309 (21 skips),
+`zig fmt`, every check, the four samples, `fdt-check`, `sandbox3d-test` 83/84, `court-test`
+98/100, `integration-test` on Metal 172/180, the five Vulkan checks, and `dist -Dapp=court`.

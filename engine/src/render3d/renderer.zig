@@ -816,14 +816,27 @@ const BloomConstants = extern struct {
 /// Half-size `rgba16_float` levels down from a source (`tone.md` §6), each with a group binding
 /// it and the chain's linear sampler, and a group binding the source the same way. Made for a
 /// size and remade with the HDR target; level 0 here is the design's level 1.
+///
+/// The up chain writes its own textures, `ups`, never the down levels: up level `k` is down level
+/// `k` plus the tent of up level `k + 1` (or of the smallest down level), read by one shader with
+/// no blend and no load. Accumulating into the down levels, which an earlier pass of the same
+/// command buffer had sampled, read wrong on Windows/Vulkan (Step 8's Resolution); written once
+/// from undefined, every level only ever goes from attachment to sampled.
 const BloomChain = struct {
     count: u32 = 0,
     size: Extent2D = .{ .width = 0, .height = 0 },
     levels: [tone_mod.bloom_max_levels]rhi.TextureHandle = @splat(.none),
     groups: [tone_mod.bloom_max_levels]rhi.BindGroupHandle = @splat(.none),
     source: rhi.BindGroupHandle = .none,
+    /// Up level `k`, for `k` below `count - 1`; the smallest has none, being its own down level.
+    ups: [tone_mod.bloom_max_levels]rhi.TextureHandle = @splat(.none),
+    /// Each up pass's inputs: its down level, the sampler, and the next smaller up level.
+    up_inputs: [tone_mod.bloom_max_levels]rhi.BindGroupHandle = @splat(.none),
+    /// Up level 0 for the tone pass to read, in the tone pass's first group's shape.
+    result: rhi.BindGroupHandle = .none,
+    up_count: u32 = 0,
 
-    fn init(device: *rhi.Device, layout: rhi.BindGroupLayoutHandle, sampler: rhi.SamplerHandle, source: rhi.TextureHandle, size: Extent2D) Error!BloomChain {
+    fn init(device: *rhi.Device, layout: rhi.BindGroupLayoutHandle, up_layout: rhi.BindGroupLayoutHandle, sampler: rhi.SamplerHandle, source: rhi.TextureHandle, size: Extent2D) Error!BloomChain {
         var chain: BloomChain = .{ .size = size };
         errdefer chain.deinit(device);
         chain.source = try device.createBindGroup(.{
@@ -857,10 +870,53 @@ const BloomChain = struct {
                 return err;
             };
         }
+        // From the smallest up, so each up pass's smaller input already exists.
+        var k = count -| 1;
+        while (k > 0) {
+            k -= 1;
+            const side = tone_mod.bloomSize(size.width, size.height, k + 1);
+            chain.ups[k] = try device.createTexture(.{
+                .label = "render3d bloom up",
+                .size = .{ .width = side[0], .height = side[1] },
+                .format = .rgba16_float,
+                .usage = .{ .render_target = true, .sampled = true, .copy_src = true },
+            });
+            chain.up_count += 1;
+            const smaller = if (k + 1 == count - 1) chain.levels[k + 1] else chain.ups[k + 1];
+            chain.up_inputs[k] = try device.createBindGroup(.{
+                .label = "render3d bloom up",
+                .layout = up_layout,
+                .entries = &.{
+                    .{ .binding = 0, .resource = .{ .sampled_texture = chain.levels[k] } },
+                    .{ .binding = 1, .resource = .{ .sampler = sampler } },
+                    .{ .binding = 2, .resource = .{ .sampled_texture = smaller } },
+                },
+            });
+        }
+        if (count > 1) chain.result = try device.createBindGroup(.{
+            .label = "render3d bloom result",
+            .layout = layout,
+            .entries = &.{
+                .{ .binding = 0, .resource = .{ .sampled_texture = chain.ups[0] } },
+                .{ .binding = 1, .resource = .{ .sampler = sampler } },
+            },
+        });
         return chain;
     }
 
+    /// What the tone pass samples: up level 0, or the one down level when there is only one.
+    fn resultTexture(self: BloomChain) rhi.TextureHandle {
+        return if (self.count > 1) self.ups[0] else self.levels[0];
+    }
+
+    fn resultGroup(self: BloomChain) rhi.BindGroupHandle {
+        return if (self.count > 1) self.result else self.groups[0];
+    }
+
     fn deinit(self: *BloomChain, device: *rhi.Device) void {
+        if (!self.result.isNone()) device.destroyBindGroup(self.result);
+        for (self.up_inputs) |g| if (!g.isNone()) device.destroyBindGroup(g);
+        for (self.ups) |t| if (!t.isNone()) device.destroyTexture(t);
         for (self.groups[0..self.count]) |g| device.destroyBindGroup(g);
         for (self.levels[0..self.count]) |t| device.destroyTexture(t);
         if (!self.source.isNone()) device.destroyBindGroup(self.source);
@@ -1138,6 +1194,9 @@ pub const Renderer = struct {
     /// The bloom chain's passes (`tone.md` §6): one layout, the tone pass's first group's shape
     /// and 16 bytes of constants, a downsample and an additive upsample, and a linear sampler.
     bloom_pipeline_layout: rhi.PipelineLayoutHandle,
+    /// The up pass's: its down level, the sampler and the next smaller up level.
+    bloom_up_layout: rhi.BindGroupLayoutHandle,
+    bloom_up_pipeline_layout: rhi.PipelineLayoutHandle,
     bloom_vertex: rhi.ShaderModuleHandle,
     bloom_down_fragment: rhi.ShaderModuleHandle,
     bloom_up_fragment: rhi.ShaderModuleHandle,
@@ -1402,6 +1461,21 @@ pub const Renderer = struct {
             .inline_constant_bytes = @sizeOf(BloomConstants),
         });
         errdefer device.destroyPipelineLayout(bloom_pipeline_layout);
+        const bloom_up_layout = try device.createBindGroupLayout(.{
+            .label = "render3d bloom up",
+            .entries = &.{
+                .{ .binding = 0, .type = .sampled_texture, .visibility = .{ .fragment = true } },
+                .{ .binding = 1, .type = .sampler, .visibility = .{ .fragment = true } },
+                .{ .binding = 2, .type = .sampled_texture, .visibility = .{ .fragment = true } },
+            },
+        });
+        errdefer device.destroyBindGroupLayout(bloom_up_layout);
+        const bloom_up_pipeline_layout = try device.createPipelineLayout(.{
+            .label = "render3d bloom up",
+            .bind_group_layouts = &.{bloom_up_layout},
+            .inline_constant_bytes = @sizeOf(BloomConstants),
+        });
+        errdefer device.destroyPipelineLayout(bloom_up_pipeline_layout);
         const bloom_vertex_stage = bloomStage("tone_vertex_spirv", "bloomVertex");
         const bloom_down_stage = bloomStage("bloom_down_spirv", "bloomDown");
         const bloom_up_stage = bloomStage("bloom_up_spirv", "bloomUp");
@@ -1414,19 +1488,19 @@ pub const Renderer = struct {
         var bloom_pipelines: [2]rhi.RenderPipelineHandle = undefined;
         var bloom_made: usize = 0;
         errdefer for (bloom_pipelines[0..bloom_made]) |p| device.destroyRenderPipeline(p);
-        for ([_]struct { fragment: rhi.ShaderModuleHandle, entry: []const u8, blend: ?rhi.pipeline.BlendState }{
-            .{ .fragment = bloom_down_fragment, .entry = bloom_down_stage.entry, .blend = null },
-            .{ .fragment = bloom_up_fragment, .entry = bloom_up_stage.entry, .blend = .additive },
+        for ([_]struct { fragment: rhi.ShaderModuleHandle, entry: []const u8, layout: rhi.PipelineLayoutHandle }{
+            .{ .fragment = bloom_down_fragment, .entry = bloom_down_stage.entry, .layout = bloom_pipeline_layout },
+            .{ .fragment = bloom_up_fragment, .entry = bloom_up_stage.entry, .layout = bloom_up_pipeline_layout },
         }) |pass| {
             bloom_pipelines[bloom_made] = try device.createRenderPipeline(.{
                 .label = "render3d bloom",
-                .layout = bloom_pipeline_layout,
+                .layout = pass.layout,
                 .vertex_shader = bloom_vertex,
                 .vertex_entry = bloom_vertex_stage.entry,
                 .fragment_shader = pass.fragment,
                 .fragment_entry = pass.entry,
                 .vertex_buffers = &.{},
-                .color_targets = &.{.{ .format = .rgba16_float, .blend = pass.blend }},
+                .color_targets = &.{.{ .format = .rgba16_float }},
                 .primitive = .{ .cull_mode = .none },
                 .sample_count = 1,
             });
@@ -1525,6 +1599,8 @@ pub const Renderer = struct {
             .tone_sampler = tone_sampler,
             .tone_group = .none,
             .bloom_pipeline_layout = bloom_pipeline_layout,
+            .bloom_up_layout = bloom_up_layout,
+            .bloom_up_pipeline_layout = bloom_up_pipeline_layout,
             .bloom_vertex = bloom_vertex,
             .bloom_down_fragment = bloom_down_fragment,
             .bloom_up_fragment = bloom_up_fragment,
@@ -1586,6 +1662,8 @@ pub const Renderer = struct {
         self.device.destroyShaderModule(self.bloom_down_fragment);
         self.device.destroyShaderModule(self.bloom_up_fragment);
         self.device.destroyPipelineLayout(self.bloom_pipeline_layout);
+        self.device.destroyPipelineLayout(self.bloom_up_pipeline_layout);
+        self.device.destroyBindGroupLayout(self.bloom_up_layout);
         self.device.destroySampler(self.bloom_sampler);
         self.device.destroyBindGroup(self.tone_lut_fallback_group);
         self.device.destroyTexture(self.tone_lut_fallback);
@@ -2916,7 +2994,7 @@ pub const Renderer = struct {
             self.stats.measurement_age = frame.index -| m.frame;
         }
         if ((self.bloomStrength() > 0 or self.frameMetering() != null) and self.bloom.count == 0) {
-            self.bloom = try BloomChain.init(self.device, self.tone_layout, self.bloom_sampler, self.hdr_target, self.target_size);
+            self.bloom = try BloomChain.init(self.device, self.tone_layout, self.bloom_up_layout, self.bloom_sampler, self.hdr_target, self.target_size);
         }
         for (self.order.items) |draw_index| _ = try self.ensurePipeline(self.draws.items[draw_index].pipeline_key);
         if (self.shadow_tile_count != 0) {
@@ -3072,7 +3150,7 @@ pub const Renderer = struct {
         const named = if (self.view.tone) |handle| self.tones.getConst(handle) else null;
         const lut_group = if (named) |t| (if (t.lut_group.isNone()) self.tone_lut_fallback_group else t.lut_group) else self.tone_lut_fallback_group;
         tone.setBindGroup(1, lut_group);
-        tone.setBindGroup(2, if (bloom) self.bloom.groups[0] else self.bloom_fallback_group);
+        tone.setBindGroup(2, if (bloom) self.bloom.resultGroup() else self.bloom_fallback_group);
         var constants = if (named) |t| t.constants else ToneConstants.none;
         if (bloom) constants.bloom[1] = 1 / @as(f32, @floatFromInt(self.bloom.count)) else constants.bloom[0] = 0;
         tone.setInlineConstants(std.mem.asBytes(&constants));
@@ -3178,21 +3256,21 @@ pub const Renderer = struct {
         }
     }
 
-    /// From the smallest level up, each level's tent added into the next larger.
+    /// From the smallest level up: each up level, its down level plus the next smaller's tent.
     fn recordBloomUp(self: *Self, cmd: *rhi.CommandBuffer, chain: *const BloomChain, radius: f32) Error!void {
-        var i = chain.count;
-        while (i > 1) : (i -= 1) {
-            const target = i - 2;
-            const size = chain.levelSize(target);
+        var k = chain.up_count;
+        while (k > 0) {
+            k -= 1;
+            const size = chain.levelSize(k);
             const pass = try cmd.beginRenderPass(.{
                 .label = "render3d bloom up",
-                .color = &.{.{ .texture = chain.levels[target], .load = .load, .store = .store, .initial_state = .shader_read, .final_state = .shader_read }},
+                .color = &.{.{ .texture = chain.ups[k], .load = .discard, .store = .store, .initial_state = .undefined, .final_state = .shader_read }},
             });
             defer pass.end();
             pass.setViewport(.{ .width = @floatFromInt(size.width), .height = @floatFromInt(size.height) });
             pass.setScissor(.{ .width = size.width, .height = size.height });
             pass.setPipeline(self.bloom_up_pipeline);
-            pass.setBindGroup(0, chain.groups[i - 1]);
+            pass.setBindGroup(0, chain.up_inputs[k]);
             const constants: BloomConstants = .{ .parameters = .{ radius, 0, 0, 0 } };
             pass.setInlineConstants(std.mem.asBytes(&constants));
             pass.draw(.{ .vertex_count = 3 });
@@ -6255,15 +6333,15 @@ fn gpuBloom(fx: *TestFixture, source: tone_mod.Image, radius: f32, karis: bool) 
     }
     const texture = try createTexture2d(fx.device, "bloom test source", source.width, source.height, bytes);
     defer fx.device.destroyTexture(texture);
-    var chain = try BloomChain.init(fx.device, fx.renderer.tone_layout, fx.renderer.bloom_sampler, texture, .{ .width = source.width, .height = source.height });
+    var chain = try BloomChain.init(fx.device, fx.renderer.tone_layout, fx.renderer.bloom_up_layout, fx.renderer.bloom_sampler, texture, .{ .width = source.width, .height = source.height });
     defer chain.deinit(fx.device);
     const size = chain.levelSize(0);
     const readback = try fx.device.createBuffer(.{ .size = @as(u64, size.width) * size.height * 8, .usage = .{ .copy_dst = true }, .memory = .readback });
     defer fx.device.destroyBuffer(readback);
     const cmd = try fx.device.beginCommandBuffer();
     try fx.renderer.recordBloom(cmd, &chain, radius, karis);
-    try cmd.textureBarrier(&.{.{ .texture = chain.levels[0], .from = .shader_read, .to = .copy_src }});
-    try cmd.copyTextureToBuffer(.{ .src = chain.levels[0], .size = .{ .width = size.width, .height = size.height }, .dst = readback });
+    try cmd.textureBarrier(&.{.{ .texture = chain.resultTexture(), .from = .shader_read, .to = .copy_src }});
+    try cmd.copyTextureToBuffer(.{ .src = chain.resultTexture(), .size = .{ .width = size.width, .height = size.height }, .dst = readback });
     try cmd.submit();
     fx.device.waitIdle();
     const out = try tone_mod.Image.init(gpa, size.width, size.height);

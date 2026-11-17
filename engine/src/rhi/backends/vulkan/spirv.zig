@@ -573,6 +573,7 @@ pub fn validateProfile(bytes: []const u8, profile: Profile) Error!void {
             try require(try hasLocatedVariable(bytes, 0, Storage.output));
             try require(try bindingHasType(bytes, 0, 0, Storage.uniform_constant, Op.type_image));
             try require(try bindingHasType(bytes, 0, 1, Storage.uniform_constant, Op.type_sampler));
+            if (profile == .bloom_up) try require(try bindingHasType(bytes, 0, 2, Storage.uniform_constant, Op.type_image));
             const constants = try namedId(bytes, "BloomConstants") orelse return error.DecorationMismatch;
             try require(try hasDecoration(bytes, constants, Decoration.block));
             try require(try hasMemberDecoration(bytes, constants, 0, Decoration.offset, 0));
