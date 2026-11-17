@@ -17,6 +17,9 @@ pub const Settings = struct {
     /// The frame's environment, its sky and indirect light (M41, `environment.md` §11), or none:
     /// a config that names none draws the clear colour, as before M41.
     environment: core.ContentId = .none,
+    /// The frame's tone (M42, `tone.md` §10), or none: a config that names none draws at its
+    /// fixed `exposure_ev100`, as before M42.
+    tone: core.ContentId = .none,
 
     /// `store` holds the light records the config's list names.
     pub fn read(store: *const data.Store, record: data.store.Record) !Settings {
@@ -41,6 +44,7 @@ pub const Settings = struct {
         // Optional, so a config written before M41 still reads; whether it names an environment
         // that loads is the renderer content's to say, as for the level.
         const environment = if (indexOf(f, "environment")) |i| (try f.idAt(i)) orelse core.ContentId.none else core.ContentId.none;
+        const tone = if (indexOf(f, "tone")) |i| (try f.idAt(i)) orelse core.ContentId.none else core.ContentId.none;
         return .{
             .title = title,
             .goal_seconds = @floatCast(goal),
@@ -48,6 +52,7 @@ pub const Settings = struct {
             .level = level,
             .lighting = try LightSettings.read(store, f),
             .environment = environment,
+            .tone = tone,
         };
     }
 };

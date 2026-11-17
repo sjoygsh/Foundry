@@ -9,6 +9,7 @@ court:config court:config.main {
     # The noon sky lights the court now, so the ambient is a fill (M41).
     ambient { r 100 g 120 b 160 }
     environment noon:environments.noon
+    tone noon:tones.noon
     lights [{ light noon:lights.sun position { x 0 y 0 z 0 } direction { x -1 y -3 z -1 } }]
 }
 foundry:light noon:lights.sun {

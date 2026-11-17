@@ -1,0 +1,9 @@
+# M42 (`docs/design/tone.md` §10): noon's own tone, which its config names in place of the night's.
+# Neutral and automatic within a stop of noon's EV100 of 12, with a little bloom for the sunlit
+# stone; nothing of the base's is overridden.
+
+foundry:tone noon:tones.noon {
+    curve "neutral"
+    exposure { mode "auto" ev100 12 min_ev100 11 max_ev100 13 speed_up 2 speed_down 1 }
+    bloom { strength 0.02 radius 1 }
+}

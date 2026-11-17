@@ -1,7 +1,16 @@
 # Foundry Project State
 
-**Last updated:** 2026-11-17
-**Current handoff: M42 Step 6 of 9 is complete** (2026-11-17). Stop before Step 7: the court (§10's `court:tones.night`, Neutral and automatic within a narrow range about the night's EV, bloom on the beacons, and `noon`'s own tone), with the owner's play. After M42: M43, M44, then M45 resumes at its Step 10.
+**Last updated:** 2026-11-18
+**Current handoff: M42 Step 7 of 9 is complete** (2026-11-18). Stop before Step 8: Windows/Vulkan on the PC (readbacks within ±3/255, every pin and byte equal to the Mac's, and windowed runs of both samples, from `scripts/m42/windows.ps1`). After M42: M43, M44, then M45 resumes at its Step 10.
+
+**M42 Step 7 is done (2026-11-18): the court.**
+- **The night's tone:** the config names `court:tones.night`, Neutral and automatic within a stop of EV100 4, with bloom for the beacons. `noon` names its own.
+- **The exposure:** a `render3d.Exposure` stepped by simulation time.
+- **The plays:** each fails if a config's named tone drew no frame.
+- **Headless:** win, caught, fell and soundtrack passed with exact replay.
+- **The owner played it** from a relocated ReleaseSafe install: caught, then won, over 3,569 frames. EV100 3.89 to 4.86, frame work p95 2.83 ms, nothing skipped. "All good".
+- **Guards:** two broken, each failing.
+- **Bar:** null 3,255/3,265 (ten skips), Metal 3,288/3,309 (21 skips), every check, the four samples, `fdt-check`, `sandbox3d-test` 83/84, `court-test` 98/100, `integration-test` 172/180, Vulkan `check` for Windows, and `dist -Dapp=court`.
 
 **M42 Step 6 is done (2026-11-17): sandbox3d on Metal.**
 - **The tones:** the yard and the room each have one, Neutral with automatic exposure and bloom, chosen with the environment by the camera.

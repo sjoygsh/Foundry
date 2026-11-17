@@ -32,6 +32,9 @@ foundry:model_import court:models.warden { source "models/warden.gltf" }
     # sky (`environment.md` §11). A config without `environment` draws the clear colour and no sky.
     ambient { r f32 g f32 b f32 }
     environment id (optional)
+    # Since M42 the frame's `foundry:tone` (`tone.md` §10): its curve, its automatic exposure and
+    # its bloom. A config without one draws at `exposure_ev100`, as before M42.
+    tone id (optional)
     # `foundry:light` records placed by ID (ADR-0085): the record says what a light is, the list
     # where it stands.
     lights [{
@@ -54,6 +57,7 @@ config court:config.main {
     # within a tenth in luminance facing up and facing a wall (`light_tests.zig`).
     ambient { r 1 g 1.5 b 1 }
     environment court:environments.night
+    tone court:tones.night
     lights [{ light court:lights.moon position { x 0 y 0 z 0 } direction { x -1 y -2 z -1 } }]
 }
 

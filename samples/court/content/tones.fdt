@@ -1,0 +1,12 @@
+# M42's tone for the court (`docs/design/tone.md` §10, ADR-0092, ADR-0093), named by the config
+# beside its environment. Neutral, as M22 drew it, with automatic exposure kept within a stop
+# either way of the night's EV100 of 4, so walking from the moonlit court to a burning beacon
+# opens and closes the picture a little and never turns night into day. Bloom, with no threshold,
+# lets the beacons' flames and their pools of light glow. A config that names no tone draws at its
+# fixed `exposure_ev100`, as M41 did.
+
+foundry:tone court:tones.night {
+    curve "neutral"
+    exposure { mode "auto" ev100 4 min_ev100 3 max_ev100 5 speed_up 2 speed_down 1 }
+    bloom { strength 0.06 radius 1.5 }
+}

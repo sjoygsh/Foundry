@@ -2,6 +2,7 @@
 const std = @import("std");
 const app = @import("app");
 const core = @import("core");
+const asset = @import("asset");
 const data = @import("data");
 const platform = @import("platform");
 const options = @import("court_test_options");
@@ -23,6 +24,10 @@ test "court: noon overrides lighting, its sky, words, warden and beacon and comp
     // M41: noon's sun is its own light record, and its sky replaces the court's night.
     try t.expect(settings.environment.eql(core.ContentId.fromString("noon:environments.noon")));
     try t.expect(env.store.lookup(settings.environment) != null);
+    // M42: noon names its own tone, automatic about its EV of 12.
+    try t.expect(settings.tone.eql(core.ContentId.fromString("noon:tones.noon")));
+    const noon_tone = try asset.tone.decodeTone(env.store.lookup(settings.tone).?.fields);
+    try t.expectEqual(@as(f32, 12), noon_tone.exposure.?.ev100);
     try t.expectEqualStrings("The Court at Noon", Text.read(&env.store).title);
     try t.expectEqual(@as(f32, 0.75), env.game.warden.?.settings.?.speed);
     var moved = false;

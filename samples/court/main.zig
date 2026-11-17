@@ -397,6 +397,10 @@ fn run(gpa: std.mem.Allocator, env: []const platform.os.EnvVar, options: Options
     };
     defer if (!environment.isNone()) content.releaseEnvironment(environment);
     var sky_frames: u64 = 0;
+    // M42 (`tone.md` §10): the night's tone, acquired whole, and the exposure it adapts by,
+    // stepped by simulation time so a scripted run's EV trace is the same every time (I9).
+    var tone = Tone.init(&content, &engine.store, settings);
+    defer tone.deinit(&content);
     try engine.assets.registerLoader(gpa, asset.collisionMeshLoader());
     const level = try content.acquireModel(settings.level);
     defer content.releaseModel(level);
@@ -625,6 +629,7 @@ fn run(gpa: std.mem.Allocator, env: []const platform.os.EnvVar, options: Options
                 const scope = engine.beginScope("character");
                 defer scope.end();
                 try game.step(intent, step.delta.toSecondsF32());
+                tone.pending_dt += step.delta.toSecondsF32();
                 sounds.onEvents(&game);
                 soundtrack.onEvents(&game);
             }
@@ -654,11 +659,13 @@ fn run(gpa: std.mem.Allocator, env: []const platform.os.EnvVar, options: Options
 
         const extent: render3d.Extent2D = if (info) |i| .{ .width = i.pixel_size.width, .height = i.pixel_size.height } else .{ .width = logical.width, .height = logical.height };
         navigation.prepare(&renderer, &content);
-        const drew = draw(engine, &renderer, &content, &screens, level, readyEnvironment(&content, environment), &game, &navigation, settings, extent, logical, if (info) |i| i.scale else 1) catch |err| blk: {
+        const ev = tone.exposure(renderer.measurement(), settings.lighting.exposure_ev100);
+        const drew = draw(engine, &renderer, &content, &screens, level, readyEnvironment(&content, environment), tone.handle, ev, &game, &navigation, settings, extent, logical, if (info) |i| i.scale else 1) catch |err| blk: {
             if (!app.Engine.frameSkippable(err)) return err;
             break :blk false;
         };
         if (drew and renderer.frameStats().sky_drawn) sky_frames += 1;
+        if (drew) tone.noteFrame(renderer.frameStats());
         skin_dropped += renderer.frameStats().skin_budget_dropped;
         if (renderer.frameStats().shadow_local_lights > local_peak.shadow_local_lights) local_peak = renderer.frameStats();
         {
@@ -714,6 +721,9 @@ fn run(gpa: std.mem.Allocator, env: []const platform.os.EnvVar, options: Options
     log.info("footsteps: {d} by their surface, {d} by the sound set's own", .{ sounds.surfaced, sounds.unsurfaced });
     log.info("local shadows: at most {d} beacon lights casting, {d} tiles, {d} local draws, {d} dropped", .{ local_peak.shadow_local_lights, local_peak.shadow_tiles, local_peak.shadow_local_draws, local_peak.shadow_lights_dropped });
     if (settings.environment.isNone()) log.info("environment: none named; no sky", .{}) else log.info("environment: {d} of {d} frames drew {f}'s sky", .{ sky_frames, engine.frame_index, settings.environment });
+    if (tone.ev_range) |r| {
+        log.info("tone: {d} of {d} frames drew with {f}; EV100 {d:.2} to {d:.2}, {d} bloom levels", .{ tone.frames, engine.frame_index, settings.tone, r[0], r[1], stats.bloom_levels });
+    } else if (settings.tone.isNone()) log.info("tone: none named; the config's EV100", .{}) else log.info("tone: no frame drew with {f}", .{settings.tone});
     soundtrack.report("at exit");
     if (script_driver) |d| {
         log.info("replay: {d} tick hashes matched a fresh simulation", .{replay_ticks});
@@ -730,6 +740,11 @@ fn run(gpa: std.mem.Allocator, env: []const platform.os.EnvVar, options: Options
         // by it either.
         if (!settings.environment.isNone() and sky_frames == 0) {
             log.err("play '{s}' drew no sky of {f}", .{ @tagName(play_mode.?), settings.environment });
+            return error.PlayScriptFailed;
+        }
+        // M42: a court that names a tone draws with it, and one that names none draws with none.
+        if (if (settings.tone.isNone()) tone.frames != 0 else tone.frames == 0) {
+            log.err("play '{s}' drew {d} frame(s) with a tone; the config names {s}", .{ @tagName(play_mode.?), tone.frames, if (settings.tone.isNone()) "none" else "one" });
             return error.PlayScriptFailed;
         }
         // §10.2: nothing a run asked for was dropped for capacity, and no frame failed.
@@ -820,15 +835,71 @@ fn readyEnvironment(content: *render3d.Content, handle: render3d.EnvironmentHand
     return if (state == .ready) handle else null;
 }
 
-fn draw(engine: *app.Engine, renderer: *render3d.Renderer, content: *render3d.Content, screens: *Screens, level: render3d.ModelHandle, environment: ?render3d.EnvironmentHandle, game: *game_mod.Game, navigation: *const nav_mod.Navigation, settings: Settings, extent: render3d.Extent2D, logical: platform.Size, scale: f32) !bool {
+/// The court's tone (M42, `tone.md` §10): the config's, acquired whole, and its exposure, a fixed
+/// record's EV or an automatic one's `render3d.Exposure`. None named, or none that loads, draws
+/// at the config's EV with no tone.
+const Tone = struct {
+    handle: ?render3d.ToneHandle = null,
+    fixed: ?f32 = null,
+    adapting: ?render3d.Exposure = null,
+    /// Simulation time since the last frame stepped the exposure.
+    pending_dt: f32 = 0,
+    /// Frames drawn with the tone, and the EV100s they drew at.
+    frames: u64 = 0,
+    ev_range: ?[2]f32 = null,
+
+    fn init(content: *render3d.Content, store: *const data.Store, settings: Settings) Tone {
+        if (settings.tone.isNone()) return .{};
+        const handle = content.acquireTone(settings.tone) catch |err| {
+            log.warn("the court's tone is not drawing anything ({t})", .{err});
+            return .{};
+        };
+        var out: Tone = .{ .handle = handle };
+        // `acquireTone` read the record whole, so it decodes here too.
+        const record = store.lookup(settings.tone).?;
+        if ((asset.tone.decodeTone(record.fields) catch unreachable).exposure) |e| switch (e.mode) {
+            .fixed => out.fixed = e.ev100,
+            .auto => out.adapting = .init(e),
+        };
+        return out;
+    }
+
+    fn deinit(self: *Tone, content: *render3d.Content) void {
+        if (self.handle) |h| content.releaseTone(h);
+        self.handle = null;
+    }
+
+    /// The EV100 the next frame draws at, stepping an automatic exposure by the time since the
+    /// last.
+    fn exposure(self: *Tone, measured: ?render3d.Measurement, config: ?f32) ?f32 {
+        const dt = self.pending_dt;
+        self.pending_dt = 0;
+        if (self.handle == null) return config;
+        if (self.adapting) |*e| {
+            e.step(measured, dt);
+            return e.ev100();
+        }
+        return self.fixed orelse config;
+    }
+
+    fn noteFrame(self: *Tone, stats: render3d.Stats) void {
+        if (stats.curve == null) return;
+        self.frames += 1;
+        const ev = stats.exposure_ev100 orelse return;
+        self.ev_range = if (self.ev_range) |r| .{ @min(r[0], ev), @max(r[1], ev) } else .{ ev, ev };
+    }
+};
+
+fn draw(engine: *app.Engine, renderer: *render3d.Renderer, content: *render3d.Content, screens: *Screens, level: render3d.ModelHandle, environment: ?render3d.EnvironmentHandle, tone: ?render3d.ToneHandle, exposure_ev100: ?f32, game: *game_mod.Game, navigation: *const nav_mod.Navigation, settings: Settings, extent: render3d.Extent2D, logical: platform.Size, scale: f32) !bool {
     if (extent.isEmpty()) return false;
     try renderer.begin(.{
         .camera = .{ .position = game.walk.eye(), .rotation = game.walk.rotation(), .vertical_fov = std.math.pi / 3.2, .near = 0.1, .far = 80 },
         .target_size = extent,
         .clear_color = settings.clear,
         .ambient = settings.lighting.ambient,
-        .exposure_ev100 = settings.lighting.exposure_ev100,
+        .exposure_ev100 = exposure_ev100,
         .environment = environment,
+        .tone = tone,
         // M39 (`shadows-cascaded.md` §8): four cascades reach twice M22's 20 m across the court.
         .shadow_distance = 40,
     });

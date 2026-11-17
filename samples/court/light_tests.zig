@@ -53,3 +53,36 @@ test "court: the night and its fill light the paving and the walls as M40's ambi
     // The fill is a fill: smaller than the night's own light facing up.
     try testing.expect(luminance(settings.lighting.ambient) < luminance(asset.environment.evaluate(night.harmonics, .{ 0, 1, 0 })));
 }
+
+test "court: the night's tone is Neutral, adapts within a stop of EV100 4, and blooms the beacons" {
+    if (comptime !options.available) return error.SkipZigTest;
+    const gpa = testing.allocator;
+    const os = try platform.os.Os.init(gpa, .{});
+    defer os.deinit();
+    var diags: data.Diagnostics = .init(gpa, .default);
+    defer diags.deinit(gpa);
+    var schemas: data.Registry = .init(gpa, .default);
+    defer schemas.deinit(gpa);
+    try asset.schemas.registerAll(gpa, &schemas);
+    var store: data.Store = .init(gpa, .default);
+    defer store.deinit(gpa);
+    const base = try os.readFile(gpa, options.core_package, 16 * 1024 * 1024);
+    defer gpa.free(base);
+    _ = try store.add(gpa, "foundry:core", base, &schemas, &diags);
+    const bytes = try os.readFile(gpa, options.package, 16 * 1024 * 1024);
+    defer gpa.free(bytes);
+    _ = try store.add(gpa, "court:content", bytes, &schemas, &diags);
+
+    const settings = try Settings.read(&store, store.lookup(core.ContentId.fromString("court:config.main")).?);
+    try testing.expect(settings.tone.eql(core.ContentId.fromString("court:tones.night")));
+    const tone = try asset.tone.decodeTone(store.lookup(settings.tone).?.fields);
+    try testing.expectEqual(asset.tone.Curve.neutral, tone.curve);
+    try testing.expect(tone.grade == null);
+    const e = tone.exposure.?;
+    try testing.expectEqual(asset.tone.ExposureMode.auto, e.mode);
+    // It starts at the config's fixed EV, M41's, and stays within a stop of it.
+    try testing.expectEqual(settings.lighting.exposure_ev100.?, e.ev100);
+    try testing.expectEqual(@as(f32, 3), e.min_ev100);
+    try testing.expectEqual(@as(f32, 5), e.max_ev100);
+    try testing.expect(tone.bloom.?.strength > 0);
+}

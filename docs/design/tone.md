@@ -803,3 +803,52 @@ Each run was 900 frames, with saves redirected to scratch. The last 240 frames o
 the four samples, `fdt-check`, `sandbox3d-test` 83/84, `court-test` 97/99, `integration-test` on
 Metal 172/180, the Vulkan `check`s for Windows and Linux, and `dist -Dapp=court`. The headless
 tour passes on and off with M41's player `b85b52c97d259db4` and walker `655e865f98779129`.
+
+## Resolution — Step 7: the court (2026-11-18)
+
+**Added.**
+- **Content:**
+  - `content/tones.fdt` holds `court:tones.night`: Neutral, automatic from the config's EV100 of 4
+    within 3 to 5, and bloom at 0.06 with radius 1.5 for the beacons.
+  - The config schema gains an optional `tone`, and the config names the night's.
+- **`noon`:** `tones.fdt` adds `noon:tones.noon`, automatic about its EV100 of 12 within 11 to 13,
+  with bloom at 0.02. Its config, which already overrides the court's whole, names it.
+- **`settings.zig`** reads `tone`; a config without one draws at its `exposure_ev100`, as M41's did.
+- **`main.zig`:**
+  - **`Tone`:** the config's tone acquired whole, and a fixed record's EV or an automatic one's
+    `render3d.Exposure`, stepped by simulation time accumulated across each frame's ticks;
+  - **per frame:** the frame names the tone at that EV, and counts the frames drawn with it;
+  - **the play scripts:** each fails if a config naming a tone drew no frame with it, or one
+    naming none drew any;
+  - **the exit:** a line gives the frames, the EV range and the bloom levels.
+- **Tests:** `light_tests` holds the night's tone to its record, and `mod_tests` holds noon's.
+
+**What the design had not settled, and the answers.**
+- **The court has no `--tone=off`.** Its "off" is a config that names no tone, as for the
+  environment, and the plays check both ways.
+- **The night's range is a stop either way of M41's EV.** Walking from the dark into a beacon's
+  light opens and closes the picture a little, and never turns night into day.
+
+**The endings, headless on null:** win, caught, fell and soundtrack each passed with its replay
+matching a fresh simulation tick by tick: 2,441, 92, 185 and 42,023 ticks. Every frame drew with
+the night's tone, at EV100 3.00 to 4.00, with six bloom levels. On null the measurement reads
+zeros, so the EV sits at its floor.
+
+**The owner's play (2026-11-18), on the M5,** from a relocated, read-only ReleaseSafe install,
+with saves in scratch:
+- **The game:** caught once, then won, over 3,569 frames with none skipped.
+- **The tone:** every frame drew with it. The exposure moved between EV100 3.89 and 4.86 as the
+  beacons were lit.
+- **Frame work:** median 1.66 ms, p95 2.83 ms.
+- **The owner's verdict:** "All good".
+
+The input span read p95 1.32 ms against its 0.05 ms budget. That is M45's known span split
+(`input.md`'s 2026-11-17 note), not the tone's.
+
+**Guards broken, each failing (2):**
+- the tone never acquired, which failed the play's tone check;
+- the config's `tone` never read, which failed `light_tests` and `mod_tests`.
+
+**Bar:** null 3,255/3,265 (ten skips), Metal 3,288/3,309 (21 skips), `zig fmt`, every check,
+the four samples, `fdt-check`, `sandbox3d-test` 83/84, `court-test` 98/100, `integration-test` on
+Metal 172/180, Vulkan `check` for Windows, and `dist -Dapp=court`.
