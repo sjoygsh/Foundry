@@ -33,7 +33,7 @@ const records =
     \\foundry:color_grade demo:grades.plain { saturation 0.5 }
     \\foundry:color_grade demo:grades.lost { lut demo:luts.absent }
     \\foundry:color_grade demo:grades.texture { lut demo:textures.face }
-    \\foundry:tone demo:tones.warm { curve "agx" grade demo:grades.warm }
+    \\foundry:tone demo:tones.warm { curve "agx" grade demo:grades.warm bloom { strength 0.06 radius 1.5 } }
     \\foundry:tone demo:tones.plain { grade demo:grades.plain }
     \\foundry:tone demo:tones.bare { }
     \\foundry:tone demo:tones.absent { grade demo:grades.absent }
@@ -68,6 +68,9 @@ test "a tone is made from its grade and table, and the same ID is the same handl
     const folded = render3d.tone.fold(.{ .temperature = 4000, .contrast = 1.1 });
     try testing.expectEqual(folded.white_balance[0][0], constants.white_balance[0][0]);
     try testing.expectEqual(@as(f32, 1.1), constants.white_balance[0][3]);
+    // The record's bloom: its strength in the constants, its radius beside them.
+    try testing.expectEqual(@as(f32, 0.06), constants.bloom[0]);
+    try testing.expectEqual(@as(f32, 1.5), stack.renderer.tones.getConst(warm).?.bloom_radius);
     try testing.expectEqual(id("demo:tones.warm"), stack.renderer.toneName(warm).?);
 
     const plain = try stack.content.acquireTone(id("demo:tones.plain"));
@@ -107,7 +110,7 @@ test "a reload re-reads a tone behind the same handle, and a broken one keeps dr
     const warm = try stack.content.acquireTone(id("demo:tones.warm"));
     defer stack.content.releaseTone(warm);
     // The same ID, now Neutral and ungraded.
-    const changed = std.mem.replaceOwned(u8, stack.gpa, records, "foundry:tone demo:tones.warm { curve \"agx\" grade demo:grades.warm }", "foundry:tone demo:tones.warm { curve \"neutral\" }") catch unreachable;
+    const changed = std.mem.replaceOwned(u8, stack.gpa, records, "foundry:tone demo:tones.warm { curve \"agx\" grade demo:grades.warm bloom { strength 0.06 radius 1.5 } }", "foundry:tone demo:tones.warm { curve \"neutral\" }") catch unreachable;
     defer stack.gpa.free(changed);
     try stack.write("content.fdt", changed);
     try stack.reload();
@@ -115,7 +118,7 @@ test "a reload re-reads a tone behind the same handle, and a broken one keeps dr
     try testing.expectEqual(render3d.renderer.ToneConstants.none, constantsOf(stack, warm));
 
     // Now it names a grade that is gone: it keeps the last tone it had.
-    const broken = std.mem.replaceOwned(u8, stack.gpa, records, "foundry:tone demo:tones.warm { curve \"agx\" grade demo:grades.warm }", "foundry:tone demo:tones.warm { curve \"agx\" grade demo:grades.gone }") catch unreachable;
+    const broken = std.mem.replaceOwned(u8, stack.gpa, records, "foundry:tone demo:tones.warm { curve \"agx\" grade demo:grades.warm bloom { strength 0.06 radius 1.5 } }", "foundry:tone demo:tones.warm { curve \"agx\" grade demo:grades.gone }") catch unreachable;
     defer stack.gpa.free(broken);
     try stack.write("content.fdt", broken);
     try stack.reload();

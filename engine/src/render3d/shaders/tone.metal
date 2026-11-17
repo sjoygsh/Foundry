@@ -1,12 +1,13 @@
-// The HDR -> surface pass: M22's Khronos PBR Neutral (light.md §7.4), and M42's AgX, grade and
-// display table (tone.md §3, §4, §7), each held to render3d/tone.zig by readbacks. With every
-// constant zero it is M22's pass exactly.
+// The HDR -> surface pass: M22's Khronos PBR Neutral (light.md §7.4), and M42's bloom mix, AgX,
+// grade and display table (tone.md §3, §4, §6, §7), each held to render3d/tone.zig by readbacks.
+// With every constant zero it is M22's pass exactly.
 #include <metal_stdlib>
 using namespace metal;
 struct ToneOut { float4 position [[position]]; float2 uv; };
 // renderer.zig's ToneConstants.
-struct ToneConstants { float4 white_balance[3]; float4 slope; float4 offset; float4 power; uint4 mode; };
-static_assert(sizeof(ToneConstants) == 112, "ToneConstants matches renderer.zig");
+// bloom: x the strength, y one over the chain's level count.
+struct ToneConstants { float4 white_balance[3]; float4 slope; float4 offset; float4 power; uint4 mode; float4 bloom; };
+static_assert(sizeof(ToneConstants) == 128, "ToneConstants matches renderer.zig");
 vertex ToneOut toneVertex(uint id [[vertex_id]]) {
     float2 xy = float2(float((id << 1) & 2), float(id & 2));
     ToneOut out;
@@ -95,9 +96,13 @@ fragment float4 toneFragment(ToneOut in [[stage_in]],
                              sampler hdr_sampler [[sampler(0)]],
                              texture2d<float> lut [[texture(1)]],
                              sampler lut_sampler [[sampler(1)]],
+                             texture2d<float> bloom [[texture(2)]],
+                             sampler bloom_sampler [[sampler(2)]],
                              constant ToneConstants &tone [[buffer(8)]]) {
     float4 value = hdr.sample(hdr_sampler, in.uv);
     float3 color = value.rgb;
+    // tone.zig's bloomMix: the chain's level 1, divided by its level count, moved in.
+    if (tone.bloom.x > 0.0) color = mix(color, bloom.sample(bloom_sampler, in.uv).rgb * tone.bloom.y, tone.bloom.x);
     if (tone.mode.y != 0) color = grade(color, tone);
     color = tone.mode.x == 1 ? agx(color) : neutral(color);
     if (tone.mode.z != 0) color = applyLut(color, lut, lut_sampler, tone.mode.z);

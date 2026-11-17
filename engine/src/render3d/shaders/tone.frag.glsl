@@ -1,11 +1,13 @@
 #version 450
-// tone.metal's fragment, line for line (tone.md §3, §4, §7).
+// tone.metal's fragment, line for line (tone.md §3, §4, §6, §7).
 layout(location = 0) in vec2 in_uv;
 layout(location = 0) out vec4 out_color;
 layout(set = 0, binding = 0) uniform texture2D hdr;
 layout(set = 0, binding = 1) uniform sampler hdr_sampler;
 layout(set = 1, binding = 0) uniform texture2D lut;
 layout(set = 1, binding = 1) uniform sampler lut_sampler;
+layout(set = 2, binding = 0) uniform texture2D bloom;
+layout(set = 2, binding = 1) uniform sampler bloom_sampler;
 // renderer.zig's ToneConstants.
 layout(push_constant, std430) uniform ToneConstants {
     layout(offset = 0) vec4 white_balance[3];
@@ -13,6 +15,7 @@ layout(push_constant, std430) uniform ToneConstants {
     layout(offset = 64) vec4 offset_;
     layout(offset = 80) vec4 power;
     layout(offset = 96) uvec4 mode;
+    layout(offset = 112) vec4 bloom;
 } tone;
 vec3 neutral(vec3 color) {
     float minimum = min(color.r, min(color.g, color.b));
@@ -90,6 +93,7 @@ vec3 applyLut(vec3 linear, uint size) {
 void main() {
     vec4 value = texture(sampler2D(hdr, hdr_sampler), in_uv);
     vec3 color = value.rgb;
+    if (tone.bloom.x > 0.0) color = mix(color, texture(sampler2D(bloom, bloom_sampler), in_uv).rgb * tone.bloom.y, tone.bloom.x);
     if (tone.mode.y != 0u) color = grade(color);
     color = tone.mode.x == 1u ? agx(color) : neutral(color);
     if (tone.mode.z != 0u) color = applyLut(color, tone.mode.z);

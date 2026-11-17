@@ -331,6 +331,170 @@ pub fn tonePixel(which: asset.tone.Curve, grade: ?Folded, lut: ?asset.color_lut.
     return if (lut) |l| applyLut(l, curved) else curved;
 }
 
+// -- Bloom (§6) ----------------------------------------------------------------------------
+
+/// At most this many levels, each half the last.
+pub const bloom_max_levels: u32 = 6;
+/// The chain stops before a level's side would fall below this.
+pub const bloom_min_side: u32 = 8;
+
+/// Level `level`'s size (1 is half the HDR target), halving with the floor.
+pub fn bloomSize(width: u32, height: u32, level: u32) [2]u32 {
+    return .{ width >> @intCast(level), height >> @intCast(level) };
+}
+
+/// How many levels a target of this size has: none below 16 texels a side.
+pub fn bloomLevels(width: u32, height: u32) u32 {
+    var n: u32 = 0;
+    while (n < bloom_max_levels) : (n += 1) {
+        const size = bloomSize(width, height, n + 1);
+        if (size[0] < bloom_min_side or size[1] < bloom_min_side) break;
+    }
+    return n;
+}
+
+/// An image of linear RGB, row 0 first, as a bloom level holds it.
+pub const Image = struct {
+    width: u32,
+    height: u32,
+    texels: [][3]f32,
+
+    pub fn init(gpa: std.mem.Allocator, width: u32, height: u32) !Image {
+        const texels = try gpa.alloc([3]f32, @as(usize, width) * height);
+        @memset(texels, .{ 0, 0, 0 });
+        return .{ .width = width, .height = height, .texels = texels };
+    }
+
+    pub fn deinit(self: Image, gpa: std.mem.Allocator) void {
+        gpa.free(self.texels);
+    }
+
+    pub fn at(self: Image, x: u32, y: u32) [3]f32 {
+        return self.texels[@as(usize, y) * self.width + x];
+    }
+
+    /// A linear, clamp-to-edge read at `uv`, texel centres at `(i + 0.5) / size`, as the
+    /// chain's sampler reads it.
+    pub fn sample(self: Image, u: f32, v: f32) [3]f32 {
+        const px = u * @as(f32, @floatFromInt(self.width)) - 0.5;
+        const py = v * @as(f32, @floatFromInt(self.height)) - 0.5;
+        const fx = px - @floor(px);
+        const fy = py - @floor(py);
+        const x0 = clampIndex(@floor(px), self.width);
+        const x1 = clampIndex(@floor(px) + 1, self.width);
+        const y0 = clampIndex(@floor(py), self.height);
+        const y1 = clampIndex(@floor(py) + 1, self.height);
+        var out: [3]f32 = .{ 0, 0, 0 };
+        inline for (.{ .{ x0, y0, (1 - fx) * (1 - fy) }, .{ x1, y0, fx * (1 - fy) }, .{ x0, y1, (1 - fx) * fy }, .{ x1, y1, fx * fy } }) |tap| {
+            for (&out, self.at(tap[0], tap[1])) |*o, value| o.* += tap[2] * value;
+        }
+        return out;
+    }
+
+    /// The sum of every texel's luminance times its area in level-0 texels.
+    pub fn energy(self: Image, area: f32) f64 {
+        var sum: f64 = 0;
+        for (self.texels) |t| sum += lumaOf(t);
+        return sum * area;
+    }
+};
+
+fn clampIndex(i: f32, size: u32) u32 {
+    if (i <= 0) return 0;
+    const top: f32 = @floatFromInt(size - 1);
+    return @intFromFloat(@min(i, top));
+}
+
+fn lumaOf(c: [3]f32) f32 {
+    return luma[0] * c[0] + luma[1] * c[1] + luma[2] * c[2];
+}
+
+/// The 13-tap downsample at `uv` from `source` (Jimenez 2014): five 2×2 groups of bilinear
+/// reads, the inner one weighted ½ and the four corners ⅛ each. With `karis`, the first level's,
+/// each read within a group is weighted by `1 / (1 + luma)` and the group normalised (Karis's
+/// average): a group's four reads cover four separate 2×2 blocks, so a lone blazing texel sits
+/// in one read of each group and is outweighed by the other three.
+pub fn bloomDownTexel(source: Image, u: f32, v: f32, karis: bool) [3]f32 {
+    const tx = 1 / @as(f32, @floatFromInt(source.width));
+    const ty = 1 / @as(f32, @floatFromInt(source.height));
+    var taps: [13][3]f32 = undefined;
+    const offsets = [13][2]f32{ .{ -2, -2 }, .{ 0, -2 }, .{ 2, -2 }, .{ -1, -1 }, .{ 1, -1 }, .{ -2, 0 }, .{ 0, 0 }, .{ 2, 0 }, .{ -1, 1 }, .{ 1, 1 }, .{ -2, 2 }, .{ 0, 2 }, .{ 2, 2 } };
+    for (&taps, offsets) |*tap, o| tap.* = source.sample(u + o[0] * tx, v + o[1] * ty);
+    // a b c / d e / f g h / i j / k l m, in that order.
+    const groups = [5][4]u8{ .{ 3, 4, 8, 9 }, .{ 0, 1, 5, 6 }, .{ 1, 2, 6, 7 }, .{ 5, 6, 10, 11 }, .{ 6, 7, 11, 12 } };
+    const weights = [5]f32{ 0.5, 0.125, 0.125, 0.125, 0.125 };
+    var out: [3]f32 = .{ 0, 0, 0 };
+    for (groups, weights) |group, base| {
+        var sum: [3]f32 = .{ 0, 0, 0 };
+        var total: f32 = 0;
+        for (group) |g| {
+            const w: f32 = if (karis) 1 / (1 + lumaOf(taps[g])) else 1;
+            for (&sum, taps[g]) |*m, t| m.* += w * t;
+            total += w;
+        }
+        for (&out, sum) |*o, m| o.* += base * m / total;
+    }
+    return out;
+}
+
+/// The 3×3 tent at `uv` from the smaller `source`, its taps `radius` of `source`'s texels apart.
+pub fn bloomUpTexel(source: Image, u: f32, v: f32, radius: f32) [3]f32 {
+    const tx = radius / @as(f32, @floatFromInt(source.width));
+    const ty = radius / @as(f32, @floatFromInt(source.height));
+    var out: [3]f32 = .{ 0, 0, 0 };
+    for (0..3) |j| for (0..3) |i| {
+        const w: f32 = @as(f32, if (i == 1) 2 else 1) * @as(f32, if (j == 1) 2 else 1) / 16;
+        const tap = source.sample(u + (@as(f32, @floatFromInt(i)) - 1) * tx, v + (@as(f32, @floatFromInt(j)) - 1) * ty);
+        for (&out, tap) |*o, t| o.* += w * t;
+    };
+    return out;
+}
+
+/// The whole chain over `hdr`: down to `bloomLevels`, then each level's tent added into the next
+/// larger, ending at level 1, divided by the level count so a uniform frame blooms to itself.
+/// What the tone pass mixes, at level 1's size; null when the target has no levels.
+pub fn bloomChain(gpa: std.mem.Allocator, hdr: Image, radius: f32, karis: bool) !?Image {
+    const count = bloomLevels(hdr.width, hdr.height);
+    if (count == 0) return null;
+    var levels: [bloom_max_levels]Image = undefined;
+    var made: u32 = 0;
+    defer for (levels[1..made]) |l| l.deinit(gpa);
+    while (made < count) : (made += 1) {
+        const size = bloomSize(hdr.width, hdr.height, made + 1);
+        levels[made] = try Image.init(gpa, size[0], size[1]);
+        const source = if (made == 0) hdr else levels[made - 1];
+        fillLevel(levels[made], source, .down, karis and made == 0, radius);
+    }
+    var level = count - 1;
+    while (level > 0) : (level -= 1) fillLevel(levels[level - 1], levels[level], .up, false, radius);
+    const inverse = 1 / @as(f32, @floatFromInt(count));
+    for (levels[0].texels) |*t| for (t) |*c| {
+        c.* *= inverse;
+    };
+    return levels[0];
+}
+
+fn fillLevel(target: Image, source: Image, comptime direction: enum { down, up }, karis: bool, radius: f32) void {
+    for (0..target.height) |y| for (0..target.width) |x| {
+        const u = (@as(f32, @floatFromInt(x)) + 0.5) / @as(f32, @floatFromInt(target.width));
+        const v = (@as(f32, @floatFromInt(y)) + 0.5) / @as(f32, @floatFromInt(target.height));
+        const t = &target.texels[y * target.width + x];
+        switch (direction) {
+            .down => t.* = bloomDownTexel(source, u, v, karis),
+            .up => for (t, bloomUpTexel(source, u, v, radius)) |*o, a| {
+                o.* += a;
+            },
+        }
+    };
+}
+
+/// The pass's first operation: energy moved from the frame into its glow, never added (§6).
+pub fn bloomMix(hdr: [3]f32, bloom: [3]f32, strength: f32) [3]f32 {
+    var out: [3]f32 = undefined;
+    for (&out, hdr, bloom) |*o, h, b| o.* = h + (b - h) * strength;
+    return out;
+}
+
 // -- The measurement (§5.1) --------------------------------------------------------------
 
 /// Bins of the luminance histogram, and the EV100 range they cover.
@@ -616,4 +780,77 @@ test "a measurement refuses what it cannot meter" {
     try testing.expect(measure(&texels, 3, 1, 1, .{}, 0) == null);
     try testing.expect(measure(&texels, 2, 2, 0, .{}, 0) == null);
     try testing.expect(measure(&texels, 2, 2, std.math.nan(f32), .{}, 0) == null);
+}
+
+test "the bloom chain's levels halve and stop before a side falls below 8" {
+    try testing.expectEqual(@as(u32, 6), bloomLevels(1920, 1080));
+    try testing.expectEqual([2]u32{ 30, 16 }, bloomSize(1920, 1080, 6));
+    try testing.expectEqual(@as(u32, 2), bloomLevels(32, 32));
+    try testing.expectEqual(@as(u32, 1), bloomLevels(16, 17));
+    try testing.expectEqual(@as(u32, 0), bloomLevels(15, 1000));
+    try testing.expectEqual(@as(u32, 6), bloomLevels(8192, 8192));
+}
+
+fn pointImage(gpa: std.mem.Allocator, size: u32, block: u32, value: [3]f32) !Image {
+    const image = try Image.init(gpa, size, size);
+    const start = size / 2 - 4;
+    for (0..block) |dy| for (0..block) |dx| {
+        image.texels[(start + dy) * size + start + dx] = value;
+    };
+    return image;
+}
+
+test "a uniform frame blooms to itself, with and without Karis's average" {
+    const gpa = testing.allocator;
+    var hdr = try Image.init(gpa, 64, 48);
+    defer hdr.deinit(gpa);
+    for (hdr.texels) |*t| t.* = .{ 3, 0.5, 0.02 };
+    for ([_]bool{ false, true }) |karis| {
+        const bloom = (try bloomChain(gpa, hdr, 1.5, karis)).?;
+        defer bloom.deinit(gpa);
+        try testing.expectEqual(@as(u32, 32), bloom.width);
+        for (bloom.texels) |t| for (t, [3]f32{ 3, 0.5, 0.02 }) |a, e| try testing.expectApproxEqRel(e, a, 1e-5);
+    }
+    try testing.expect(try bloomChain(gpa, (Image{ .width = 15, .height = 15, .texels = &.{} }), 1, true) == null);
+}
+
+test "a bright texel spreads and keeps its energy, and Karis's average bounds a firefly" {
+    const gpa = testing.allocator;
+    // Without Karis's average, which is every level after the first, the chain moves energy
+    // and never makes or loses it: within 1% for a texel and for a block.
+    for ([_]u32{ 1, 4 }) |block| for ([_]f32{ 0.5, 1 }) |radius| {
+        var hdr = try pointImage(gpa, 128, block, .{ 8, 4, 2 });
+        defer hdr.deinit(gpa);
+        const bloom = (try bloomChain(gpa, hdr, radius, false)).?;
+        defer bloom.deinit(gpa);
+        try testing.expectApproxEqRel(@as(f64, 1), bloom.energy(4) / hdr.energy(1), 0.01);
+        // It spreads: the glow reaches eight level-1 texels away, sixteen of the frame's.
+        try testing.expect(bloom.at(30 + 8, 30)[0] > 0 and bloom.at(30, 30 - 8)[0] > 0);
+    };
+    // A firefly's glow is bounded whatever its value; without the average it scales with it.
+    var peaks: [2]f32 = undefined;
+    for ([_]f32{ 100, 10000 }, &peaks) |value, *peak| {
+        var hdr = try pointImage(gpa, 128, 1, .{ value, value, value });
+        defer hdr.deinit(gpa);
+        const bounded = (try bloomChain(gpa, hdr, 1, true)).?;
+        defer bounded.deinit(gpa);
+        const raw = (try bloomChain(gpa, hdr, 1, false)).?;
+        defer raw.deinit(gpa);
+        peak.* = 0;
+        var raw_peak: f32 = 0;
+        for (bounded.texels, raw.texels) |b, r| {
+            peak.* = @max(peak.*, b[0]);
+            raw_peak = @max(raw_peak, r[0]);
+        }
+        try testing.expect(peak.* < 0.25);
+        try testing.expect(raw_peak > value / 1000);
+    }
+    try testing.expectApproxEqRel(peaks[0], peaks[1], 0.1);
+}
+
+test "the bloom mix moves energy: strength 0 is the frame and 1 is the glow" {
+    try testing.expectEqual([3]f32{ 2, 1, 0 }, bloomMix(.{ 2, 1, 0 }, .{ 9, 9, 9 }, 0));
+    try testing.expectEqual([3]f32{ 9, 9, 9 }, bloomMix(.{ 2, 1, 0 }, .{ 9, 9, 9 }, 1));
+    const half = bloomMix(.{ 2, 0, 0 }, .{ 0, 2, 0 }, 0.5);
+    try testing.expectEqual(@as(f32, 2), half[0] + half[1]);
 }

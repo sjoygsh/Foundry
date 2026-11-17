@@ -584,3 +584,81 @@ All passed first time.
 - the reload's re-read.
 
 **Bar:** null 3,238/3,248 (ten skips), Metal 3,271/3,292 (21 skips), `zig fmt`, every check, the four samples, `fdt-check`, `sandbox3d-test` 80/81, `court-test` 97/99, `integration-test` on Metal 172/180 (eight skips), the five Vulkan checks (both `vulkan-check` targets and the three `check -Drhi=vulkan`), and `dist -Dapp=court`.
+
+## Resolution — Step 4: bloom (2026-11-17)
+
+**Added.**
+- **`render3d/tone.zig`, the CPU reference:**
+  - `bloomLevels` and `bloomSize`: level 1 is half the target, at most six levels, stopping
+    before a side would fall below 8, so a target under 16 texels a side has none;
+  - `Image`, with its clamped bilinear read;
+  - `bloomDownTexel` (the 13-tap filter) and `bloomUpTexel` (the 3×3 tent);
+  - `bloomChain`, the whole chain, and `bloomMix`.
+- **Shaders:** `bloom.metal`, `bloom_down.frag.glsl` and `bloom_up.frag.glsl`, the vertex
+  stage on Vulkan being the tone pass's. Each GLSL stage has a SPIR-V profile, and the tone
+  fragment's profile now checks its table and bloom groups and the bloom lane's offset.
+- **`Renderer`:**
+  - `BloomChain`: the levels, a group for each, and a group for its source. It is made on the
+    first frame whose tone blooms, for the HDR target's size, and dropped when the target is
+    remade, so a game that never blooms never makes one;
+  - two pipelines, the down pass replacing and the up pass adding by additive blend, and a
+    linear, clamped sampler;
+  - the tone pass gains a third group (level 1, or the empty texel) and a fourth constant,
+    `bloom`, holding the strength and one over the level count. `ToneConstants` is now 128
+    bytes, the most every backend guarantees.
+- **`ToneDesc.bloom`:** refused outside the record's ranges; `Content` passes the record's
+  bloom through.
+
+**What the design had not settled, and the answers.**
+- **Karis's average is per read, not per group.** §6 weighted Jimenez's five groups by
+  `1 / (1 + luma)`. Done that way, it bounds nothing: all five groups read a lone texel, so
+  their weights fall together and normalising restores it. A firefly of 10,000 still glowed at
+  162. Instead, within each group the four reads are weighted by `1 / (1 + luma)` and
+  normalised, which is Karis's original form. A group's reads cover four separate 2×2 blocks,
+  so a lone texel sits in one read, and three dark ones outweigh it. The glow's peak is now
+  about 0.1, whether the texel is 100 or 10,000.
+- **"Keeps its energy within 1%" holds without Karis's average, which is every level after the
+  first.** The average removes energy by design: it is how a firefly is bounded. So the test
+  runs the chain with it off. A texel and a 4×4 block both keep 99.99% of their energy at
+  radius 1. A uniform frame blooms to itself with it on or off, to 1e-5.
+- **The chain sums its levels, so the mix divides by their count.** Each level holds the
+  frame's mean, so level 1 after the up chain holds `count` times it. The tone pass multiplies
+  by `1 / count` before the mix, so a uniform frame mixed at any strength is itself.
+- **The tent's radius is in the texels of the level it reads**, the smaller one. At radii above
+  about 2, the smallest levels lose a little energy at their edges on small targets: 2% at
+  128×128 with radius 2.5.
+- **A target too small for one level draws its tone without bloom**: the strength is zeroed
+  when no chain exists.
+
+**Readbacks (Metal):**
+- **The chain against `tone.bloomChain`,** over a 128×128 source (four levels), within 0.2% of
+  the peak plus 1% of the texel. Four cases:
+  - a texel and a 4×4 block, without the average, keeping energy within 1%;
+  - a block at radius 2.5, with it;
+  - a firefly of 10,000, with it, bounded below 0.25.
+- **The frame, at 1× and 4×:** a uniform frame with strength 0.5 reads as the plain tone.
+- **The triangle scene with bloom** differs from the scene without it.
+- **A remade target** drops the chain, and the next frame remakes it.
+- **A bloom of strength 0** draws the pinned no-tone hashes and makes no chain.
+- **A 12×12 target** draws without bloom.
+
+All passed first time.
+
+**Guards broken, each failing a test (9):**
+- Karis's average switched off;
+- Karis's average applied to every level;
+- the up pass not additive;
+- the tent's weights;
+- the level-count division in `tone.metal`;
+- the chain kept across a remade target;
+- the radius's range check;
+- the strength kept with no chain;
+- `Content` dropping the record's bloom.
+
+**Fixed during the bar:** the new tone-fragment SPIR-V profile counted `white_balance`'s three
+rows as three members. Vulkan's `check` refused the stage until the member indices were
+corrected.
+
+**Bar:** null 3,247/3,257 (ten skips), Metal 3,280/3,301 (21 skips), `zig fmt`, every check,
+the four samples, `fdt-check`, `sandbox3d-test` 80/81, `court-test` 97/99, `integration-test`
+on Metal 172/180 (eight skips), the five Vulkan checks, and `dist -Dapp=court`.

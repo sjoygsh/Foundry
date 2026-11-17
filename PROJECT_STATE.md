@@ -1,7 +1,16 @@
 # Foundry Project State
 
 **Last updated:** 2026-11-17
-**Current handoff: M42 Step 3 of 9 is complete** (2026-11-17). Stop before Step 4: bloom (§6's down and up chain, rebuilt with the HDR target, and its mix in the tone pass), on Metal and in GLSL. Nothing measures luminance yet; that is Step 5. After M42: M43, M44, then M45 resumes at its Step 10.
+**Current handoff: M42 Step 4 of 9 is complete** (2026-11-17). Stop before Step 5: the measurement and the overlay (§5.1's copy of a bloom level into the slot's readback buffer, `measurement()`, and §9's statistics and lines). Nothing measures luminance yet. After M42: M43, M44, then M45 resumes at its Step 10.
+
+**M42 Step 4 is done (2026-11-17): bloom.**
+- **`render3d/tone.zig`:** `bloomChain`, the CPU reference. It does Jimenez's 13-tap down and 3×3 tent up, at most six half-size levels, none below 8 texels a side.
+- **`Renderer`:** `BloomChain` is made on the first frame whose tone blooms and dropped when the HDR target is remade. The down and up passes are in `bloom.metal` and two GLSL stages, each with a SPIR-V profile. The tone pass gains a third group and a `bloom` lane, and `ToneConstants` is now 128 bytes.
+- **`ToneDesc.bloom`:** refused outside its ranges. `Content` passes the record's bloom through.
+- **Karis's average weights each read within a group**, not the groups, which bounded nothing. A firefly's glow now peaks near 0.1 whatever its value. Energy is kept within 1% without the average (every level after the first). The mix divides by the level count, so a uniform frame blooms to itself.
+- **Readbacks:** the chain matches `tone.bloomChain` on Metal. A uniform frame with bloom reads as the plain tone at 1× and 4×, and strength 0 draws the pinned no-tone hashes.
+- **Guards:** nine broken, each failing.
+- **Bar:** null 3,247/3,257 (ten skips), Metal 3,280/3,301 (21 skips), every check, the four samples, `fdt-check`, `sandbox3d-test` 80/81, `court-test` 97/99, `integration-test` 172/180, the five Vulkan checks, and `dist -Dapp=court`.
 
 **M42 Step 3 is done (2026-11-17): tones in the tone pass** (ADR-0093).
 - **`Renderer`:** gains `ToneHandle`, `ToneDesc`, `createTone`, `writeTone` and `destroyTone`, plus `FrameView.tone`.

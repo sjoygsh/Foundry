@@ -144,6 +144,15 @@ fn toneStage(comptime name: []const u8, comptime metal_entry: []const u8) Shader
     };
 }
 
+/// The bloom chain's two fragment stages (`tone.md` §6), drawn by its own full-screen vertex.
+fn bloomStage(comptime name: []const u8, comptime metal_entry: []const u8) ShaderStage {
+    return switch (rhi.backend) {
+        .metal => .{ .bytes = @embedFile("bloom_metallib"), .entry = metal_entry },
+        .null => .{ .bytes = "null-backend-shader", .entry = metal_entry },
+        .vulkan => .{ .bytes = @embedFile(name), .entry = "main" },
+    };
+}
+
 /// The sky pass's two stages (`environment.md` §9), engine-owned and embedded (ADR-0019).
 fn skyStage(comptime name: []const u8, comptime metal_entry: []const u8) ShaderStage {
     return switch (rhi.backend) {
@@ -352,6 +361,8 @@ pub const ToneDesc = struct {
     /// Null grades nothing; `tone.fold` makes one from a `foundry:color_grade`.
     grade: ?tone_mod.Folded = null,
     lut: ?*const asset.color_lut.ColorLut = null,
+    /// Null, or a strength of 0, draws no chain (`tone.md` §6).
+    bloom: ?asset.tone.Bloom = null,
 };
 
 /// One granted tile, as a host reports it (`shadows-local.md` §11).
@@ -719,19 +730,23 @@ const ToneState = struct {
     /// `.none` without a table; the pass then binds the fallback.
     lut: rhi.TextureHandle = .none,
     lut_group: rhi.BindGroupHandle = .none,
+    /// The tent's radius in its source level's texels; `constants.bloom[0]` is the strength.
+    bloom_radius: f32 = 1,
     doomed: bool = false,
 };
 
 /// The tone pass's inline constants, `tone.metal`'s and `tone.frag.glsl`'s `ToneConstants`:
 /// the white balance's rows with contrast and saturation in their fourth components, ASC CDL's
-/// three, and `mode`: the curve (0 Neutral, 1 AgX), whether to grade, and the table's size (0
-/// for none). All zero is M41's pass.
+/// three, `mode`: the curve (0 Neutral, 1 AgX), whether to grade, and the table's size (0
+/// for none), and `bloom`: the strength and, filled when a frame is recorded, one over the
+/// chain's level count. All zero is M41's pass.
 pub const ToneConstants = extern struct {
     white_balance: [3][4]f32 = @splat(@splat(0)),
     slope: [4]f32 = @splat(0),
     offset: [4]f32 = @splat(0),
     power: [4]f32 = @splat(0),
     mode: [4]u32 = @splat(0),
+    bloom: [4]f32 = @splat(0),
 
     pub const none: ToneConstants = .{};
 };
@@ -749,8 +764,80 @@ pub fn toneConstants(desc: ToneDesc) ToneConstants {
         out.power = .{ g.power[0], g.power[1], g.power[2], 0 };
     }
     if (desc.lut) |l| out.mode[2] = l.size;
+    if (desc.bloom) |b| out.bloom[0] = b.strength;
     return out;
 }
+
+fn validBloom(b: asset.tone.Bloom) bool {
+    return std.math.isFinite(b.strength) and b.strength >= 0 and b.strength <= 1 and
+        std.math.isFinite(b.radius) and b.radius >= 0.25 and b.radius <= 4;
+}
+
+/// The bloom chain's inline constants, `bloom.metal`'s and the GLSL stages' `BloomConstants`:
+/// the tent's radius in its source's texels, and 1 for Karis's average on the first level.
+const BloomConstants = extern struct {
+    parameters: [4]f32,
+};
+
+/// Half-size `rgba16_float` levels down from a source (`tone.md` §6), each with a group binding
+/// it and the chain's linear sampler, and a group binding the source the same way. Made for a
+/// size and remade with the HDR target; level 0 here is the design's level 1.
+const BloomChain = struct {
+    count: u32 = 0,
+    size: Extent2D = .{ .width = 0, .height = 0 },
+    levels: [tone_mod.bloom_max_levels]rhi.TextureHandle = @splat(.none),
+    groups: [tone_mod.bloom_max_levels]rhi.BindGroupHandle = @splat(.none),
+    source: rhi.BindGroupHandle = .none,
+
+    fn init(device: *rhi.Device, layout: rhi.BindGroupLayoutHandle, sampler: rhi.SamplerHandle, source: rhi.TextureHandle, size: Extent2D) Error!BloomChain {
+        var chain: BloomChain = .{ .size = size };
+        errdefer chain.deinit(device);
+        chain.source = try device.createBindGroup(.{
+            .label = "render3d bloom source",
+            .layout = layout,
+            .entries = &.{
+                .{ .binding = 0, .resource = .{ .sampled_texture = source } },
+                .{ .binding = 1, .resource = .{ .sampler = sampler } },
+            },
+        });
+        const count = tone_mod.bloomLevels(size.width, size.height);
+        while (chain.count < count) : (chain.count += 1) {
+            const side = tone_mod.bloomSize(size.width, size.height, chain.count + 1);
+            const i = chain.count;
+            chain.levels[i] = try device.createTexture(.{
+                .label = "render3d bloom level",
+                .size = .{ .width = side[0], .height = side[1] },
+                .format = .rgba16_float,
+                .usage = .{ .render_target = true, .sampled = true, .copy_src = true },
+            });
+            chain.groups[i] = device.createBindGroup(.{
+                .label = "render3d bloom level",
+                .layout = layout,
+                .entries = &.{
+                    .{ .binding = 0, .resource = .{ .sampled_texture = chain.levels[i] } },
+                    .{ .binding = 1, .resource = .{ .sampler = sampler } },
+                },
+            }) catch |err| {
+                device.destroyTexture(chain.levels[i]);
+                chain.levels[i] = .none;
+                return err;
+            };
+        }
+        return chain;
+    }
+
+    fn deinit(self: *BloomChain, device: *rhi.Device) void {
+        for (self.groups[0..self.count]) |g| device.destroyBindGroup(g);
+        for (self.levels[0..self.count]) |t| device.destroyTexture(t);
+        if (!self.source.isNone()) device.destroyBindGroup(self.source);
+        self.* = .{};
+    }
+
+    fn levelSize(self: BloomChain, i: u32) Extent2D {
+        const side = tone_mod.bloomSize(self.size.width, self.size.height, i + 1);
+        return .{ .width = side[0], .height = side[1] };
+    }
+};
 
 fn validGrade(g: tone_mod.Folded) bool {
     for (g.white_balance) |row| for (row) |v| if (!std.math.isFinite(v)) return false;
@@ -1014,6 +1101,19 @@ pub const Renderer = struct {
     tone_pipeline: rhi.RenderPipelineHandle,
     tone_sampler: rhi.SamplerHandle,
     tone_group: rhi.BindGroupHandle,
+    /// The bloom chain's passes (`tone.md` §6): one layout, the tone pass's first group's shape
+    /// and 16 bytes of constants, a downsample and an additive upsample, and a linear sampler.
+    bloom_pipeline_layout: rhi.PipelineLayoutHandle,
+    bloom_vertex: rhi.ShaderModuleHandle,
+    bloom_down_fragment: rhi.ShaderModuleHandle,
+    bloom_up_fragment: rhi.ShaderModuleHandle,
+    bloom_down_pipeline: rhi.RenderPipelineHandle,
+    bloom_up_pipeline: rhi.RenderPipelineHandle,
+    bloom_sampler: rhi.SamplerHandle,
+    /// The tone pass's third group when a frame draws no bloom: the empty table's texel.
+    bloom_fallback_group: rhi.BindGroupHandle,
+    /// Made on the first frame that blooms, for the HDR target's size, and dropped with it.
+    bloom: BloomChain = .{},
     /// The sky pass (`environment.md` §9): the frame group alone and the inverse
     /// view-projection, so it needs no material group bound.
     sky_pipeline_layout: rhi.PipelineLayoutHandle,
@@ -1219,7 +1319,7 @@ pub const Renderer = struct {
         errdefer device.destroyBindGroup(tone_lut_fallback_group);
         const tone_pipeline_layout = try device.createPipelineLayout(.{
             .label = "render3d tone map",
-            .bind_group_layouts = &.{ tone_layout, tone_lut_layout },
+            .bind_group_layouts = &.{ tone_layout, tone_lut_layout, tone_layout },
             .inline_constant_bytes = @sizeOf(ToneConstants),
         });
         errdefer device.destroyPipelineLayout(tone_pipeline_layout);
@@ -1244,6 +1344,56 @@ pub const Renderer = struct {
         errdefer device.destroyRenderPipeline(tone_pipeline);
         const tone_sampler = try device.createSampler(.{ .label = "render3d HDR sampler" });
         errdefer device.destroySampler(tone_sampler);
+
+        // The bloom chain (`tone.md` §6): full-screen triangles into half-size levels, down
+        // replacing and up adding, each reading one level through a linear, clamped sampler.
+        const bloom_sampler = try device.createSampler(.{ .label = "render3d bloom", .min_filter = .linear, .mag_filter = .linear });
+        errdefer device.destroySampler(bloom_sampler);
+        const bloom_fallback_group = try device.createBindGroup(.{
+            .label = "render3d no bloom",
+            .layout = tone_layout,
+            .entries = &.{
+                .{ .binding = 0, .resource = .{ .sampled_texture = tone_lut_fallback } },
+                .{ .binding = 1, .resource = .{ .sampler = bloom_sampler } },
+            },
+        });
+        errdefer device.destroyBindGroup(bloom_fallback_group);
+        const bloom_pipeline_layout = try device.createPipelineLayout(.{
+            .label = "render3d bloom",
+            .bind_group_layouts = &.{tone_layout},
+            .inline_constant_bytes = @sizeOf(BloomConstants),
+        });
+        errdefer device.destroyPipelineLayout(bloom_pipeline_layout);
+        const bloom_vertex_stage = bloomStage("tone_vertex_spirv", "bloomVertex");
+        const bloom_down_stage = bloomStage("bloom_down_spirv", "bloomDown");
+        const bloom_up_stage = bloomStage("bloom_up_spirv", "bloomUp");
+        const bloom_vertex = try device.createShaderModule(.{ .label = "render3d bloom vertex", .bytes = bloom_vertex_stage.bytes });
+        errdefer device.destroyShaderModule(bloom_vertex);
+        const bloom_down_fragment = try device.createShaderModule(.{ .label = "render3d bloom down", .bytes = bloom_down_stage.bytes });
+        errdefer device.destroyShaderModule(bloom_down_fragment);
+        const bloom_up_fragment = try device.createShaderModule(.{ .label = "render3d bloom up", .bytes = bloom_up_stage.bytes });
+        errdefer device.destroyShaderModule(bloom_up_fragment);
+        var bloom_pipelines: [2]rhi.RenderPipelineHandle = undefined;
+        var bloom_made: usize = 0;
+        errdefer for (bloom_pipelines[0..bloom_made]) |p| device.destroyRenderPipeline(p);
+        for ([_]struct { fragment: rhi.ShaderModuleHandle, entry: []const u8, blend: ?rhi.pipeline.BlendState }{
+            .{ .fragment = bloom_down_fragment, .entry = bloom_down_stage.entry, .blend = null },
+            .{ .fragment = bloom_up_fragment, .entry = bloom_up_stage.entry, .blend = .additive },
+        }) |pass| {
+            bloom_pipelines[bloom_made] = try device.createRenderPipeline(.{
+                .label = "render3d bloom",
+                .layout = bloom_pipeline_layout,
+                .vertex_shader = bloom_vertex,
+                .vertex_entry = bloom_vertex_stage.entry,
+                .fragment_shader = pass.fragment,
+                .fragment_entry = pass.entry,
+                .vertex_buffers = &.{},
+                .color_targets = &.{.{ .format = .rgba16_float, .blend = pass.blend }},
+                .primitive = .{ .cull_mode = .none },
+                .sample_count = 1,
+            });
+            bloom_made += 1;
+        }
 
         // The sky: a full-screen triangle at reversed-Z's far plane, tested `greater_equal`
         // against the cleared depth and writing none, so it colours only what nothing opaque
@@ -1336,6 +1486,14 @@ pub const Renderer = struct {
             .tone_pipeline = tone_pipeline,
             .tone_sampler = tone_sampler,
             .tone_group = .none,
+            .bloom_pipeline_layout = bloom_pipeline_layout,
+            .bloom_vertex = bloom_vertex,
+            .bloom_down_fragment = bloom_down_fragment,
+            .bloom_up_fragment = bloom_up_fragment,
+            .bloom_down_pipeline = bloom_pipelines[0],
+            .bloom_up_pipeline = bloom_pipelines[1],
+            .bloom_sampler = bloom_sampler,
+            .bloom_fallback_group = bloom_fallback_group,
             .sky_pipeline_layout = sky_pipeline_layout,
             .sky_vertex = sky_vertex,
             .sky_fragment = sky_fragment,
@@ -1382,6 +1540,15 @@ pub const Renderer = struct {
         var tones = self.tones.iterator();
         while (tones.next()) |entry| self.destroyToneState(entry.value);
         self.tones.deinit(self.gpa);
+        self.bloom.deinit(self.device);
+        self.device.destroyBindGroup(self.bloom_fallback_group);
+        self.device.destroyRenderPipeline(self.bloom_down_pipeline);
+        self.device.destroyRenderPipeline(self.bloom_up_pipeline);
+        self.device.destroyShaderModule(self.bloom_vertex);
+        self.device.destroyShaderModule(self.bloom_down_fragment);
+        self.device.destroyShaderModule(self.bloom_up_fragment);
+        self.device.destroyPipelineLayout(self.bloom_pipeline_layout);
+        self.device.destroySampler(self.bloom_sampler);
         self.device.destroyBindGroup(self.tone_lut_fallback_group);
         self.device.destroyTexture(self.tone_lut_fallback);
         self.device.destroySampler(self.tone_lut_sampler);
@@ -2202,7 +2369,8 @@ pub const Renderer = struct {
     fn toneState(self: *Self, desc: ToneDesc) Error!ToneState {
         if (self.recording) return error.InFrame;
         if (desc.grade) |g| if (!validGrade(g)) return error.InvalidTone;
-        var state: ToneState = .{ .name = desc.name, .constants = toneConstants(desc) };
+        if (desc.bloom) |b| if (!validBloom(b)) return error.InvalidTone;
+        var state: ToneState = .{ .name = desc.name, .constants = toneConstants(desc), .bloom_radius = if (desc.bloom) |b| b.radius else 1 };
         if (desc.lut) |lut| {
             if (!validLut(lut.*)) return error.InvalidTone;
             const strip = try lutStripBytes(self.gpa, lut.*);
@@ -2688,6 +2856,9 @@ pub const Renderer = struct {
         if (self.planned_draws == null or self.planned_draws.? != self.draws.items.len) try self.plan();
         try self.prepareSkin(cmd, frame);
         try self.ensureTargets(self.view.target_size);
+        if (self.bloomStrength() > 0 and self.bloom.count == 0) {
+            self.bloom = try BloomChain.init(self.device, self.tone_layout, self.bloom_sampler, self.hdr_target, self.target_size);
+        }
         for (self.order.items) |draw_index| _ = try self.ensurePipeline(self.draws.items[draw_index].pipeline_key);
         if (self.shadow_tile_count != 0) {
             try self.ensureShadowResources();
@@ -2818,6 +2989,8 @@ pub const Renderer = struct {
             defer pass.end();
             try self.recordWorld(pass);
         }
+        const bloom = self.bloomStrength() > 0 and self.bloom.count != 0;
+        if (bloom) try self.recordBloom(cmd, &self.bloom, self.tones.getConst(self.view.tone.?).?.bloom_radius, true);
         const tone = try cmd.beginRenderPass(.{
             .label = "render3d tone map",
             .color = &.{.{ .texture = frame.surface_texture, .load = .discard, .store = .store, .initial_state = .undefined, .final_state = if (overlay) .render_target else .present }},
@@ -2830,9 +3003,58 @@ pub const Renderer = struct {
         const named = if (self.view.tone) |handle| self.tones.getConst(handle) else null;
         const lut_group = if (named) |t| (if (t.lut_group.isNone()) self.tone_lut_fallback_group else t.lut_group) else self.tone_lut_fallback_group;
         tone.setBindGroup(1, lut_group);
-        const constants = if (named) |t| t.constants else ToneConstants.none;
+        tone.setBindGroup(2, if (bloom) self.bloom.groups[0] else self.bloom_fallback_group);
+        var constants = if (named) |t| t.constants else ToneConstants.none;
+        if (bloom) constants.bloom[1] = 1 / @as(f32, @floatFromInt(self.bloom.count)) else constants.bloom[0] = 0;
         tone.setInlineConstants(std.mem.asBytes(&constants));
         tone.draw(.{ .vertex_count = 3 });
+    }
+
+    /// The frame's tone's bloom strength: 0 with no tone, no bloom, or a chain the target is too
+    /// small for.
+    fn bloomStrength(self: *const Self) f32 {
+        const handle = self.view.tone orelse return 0;
+        const state = self.tones.getConst(handle) orelse return 0;
+        if (tone_mod.bloomLevels(self.view.target_size.width, self.view.target_size.height) == 0) return 0;
+        return state.constants.bloom[0];
+    }
+
+    /// `chain`'s passes over its source (`tone.md` §6): each level from the one above it, the
+    /// first with Karis's average when `karis`, then from the smallest each level's tent added
+    /// into the next larger, ending at level 0, every level left in `shader_read`.
+    fn recordBloom(self: *Self, cmd: *rhi.CommandBuffer, chain: *const BloomChain, radius: f32, karis: bool) Error!void {
+        for (0..chain.count) |i| {
+            const size = chain.levelSize(@intCast(i));
+            const pass = try cmd.beginRenderPass(.{
+                .label = "render3d bloom down",
+                .color = &.{.{ .texture = chain.levels[i], .load = .discard, .store = .store, .initial_state = .undefined, .final_state = .shader_read }},
+            });
+            defer pass.end();
+            pass.setViewport(.{ .width = @floatFromInt(size.width), .height = @floatFromInt(size.height) });
+            pass.setScissor(.{ .width = size.width, .height = size.height });
+            pass.setPipeline(self.bloom_down_pipeline);
+            pass.setBindGroup(0, if (i == 0) chain.source else chain.groups[i - 1]);
+            const constants: BloomConstants = .{ .parameters = .{ radius, if (karis and i == 0) 1 else 0, 0, 0 } };
+            pass.setInlineConstants(std.mem.asBytes(&constants));
+            pass.draw(.{ .vertex_count = 3 });
+        }
+        var i = chain.count;
+        while (i > 1) : (i -= 1) {
+            const target = i - 2;
+            const size = chain.levelSize(target);
+            const pass = try cmd.beginRenderPass(.{
+                .label = "render3d bloom up",
+                .color = &.{.{ .texture = chain.levels[target], .load = .load, .store = .store, .initial_state = .shader_read, .final_state = .shader_read }},
+            });
+            defer pass.end();
+            pass.setViewport(.{ .width = @floatFromInt(size.width), .height = @floatFromInt(size.height) });
+            pass.setScissor(.{ .width = size.width, .height = size.height });
+            pass.setPipeline(self.bloom_up_pipeline);
+            pass.setBindGroup(0, chain.groups[i - 1]);
+            const constants: BloomConstants = .{ .parameters = .{ radius, 0, 0, 0 } };
+            pass.setInlineConstants(std.mem.asBytes(&constants));
+            pass.draw(.{ .vertex_count = 3 });
+        }
     }
 
     fn recordWorld(self: *Self, pass: *rhi.RenderPass) Error!void {
@@ -3335,6 +3557,8 @@ pub const Renderer = struct {
         if (!self.depth_target.isNone()) self.device.destroyTexture(self.depth_target);
         if (!self.tone_group.isNone()) self.device.destroyBindGroup(self.tone_group);
         if (!self.hdr_target.isNone()) self.device.destroyTexture(self.hdr_target);
+        // The chain read the old target; the next frame that blooms remakes it (`tone.md` §6).
+        self.bloom.deinit(self.device);
         self.hdr_target = hdr;
         self.tone_group = tone_group;
         self.color_target = color;
@@ -5867,6 +6091,184 @@ test "a tone with no grade and no table draws the no-tone frame bit for bit" {
     }
 }
 
+/// A square image, black but for a `block`-sided square of `value` just short of its centre.
+fn bloomTestImage(gpa: Allocator, size: u32, block: u32, value: [3]f32) !tone_mod.Image {
+    const image = try tone_mod.Image.init(gpa, size, size);
+    const start = size / 2 - 4;
+    for (0..block) |dy| for (0..block) |dx| {
+        image.texels[(start + dy) * size + start + dx] = value;
+    };
+    return image;
+}
+
+/// Runs a chain over `source` on the GPU and reads its level 1 back, divided by the level count
+/// as the tone pass divides it: what `tone.bloomChain` answers.
+fn gpuBloom(fx: *TestFixture, source: tone_mod.Image, radius: f32, karis: bool) !tone_mod.Image {
+    const gpa = testing.allocator;
+    const bytes = try gpa.alloc(u8, source.texels.len * 8);
+    defer gpa.free(bytes);
+    for (source.texels, 0..) |t, i| {
+        const texel = [4]f16{ @floatCast(t[0]), @floatCast(t[1]), @floatCast(t[2]), 1 };
+        @memcpy(bytes[i * 8 ..][0..8], std.mem.asBytes(&texel));
+    }
+    const texture = try createTexture2d(fx.device, "bloom test source", source.width, source.height, bytes);
+    defer fx.device.destroyTexture(texture);
+    var chain = try BloomChain.init(fx.device, fx.renderer.tone_layout, fx.renderer.bloom_sampler, texture, .{ .width = source.width, .height = source.height });
+    defer chain.deinit(fx.device);
+    const size = chain.levelSize(0);
+    const readback = try fx.device.createBuffer(.{ .size = @as(u64, size.width) * size.height * 8, .usage = .{ .copy_dst = true }, .memory = .readback });
+    defer fx.device.destroyBuffer(readback);
+    const cmd = try fx.device.beginCommandBuffer();
+    try fx.renderer.recordBloom(cmd, &chain, radius, karis);
+    try cmd.textureBarrier(&.{.{ .texture = chain.levels[0], .from = .shader_read, .to = .copy_src }});
+    try cmd.copyTextureToBuffer(.{ .src = chain.levels[0], .size = .{ .width = size.width, .height = size.height }, .dst = readback });
+    try cmd.submit();
+    fx.device.waitIdle();
+    const out = try tone_mod.Image.init(gpa, size.width, size.height);
+    const mapped = try fx.device.mapBuffer(readback);
+    defer fx.device.unmapBuffer(readback);
+    const inverse = 1 / @as(f32, @floatFromInt(chain.count));
+    for (out.texels, 0..) |*t, i| {
+        const texel = std.mem.bytesAsValue([4]f16, mapped[i * 8 ..][0..8]).*;
+        t.* = .{ @as(f32, texel[0]) * inverse, @as(f32, texel[1]) * inverse, @as(f32, texel[2]) * inverse };
+    }
+    return out;
+}
+
+test "the bloom chain reads back as its CPU reference: it spreads, keeps its energy and bounds a firefly" {
+    if (rhi.backend == .null) return;
+    const gpa = testing.allocator;
+    var fx = try TestFixture.init(1, material_test_size);
+    defer fx.deinit();
+    const cases = [_]struct { block: u32, value: [3]f32, radius: f32, karis: bool }{
+        .{ .block = 1, .value = .{ 8, 4, 2 }, .radius = 1, .karis = false },
+        .{ .block = 4, .value = .{ 8, 4, 2 }, .radius = 0.5, .karis = false },
+        .{ .block = 4, .value = .{ 2, 2, 2 }, .radius = 2.5, .karis = true },
+        .{ .block = 1, .value = .{ 10000, 10000, 10000 }, .radius = 1, .karis = true },
+    };
+    for (cases) |case| {
+        const source = try bloomTestImage(gpa, 128, case.block, case.value);
+        defer source.deinit(gpa);
+        const expected = (try tone_mod.bloomChain(gpa, source, case.radius, case.karis)).?;
+        defer expected.deinit(gpa);
+        const got = try gpuBloom(&fx, source, case.radius, case.karis);
+        defer got.deinit(gpa);
+        var peak: f32 = 0;
+        for (expected.texels) |t| peak = @max(peak, t[0]);
+        for (expected.texels, got.texels, 0..) |e, g, i| for (e, g) |ev, gv| {
+            if (@abs(ev - gv) > 2e-3 * peak + 1e-2 * @abs(ev)) {
+                std.debug.print("bloom readback: case {any} texel {d}: expected {d}, read {d}\n", .{ case, i, ev, gv });
+                return error.TestUnexpectedResult;
+            }
+        };
+        if (!case.karis) try testing.expectApproxEqRel(@as(f64, 1), got.energy(4) / source.energy(1), 0.01);
+        // The glow reaches sixteen of the frame's texels from the square.
+        try testing.expect(got.at(30 + 8, 30)[0] > 0);
+        if (case.value[0] == 10000) try testing.expect(peak < 0.25);
+    }
+}
+
+test "a bloom tone mixes its chain into the frame: a uniform frame is unchanged, an edge glows" {
+    for ([_]u32{ 1, 4 }) |samples| {
+        var fx = try TestFixture.init(samples, material_test_size);
+        defer fx.deinit();
+        const handle = try fx.renderer.createTone(.{ .bloom = .{ .strength = 0.5, .radius = 1 } });
+        defer fx.renderer.destroyTone(handle);
+        const readback = try fx.device.createBuffer(.{ .size = material_test_bytes, .usage = .{ .copy_dst = true }, .memory = .readback });
+        defer fx.device.destroyBuffer(readback);
+        const format = fx.device.capabilities().surface_format;
+        for ([_][3]f32{ .{ 0.18, 0.18, 0.18 }, .{ 2, 1, 0.5 } }) |color| {
+            var view = testView(material_test_size);
+            view.clear_color = .{ color[0], color[1], color[2], 1 };
+            view.tone = handle;
+            try fx.renderer.begin(view);
+            const frame = try fx.device.beginFrame();
+            const cmd = try fx.device.beginCommandBuffer();
+            try fx.renderer.prepare(cmd, frame);
+            try fx.renderer.recordFrame(cmd, frame, false);
+            try cmd.textureBarrier(&.{.{ .texture = frame.surface_texture, .from = .present, .to = .copy_src }});
+            try cmd.copyTextureToBuffer(.{ .src = frame.surface_texture, .size = .{ .width = material_test_size, .height = material_test_size }, .dst = readback });
+            try cmd.textureBarrier(&.{.{ .texture = frame.surface_texture, .from = .copy_src, .to = .present }});
+            try cmd.submit();
+            try fx.device.endFrame();
+            fx.device.waitIdle();
+            // Made with the target on the first frame that blooms: 16 and 8 texels a side.
+            try testing.expectEqual(@as(u32, 2), fx.renderer.bloom.count);
+            if (rhi.backend == .null) continue;
+            const bytes = try fx.device.mapBuffer(readback);
+            defer fx.device.unmapBuffer(readback);
+            const expected = displayToned(format, tone_mod.tonePixel(.neutral, null, null, tone_mod.bloomMix(color, color, 0.5)));
+            for ([_]usize{ 0, 16 * material_test_size + 16, material_test_size * material_test_size - 1 }) |at| {
+                try testing.expect(texelMatches(expected, bytes[at * 4 ..][0..4].*));
+            }
+        }
+        // A new size drops the chain, and the next frame that blooms remakes it for that size.
+        try fx.renderer.ensureTargets(.{ .width = 64, .height = 64 });
+        try testing.expectEqual(@as(u32, 0), fx.renderer.bloom.count);
+        if (rhi.backend == .metal) {
+            const glowing = try toneSceneHash(samples, handle, &fx);
+            try testing.expectEqual(@as(u32, 2), fx.renderer.bloom.count);
+            try testing.expect(glowing != try toneSceneHash(samples, null, &fx));
+        }
+    }
+}
+
+test "a target too small for one bloom level draws its tone without bloom" {
+    var fx = try TestFixture.init(1, material_test_size);
+    defer fx.deinit();
+    const handle = try fx.renderer.createTone(.{ .bloom = .{ .strength = 0.5 } });
+    defer fx.renderer.destroyTone(handle);
+    const readback = try fx.device.createBuffer(.{ .size = material_test_bytes, .usage = .{ .copy_dst = true }, .memory = .readback });
+    defer fx.device.destroyBuffer(readback);
+    var view = testView(12);
+    view.clear_color = .{ 0.5, 0.3, 0.2, 1 };
+    view.tone = handle;
+    try fx.renderer.begin(view);
+    const frame = try fx.device.beginFrame();
+    const cmd = try fx.device.beginCommandBuffer();
+    try fx.renderer.prepare(cmd, frame);
+    try fx.renderer.recordFrame(cmd, frame, false);
+    try cmd.textureBarrier(&.{.{ .texture = frame.surface_texture, .from = .present, .to = .copy_src }});
+    try cmd.copyTextureToBuffer(.{ .src = frame.surface_texture, .size = .{ .width = material_test_size, .height = material_test_size }, .dst = readback });
+    try cmd.textureBarrier(&.{.{ .texture = frame.surface_texture, .from = .copy_src, .to = .present }});
+    try cmd.submit();
+    try fx.device.endFrame();
+    fx.device.waitIdle();
+    try testing.expectEqual(@as(u32, 0), fx.renderer.bloom.count);
+    if (rhi.backend == .null) return;
+    const bytes = try fx.device.mapBuffer(readback);
+    defer fx.device.unmapBuffer(readback);
+    const expected = displayToned(fx.device.capabilities().surface_format, tone_mod.tonePixel(.neutral, null, null, .{ 0.5, 0.3, 0.2 }));
+    try testing.expect(texelMatches(expected, bytes[(5 * material_test_size + 5) * 4 ..][0..4].*));
+}
+
+test "a tone whose bloom has no strength draws the no-tone frame bit for bit and makes no chain" {
+    if (rhi.backend != .metal) return;
+    for ([_]struct { samples: u32, hash: u64 }{ .{ .samples = 1, .hash = 0xe1059dc091493fb9 }, .{ .samples = 4, .hash = 0x2f12d08685906bbe } }) |case| {
+        var fx = try TestFixture.init(case.samples, material_test_size);
+        defer fx.deinit();
+        const dark = try fx.renderer.createTone(.{ .bloom = .{ .strength = 0, .radius = 2 } });
+        defer fx.renderer.destroyTone(dark);
+        try testing.expectEqual(case.hash, try toneSceneHash(case.samples, dark, &fx));
+        try testing.expectEqual(@as(u32, 0), fx.renderer.bloom.count);
+    }
+}
+
+test "a tone refuses a bloom outside its record's ranges" {
+    var fx = try TestFixture.init(1, material_test_size);
+    defer fx.deinit();
+    for ([_]asset.tone.Bloom{
+        .{ .strength = -0.1 },
+        .{ .strength = 1.5 },
+        .{ .strength = std.math.nan(f32) },
+        .{ .radius = 0.1 },
+        .{ .radius = 5 },
+        .{ .radius = std.math.inf(f32) },
+    }) |bloom| try testing.expectError(error.InvalidTone, fx.renderer.createTone(.{ .bloom = bloom }));
+    const fine = try fx.renderer.createTone(.{ .bloom = .{ .strength = 1, .radius = 4 } });
+    fx.renderer.destroyTone(fine);
+}
+
 test "a tone refuses a bad grade, a bad table, a stale handle and the submission window" {
     var fx = try TestFixture.init(1, 8);
     defer fx.deinit();
@@ -5910,8 +6312,12 @@ test "the table's strip puts slice b's row g at texels (r + size b, g)" {
         const want = lut.texels[((b * 3 + g) * 3 + r) * 4 ..][0..4];
         try testing.expectEqualSlices(u8, std.mem.sliceAsBytes(want), strip[at..][0..8]);
     };
-    try testing.expectEqual(@as(usize, 112), @sizeOf(ToneConstants));
+    // The bloom lane fills the 128 bytes every backend guarantees (`rhi.max_inline_constant_bytes`).
+    try testing.expectEqual(@as(usize, rhi.max_inline_constant_bytes), @sizeOf(ToneConstants));
     try testing.expectEqual(@as(usize, 96), @offsetOf(ToneConstants, "mode"));
+    try testing.expectEqual(@as(usize, 112), @offsetOf(ToneConstants, "bloom"));
+    try testing.expectEqual(@as(f32, 0.3), toneConstants(.{ .bloom = .{ .strength = 0.3 } }).bloom[0]);
+    try testing.expectEqual(@as(usize, 16), @sizeOf(BloomConstants));
     const constants = toneConstants(.{ .curve = .agx, .grade = tone_mod.Folded.identity, .lut = &lut });
     try testing.expectEqual([4]u32{ 1, 1, 3, 0 }, constants.mode);
     try testing.expectEqual(@as(f32, 1), constants.white_balance[0][3]);

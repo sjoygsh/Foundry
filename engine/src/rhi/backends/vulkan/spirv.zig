@@ -62,6 +62,9 @@ pub const Profile = enum {
     // M41's sky pass (`environment.md` §9).
     sky_vertex,
     sky_fragment,
+    // M42's bloom chain (`tone.md` §6), drawn by the tone pass's vertex stage.
+    bloom_down,
+    bloom_up,
     // M41's layered-texture readback tests in the backend, not engine shading (`environment.md` §3).
     layered_vertex,
     cube_fragment,
@@ -393,7 +396,7 @@ pub fn validateProfile(bytes: []const u8, profile: Profile) Error!void {
         .shadow_vertex_0, .shadow_vertex_1, .shadow_vertex_2, .shadow_vertex_3 => .vertex,
         .shadow_fragment_0, .shadow_fragment_1, .shadow_fragment_2 => .fragment,
         .sprite_vertex, .quad_vertex, .unlit_vertex, .unlit_color_vertex, .unlit_uv_vertex, .unlit_uv_color_vertex, .lit_vertex_0, .lit_vertex_1, .lit_vertex_2, .lit_vertex_3, .lit_vertex_4, .lit_vertex_5, .lit_vertex_6, .lit_vertex_7, .tone_vertex, .sky_vertex, .layered_vertex => .vertex,
-        .sprite_fragment, .quad_fragment, .unlit_fragment, .unlit_mask_fragment, .lit_fragment_0, .lit_fragment_1, .lit_fragment_2, .lit_fragment_3, .tone_fragment, .particle_fragment, .particle_mask_fragment, .sky_fragment, .cube_fragment, .array_fragment => .fragment,
+        .sprite_fragment, .quad_fragment, .unlit_fragment, .unlit_mask_fragment, .lit_fragment_0, .lit_fragment_1, .lit_fragment_2, .lit_fragment_3, .tone_fragment, .particle_fragment, .particle_mask_fragment, .sky_fragment, .cube_fragment, .array_fragment, .bloom_down, .bloom_up => .fragment,
     };
     try require(try hasEntry(bytes, stage, "main"));
 
@@ -554,6 +557,25 @@ pub fn validateProfile(bytes: []const u8, profile: Profile) Error!void {
             try require(try hasLocatedVariable(bytes, 0, Storage.output));
             try require(try bindingHasType(bytes, 0, 0, Storage.uniform_constant, Op.type_image));
             try require(try bindingHasType(bytes, 0, 1, Storage.uniform_constant, Op.type_sampler));
+            // The tone's table, the bloom chain's level 1, and the bloom lane after `mode`.
+            inline for (1..3) |set| {
+                try require(try bindingHasType(bytes, set, 0, Storage.uniform_constant, Op.type_image));
+                try require(try bindingHasType(bytes, set, 1, Storage.uniform_constant, Op.type_sampler));
+            }
+            const constants = try namedId(bytes, "ToneConstants") orelse return error.DecorationMismatch;
+            try require(try hasDecoration(bytes, constants, Decoration.block));
+            try require(try hasMemberDecoration(bytes, constants, 4, Decoration.offset, 96));
+            try require(try hasMemberDecoration(bytes, constants, 5, Decoration.offset, 112));
+        },
+        // One source level and its sampler, and the radius and Karis's switch as constants.
+        .bloom_down, .bloom_up => {
+            try require(try hasLocatedVariable(bytes, 0, Storage.input));
+            try require(try hasLocatedVariable(bytes, 0, Storage.output));
+            try require(try bindingHasType(bytes, 0, 0, Storage.uniform_constant, Op.type_image));
+            try require(try bindingHasType(bytes, 0, 1, Storage.uniform_constant, Op.type_sampler));
+            const constants = try namedId(bytes, "BloomConstants") orelse return error.DecorationMismatch;
+            try require(try hasDecoration(bytes, constants, Decoration.block));
+            try require(try hasMemberDecoration(bytes, constants, 0, Decoration.offset, 0));
         },
     }
 }

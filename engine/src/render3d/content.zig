@@ -639,7 +639,7 @@ pub const Content = struct {
             const record = self.assets.store.lookup(id) orelse break :blk "its record is not in any loaded package";
             if (!record.schema_id.eql(asset.tone.tone_schema.id)) break :blk "its record is not a foundry:tone";
             const decoded = asset.tone.decodeTone(record.fields) catch |err| break :blk asset.tone.describe(err);
-            var desc: renderer_mod.ToneDesc = .{ .name = id, .curve = decoded.curve };
+            var desc: renderer_mod.ToneDesc = .{ .name = id, .curve = decoded.curve, .bloom = decoded.bloom };
             if (decoded.grade) |grade_id| {
                 const grade_record = self.assets.store.lookup(grade_id) orelse break :blk "names a grade that is not in any loaded package";
                 if (!grade_record.schema_id.eql(asset.tone.grade_schema.id)) break :blk "names a grade that is not a foundry:color_grade";
