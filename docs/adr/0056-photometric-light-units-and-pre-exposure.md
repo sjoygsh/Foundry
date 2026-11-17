@@ -89,3 +89,13 @@ the surface's hardware sRGB encode. There is no tone-map setting.
   would be a wider target, not a change of units.
 - Importing `KHR_lights_punctual` finds any field that does not map directly.
 - Auto-exposure is added and needs exposure somewhere other than the lit shader.
+
+## Note — 2026-11-18: the tone-map decision, superseded in part by ADR-0093
+
+"One tone map, Khronos PBR Neutral … There is no tone-map setting" is amended by
+[ADR-0093](0093-tone-is-a-record-a-frame-names.md), implemented in M42.
+- **The record:** a frame may name a `foundry:tone` choosing Neutral or AgX, with bloom and a
+  grade.
+- **What is unchanged:** a frame naming none is this ADR's frame bit for bit, and the units and
+  the pre-exposure of lit output stand. Auto-exposure answers `exposure_ev100`, so exposure
+  still lives where this ADR put it ([ADR-0092](0092-exposure-is-measured-by-the-renderer-and-adapted-by-a-value.md)).

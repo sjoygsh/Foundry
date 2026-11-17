@@ -1,7 +1,13 @@
 # Foundry Project State
 
 **Last updated:** 2026-11-18
-**Current handoff: M42 Step 8 of 9 is complete** (2026-11-18). Stop before Step 9: close M42 (resolve the originating documents' discrepancies, ADR-0092/0093 implemented in CLAUDE.md §4.1, §4.3 and §9, the roadmap and design index, clean the PC's `src\Foundry-m42` and `m42` scratch, tag `m42`). After M42: M43, M44, then M45 resumes at its Step 10.
+**Current handoff: M42 is complete (2026-11-18, tag `m42`, not pushed).** Next is M43's design (Text I), then M44, then M45 resumes at its Step 10 (ADR-0091).
+
+**M42 Step 9 is done (2026-11-18): M42 closed.**
+- **Dated notes** resolve the discrepancies in `light.md`, ADR-0056, `environment.md` and `render3d.md`.
+- **CLAUDE.md:** §4.1 marks ADR-0092 and ADR-0093 implemented, §4.3 names M42's additions, and §9 adds M42.
+- **`AGENTS.md`** gains M42's runs, and §14's owners are written into the roadmap.
+- **Clean-up:** the PC's M42 clone and scratch are removed. No code changed, so the bar is Step 8's.
 
 **M42 Step 8 is done (2026-11-18): Windows/Vulkan,** on the Arc PC, by `scripts/m42/windows.ps1`.
 - **Found and fixed:** the bloom up chain read wrong on Vulkan when it followed the down chain in one command buffer. It had loaded and blended into levels sampled earlier in that buffer. Up levels are now their own textures, each written once with no blend or load; the sum is the same.

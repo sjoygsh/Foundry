@@ -1017,3 +1017,16 @@ M41 ([`environment.md`](environment.md)) has done what this design left to it:
 - **Tangents:** Foundry's MikkTSpace port in `asset` (ADR-0086) generates them, and §6's refusal of
   a `normalTexture` without `TANGENT` is corrected: import generates tangents and says so.
 - **§14's sky and image-based lighting:** done. HDR sources are M116's, and probes M87's.
+
+## Note — 2026-11-18, M42 closed: §3's single tone map and §7.4's single pass
+
+M42 ([`tone.md`](tone.md), ADR-0093) has done what §3 left additive:
+- **"There is one tone map, not an enum" is superseded.** A frame may name a `foundry:tone`,
+  which chooses Neutral or AgX, a fixed or automatic exposure, bloom, and a grade with an
+  optional display table. A frame naming none is this design's frame bit for bit, pinned by hash
+  on Metal from tag `m41`'s shader.
+- **§7.4's tone-map pass is no longer the only pass after the world.** When the frame's tone
+  blooms or measures, a chain of half-size passes runs between the world and the tone map. The
+  measurement copies one of its levels to the CPU, read `frames_in_flight` frames later.
+  `FrameView.exposure_ev100` stays the one exposure input: an automatic tone's
+  `render3d.Exposure` answers it (ADR-0092).

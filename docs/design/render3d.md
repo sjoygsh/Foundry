@@ -1265,3 +1265,21 @@ order no longer decides what is visible. M20's design has not begun.
 - a sky pass after opaque draws and before blended ones;
 - `Content.modelLights`, which writes a model's placed lights for the game to submit;
 - `Stats.environment` and `Stats.sky_drawn`.
+
+## Note — 2026-11-18, M42 closed: tones, bloom and the measurement
+
+`render3d` gained, in M42 ([`tone.md`](tone.md), ADR-0092, ADR-0093):
+- **The pass list, after the world:**
+  - the bloom chain's down passes, up to six half-size levels;
+  - the copy of the measured level into its slot's readback buffer;
+  - the up passes, each into its own texture;
+  - the tone pass, which now mixes bloom and applies the curve, the grade and the display table.
+  
+  A frame whose tone neither blooms nor measures records none of the new passes.
+- **Tones:** `ToneHandle` and `ToneDesc`, made by `createTone` and changed in place by
+  `writeTone`, and `FrameView.tone`. `Content.acquireTone` resolves a tone, its grade and the
+  grade's `.flut` table by ID.
+- **Exposure:** `Renderer.measurement()` gives the latest metered luminance. `render3d.Exposure`
+  is the value a game steps toward it, and `render3d/tone.zig` holds every CPU reference.
+- **`Stats`:** the tone, its curve, the EV100, the measured luminance and its age, and the bloom
+  levels.

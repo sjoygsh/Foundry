@@ -573,6 +573,22 @@ Run them when `anim`, `scene.animation`, `asset.Rigs`, a machine or either sampl
     `FOUNDRY_SANDBOX3D_KEYS=f3@1`, the yard by `y@1`. With environments, p95 4.27/4.45/0.59 ms on
     the M5 and 1.82/1.97/1.21 ms on the i3, against 16.67 ms.
 
+- **M42's tones.** Run them when the tone pass, the bloom chain, the measurement, `Exposure`, a
+  tone, grade or table record, or either sample's tone changes. The readbacks (each curve, the
+  grade and the table, the chain against `tone.bloomChain`, a uniform frame metered within 1%)
+  run under Metal and Vulkan only. A frame naming no tone is pinned on Metal by hash to M41's.
+  - `sandbox3d --tone=off` names no tone and draws at the config's EV, which is M41's frame. A
+    court config without `tone` is its off. The exits print `tone: on; N frames with the yard's
+    tone, M with the room's; EV100 a to b` with each cut's time to 90%, and the court prints
+    `tone: N of M frames drew with …`. A tour or scripted play that drew no frame with the tone
+    its content names fails.
+  - On null the measurement reads zeros, so the EV sits at its floor. That proves the plumbing,
+    not the picture.
+  - The budget runs are M41's, on and off: with tones, frame work p95 4.92/4.99/3.16 ms on the M5
+    and 2.07/2.22/1.40 ms on the i3, against 16.67 ms.
+  - `sandbox3d-test` loads the `dusk` mod's compiled package, its `.cube` table included, which
+    `scripts/m42/make_dusk_lut.py` writes.
+
 On the Windows target, `scripts/m31/windows.ps1` runs M30's and M31's, with M31's court runs,
 `scripts/m32/windows.ps1` runs M32's, with both samples' navigation runs,
 `scripts/m33/windows.ps1` runs M33's, with the crowd, `marsh` and the warden's endings, and
@@ -586,7 +602,8 @@ runs M39's: the tour at four cascades and at one, the yard's five budget runs an
 40 m, and `scripts/m40/windows.ps1` runs M40's: the tour with local shadows on and off, the
 room's six runs and the court's endings with every beacon casting, and
 `scripts/m41/windows.ps1` runs M41's: the tour with environments on and off, the room's, the
-orbit's and the yard's budget runs, and the court's endings under its night. The Mac compares the install's
+orbit's and the yard's budget runs, and the court's endings under its night, and
+`scripts/m42/windows.ps1` runs M42's: the same with tones in place of environments. The Mac compares the install's
 content hashes with its own. Each milestone's `-setup.ps1` clones and checks out
 unpushed commits from a bundle, and its `-launch.ps1` runs the desktop half from the scheduled
 task.

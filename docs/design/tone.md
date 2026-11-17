@@ -1,6 +1,6 @@
 # Design: M42 — Tone and exposure: a second tone map, auto-exposure, bloom and colour grading
 
-**Status:** Accepted 2026-11-17, when the owner asked for Step 1, with §13 as written. Steps 1–3 are done; each step's Resolution follows §14.
+**Status:** Complete 2026-11-18, tag `m42`. Accepted 2026-11-17, when the owner asked for Step 1, with §13 as written; all nine steps are done, each step's Resolution following §14.
 **Date:** 2026-11-17
 **Baseline:** `1ddb888`, tag `m41`. M0–M41 are complete; M45 is parked after its Step 9
 (ADR-0091).
@@ -922,3 +922,15 @@ task. All 21 runs passed, and the install's hashes were unchanged after them:
 **The Mac's bar after the fix:** null 3,255/3,265 (ten skips), Metal 3,288/3,309 (21 skips),
 `zig fmt`, every check, the four samples, `fdt-check`, `sandbox3d-test` 83/84, `court-test`
 98/100, `integration-test` on Metal 172/180, the five Vulkan checks, and `dist -Dapp=court`.
+
+## Resolution — Step 9: Close M42 (2026-11-18)
+
+- **Contract discrepancies resolved by dated notes:** `light.md` (§3's single tone map, §7.4's
+  single pass), ADR-0056 (the tone-map line, amended by ADR-0093), `environment.md` §15's M42
+  line, and `render3d.md`'s pass list.
+- **ADR-0092 and ADR-0093** are marked implemented, with CLAUDE.md §4.1's rows. §4.3 names M42's
+  additions to `asset`, `author` and `render3d`, and §9 adds M42.
+- **`AGENTS.md`** gains M42's runs and `scripts/m42/windows.ps1`.
+- **§14's owners are in their roadmap rows:** M48, M75, M84, M85, M87 and M94.
+- **The PC** holds no M42 clone or scratch; the Mac's scratch is clean.
+- No code changed, so the bar is Step 8's.

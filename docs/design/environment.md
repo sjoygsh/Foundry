@@ -1482,3 +1482,12 @@ The roadmap's note on pairs and the design index rows of M41 and M45 say the sam
 
 **No code changed** in this step, so the bar is Step 9's. Tag `m41`, pushed with `main` and tag
 `m40` on the owner's instruction.
+
+## Note — 2026-11-18, M42 closed: §15's tone line
+
+§15 gave M42 "a second tone map, auto-exposure, bloom and colour grading", measured against the
+bright skies. [`tone.md`](tone.md) did them:
+- **The skies:** the yard's and the room's are drawn through tones with automatic exposure, and
+  the court's night through one held within a stop of its EV.
+- **Measured on both machines:** Neutral rolls the sky off as this design expected, and the
+  exposure settles within 0.1 EV of each other on the M5 and the Arc.

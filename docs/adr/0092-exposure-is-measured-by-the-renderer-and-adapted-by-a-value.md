@@ -1,6 +1,6 @@
 # ADR-0092: Exposure is measured by the renderer and adapted by a value the game steps
 
-**Status:** Accepted 2026-11-17, when the owner requested M42 Step 1
+**Status:** Accepted 2026-11-17, when the owner requested M42 Step 1; implemented in M42 (2026-11-18, tag `m42`)
 **Date:** 2026-11-17
 **Informed by:** ADR-0056, ADR-0013, ADR-0070, ADR-0071, `docs/design/tone.md` §5
 

@@ -1,6 +1,6 @@
 # ADR-0093: The camera's response is a record a frame names
 
-**Status:** Accepted 2026-11-17, when the owner requested M42 Step 1
+**Status:** Accepted 2026-11-17, when the owner requested M42 Step 1; implemented in M42 (2026-11-18, tag `m42`)
 **Date:** 2026-11-17
 **Amends:** ADR-0056's "one Neutral tone map before sRGB"
 **Informed by:** ADR-0056, ADR-0083, ADR-0084, ADR-0053, `docs/design/tone.md` §3, §4, §6–§8
