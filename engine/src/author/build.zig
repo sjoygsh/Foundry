@@ -395,8 +395,9 @@ fn compileCandidate(ctx: Compile, candidate_root: []const u8, diags: *Diagnostic
         try writeNew(ctx, candidate_root, source_path, bytes);
     }
 
-    // Ordinary assets are both compiler inputs and runtime products. Authoring-format grids
-    // are inputs only; the compiler emits their `.fgrid` products into `generated`.
+    // Ordinary assets are both compiler inputs and runtime products. Authoring-format grids and
+    // `.cube` tables are inputs only; the compiler emits their `.fgrid` and `.flut` products
+    // into `generated`.
     for (walk.assets.items) |path| {
         const read = try readSnapshotFile(ctx, ctx.source_root, path, &budget);
         defer ctx.gpa.free(read);
@@ -407,13 +408,14 @@ fn compileCandidate(ctx: Compile, candidate_root: []const u8, diags: *Diagnostic
         defer ctx.gpa.free(runtime_path);
         try writeNew(ctx, candidate_root, runtime_path, read);
     }
-    for (walk.grids.items) |path| {
+    for ([_][]const []const u8{ walk.grids.items, walk.luts.items }) |inputs| for (inputs) |path| {
         const read = try readSnapshotFile(ctx, ctx.source_root, path, &budget);
         defer ctx.gpa.free(read);
         const source_path = try prefixed(ctx.gpa, "source", path);
         defer ctx.gpa.free(source_path);
         try writeNew(ctx, candidate_root, source_path, read);
-    }
+    };
+
     // glTF and its otherwise-unclassified sidecars are authoring inputs only. External PNGs
     // are already in `assets` above and therefore enter both source and runtime.
     for (walk.models.items) |path| {
@@ -521,6 +523,7 @@ fn verifyLocalSnapshot(ctx: Compile, candidate_root: []const u8, first: *const c
     if (!samePaths(first.sources.items, again.sources.items) or
         !samePaths(first.assets.items, again.assets.items) or
         !samePaths(first.grids.items, again.grids.items) or
+        !samePaths(first.luts.items, again.luts.items) or
         !samePaths(first.models.items, again.models.items) or
         !samePaths(first.auxiliary.items, again.auxiliary.items))
     {
@@ -530,6 +533,7 @@ fn verifyLocalSnapshot(ctx: Compile, candidate_root: []const u8, first: *const c
     for (ctx.documents) |*document| if (document.on_disk) try checkDocumentDisk(ctx, document, diags);
     for (first.assets.items) |path| try compareOriginalToSnapshot(ctx, candidate_root, ctx.source_root, path, diags);
     for (first.grids.items) |path| try compareOriginalToSnapshot(ctx, candidate_root, ctx.source_root, path, diags);
+    for (first.luts.items) |path| try compareOriginalToSnapshot(ctx, candidate_root, ctx.source_root, path, diags);
     for (first.models.items) |path| try compareOriginalToSnapshot(ctx, candidate_root, ctx.source_root, path, diags);
     for (first.auxiliary.items) |path| try compareOriginalToSnapshot(ctx, candidate_root, ctx.source_root, path, diags);
 }

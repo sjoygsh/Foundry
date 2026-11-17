@@ -924,6 +924,14 @@ pub fn build(b: *std.Build) void {
                 });
                 walk_test_options.addOptionPath("orbiter_package", orbiter.fpk);
                 walk_test_options.addOptionPath("orbiter_generated", orbiter.generated);
+                // M41's and M42's content-only evening (`tone.md` §10): its tone, grade and table.
+                const dusk = release.compilePackage(b, fpack, .{
+                    .dir = "samples/sandbox3d/testdata/mods/dusk",
+                    .stem = "dusk",
+                    .dependencies = &.{ core_compiled.?.fpk, compiled.fpk },
+                });
+                walk_test_options.addOptionPath("dusk_package", dusk.fpk);
+                walk_test_options.addOptionPath("dusk_generated", dusk.generated);
                 // M29's content-only effects mod (`particles.md` §8).
                 const embers = release.compilePackage(b, fpack, .{
                     .dir = "samples/sandbox3d/testdata/mods/embers",

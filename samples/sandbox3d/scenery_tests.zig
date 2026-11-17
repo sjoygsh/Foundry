@@ -41,6 +41,8 @@ test "the shipped scenery names both environments, fourteen sphere materials and
     const s = try readSource(shipped);
     try testing.expect(s.outdoors.eql(id("sandbox3d:environments.day")));
     try testing.expect(s.indoors.eql(id("sandbox3d:environments.room")));
+    try testing.expect(s.outdoors_tone.eql(id("sandbox3d:tones.day")));
+    try testing.expect(s.indoors_tone.eql(id("sandbox3d:tones.room")));
     try testing.expect(s.lamp.eql(id("sandbox3d:models.lamp")));
     try testing.expect(s.dielectric[0].eql(id("sandbox3d:materials.sphere.d0")));
     try testing.expect(s.metal[6].eql(id("sandbox3d:materials.sphere.m6")));
@@ -62,6 +64,9 @@ test "the camera inside the room's walls is indoors, and anywhere else outdoors"
     try testing.expect(s.environmentFor(.init(0, 3.5, 0)).eql(s.outdoors));
     try testing.expect(s.environmentFor(.init(70, 1.6, 0)).eql(s.outdoors));
     try testing.expect(s.environmentFor(.init(-20, 1.6, 0)).eql(s.outdoors));
+    // M42's tones are chosen the same way.
+    try testing.expect(s.toneFor(.init(0, 1.6, 0)).eql(s.indoors_tone));
+    try testing.expect(s.toneFor(.init(70, 1.6, 0)).eql(s.outdoors_tone));
     // A record without one has none there.
     const without = try std.mem.replaceOwned(u8, testing.allocator, shipped, "    indoors  sandbox3d:environments.room\n", "");
     defer testing.allocator.free(without);

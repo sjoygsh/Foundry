@@ -718,3 +718,88 @@ All passed first time.
 **Bar:** null 3,251/3,261 (ten skips), Metal 3,284/3,305 (21 skips), `zig fmt`, every check,
 the four samples, `fdt-check`, `sandbox3d-test` 80/81, `court-test` 97/99, `integration-test`
 on Metal 172/180 (eight skips), and the five Vulkan checks.
+
+## Resolution — Step 6: sandbox3d, on Metal (2026-11-17)
+
+**Added.**
+- **Content:**
+  - `content/tones.fdt`: `sandbox3d:tones.day` and `sandbox3d:tones.room`, both Neutral, with
+    automatic exposure (start 6; day 3 to 15, room 1 to 12) and bloom at 0.04.
+  - The scenery record gains `outdoors_tone` and `indoors_tone`.
+- **`scenery.zig`:**
+  - it chooses a tone with the environment, by where the camera is, and acquires both whole;
+  - it owns one `render3d.Exposure`, stepped by simulation time (`advance` on each tick, I9);
+  - at a cut between the tones it keeps its EV, clamped into the new range, and adapts from
+    there;
+  - it counts the frames each tone drew, and times each cut's adaptation.
+- **`main.zig`:**
+  - `--tone=off`;
+  - the frame's `tone`, and `exposure_ev100` from the scenery;
+  - the tour's tone check: with tones on, frames drew with both; off, with neither;
+  - the exit's lines: the frames per tone, the EV range, and each cut's time to 90%.
+- **The `dusk` mod:** `tones.fdt` overrides the day's tone whole by its ID: AgX, bloom 0.05,
+  automatic from EV 4, and `dusk:grades.evening` (4300 K, contrast 1.08, saturation 1.1, a warm
+  slope). The grade names `dusk:luts.dusk`, which `author` compiles from `luts/dusk.cube`, a 17³
+  evening look written by `scripts/m42/make_dusk_lut.py`. The build now compiles `dusk` for the
+  sample's tests.
+- **`tone_tests.zig`:**
+  - the shipped tones as the scenery acquires them;
+  - the exposure across a yard→room cut, against the exponential at the records' speeds;
+  - `--tone=off`;
+  - `dusk` loaded from its compiled package, re-read behind the same handle as AgX, graded,
+    with its 17³ table.
+
+**Fixed, from Step 1.** `author`'s build snapshot, the path `fpack` takes, copied a package's
+`.grid` inputs but never its `.cube` ones, so a package built by `fpack` had no table. Step 1's
+test called the compiler directly and missed it. The snapshot and its verification now carry
+`.cube` files as they carry grids, and the service's background-build test now holds the
+`.flut` equal on all three paths: direct, synchronous and background.
+
+**What the design had not settled, and the answers.**
+- **The config's `exposure_ev100` stays, as the `--tone=off` value**, rather than moving into
+  the tone records as §8 had it. Off has to be M41's frame exactly, and that frame's EV is the
+  config's. The tones carry their own starting EV.
+- **The tones are named by the scenery record, beside the environments**, since §10 chooses
+  them "with the environment by the camera". The config names none.
+- **The exposure adapts by simulation time**, so a headless tour's EV trace is the same every
+  run, and rendering never reads the clock.
+
+**The tour, headless on null:** every pin held with tones on and off. On, 1,604 frames drew with
+the yard's tone and 496 with the room's; off, none did. On null the measurement reads zeros, so
+the EV falls to the room's floor. That proves the plumbing, not the picture.
+
+**Windowed on the M5,** from a relocated, read-only ReleaseSafe install, as M41's runs were made.
+Each run was 900 frames, with saves redirected to scratch. The last 240 frames of each:
+
+| Run | Tone | Frame work, median / p95 (max) | Pacing p95 | Skipped |
+| --- | --- | --- | --- | --- |
+| The room, walking | room's, 899 frames, EV 5.94 to 8.55 | 4.701 / 4.920 ms (5.065) | 17.39 ms | 0 |
+| The room, `--tone=off` | none | 4.081 / 4.262 ms (4.414) | 17.09 ms | 0 |
+| The orbit | day's, 848 frames, EV 6.00 to 8.72 | 4.807 / 4.992 ms (5.135) | 17.06 ms | 0 |
+| The orbit, `--tone=off` | none | 4.190 / 4.481 ms (4.762) | 17.27 ms | 0 |
+| The yard | day's, 898 frames, EV 5.99 to 9.05 | 2.913 / 3.159 ms (3.268) | 17.39 ms | 0 |
+| The yard, `--tone=off` | none | 2.025 / 2.401 ms (2.564) | 17.41 ms | 0 |
+
+- **Pacing holds M41's:** median 16.66 ms in every run, p95 17.06 to 17.41 ms against M41's 16.67
+  to 17.21 ms, and nothing skipped. A tone costs 0.6 to 0.9 ms of CPU frame work, mostly
+  recording the chain's passes. No run measured more than 5.14 ms of the frame's 16.67.
+- **The adaptation:**
+  - the cut from the room into the yard darkened from EV 6.00 to 8.98 and reached 90% in 2.17 s.
+    At `speed_down` 1, an exponential takes `ln 10` = 2.30 s, so the yard is within its time;
+  - the orbit, whose scene moves while it adapts, took 2.47 s to 8.61;
+  - inside the room the measured EV is about 8.5, close to the yard's, so the tour's walks
+    between them step by under half a stop and are not timed. That is the room's lighting, not
+    a limit of the exposure.
+- **The windowed tour** passed its tone check. Its frames are not paced, as no tour's are.
+
+**Guards broken, each failing (5):**
+- the snapshot dropping `.cube` inputs, which failed `dusk`'s compile;
+- the EV not kept across a cut;
+- the tone choice swapped;
+- the exposure ignoring time;
+- tone frames never counted, which failed the headless tour's tone check.
+
+**Bar:** null 3,254/3,264 (ten skips), Metal 3,287/3,308 (21 skips), `zig fmt`, every check,
+the four samples, `fdt-check`, `sandbox3d-test` 83/84, `court-test` 97/99, `integration-test` on
+Metal 172/180, the Vulkan `check`s for Windows and Linux, and `dist -Dapp=court`. The headless
+tour passes on and off with M41's player `b85b52c97d259db4` and walker `655e865f98779129`.

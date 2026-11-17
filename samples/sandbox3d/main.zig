@@ -321,7 +321,7 @@ pub fn main(init: std.process.Init) !void {
         if (!options.parse(arg)) {
             var buffer: [256]u8 = undefined;
             var err = std.Io.File.stderr().writer(init.io, &buffer);
-            err.interface.writeAll("usage: sandbox3d [--msaa=1|4] [--cull=on|off] [--shadows=off] [--shadow-cascades=1|2|3|4] [--shadow-tint] [--shadow-proof] [--local-shadows=off] [--penumbra=off] [--environment=off]\n") catch {};
+            err.interface.writeAll("usage: sandbox3d [--msaa=1|4] [--cull=on|off] [--shadows=off] [--shadow-cascades=1|2|3|4] [--shadow-tint] [--shadow-proof] [--local-shadows=off] [--penumbra=off] [--environment=off] [--tone=off]\n") catch {};
             err.interface.flush() catch {};
             // A mistyped command line is the operator's to fix, not a crash to trace.
             std.process.exit(2);
@@ -349,6 +349,8 @@ const Options = struct {
     penumbra: bool = true,
     /// A frame names the scenery's environment, M41 (`environment.md` §10); off names none.
     environment: bool = true,
+    /// A frame names the scenery's tone, M42 (`tone.md` §10); off names none, M41's frame.
+    tone: bool = true,
 
     /// False for anything this sample does not take.
     fn parse(self: *Options, arg: []const u8) bool {
@@ -374,6 +376,8 @@ const Options = struct {
             self.penumbra = false;
         } else if (std.mem.eql(u8, arg, "--environment=off")) {
             self.environment = false;
+        } else if (std.mem.eql(u8, arg, "--tone=off")) {
+            self.tone = false;
         } else return false;
         return true;
     }
@@ -615,6 +619,15 @@ fn run(gpa: std.mem.Allocator, env: []const platform.os.EnvVar, options: Options
                 return error.EnvironmentTourFailed;
             }
             log.info("tour: environment pass ({s})", .{if (sample.scenery.enabled) "the yard's and the room's skies drawn" else "no sky drawn"});
+            // M42 (`tone.md` §10): with tones on, its frames drew with the yard's and the
+            // room's; with them off, with none.
+            const tones = sample.scenery.outdoor_tone_frames > 0 and sample.scenery.indoor_tone_frames > 0;
+            const no_tones = sample.scenery.outdoor_tone_frames == 0 and sample.scenery.indoor_tone_frames == 0;
+            if (if (sample.scenery.tones_enabled) !tones else !no_tones) {
+                log.warn("tour: FAIL tone ({d} yard frames, {d} room frames, tones {s})", .{ sample.scenery.outdoor_tone_frames, sample.scenery.indoor_tone_frames, if (sample.scenery.tones_enabled) "on" else "off" });
+                return error.ToneTourFailed;
+            }
+            log.info("tour: tone pass ({s})", .{if (sample.scenery.tones_enabled) "drawn with the yard's and the room's tones" else "no tone"});
         }
         log.info("tour: pass", .{});
         const walker = &sample.walkers[0];
@@ -759,6 +772,13 @@ fn report(gpa: std.mem.Allocator, engine: *app.Engine, sample: *Sample, skipped_
     // M41's (`environment.md` §11): how many frames drew each environment as their sky. A tour
     // walks the room and the yard, so with environments on it draws both, and with them off none.
     log.info("environment: {s}; {d} frames under the yard's sky, {d} under the room's", .{ if (sample.scenery.enabled) "on" else "off", sample.scenery.outdoor_frames, sample.scenery.indoor_frames });
+    // M42's (`tone.md` §10): the frames each tone drew, and the EV100 range the exposure moved in.
+    if (sample.scenery.ev_range) |r| {
+        log.info("tone: on; {d} frames with the yard's tone, {d} with the room's; EV100 {d:.2} to {d:.2}", .{ sample.scenery.outdoor_tone_frames, sample.scenery.indoor_tone_frames, r[0], r[1] });
+    } else log.info("tone: {s}; no frame drew with a tone", .{if (sample.scenery.tones_enabled) "on" else "off"});
+    for (sample.scenery.finishedAdaptations()) |cut| {
+        log.info("tone: cut {s} at EV100 {d:.2}, settled at {d:.2}, 90% in {d:.2}s against {d:.2}s at the record's speed", .{ if (cut.into_room) "into the room" else "into the yard", cut.from, cut.settled, cut.seconds, cut.expected });
+    }
     const stats = sample.world.frameStats();
     log.info("skinning: {d} draws, {d} vertices, {d} budget drops", .{ stats.skinned_draws, stats.skinned_vertices, stats.skin_budget_dropped });
     log.info("lighting: {d} lights, {d} shadow draws, {d} shadow culled", .{ stats.lights, stats.shadow_draws, stats.shadow_culled });
@@ -1224,7 +1244,7 @@ const Sample = struct {
             .panels = panels,
             .shadow_tint = options.shadow_tint,
             .local_shadows = options.local_shadows,
-            .scenery = .{ .enabled = options.environment },
+            .scenery = .{ .enabled = options.environment, .tones_enabled = options.tone },
             .penumbra = options.penumbra,
         };
     }
@@ -1418,6 +1438,8 @@ const Sample = struct {
             corner.step(engine, &self.world, s.tick, look);
         }
         self.orbit_angle = wrap(self.orbit_angle + self.settings.orbit_radians_per_second * dt);
+        // The exposure adapts by simulation time, so a run's EV trace is the same every time.
+        self.scenery.advance(dt);
         // Before the propagation in the orrery's step, so what it draws is this tick's.
         {
             const pacer_scope = engine.beginScope("animation.advance");
@@ -1903,7 +1925,10 @@ const Sample = struct {
             .target_size = pixels,
             .clear_color = self.settings.clear_linear,
             .ambient = if (!self.shadow_ground.isNone()) .{ 0.15, 0.15, 0.15 } else self.settings.lighting.ambient,
-            .exposure_ev100 = if (!self.shadow_ground.isNone()) null else self.settings.lighting.exposure_ev100,
+            // M42 (`tone.md` §10): the scenery's tone for where the camera is, and its exposure,
+            // adapted toward the renderer's latest measurement; the config's EV with tones off.
+            .exposure_ev100 = if (!self.shadow_ground.isNone()) null else self.scenery.exposureFor(position, self.settings.lighting.exposure_ev100, self.world.measurement()),
+            .tone = if (!self.shadow_ground.isNone()) null else self.scenery.tone(position),
             // M22's proof keeps its 20 m; the room and the yard take the config's.
             .shadow_distance = if (!self.shadow_ground.isNone()) 20 else self.settings.shadow_distance,
             .shadow_tint = self.shadow_tint,
@@ -2344,6 +2369,7 @@ test {
     _ = orrery_mod;
     _ = @import("light_settings.zig");
     _ = @import("scenery_tests.zig");
+    _ = @import("tone_tests.zig");
     _ = walk_mod;
     _ = @import("walk_tests.zig");
     _ = @import("extras_tests.zig");
@@ -2439,6 +2465,12 @@ test "sample proof switches are explicit and the last setting given wins" {
     try testing.expect(options.environment);
     try testing.expect(options.parse("--environment=off"));
     try testing.expect(!options.environment);
+    // M42's (`tone.md` §10): tones are on unless switched off.
+    try testing.expect(options.tone);
+    try testing.expect(options.parse("--tone=off"));
+    try testing.expect(!options.tone);
+    try testing.expect(!options.parse("--tone"));
+    try testing.expect(!options.parse("--tone=on"));
     for ([_][]const u8{ "--local-shadows", "--local-shadows=on", "--local-shadows=OFF", "--penumbra", "--penumbra=on", "--environment", "--environment=on", "--environment=OFF" }) |bad| {
         try testing.expect(!options.parse(bad));
     }

@@ -1,0 +1,22 @@
+# M42's tones (`docs/design/tone.md` §10, ADR-0092, ADR-0093): how the camera turns the frame's
+# light into the picture. The scenery record names one beside each environment, so the yard is
+# drawn with the day's and the room with the room's; `--tone=off` names neither, which is M41's
+# frame at the config's fixed `exposure_ev100`.
+#
+# Both are Neutral, as M22 drew, with automatic exposure: the renderer measures each frame and
+# the sample's `render3d.Exposure` adapts toward it, brightening at `speed_up` and darkening at
+# `speed_down` stops a second. The room's range reaches lower, so stepping in from the bright yard
+# opens up. Bloom is Jimenez's, with no threshold, at a strength that keeps the sun's specular on
+# the spheres and the lamp's spot soft. A mod overrides either by its ID, as `dusk` does the day's.
+
+foundry:tone sandbox3d:tones.day {
+    curve "neutral"
+    exposure { mode "auto" ev100 6 min_ev100 3 max_ev100 15 speed_up 3 speed_down 1 }
+    bloom { strength 0.04 radius 1 }
+}
+
+foundry:tone sandbox3d:tones.room {
+    curve "neutral"
+    exposure { mode "auto" ev100 6 min_ev100 1 max_ev100 12 speed_up 3 speed_down 1 }
+    bloom { strength 0.04 radius 1 }
+}

@@ -1,7 +1,17 @@
 # Foundry Project State
 
 **Last updated:** 2026-11-17
-**Current handoff: M42 Step 5 of 9 is complete** (2026-11-17). Stop before Step 6: sandbox3d on Metal (§10's `day` and `room` tones with automatic exposure and bloom, `--tone=off`, the `dusk` mod's AgX, grade and `.cube` table made by `scripts/m42/`, and the tour's check). No sample names a tone yet. After M42: M43, M44, then M45 resumes at its Step 10.
+**Current handoff: M42 Step 6 of 9 is complete** (2026-11-17). Stop before Step 7: the court (§10's `court:tones.night`, Neutral and automatic within a narrow range about the night's EV, bloom on the beacons, and `noon`'s own tone), with the owner's play. After M42: M43, M44, then M45 resumes at its Step 10.
+
+**M42 Step 6 is done (2026-11-17): sandbox3d on Metal.**
+- **The tones:** the yard and the room each have one, Neutral with automatic exposure and bloom, chosen with the environment by the camera.
+- **The exposure:** one `render3d.Exposure`, stepped by simulation time, keeping its EV across a cut.
+- **Switches and checks:** `--tone=off` draws M41's frame. The tour checks the tones its frames drew.
+- **The `dusk` mod:** it overrides the day's tone with AgX, a warm grade and a 17³ `.cube` written by `scripts/m42/make_dusk_lut.py`.
+- **Fixed from Step 1:** `author`'s build snapshot, which `fpack` uses, never copied `.cube` inputs.
+- **Windowed on the M5,** from a relocated, read-only ReleaseSafe install: pacing p95 17.06–17.41 ms, nothing skipped. Frame work is at most 5.14 ms, 0.6–0.9 ms above `--tone=off`. The cut into the yard reached 90% in 2.17 s, against `ln 10` = 2.30 s at `speed_down` 1.
+- **Guards:** five broken, each failing.
+- **Bar:** null 3,254/3,264 (ten skips), Metal 3,287/3,308 (21 skips), every check, the four samples, `fdt-check`, `sandbox3d-test` 83/84, `court-test` 97/99, `integration-test` 172/180, the two Vulkan `check`s, `dist -Dapp=court`, and the headless tour on and off (player `b85b52c97d259db4`, walker `655e865f98779129`, as M41).
 
 **M42 Step 5 is done (2026-11-17): the measurement and the overlay** (ADR-0092).
 - **The copy:** a tone with automatic exposure has its chain's first level no wider than 128 texels copied into its frame slot's readback buffer. The chain is drawn down as far as that level even with bloom off.

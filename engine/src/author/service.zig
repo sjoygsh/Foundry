@@ -961,6 +961,8 @@ fn openJobFixture(f: *Fixture, service: *Service) !Handle {
     );
     try f.write("records.fdt", "demo:item demo:one { name \"one\" }\n");
     try f.write("grids/town.grid", "1 1 1\n1 0 1\n1 1 1\n");
+    // M42: a `.cube` table, an input the snapshot must carry as it carries a grid.
+    try f.write("luts/evening.cube", "LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n0.9 0.8 0.7\n");
     return service.open(try f.root(), .{ .workspace = .{
         .output_root = try f.out(),
         .grants = .{ .edit = true, .save = true, .build = true },
@@ -1005,6 +1007,11 @@ test "a background build is the synchronous build's bytes and the compiler's, in
     const identity = try compiler_mod.compile(gpa, f.os, try f.root(), .{ .assets_out = try f.at("direct") }, &registry, &f.diags, &direct);
     defer gpa.free(identity.name);
     try testing.expectEqualSlices(u8, direct.items, sync_package);
+    const sync_lut = try readCandidate(f, &item.workspace, sync, "runtime/assets/luts/evening.flut");
+    defer gpa.free(sync_lut);
+    const direct_lut = try f.os.readFileConfined(gpa, try f.at("direct"), "luts/evening.flut", 1 << 20);
+    defer gpa.free(direct_lut.bytes);
+    try testing.expectEqualSlices(u8, direct_lut.bytes, sync_lut);
 
     for ([_]bool{ false, true }) |held| {
         // Held by the executor until run, or run as it starts.
@@ -1024,6 +1031,9 @@ test "a background build is the synchronous build's bytes and the compiler's, in
         const grid = try readCandidate(f, &item.workspace, build, "runtime/assets/grids/town.fgrid");
         defer gpa.free(grid);
         try testing.expectEqualSlices(u8, sync_grid, grid);
+        const lut = try readCandidate(f, &item.workspace, build, "runtime/assets/luts/evening.flut");
+        defer gpa.free(lut);
+        try testing.expectEqualSlices(u8, sync_lut, lut);
         try service.releaseJob(job);
         try testing.expectError(error.InvalidHandle, service.pollJob(job));
         try service.releaseBuild(handle, build);

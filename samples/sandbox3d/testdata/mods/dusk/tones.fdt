@@ -1,0 +1,21 @@
+# M42 (`docs/design/tone.md` §10): the yard's tone at dusk, overriding the base's day whole by its
+# ID, with no code. AgX in place of Neutral, so the low sun's orange rolls off into the sky without
+# clipping; a warm grade, scene-referred before the curve; and after it an evening display table,
+# `luts/dusk.cube`, which `scripts/m42/make_dusk_lut.py` writes and `author` compiles into
+# `dusk:luts.dusk`. The exposure stays automatic, starting from the dusk config's EV100 of 4.
+
+foundry:tone sandbox3d:tones.day {
+    curve "agx"
+    exposure { mode "auto" ev100 4 min_ev100 1 max_ev100 13 speed_up 3 speed_down 1 }
+    bloom { strength 0.05 radius 1.25 }
+    grade dusk:grades.evening
+}
+
+foundry:color_grade dusk:grades.evening {
+    temperature 4300
+    tint 0.05
+    contrast 1.08
+    saturation 1.1
+    slope { r 1.03 g 1 b 0.96 }
+    lut dusk:luts.dusk
+}

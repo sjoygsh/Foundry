@@ -22,6 +22,10 @@ foundry:model_import sandbox3d:models.lamp {
     # A `foundry:environment` each; either may be left out, and a frame then has none there.
     outdoors id (optional)
     indoors  id (optional)
+    # Since M42, a `foundry:tone` each, chosen with the environment (`tone.md` §10); either may
+    # be left out, and a frame there names none.
+    outdoors_tone id (optional)
+    indoors_tone  id (optional)
     # The room's walls, about the origin, in metres: the camera inside this square, below
     # `indoors_height`, is indoors.
     indoors_half   f32 (default 3)
@@ -44,6 +48,8 @@ foundry:model_import sandbox3d:models.lamp {
 scenery sandbox3d:scenery.main {
     outdoors sandbox3d:environments.day
     indoors  sandbox3d:environments.room
+    outdoors_tone sandbox3d:tones.day
+    indoors_tone  sandbox3d:tones.room
     lamp sandbox3d:models.lamp
     # M37's corner is centred on (-20, 0, 0); the lamp stands at its south-east, beside the floor.
     lamp_position { x -17 y 0 z 2.5 }
