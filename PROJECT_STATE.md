@@ -1,7 +1,9 @@
 # Foundry Project State
 
 **Last updated:** 2026-11-17
-**Current handoff: M41 is complete (2026-11-17, tag `m41`), and pairs have ended** (ADR-0091, superseding ADR-0082, by the owner's instruction). One milestone is worked at a time again. **Next is M42's design** (Tone and exposure), then M43 and M44. M45 Input is parked with Steps 1–9 done and merged, and resumes at its Step 10 (Linux) after M44's close, before M46's design. `input.md`'s 2026-11-17 note records what M45 still owes:
+**Current handoff: M42's design is proposed** ([`docs/design/tone.md`](docs/design/tone.md), ADR-0092 and ADR-0093); awaiting the owner's acceptance of §13. Stop before Step 1. AgX beside Neutral, automatic exposure measured from a bloom-chain level read back to the CPU and adapted by `render3d.Exposure`, Jimenez bloom, and a grade with a `.cube` LUT, all carried by `foundry:tone`; a frame naming none is M41's frame. Nine steps, the PC at Step 8.
+
+**Previous handoff: M41 is complete (2026-11-17, tag `m41`), and pairs have ended** (ADR-0091, superseding ADR-0082, by the owner's instruction). One milestone is worked at a time again. **Next is M42's design** (Tone and exposure), then M43 and M44. M45 Input is parked with Steps 1–9 done and merged, and resumes at its Step 10 (Linux) after M44's close, before M46's design. `input.md`'s 2026-11-17 note records what M45 still owes:
 - the span split behind §13's budget, which I decided at the owner's request: 0.05 ms for Foundry's input work, the OS pump measured but not budgeted;
 - the headphone unplug, held until the owner has headphones;
 - the `NoFreeStream` refusal;

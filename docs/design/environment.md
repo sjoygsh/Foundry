@@ -659,7 +659,7 @@ Once these are accepted, nothing blocks Step 1.
 
 Each item names the milestone that owns it (CLAUDE.md §2, rule 17):
 - **HDR environment sources:** M116. The record gains `source "image"`.
-- **A second tone map, auto-exposure and bloom against bright skies:** M42.
+- **A second tone map, auto-exposure and bloom against bright skies:** M42. Designed in [`tone.md`](tone.md).
 - **A texture array's first renderer consumer:** M43, glyph pages.
 - **Publishing environments and model lights:** M48.
 - **GPU prefiltering:** M75. Its trigger is a 512 cube taking over two seconds to load (§7.2).

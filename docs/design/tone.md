@@ -1,0 +1,403 @@
+# Design: M42 — Tone and exposure: a second tone map, auto-exposure, bloom and colour grading
+
+**Status:** Proposed 2026-11-17; awaiting the owner's acceptance of §13. No step has begun.
+**Date:** 2026-11-17
+**Baseline:** `1ddb888`, tag `m41`. M0–M41 are complete; M45 is parked after its Step 9
+(ADR-0091).
+**Decisions:**
+- ADR-0048 (linear lighting, reversed-Z), ADR-0053 (assets are not the renderer), ADR-0056
+  (photometric units, EV100 pre-exposure of lit output, one Neutral tone map), ADR-0083 (one
+  environment a frame), ADR-0084 (texture kinds, no view objects) and ADR-0013
+  (deterministic-friendly) constrain it.
+- [ADR-0092](../adr/0092-exposure-is-measured-by-the-renderer-and-adapted-by-a-value.md)
+  (proposed): the renderer measures each frame's luminance from a small level of the bloom
+  chain, read back to the CPU a ring of frames later; adaptation is `render3d.Exposure`, a
+  value the game owns and steps, which answers the next frame's EV100. Presentation only.
+- [ADR-0093](../adr/0093-tone-is-a-record-a-frame-names.md) (proposed): the frame's camera
+  response is a content record, `foundry:tone` — a curve (Neutral or AgX), exposure (fixed or
+  automatic), bloom, and an optional `foundry:color_grade` with a display LUT from a `.cube`
+  file. A frame naming none is M41's frame bit for bit. It amends ADR-0056's "one tone map".
+
+---
+
+## 1. Purpose and boundary
+
+The roadmap's row for M42 reads: *"A second tone map, auto-exposure, bloom and colour grading;
+also these against M41's bright skies."* M41's §15 adds why now: a sky makes bright pixels
+common, and only a fixed EV100 and Neutral's roll-off stand between them and the screen.
+
+**Runnable result.** `sandbox3d` walks from the day yard into the room and the picture adapts,
+the sun's specular highlights and the lamp's spot bloom, and the `dusk` content mod turns the
+same scene to AgX with a warm grade and a LUT, with no code. The court's night keeps its look,
+its beacons glow, and its ending runs keep every simulation pin. Both run on macOS/Metal and
+Windows/Vulkan.
+
+**Exit condition.** Every new readback (each curve, the grade, the LUT, bloom, the measured
+luminance) matches its CPU reference within ±2/255 on Metal and ±3/255 on Vulkan, as M22's do
+(light.md §10); a frame naming no tone record reads back M41's bytes; adaptation from the yard
+into the room settles within its record's time and never reads a NaN; every tour and court pin
+holds; frame work stays within M41's pacing with nothing skipped.
+
+**In:** the AgX curve beside Neutral; automatic exposure; bloom; a parametric grade and a
+display LUT; the records that carry them; the overlay's lines; both samples on both backends.
+
+**Not in, each with its owner (rule 17):**
+- HDR displays and wide gamut, which need a display transform after the curve: M94.
+- Lens effects — depth of field, motion blur, flares, dirt, vignetting: M84.
+- Blending tone records by camera position (volumes): M87, beside blending environments.
+- Compute-shader histograms: M75, which brings compute; §5 is shaped so its measurement can be
+  swapped without the records or `Exposure` changing.
+- Publishing the frame's tone record and reading its exposure through the table: M48.
+- Local exposure (per-region, as Unreal's): M85, beside the sky's scattering, which is what
+  first needs it.
+
+## 2. What exists
+
+- **The tone pass** (`engine/src/render3d/renderer.zig`, `shaders/tone.metal`,
+  `tone.vert.glsl`, `tone.frag.glsl`): one full-screen triangle reads the single-sampled
+  `rgba16_float` HDR target (the world pass's resolve at 4×) and writes Khronos PBR Neutral to
+  the sRGB surface, whose hardware encode finishes it. It has one bind group (the HDR texture and
+  a sampler) and no uniform.
+- **Exposure** (`lighting.zig`): `FrameView.exposure_ev100: ?f32`, packed into the frame uniform
+  as `exposureScale(ev) = 2^-ev / 1.2`, multiplied into lit output and the sky; unlit output is
+  never exposed (ADR-0056). Null scales by 1. Both samples' configs carry a fixed
+  `exposure_ev100` (`light_settings.zig`).
+- **The CPU reference** `lighting.toneMap` (Neutral) and its tests, which every M22-era readback
+  is expressed through.
+- **Frame slots:** `frames_in_flight` (default 2) slots; `beginFrame` waits for a slot's previous
+  use, so anything that slot's last frame wrote is complete when it comes round again.
+- **RHI:** `copyTextureToBuffer` from one level of a single-sampled colour texture into a
+  `readback` buffer; render targets have one mip level and no views (ADR-0084); `rgba16_float`,
+  `r16_float`, `r32_float`; additive blending (M29's particles). No compute (M75).
+- **Records:** `foundry:environment` and `foundry:light` (`asset`), the pattern this follows:
+  a schema in `asset`, a handle in `render3d`, the frame names one.
+- **The overlay's** renderer lines (`debug/profiler_panel.zig`) already name the environment.
+
+## 3. The tone pass, in order (`render3d`)
+
+After the world pass, with bloom or automatic exposure on, the renderer records:
+
+1. **The bloom chain down** (§6): the HDR target into level 1 (half size), and so on.
+2. **The chain up**, back to level 1.
+3. **The measurement copy** (§5): one small level of the down chain into this slot's readback
+   buffer.
+4. **The tone pass**, per pixel:
+   1. HDR (already pre-exposed) mixed with bloom: `mix(hdr, bloom, strength)`;
+   2. the grade's scene-referred part (§7): white balance, contrast about mid grey, saturation,
+      slope, offset and power;
+   3. the curve: Neutral or AgX (§4);
+   4. the grade's LUT, display-referred (§7), if it has one;
+   5. the surface's sRGB encode, as now.
+
+Without a tone record the pass is today's exactly: Neutral, no bloom, no grade, no copy. That
+keeps every readback since M22 and every pin unmoved, and a game that wants nothing new pays
+nothing new.
+
+The tone pipeline gains a uniform (curve, strength, the grade's 3×3 white-balance matrix and its
+other parameters, LUT size) and two bindings (bloom level 1, the LUT). One pipeline handles both
+curves by a uniform branch; a fragment branch on a uniform costs nothing measurable here and
+halves the variants.
+
+## 4. The second curve: AgX
+
+**Why AgX.** Neutral keeps a material's hue and saturation up to a bright threshold, which is
+what product shots want; under a bright sky or a saturated beacon it keeps saturated colours
+saturated far into the highlights, so a blue sky stays a hard cyan. AgX desaturates towards
+white as light grows, the way film and eyes do, and its hues do not skew as the fitted ACES
+curves' do (a bright blue going purple, a red going orange). It is the default in Blender since
+4.0, and Godot and three.js ship it. ACES's reference transforms were the alternative; their
+fits skew hue, and the full RRT/ODT is far more than a second curve needs.
+
+**What it is.** AgX's published construction, implemented in Foundry from that description:
+1. an inset matrix from linear Rec.709 into AgX's working primaries;
+2. log2 encoding between −12.47 and +4.026 EV about mid grey 0.18, normalised to 0..1;
+3. AgX's sigmoid, evaluated in closed form from its published parameters (not a polynomial fit
+   copied from anywhere);
+4. the outset matrix back, and the curve's display gamma undone into linear, so the surface's
+   sRGB encode finishes it as it finishes Neutral.
+
+No code is copied; the constants are derived in a developer script in scratch from the
+published description, written into `lighting.zig` with their derivation in a comment, and
+pinned by the CPU reference's tests at known inputs (mid grey, a stop above and below, the
+clip points, pure primaries at 16× white).
+
+**"Looks"** (AgX's punchy or golden variants) are a grade, not a curve: §7 carries them.
+
+## 5. Automatic exposure (`render3d`, ADR-0092)
+
+### 5.1 Measuring
+
+The renderer copies one level of the bloom down chain to the CPU: the first level no wider
+than 128 texels (64×36 at 1080p, 8 bytes a texel, 18 KB). The chain's Karis-weighted 13-tap
+downsample (§6) is a good box filter, so the level is a fair average of its footprint, and the
+measurement costs no pass of its own. With bloom off and automatic exposure on, the down chain
+is still recorded as far as that level, and the up chain not at all.
+
+The copy goes into the slot's readback buffer. When that slot comes round again,
+`frames_in_flight` frames later, its bytes are complete; the renderer reads them before
+recording over them and builds the **measurement**:
+- each texel's luminance (Rec.709 weights), divided by the exposure scale that frame used, so
+  it is absolute cd/m² again;
+- a histogram of log2 luminance, 64 bins from −10 to +22 EV100;
+- the mean log luminance between two percentiles (defaults 50% and 95%, so a dark half and a
+  few blazing texels do not swing it), optionally centre-weighted;
+- the frame index it came from.
+
+`Renderer.measurement()` answers the latest one, or none before the first arrives. Nothing in
+this is simulation: it is read once a frame and changes only what is drawn.
+
+### 5.2 Adapting
+
+`render3d.Exposure` is a value, owned and stepped by the game (as `nav.Crowd` and `anim.Player`
+are), not state hidden in the renderer:
+
+```zig
+var exposure = render3d.Exposure.init(tone_record.exposure);
+// each frame:
+exposure.step(renderer.measurement(), dt);
+view.exposure_ev100 = exposure.ev100();
+```
+
+- The target is `log2(L × 100 / 12.5) − compensation`, clamped to the record's `min_ev100` and
+  `max_ev100` (the standard calibration constant K = 12.5).
+- It approaches the target exponentially in EV, faster brightening than darkening (the record's
+  `speed_up` and `speed_down`, per second): `ev += (target − ev)(1 − e^(−speed·dt))`.
+- `reset(ev)` jumps, for a cut or a load; a fixed record never adapts and answers its EV.
+- A missing measurement holds; a non-finite one is ignored.
+
+So a readback test steps it with fixed `dt` and gets the same EV every time; the game owns the
+timing, and two windows with two cameras have two adaptations.
+
+**The lag is two frames.** Against adaptation times of a second it cannot be seen, and it buys
+no stall and no compute. The pre-exposure stays a CPU number in the frame uniform, as ADR-0056
+has it, so the lit model and the sky change nothing.
+
+## 6. Bloom (`render3d`)
+
+The method of Jimenez (Call of Duty: Advanced Warfare, 2014), physically based and with no
+threshold:
+- **Down:** up to six levels, each half the last, stopping before a side falls below 8. Each is
+  a separate `rgba16_float` render target (render targets have one level and there are no views,
+  ADR-0084). The 13-tap filter; the first level weights its four groups by `1 / (1 + luma)`
+  (Karis's average), so a single blazing texel cannot flicker into a large glow.
+- **Up:** from the smallest, a 3×3 tent added into the next larger level by additive blending,
+  its radius in texels of that level, ending at level 1.
+- **Mix:** in the tone pass, `mix(hdr, bloom, strength)` — energy is moved, not added, so bloom
+  never brightens the frame's average, and automatic exposure is not chasing its own glow.
+
+The chain is made with the HDR target and remade with it; it costs nothing when no frame turns
+bloom on. At 1080p the chain is about a third of the HDR target's memory.
+
+## 7. Colour grading (`asset`, `render3d`)
+
+### 7.1 `foundry:color_grade`
+
+```
+foundry:color_grade sandbox3d:grades.dusk {
+    temperature 5200        // kelvin, 1667 to 25000; 6500 is none
+    tint 0.0                // −1 green to +1 magenta
+    contrast 1.1            // about mid grey, in log2
+    saturation 0.9
+    slope { r 1.05 g 1.0 b 0.95 }
+    offset { r 0 g 0 b 0 }
+    power { r 1 g 1 b 1 }
+    lut sandbox3d:luts.dusk // optional
+}
+```
+
+The scene-referred part runs on linear, exposed values before the curve, in this order:
+1. **White balance** as a von Kries adaptation in the CAT02 space, from the D65 white to the
+   white of `temperature` and `tint` (Kang et al.'s fit of the Planckian locus), folded into one
+   3×3 matrix on the CPU when the record loads;
+2. **contrast** about 0.18 in log2;
+3. **saturation** about Rec.709 luminance;
+4. **slope, offset and power**, ASC CDL's three, on values clamped at zero.
+
+These are what a colourist exchanges (a `.cdl` carries the last three and saturation), and every
+default is the identity.
+
+### 7.2 The LUT, display-referred
+
+A `.cube` file (Adobe's format, as Resolve, Photoshop and most graders write it): `LUT_3D_SIZE`
+from 2 to 64, `DOMAIN_MIN`/`DOMAIN_MAX` at their defaults, `TITLE` ignored; a 1D LUT, another
+domain, a size past 64 or a short table is refused by name. It applies after the curve, to the
+sRGB-encoded value, which is what a LUT made on a display image expects; the shader encodes,
+looks up, and decodes back to linear for the surface's hardware encode.
+
+`foundry:color_lut` is the compiled asset, its source the `.cube` file, compiled by `author`
+like an image, into `.flut`: a versioned header (I8), the size, and `size³` `rgba16_float`
+texels. It is uploaded as one `d2` texture `size²` wide and `size` high, slices side by side, and
+the shader interpolates between the two nearest slices itself. That needs no 3D texture in the
+RHI; a third texture kind is a decision for whichever milestone first needs volumes (M85's fog),
+not for a 32-slice table.
+
+## 8. `foundry:tone` and the frame (`asset`, `render3d`, ADR-0093)
+
+```
+foundry:tone sandbox3d:tones.day {
+    curve neutral                  // neutral (default) | agx
+    exposure {
+        mode auto                  // fixed (default) | auto
+        ev100 12                   // fixed's value, and auto's start
+        min_ev100 3  max_ev100 15
+        compensation 0
+        speed_up 3  speed_down 1
+        low_percent 50  high_percent 95
+        centre_weight 0
+    }
+    bloom { strength 0.04  radius 1 }    // strength 0 is off
+    grade sandbox3d:grades.day           // optional
+}
+```
+
+- `render3d` holds a tone as a `ToneHandle` (the record, its grade folded into a uniform, the
+  LUT's texture); `FrameView.tone: ?ToneHandle` names one, and null is M41's frame. A tone whose
+  LUT is not yet resident draws without it, as a pending environment lights nothing.
+- `FrameView.exposure_ev100` stays the one exposure input; with an automatic record the game
+  writes `Exposure`'s answer there. A fixed record's EV is the one a game would have written, so
+  both samples' `exposure_ev100` moves into their tone records and their configs name a tone.
+- A mod overrides a tone or grade by ID, as any record (I3).
+
+## 9. Statistics and the overlay
+
+`Stats` gains the tone's content ID, the curve, the exposure EV100 used, the latest measured
+mean luminance and its age in frames, and the bloom levels drawn. The overlay's renderer lines
+name them beside the environment.
+
+## 10. The samples
+
+- **`sandbox3d`:** `sandbox3d:tones.day` (Neutral, automatic, bloom 0.04) for the yard and
+  `sandbox3d:tones.room` (the same, a lower `min_ev100`) inside, chosen with the environment by
+  the camera; `--tone=off` names none, which is M41's frame. Stepping into the room adapts
+  smoothly; the sun's specular on the spheres and the lamp's spot bloom. The `dusk` mod overrides
+  the day's tone with AgX, a warm grade and a small `.cube` LUT made by a script in
+  `scripts/m42/`, with no code.
+- **`court`:** `court:tones.night`, Neutral as now, automatic within a narrow range about the
+  night's EV, bloom on the beacons; the menu's state and the endings unchanged. `noon` gains its
+  own tone.
+- **Tours and endings** gain a check that their frames drew with the tone they name (on) or none
+  (off), as M41's tours check skies, since no tone setting can move a simulation pin.
+
+## 11. The public table, platforms and verification
+
+### The public table
+
+Nothing in M42. Choosing the frame's tone and reading its exposure join M48's row with M41's
+environment.
+
+### Platform assessment
+
+- **Metal and Vulkan** each get the new shaders by hand (ADR-0049): `bloom.metal` and
+  `bloom_down.frag.glsl`/`bloom_up.frag.glsl` (the tone pass's vertex shader reused), and the
+  tone shaders extended; SPIR-V profiles for each.
+- **Readbacks** on Vulkan copy from a single-sampled `rgba16_float` level, which `rhi` already
+  proves; the slot-ring read is backend-agnostic.
+- **Windows/Vulkan** needs the PC for validated readbacks and windowed runs (Step 8). **Linux**
+  needs no run: nothing Linux-specific changes (3d.md §10.2).
+
+### Verification
+
+- **CPU references:** AgX at its pinned points; the grade's matrix against published CAT02
+  values at 2856 K and 6500 K; contrast, saturation and the CDL at identity and known values;
+  `.cube` parsing and every refusal; the LUT's interpolation against a direct trilinear lookup;
+  the histogram's mean over known texels; `Exposure.step` over a fixed sequence pinned by hash,
+  its clamps, its reset and its refusal of NaN.
+- **Records:** every field's range refused by name; a tone naming a missing grade, a grade
+  naming a missing LUT; `.flut`'s version and size refused by name; compiled bytes pinned.
+- **Readbacks (Metal, then Vulkan):** each curve over a ramp of HDR values; the grade and the
+  LUT over the same ramp; bloom from a single bright texel (its spread, its total energy kept
+  within 1%, and Karis's average bounding a firefly); the measurement of a uniform frame at
+  three luminances to within 1%; none-named frames equal to M41's bytes, at 1× and 4×.
+- **Guards broken:** each refusal and each order (grade before curve, LUT after; luminance
+  divided by the frame's own exposure) is broken once and must fail a test.
+- **Windowed:** the yard→room walk's EV trace reaches 90% of its step within the record's time;
+  frame work p95 against M41's figures at 16.67 ms pacing, nothing skipped.
+
+## 12. Implementation order — nine steps
+
+Each step ends with a Resolution here, an updated `PROJECT_STATE.md`, the bar and a commit.
+There is no automatic chaining.
+
+### Step 1 — `asset`, `author`: the records and the LUT
+§7.1, §7.2's `.cube` and `.flut`, §8's record. `foundry:tone`, `foundry:color_grade`,
+`foundry:color_lut`; the parser, the compiler, every refusal; bytes pinned.
+**Exit:** a tone naming a grade naming a LUT compiles and loads, and each malformed record or
+`.cube` is refused by name.
+
+### Step 2 — `render3d`: the CPU references and `Exposure`
+§4's AgX in `lighting.zig`, §7.1's grade, §7.2's lookup, §5.1's histogram and §5.2's
+`Exposure`, all pure, on null.
+**Exit:** each reference holds its pinned values, and `Exposure` over a fixed sequence folds to
+one pinned hash.
+
+### Step 3 — `render3d`: tones, the curve, the grade and the LUT
+§3's pass order without bloom, §8's `ToneHandle` and `FrameView.tone`, the tone uniform and LUT
+binding, on Metal and in GLSL.
+**Exit:** Metal readbacks of each curve, the grade and the LUT match the references, and a
+frame naming no tone reads back M41's bytes at 1× and 4×.
+
+### Step 4 — `render3d`: bloom
+§6's chain, its rebuild with the HDR target, and the mix, on Metal and in GLSL.
+**Exit:** a bright texel's bloom spreads, keeps its energy within 1%, and a lone firefly is
+bounded, on Metal.
+
+### Step 5 — `render3d`, `debug`: the measurement and the overlay
+§5.1's copy and slot-ring read, `measurement()`, §9's statistics and lines.
+**Exit:** a uniform frame at three luminances is measured within 1%, two frames after it is
+drawn, and the overlay names the tone and its EV.
+
+### Step 6 — `sandbox3d`, on Metal
+§10's tones, `--tone=off`, the `dusk` mod's grade and LUT (`scripts/m42/`), the tour's check.
+**Exit:** the yard→room walk adapts within its time, every tour pin holds on and off, and
+windowed frame work holds M41's pacing.
+
+### Step 7 — the court
+§10's night and noon tones, the endings' check; the owner plays it.
+**Exit:** every ending and digest holds, the beacons bloom, and the owner has played it.
+
+### Step 8 — Windows/Vulkan
+The bar's Vulkan suites with validation on the PC, the ReleaseSafe pins, the install's bytes
+against the Mac's, and windowed runs of both samples, from `scripts/m42/windows.ps1`.
+**Exit:** every readback within ±3/255, every pin and byte equal, every windowed run clean.
+
+### Step 9 — Close M42
+Resolve the contract discrepancies in their documents: `light.md` §3's "one tone map, not an
+enum" and §7.4's single pass (dated notes pointing at ADR-0093); ADR-0056's tone-map line
+(superseded in part by ADR-0093); `environment.md` §15's M42 line; `render3d.md`'s pass list.
+ADR-0092 and ADR-0093 to Accepted and into CLAUDE.md §4.1; §4.3's `asset` and `render3d` lines;
+§9's row; `AGENTS.md`'s runs; §14's owners into their roadmap rows; the design index and
+`PROJECT_STATE.md`. Tag `m42`; push when asked; then M45 resumes at its Step 10 (ADR-0091).
+
+## 13. Decisions acceptance fixes
+
+| # | Choice | Where |
+| --- | --- | --- |
+| 1 | AgX is the second curve, implemented from its published construction; Neutral stays the default | §4 |
+| 2 | One tone pipeline with a uniform branch, not a variant per curve | §3 |
+| 3 | Exposure is measured from a bloom-chain level read back a ring of frames later; no compute, two frames' lag | §5.1, ADR-0092 |
+| 4 | Adaptation is `render3d.Exposure`, a value the game steps with its own `dt`; the renderer holds no time | §5.2, ADR-0092 |
+| 5 | Metering: a 64-bin log histogram, mean between 50% and 95%, K = 12.5, faster up than down | §5 |
+| 6 | Bloom is Jimenez's chain with Karis's first level and no threshold, mixed energy-conserving | §6 |
+| 7 | The grade is white balance, contrast, saturation and ASC CDL, scene-referred before the curve | §7.1 |
+| 8 | LUTs come from `.cube`, apply display-referred after the curve, and are a `d2` strip, not a 3D texture | §7.2 |
+| 9 | `foundry:tone`, `foundry:color_grade`, `foundry:color_lut` are the names; a frame naming no tone is M41's frame bit for bit | §8, ADR-0093 |
+| 10 | Both samples' fixed `exposure_ev100` moves into tone records | §8, §10 |
+| 11 | Correcting light.md §3 ("one tone map, not an enum") and ADR-0056's tone-map line at the close | §12 Step 9 |
+| 12 | HDR output M94, lens effects M84, tone volumes M87, compute histograms M75, publishing M48, local exposure M85 | §1, §14 |
+| 13 | Windows/Vulkan on the PC; no Linux run | §11 |
+
+Once these are accepted nothing blocks Step 1.
+
+## 14. What stays open, deliberately
+
+Each names its owner (rule 17):
+- **HDR displays and wide gamut:** M94. The curve is the last scene-to-display step; M94 adds a
+  display transform after it, and the LUT's display-referred input is defined as sRGB so M94 can
+  name another.
+- **Lens effects:** M84.
+- **Blending tones by camera position:** M87, with blending environments.
+- **A compute histogram:** M75. Its trigger: the measurement copy costing over 0.1 ms of GPU
+  time at 4K on the PC.
+- **Local exposure:** M85.
+- **Publishing tones and exposure:** M48.
+- **A 3D texture kind:** whichever milestone first needs volumes (M85's fog), by its own ADR.
