@@ -1,6 +1,6 @@
 # Design: M42 — Tone and exposure: a second tone map, auto-exposure, bloom and colour grading
 
-**Status:** Proposed 2026-11-17; awaiting the owner's acceptance of §13. No step has begun.
+**Status:** Accepted 2026-11-17, when the owner asked for Step 1, with §13 as written. Step 1 is done; each step's Resolution follows §14.
 **Date:** 2026-11-17
 **Baseline:** `1ddb888`, tag `m41`. M0–M41 are complete; M45 is parked after its Step 9
 (ADR-0091).
@@ -10,10 +10,10 @@
   environment a frame), ADR-0084 (texture kinds, no view objects) and ADR-0013
   (deterministic-friendly) constrain it.
 - [ADR-0092](../adr/0092-exposure-is-measured-by-the-renderer-and-adapted-by-a-value.md)
-  (proposed): the renderer measures each frame's luminance from a small level of the bloom
+  (accepted): the renderer measures each frame's luminance from a small level of the bloom
   chain, read back to the CPU a ring of frames later; adaptation is `render3d.Exposure`, a
   value the game owns and steps, which answers the next frame's EV100. Presentation only.
-- [ADR-0093](../adr/0093-tone-is-a-record-a-frame-names.md) (proposed): the frame's camera
+- [ADR-0093](../adr/0093-tone-is-a-record-a-frame-names.md) (accepted): the frame's camera
   response is a content record, `foundry:tone` — a curve (Neutral or AgX), exposure (fixed or
   automatic), bloom, and an optional `foundry:color_grade` with a display LUT from a `.cube`
   file. A frame naming none is M41's frame bit for bit. It amends ADR-0056's "one tone map".
@@ -401,3 +401,48 @@ Each names its owner (rule 17):
 - **Local exposure:** M85.
 - **Publishing tones and exposure:** M48.
 - **A 3D texture kind:** whichever milestone first needs volumes (M85's fog), by its own ADR.
+
+## Resolution — Step 1: the records and the LUT (2026-11-17)
+
+**Added.**
+- `asset/tone.zig`: `foundry:tone` and `foundry:color_grade` v1, their decoded values (`Tone`,
+  `Exposure`, `Bloom`, `Grade`), `decodeTone`, `decodeGrade` and a `describe` naming each
+  refusal's field. Both are engine records in `schemas.records`.
+- `asset/color_lut.zig`: the `.cube` parser, the `.flut` format (`FLUT`, version 1, size, a
+  reserved zero word, `size³` `rgba16_float` texels, red fastest, alpha 1), its reader and writer,
+  `ColorLut.entry` and a split loader, `colorLutLoader`. `foundry:color_lut` is an asset kind whose
+  record is a `source` alone, derived from a `.flut` path.
+- `author`: `.cube` files compile into `.flut` beside `.grid` → `.fgrid` (`compileLuts`), and
+  `checkMeanings` refuses a bad tone or grade at its declaration, as fpack, the editor and a load
+  alike. The three names join `engine_schema_names`.
+
+**What the design had not settled, and the answers.**
+- **A tone's `exposure` block is optional, and absent leaves the frame's own `exposure_ev100`.**
+  Inside it `ev100` is required; every EV is within −10 to +22, the histogram's range (§5.1); an
+  automatic tone must start inside its own `min_ev100`..`max_ev100`.
+- **Ranges:** compensation ±10 EV; speeds above 0 and at most 100 per second; percentiles
+  `0 ≤ low < high ≤ 100`; centre weight 0..1; bloom strength 0..1 and radius 0.25..4 texels;
+  temperature 1667..25000 K (Kang et al.'s range); tint ±1; contrast and saturation 0..4; slope
+  0..16, offset ±1, power above 0 and at most 16. Every default is the identity, and an empty tone
+  is M41's frame.
+- **References are checked where IDs resolve, at load in Step 3**, not here: a grade or a table
+  may be in another package, as an environment's faces may. §11's "a tone naming a missing grade,
+  a grade naming a missing LUT" moves to Step 3's readbacks.
+- **`.cube`:** `TITLE` once and ignored; `DOMAIN_MIN 0 0 0`, `DOMAIN_MAX 1 1 1` and
+  `LUT_3D_INPUT_RANGE 0 1` are accepted and anything else is `UnsupportedDomain`; keywords before
+  the data; any other keyword is `UnknownKeyword`, so a Resolve extension is named rather than
+  misread. A diagnostic points at `file:line`.
+- **Found and fixed beside it:** `compileGrids` reported a malformed `.grid` at a whole-file
+  location with its line number as the caret's length and its token as the source line, so
+  rendering that diagnostic overflowed in Debug. Both compilers now report at `file:line:1` with
+  the token in the message, and a test renders one.
+
+**Pinned:** the 3³ identity table's `.flut` bytes hash to `0x032124e2a1d79f55`; a compiled package
+with a `.cube`, a grade and a tone is byte-identical across two compiles, and its table loads
+through the registry.
+
+**Guards broken, each failing a test (7):** the row count, `read`'s finite-texel check, keywords
+after data, an automatic start outside its range, `low < high`, `checkMeanings`' tone branch, and
+the grid diagnostic's location.
+
+**Bar:** null 3,216/3,226 (ten skips), Metal 3,249/3,270 (21 skips), `zig fmt`, every check, the four samples, `fdt-check`, `sandbox3d-test` 80/81, `court-test` 97/99, and `dist` for the court and the room.

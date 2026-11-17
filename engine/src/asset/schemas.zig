@@ -398,15 +398,31 @@ pub const kinds = [_]Kind{
     .{ .name = skeleton_name, .schema = skeleton, .extensions = &.{"fskel"} },
     .{ .name = animation_name, .schema = animation, .extensions = &.{"fanim"} },
     .{ .name = collision_hull_name, .schema = collision_hull, .extensions = &.{collision_hull_extension} },
+    .{ .name = color_lut_name, .schema = color_lut, .extensions = &.{color_lut_extension} },
 };
 
 /// Engine-defined record schemas with no source bytes of their own.
-pub const records = [_]Schema{ material, model, light.schema, environment.schema };
+pub const records = [_]Schema{ material, model, light.schema, environment.schema, tone.tone_schema, tone.grade_schema };
 
 pub const light = @import("light.zig");
 pub const light_name = light.name;
 pub const environment = @import("environment.zig");
 pub const environment_name = environment.name;
+/// `foundry:tone` and `foundry:color_grade` (ADR-0093, `tone.md` §7.1, §8).
+pub const tone = @import("tone.zig");
+pub const tone_name = tone.tone_name;
+pub const color_grade_name = tone.grade_name;
+
+pub const color_lut_name = "foundry:color_lut";
+/// The runtime form, compiled by `author` from a `.cube` file (`color_lut.zig`).
+pub const color_lut_extension = "flut";
+/// A display-referred colour table (`tone.md` §7.2, ADR-0093). The record is a `source` alone:
+/// its size and entries are in the `.flut` it names.
+pub const color_lut: Schema = .{
+    .id = SchemaId.fromStringUnchecked(color_lut_name),
+    .version = 1,
+    .fields = &.{.{ .name = source_field, .type = .string }},
+};
 
 /// Engine-defined authoring records that are compiled into others and never shipped, beside
 /// `foundry:model_import`, which is a kind because an extension derives it. The compiler checks

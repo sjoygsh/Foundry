@@ -228,6 +228,11 @@ pub fn compile(
         error.IoFailed => return error.IoFailed,
         error.ContentInvalid => failed = true,
     };
+    compileLuts(gpa, arena.allocator(), os, dir, options, &walk, &loader, diags) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.IoFailed => return error.IoFailed,
+        error.ContentInvalid => failed = true,
+    };
 
     // 3c. glTF authoring inputs become ordinary Foundry records and runtime assets. The
     //     generated text takes the same parser/checker path as handwritten content.
@@ -340,6 +345,12 @@ fn checkMeanings(
             continue;
         } else if (view.schema_id.eql(asset.environment.schema.id)) blk: {
             _ = asset.environment.decode(fields) catch |err| break :blk .{ "environment", asset.environment.describe(err) };
+            continue;
+        } else if (view.schema_id.eql(asset.tone.tone_schema.id)) blk: {
+            _ = asset.tone.decodeTone(fields) catch |err| break :blk .{ "tone", asset.tone.describe(err) };
+            continue;
+        } else if (view.schema_id.eql(asset.tone.grade_schema.id)) blk: {
+            _ = asset.tone.decodeGrade(fields) catch |err| break :blk .{ "colour grade", asset.tone.describe(err) };
             continue;
         } else if (view.schema_id.eql(asset.particle_emitter.particle_emitter.id)) blk: {
             _ = asset.particle_emitter.decode(fields) catch |err| break :blk .{ "particle emitter", asset.particle_emitter.describe(err) };
@@ -525,6 +536,9 @@ pub const engine_schema_names = [_][]const u8{
     asset.schemas.model_import_name,
     asset.schemas.light_name,
     asset.schemas.environment_name,
+    asset.schemas.tone_name,
+    asset.schemas.color_grade_name,
+    asset.schemas.color_lut_name,
     asset.schemas.tilegrid_name,
     asset.schemas.sound_name,
     asset.schemas.script_name,
@@ -790,6 +804,8 @@ pub const Walk = struct {
     /// downstream may reference one, and the file that ends up in the package is the one
     /// this compiles to.
     grids: std.ArrayList([]const u8) = .empty,
+    /// `.cube` files, compiled into `.flut` beside the grids (`tone.md` §7.2).
+    luts: std.ArrayList([]const u8) = .empty,
     /// glTF authoring inputs. They compile away and never become runtime assets directly.
     models: std.ArrayList([]const u8) = .empty,
     /// Files unknown to the content registry, retained as possible glTF sidecars in an
@@ -830,6 +846,7 @@ pub const Walk = struct {
         self.sources.deinit(gpa);
         self.assets.deinit(gpa);
         self.grids.deinit(gpa);
+        self.luts.deinit(gpa);
         self.models.deinit(gpa);
         self.auxiliary.deinit(gpa);
         self.* = undefined;
@@ -915,6 +932,8 @@ pub const Walk = struct {
                         try self.sources.append(gpa, rel);
                     } else if (std.mem.eql(u8, ext, asset.tilegrid.text_extension)) {
                         try self.grids.append(gpa, rel);
+                    } else if (std.mem.eql(u8, ext, asset.color_lut.text_extension)) {
+                        try self.luts.append(gpa, rel);
                     } else if (std.mem.eql(u8, ext, "gltf") or std.mem.eql(u8, ext, "glb")) {
                         try self.models.append(gpa, rel);
                     } else if (asset.schemas.kindForExtension(ext) != null) {
@@ -1433,7 +1452,7 @@ fn compileGrids(
             else => {
                 failed = true;
                 const line = if (failure.line == 0) 1 else failure.line;
-                try diags.addFmt(gpa, .err, .whole(rel), line, failure.token, "{s}", .{asset.tilegrid.describeParseError(failure.err)});
+                try diags.addFmt(gpa, .err, .{ .file = rel, .line = line, .column = 1 }, 0, "", "{s}{s}{s}", .{ asset.tilegrid.describeParseError(failure.err), if (failure.token.len != 0) ": " else "", failure.token });
                 continue;
             },
         };
@@ -1469,6 +1488,70 @@ fn compileGrids(
 
     // Sorted, because derivation walks this list and I9 wants the answer to depend on the
     // package rather than on which pass appended last.
+    std.mem.sort([]const u8, walk.assets.items, {}, lessByPath);
+    if (failed) return error.ContentInvalid;
+}
+
+/// `.cube` files become `.flut` assets, as `.grid` files become `.fgrid` (`tone.md` §7.2):
+/// `luts/dusk.cube` writes `luts/dusk.flut`, and the ID is `<ns>:luts.dusk` either way.
+fn compileLuts(
+    gpa: Allocator,
+    arena: Allocator,
+    os: *Os,
+    dir: []const u8,
+    options: Options,
+    walk: *Walk,
+    loader: *Loader,
+    diags: *Diagnostics,
+) (error{ ContentInvalid, IoFailed } || Allocator.Error)!void {
+    if (walk.luts.items.len == 0) return;
+    const out_root = options.assets_out orelse {
+        try diags.addFmt(gpa, .err, .whole(dir), 1, "", "this package contains {d} '.{s}' file(s) that compile to assets, but no output directory was given; pass --assets-out", .{ walk.luts.items.len, asset.color_lut.text_extension });
+        return error.ContentInvalid;
+    };
+
+    var failed = false;
+    for (walk.luts.items) |rel| {
+        const text = loader.read(rel) catch |err| {
+            failed = true;
+            try diags.addFmt(gpa, .err, .whole(rel), 1, "", "could not be read: {s}", .{@errorName(err)});
+            continue;
+        };
+        var failure: asset.color_lut.ParseFailure = undefined;
+        var parsed = asset.color_lut.parseText(gpa, text, &failure) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => {
+                failed = true;
+                const line = if (failure.line == 0) 1 else failure.line;
+                try diags.addFmt(gpa, .err, .{ .file = rel, .line = line, .column = 1 }, 0, "", "{s}{s}{s}", .{ asset.color_lut.describeParseError(failure.err), if (failure.token.len != 0) ": " else "", failure.token });
+                continue;
+            },
+        };
+        defer parsed.deinit(gpa);
+        // The parser refuses what the writer would, so this cannot fail on a parsed table; a
+        // compiler that trusted that would still be one assertion from a crash on a mod's file.
+        const bytes = asset.color_lut.write(gpa, parsed.size, parsed.rgb) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            error.InvalidLut => {
+                failed = true;
+                try diags.addFmt(gpa, .err, .whole(rel), 1, "", "is not a table this compiler can write", .{});
+                continue;
+            },
+        };
+        defer gpa.free(bytes);
+
+        const emitted = try std.fmt.allocPrint(arena, "{s}.{s}", .{
+            rel[0 .. rel.len - asset.color_lut.text_extension.len - 1],
+            asset.color_lut.extension,
+        });
+        const absolute = platform.os.joinPath(arena, &.{ out_root, emitted }) catch return error.IoFailed;
+        if (std.fs.path.dirname(absolute)) |parent| os.createDirPath(parent) catch return error.IoFailed;
+        os.writeFile(absolute, bytes) catch |err| {
+            try diags.addFmt(gpa, .err, .whole(emitted), 1, "", "could not be written: {s}", .{@errorName(err)});
+            return error.IoFailed;
+        };
+        try walk.assets.append(gpa, emitted);
+    }
     std.mem.sort([]const u8, walk.assets.items, {}, lessByPath);
     if (failed) return error.ContentInvalid;
 }
@@ -3409,4 +3492,92 @@ test "music records compile, and a playlist or stinger out of range is refused a
         try testing.expect(std.mem.containsAtLeast(u8, text, 1, "music.fdt:2:"));
         try testing.expect(std.mem.containsAtLeast(u8, text, 1, case.says));
     }
+}
+
+test "a .cube compiles to a .flut a grade names, a tone names the grade, and the table loads" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    try f.write("luts/dusk.cube",
+        \\TITLE "dusk"
+        \\LUT_3D_SIZE 2
+        \\0 0 0
+        \\1 0 0
+        \\0 1 0
+        \\1 1 0
+        \\0 0 1
+        \\1 0 1
+        \\0 1 1
+        \\0.9 0.8 0.7
+    );
+    try f.write("tones.fdt",
+        \\foundry:color_grade demo:grades.dusk { temperature 5200 slope { r 1.05 } lut demo:luts.dusk }
+        \\foundry:tone demo:tones.dusk { curve "agx" exposure { mode "auto" ev100 8 min_ev100 2 max_ev100 14 } bloom { } grade demo:grades.dusk }
+    );
+    try f.compileIt("demo:content");
+    const first = try testing.allocator.dupe(u8, f.bytes.items);
+    defer testing.allocator.free(first);
+    const bytes = try f.readGenerated("luts/dusk.flut");
+    defer testing.allocator.free(bytes);
+
+    {
+        var package = try f.open();
+        defer package.deinit();
+        try testing.expect(recordNamed(&package, "demo:luts.dusk").?.schema_id.eql(asset.schemas.color_lut.id));
+        const tone_view = recordNamed(&package, "demo:tones.dusk").?;
+        const tone = try asset.tone.decodeTone(package.fieldsOf(tone_view, package.schemaFor(tone_view.schema_id).?.*));
+        try testing.expectEqual(asset.tone.Curve.agx, tone.curve);
+        try testing.expectEqual(core.ContentId.fromString("demo:grades.dusk"), tone.grade.?);
+        const grade_view = recordNamed(&package, "demo:grades.dusk").?;
+        const grade = try asset.tone.decodeGrade(package.fieldsOf(grade_view, package.schemaFor(grade_view.schema_id).?.*));
+        try testing.expectEqual(core.ContentId.fromString("demo:luts.dusk"), grade.lut.?);
+    }
+
+    // Output depends on the source bytes alone.
+    try f.compileIt("demo:content");
+    try testing.expectEqualSlices(u8, first, f.bytes.items);
+
+    // Loaded through the registry, as `render3d` will.
+    var store = data.Store.init(testing.allocator, .default);
+    defer store.deinit(testing.allocator);
+    const package_handle = try store.add(testing.allocator, "demo:content", f.bytes.items, &f.registry, &f.diags);
+    var assets = asset.Registry.init(testing.allocator, f.os, &store, .{});
+    defer assets.deinit(testing.allocator);
+    try assets.registerLoader(testing.allocator, asset.color_lut.colorLutLoader());
+    try assets.mount(testing.allocator, package_handle, f.gen);
+    const handle = try assets.acquire(testing.allocator, core.ContentId.fromString("demo:luts.dusk"));
+    const lut = asset.color_lut.fromPayload(assets.payloadOf(handle).?);
+    try testing.expectEqual(@as(u32, 2), lut.size);
+    try testing.expectEqual([3]f32{ 1, 0, 1 }, lut.entry(1, 0, 1));
+}
+
+test "a malformed .cube and a tone out of range are refused at their lines" {
+    {
+        var f = try Fixture.init();
+        defer f.deinit();
+        try f.write("luts/bad.cube", "LUT_3D_SIZE 2\nLUT_1D_SIZE 4\n");
+        try testing.expectError(error.ContentInvalid, f.compileIt("demo:content"));
+        var buf: [1024]u8 = undefined;
+        const text = try f.rendered(&buf);
+        try testing.expect(std.mem.indexOf(u8, text, "luts/bad.cube:2") != null);
+        try testing.expect(std.mem.indexOf(u8, text, "is a 1D table") != null);
+    }
+    {
+        var f = try Fixture.init();
+        defer f.deinit();
+        try f.write("tones.fdt", "foundry:tone demo:tones.bad { bloom { strength 2 } }\n");
+        try testing.expectError(error.ContentInvalid, f.compileIt("demo:content"));
+        var buf: [1024]u8 = undefined;
+        const text = try f.rendered(&buf);
+        try testing.expect(std.mem.indexOf(u8, text, "tone 'demo:tones.bad' has a bloom strength") != null);
+    }
+}
+
+test "a malformed text grid is reported at its line and renders" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    try f.write("grids/bad.grid", "1 1\n1\n");
+    try testing.expectError(error.ContentInvalid, f.compileIt("demo:content"));
+    var buf: [1024]u8 = undefined;
+    const text = try f.rendered(&buf);
+    try testing.expect(std.mem.indexOf(u8, text, "grids/bad.grid:2") != null);
 }

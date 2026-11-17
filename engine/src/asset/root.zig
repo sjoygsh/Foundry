@@ -66,6 +66,10 @@ pub const ui_theme = @import("ui_theme.zig");
 pub const light = @import("light.zig");
 /// `foundry:environment` and its prefilter (ADR-0083). Here for `light`'s reason.
 pub const environment = @import("environment.zig");
+/// `foundry:tone` and `foundry:color_grade` (ADR-0093). Here for `light`'s reason.
+pub const tone = @import("tone.zig");
+/// `foundry:color_lut`, its `.cube` parser, `.flut` format and loader (ADR-0093).
+pub const color_lut = @import("color_lut.zig");
 pub const particle_emitter = @import("particle_emitter.zig");
 pub const ParticleEmitter = particle_emitter.ParticleEmitter;
 /// Ogg, the container a Vorbis file is (ADR-0065).
@@ -186,6 +190,8 @@ test {
     _ = particle_emitter;
     _ = light;
     _ = environment;
+    _ = tone;
+    _ = color_lut;
     _ = ogg;
     _ = vorbis;
     _ = tangents;
