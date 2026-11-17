@@ -1,7 +1,19 @@
 # Foundry Project State
 
 **Last updated:** 2026-11-17
-**Current handoff: M42 Step 1 of 9 is complete** (2026-11-17; the owner's "Begin" accepted [`tone.md`](docs/design/tone.md), ADR-0092 and ADR-0093). Stop before Step 2, `render3d`'s CPU references (AgX, the grade, the LUT lookup, the histogram) and `render3d.Exposure`. No renderer code reads a tone yet. After M42: M43, M44, then M45 resumes at its Step 10.
+**Current handoff: M42 Step 2 of 9 is complete** (2026-11-17). Stop before Step 3: `render3d`'s tone handles, `FrameView.tone`, the tone uniform and the LUT binding, the curve, grade and table on Metal and in GLSL. No renderer pass reads a tone yet. After M42: M43, M44, then M45 resumes at its Step 10.
+
+**M42 Step 2 is done (2026-11-17): the CPU references and `Exposure`** (ADR-0092, ADR-0093).
+- **`render3d/tone.zig`:**
+  - AgX: AgX's published matrices, cited, not derived as §4 had said; an absolute log range, with mid grey at 10/16.5; and a closed-form hyperbolic sigmoid fitted within 0.0042 of AgX's published curve;
+  - the grade folded into a white-balance matrix: CAT02 from D65, with 6500 K exactly the identity;
+  - contrast, saturation and slope/offset/power;
+  - the LUT by trilinear and by the GPU's strip read, which agree to 2e-6;
+  - the whole pass's order;
+  - the measurement: a 64-bin log histogram, metered between percentiles.
+- **`render3d/exposure.zig`:** `Exposure`, which steps toward a clamped, compensated target, faster when brightening. A 600-step walk folds to `0x7de02878d7dc7f92`.
+- **Guards:** eight broken, each failing.
+- **Bar:** null 3,230/3,240 (ten skips), Metal 3,263/3,284 (21 skips), every check, the four samples, `fdt-check`, `sandbox3d-test` 80/81, `court-test` 97/99.
 
 **M42 Step 1 is done (2026-11-17): the records and the LUT** (ADR-0093). `asset/tone.zig` adds `foundry:tone` (curve, optional exposure, optional bloom, optional grade) and `foundry:color_grade` (white balance, contrast, saturation, slope/offset/power, optional LUT), each refusal named. `asset/color_lut.zig` parses `.cube` and reads and writes `.flut` (rgba16 float, red fastest), with a split loader; `author` compiles `.cube` into `.flut` as it does `.grid`, and refuses a bad tone or grade at its line. Tone-to-grade and grade-to-LUT references are checked at load in Step 3. Fixed beside it: a malformed `.grid`'s diagnostic overflowed when rendered. Seven guards broken, each failing. Bar: null 3,216/3,226 (ten skips), Metal 3,249/3,270 (21 skips), every check, the four samples, `fdt-check`, `sandbox3d-test` 80/81, `court-test` 97/99, `dist` for the court and the room.
 

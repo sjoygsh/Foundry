@@ -1,6 +1,6 @@
 # Design: M42 — Tone and exposure: a second tone map, auto-exposure, bloom and colour grading
 
-**Status:** Accepted 2026-11-17, when the owner asked for Step 1, with §13 as written. Step 1 is done; each step's Resolution follows §14.
+**Status:** Accepted 2026-11-17, when the owner asked for Step 1, with §13 as written. Steps 1–2 are done; each step's Resolution follows §14.
 **Date:** 2026-11-17
 **Baseline:** `1ddb888`, tag `m41`. M0–M41 are complete; M45 is parked after its Step 9
 (ADR-0091).
@@ -446,3 +446,78 @@ after data, an automatic start outside its range, `low < high`, `checkMeanings`'
 the grid diagnostic's location.
 
 **Bar:** null 3,216/3,226 (ten skips), Metal 3,249/3,270 (21 skips), `zig fmt`, every check, the four samples, `fdt-check`, `sandbox3d-test` 80/81, `court-test` 97/99, and `dist` for the court and the room.
+
+## Resolution — Step 2: the CPU references and `Exposure` (2026-11-17)
+
+**Added.** `render3d/tone.zig`: `agx` and its sigmoid, `curve`; `whiteBalance`, `fold`
+(`Folded`, what Step 3's uniform carries) and `applyGrade`; `lutTrilinear`, `lutStrip` (the GPU's
+read of the `d2` strip), `applyLut` and `tonePixel`, the whole pass after the bloom mix;
+`measure`, `Metering` and `Measurement`. `render3d/exposure.zig`: `Exposure`. Both are exported
+from `render3d`. All are pure, on null.
+
+**What the design had not settled, and the answers.**
+- **AgX's matrices are AgX's published constants, cited, not derived** (§4 said a script would
+  derive them). The procedure that produced them is described only by code, and re-deriving
+  would mean guessing it. They are numbers, and no code is copied. A test holds them inverse to
+  each other.
+- **AgX's log range is absolute**, −12.47393 to +4.026069 stops, so mid grey (log2 0.18 =
+  −2.47) sits at 10/16.5. §4's "about mid grey" read as relative was wrong, and the first pinned
+  test caught it.
+- **The sigmoid's parameters**: pivot (10/16.5, 0.498), slope 2, toe power 2.9, shoulder
+  power 3. They were fitted in a scratch script to the widely published sixth-order fit of AgX's
+  base curve. They stay within 0.0042 of that fit on [0, 1] (about one 8-bit step), and a test
+  holds that at 201 points.
+- **AgX's output is clamped at display white before its 2.2 gamma is undone**, since the
+  outset can push a channel past 1 and the surface shows nothing beyond. Pinned:
+  - grey 0.18 → 0.2157;
+  - a stop down → 0.1172, a stop up → 0.3478;
+  - red at 16 → (1, 0.4709, 0.4712): bright saturated light goes toward white, which Neutral
+    does not do.
+- **White balance: 6500 K is exactly the identity.** The target white is D65 moved by the
+  Planckian locus's own move away from 6500 K, because the locus at 6500 K is not D65. Tint
+  lowers `y` by 0.05 a unit (magenta). §11's "published CAT02 values at 2856 K" became
+  properties the tests hold:
+  - the identity at 6500 K;
+  - white keeping luminance 1 and landing on its target chromaticity at 2856, 5200 and
+    10,000 K and with a tint;
+  - warm at low kelvin, cool at high;
+  - Kang's fit near Illuminant A's published chromaticity.
+- **The order of the grade is fixed as §7.1 says**: white balance, contrast (`0.18 ·
+  (v/0.18)^c`), saturation about Rec.709 luminance, then slope, offset and power on values
+  clamped at zero. A test holds the pass's order: grade, curve, then the table.
+- **The strip's lookup**: blue slices side by side; in each of the two nearest slices, a
+  bilinear read at texel centres; then a mix by blue's fraction. It equals trilinear to 2e-6
+  over 500 random points, which is what Step 3's shader is held to.
+- **Metering**:
+  - 64 bins over −10..22 EV100 (half an EV each);
+  - black, and anything below the range, goes in the first bin;
+  - a non-finite texel is skipped;
+  - centre weighting is `1 − w·d²/2`, with `d²/2` reaching 1 at a corner;
+  - the result is the mean of bin centres over the mass between the two percentiles;
+  - a uniform frame meters within a quarter EV of its true luminance at three luminances and
+    three exposures.
+
+  The design's "within 1%" is the readback's in Step 5; the histogram alone can only promise
+  half a bin.
+- **`Exposure`**:
+  - `target` = metered minus compensation, clamped to the record's range;
+  - `step` follows `1 − e^(−speed·dt)` (with `core`'s `exp2`), using `speed_up` when the
+    target is lower (the picture brightens);
+  - a fixed record, no measurement, a non-finite one, or a `dt` that is not positive and
+    finite all hold;
+  - `reset` clamps.
+
+  A 600-step walk (yard, room, back, with dropped measurements and uneven `dt`) folds to
+  `0x7de02878d7dc7f92`.
+
+**Guards broken, each failing a test (8):**
+- AgX's relative log;
+- the table before the curve;
+- the measurement ignoring the frame's exposure;
+- the white balance without the 6500 K offset;
+- the strip's slice stride;
+- the percentile cut;
+- the two speeds swapped;
+- the compensation's sign.
+
+**Bar:** null 3,230/3,240 (ten skips), Metal 3,263/3,284 (21 skips), `zig fmt`, every check, the four samples, `fdt-check`, `sandbox3d-test` 80/81 and `court-test` 97/99. No shader, content or asset kind changed, so no Vulkan check or `dist`.

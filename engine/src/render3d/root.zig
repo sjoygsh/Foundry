@@ -12,6 +12,11 @@ pub const instances = @import("instances.zig");
 pub const loader = @import("loader.zig");
 pub const particles = @import("particles.zig");
 pub const lighting = @import("lighting.zig");
+/// The tone pass's CPU references (`tone.md`, ADR-0092, ADR-0093).
+pub const tone = @import("tone.zig");
+pub const exposure = @import("exposure.zig");
+pub const Exposure = exposure.Exposure;
+pub const Measurement = tone.Measurement;
 pub const renderer = @import("renderer.zig");
 pub const shadow_atlas = @import("shadow_atlas.zig");
 pub const uploads = @import("uploads.zig");
@@ -80,6 +85,8 @@ test {
     _ = loader;
     _ = particles;
     _ = lighting;
+    _ = tone;
+    _ = exposure;
     _ = renderer;
     _ = shadow_atlas;
     _ = uploads;
