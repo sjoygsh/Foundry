@@ -233,6 +233,11 @@ pub fn compile(
         error.IoFailed => return error.IoFailed,
         error.ContentInvalid => failed = true,
     };
+    compileFonts(gpa, arena.allocator(), os, dir, options, &walk, &loader, diags) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.IoFailed => return error.IoFailed,
+        error.ContentInvalid => failed = true,
+    };
 
     // 3c. glTF authoring inputs become ordinary Foundry records and runtime assets. The
     //     generated text takes the same parser/checker path as handwritten content.
@@ -539,6 +544,7 @@ pub const engine_schema_names = [_][]const u8{
     asset.schemas.tone_name,
     asset.schemas.color_grade_name,
     asset.schemas.color_lut_name,
+    asset.schemas.font_name,
     asset.schemas.tilegrid_name,
     asset.schemas.sound_name,
     asset.schemas.script_name,
@@ -806,6 +812,8 @@ pub const Walk = struct {
     grids: std.ArrayList([]const u8) = .empty,
     /// `.cube` files, compiled into `.flut` beside the grids (`tone.md` §7.2).
     luts: std.ArrayList([]const u8) = .empty,
+    /// `.ttf` files, compiled into `.ffnt` beside the tables (`text.md` §3).
+    fonts: std.ArrayList([]const u8) = .empty,
     /// glTF authoring inputs. They compile away and never become runtime assets directly.
     models: std.ArrayList([]const u8) = .empty,
     /// Files unknown to the content registry, retained as possible glTF sidecars in an
@@ -847,6 +855,7 @@ pub const Walk = struct {
         self.assets.deinit(gpa);
         self.grids.deinit(gpa);
         self.luts.deinit(gpa);
+        self.fonts.deinit(gpa);
         self.models.deinit(gpa);
         self.auxiliary.deinit(gpa);
         self.* = undefined;
@@ -934,6 +943,8 @@ pub const Walk = struct {
                         try self.grids.append(gpa, rel);
                     } else if (std.mem.eql(u8, ext, asset.color_lut.text_extension)) {
                         try self.luts.append(gpa, rel);
+                    } else if (std.mem.eql(u8, ext, asset.font.text_extension)) {
+                        try self.fonts.append(gpa, rel);
                     } else if (std.mem.eql(u8, ext, "gltf") or std.mem.eql(u8, ext, "glb")) {
                         try self.models.append(gpa, rel);
                     } else if (asset.schemas.kindForExtension(ext) != null) {
@@ -1543,6 +1554,74 @@ fn compileLuts(
         const emitted = try std.fmt.allocPrint(arena, "{s}.{s}", .{
             rel[0 .. rel.len - asset.color_lut.text_extension.len - 1],
             asset.color_lut.extension,
+        });
+        const absolute = platform.os.joinPath(arena, &.{ out_root, emitted }) catch return error.IoFailed;
+        if (std.fs.path.dirname(absolute)) |parent| os.createDirPath(parent) catch return error.IoFailed;
+        os.writeFile(absolute, bytes) catch |err| {
+            try diags.addFmt(gpa, .err, .whole(emitted), 1, "", "could not be written: {s}", .{@errorName(err)});
+            return error.IoFailed;
+        };
+        try walk.assets.append(gpa, emitted);
+    }
+    std.mem.sort([]const u8, walk.assets.items, {}, lessByPath);
+    if (failed) return error.ContentInvalid;
+}
+
+/// `.ttf` files become `.ffnt` assets, as `.cube` files become `.flut` (`text.md` §3,
+/// ADR-0094): `fonts/body.ttf` writes `fonts/body.ffnt`, and the ID is `<ns>:fonts.body`
+/// either way. The font is untrusted, so a refusal names its table and glyph.
+fn compileFonts(
+    gpa: Allocator,
+    arena: Allocator,
+    os: *Os,
+    dir: []const u8,
+    options: Options,
+    walk: *Walk,
+    loader: *Loader,
+    diags: *Diagnostics,
+) (error{ ContentInvalid, IoFailed } || Allocator.Error)!void {
+    if (walk.fonts.items.len == 0) return;
+    const out_root = options.assets_out orelse {
+        try diags.addFmt(gpa, .err, .whole(dir), 1, "", "this package contains {d} '.{s}' file(s) that compile to assets, but no output directory was given; pass --assets-out", .{ walk.fonts.items.len, asset.font.text_extension });
+        return error.ContentInvalid;
+    };
+
+    var failed = false;
+    for (walk.fonts.items) |rel| {
+        const bytes_in = loader.read(rel) catch |err| {
+            failed = true;
+            try diags.addFmt(gpa, .err, .whole(rel), 1, "", "could not be read: {s}", .{@errorName(err)});
+            continue;
+        };
+        var failure: asset.sfnt.ParseFailure = undefined;
+        var compiled = asset.sfnt.compile(gpa, bytes_in, &failure) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => {
+                failed = true;
+                var where: [48]u8 = undefined;
+                const table = if (failure.table.len != 0) std.fmt.bufPrint(&where, " (in its {s} table{s}", .{ failure.table, if (failure.glyph == null) ")" else "" }) catch "" else "";
+                var which: [24]u8 = undefined;
+                const glyph = if (failure.glyph) |g| std.fmt.bufPrint(&which, "{s}glyph {d})", .{ if (table.len != 0) ", " else " (", g }) catch "" else "";
+                try diags.addFmt(gpa, .err, .whole(rel), 1, "", "{s}{s}{s}", .{ asset.sfnt.describeParseError(failure.err), table, glyph });
+                continue;
+            },
+        };
+        defer compiled.deinit(gpa);
+        // The reader produces only what the writer accepts; a compiler that trusted that would
+        // still be one assertion from a crash on a mod's file.
+        const bytes = asset.font.write(gpa, compiled.description()) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            error.InvalidFont => {
+                failed = true;
+                try diags.addFmt(gpa, .err, .whole(rel), 1, "", "is not a font this compiler can write", .{});
+                continue;
+            },
+        };
+        defer gpa.free(bytes);
+
+        const emitted = try std.fmt.allocPrint(arena, "{s}.{s}", .{
+            rel[0 .. rel.len - asset.font.text_extension.len - 1],
+            asset.font.extension,
         });
         const absolute = platform.os.joinPath(arena, &.{ out_root, emitted }) catch return error.IoFailed;
         if (std.fs.path.dirname(absolute)) |parent| os.createDirPath(parent) catch return error.IoFailed;
@@ -3548,6 +3627,67 @@ test "a .cube compiles to a .flut a grade names, a tone names the grade, and the
     const lut = asset.color_lut.fromPayload(assets.payloadOf(handle).?);
     try testing.expectEqual(@as(u32, 2), lut.size);
     try testing.expectEqual([3]f32{ 1, 0, 1 }, lut.entry(1, 0, 1));
+}
+
+test "a .ttf compiles to a .ffnt whose ID its path derives, the same every time, and loads" {
+    const gpa = testing.allocator;
+    var f = try Fixture.init();
+    defer f.deinit();
+    const ttf = try asset.sfnt_fixture.build(gpa, asset.sfnt_fixture.basic());
+    defer gpa.free(ttf);
+    try f.write("fonts/body.ttf", ttf);
+    try f.compileIt("demo:content");
+    const first = try gpa.dupe(u8, f.bytes.items);
+    defer gpa.free(first);
+    const bytes = try f.readGenerated("fonts/body.ffnt");
+    defer gpa.free(bytes);
+    {
+        var package = try f.open();
+        defer package.deinit();
+        try testing.expect(recordNamed(&package, "demo:fonts.body").?.schema_id.eql(asset.schemas.font.id));
+    }
+    try f.compileIt("demo:content");
+    try testing.expectEqualSlices(u8, first, f.bytes.items);
+
+    var store = data.Store.init(gpa, .default);
+    defer store.deinit(gpa);
+    const package_handle = try store.add(gpa, "demo:content", f.bytes.items, &f.registry, &f.diags);
+    var assets = asset.Registry.init(gpa, f.os, &store, .{});
+    defer assets.deinit(gpa);
+    try assets.registerLoader(gpa, asset.font.fontLoader());
+    try assets.mount(gpa, package_handle, f.gen);
+    const handle = try assets.acquire(gpa, core.ContentId.fromString("demo:fonts.body"));
+    const font = asset.font.fromPayload(assets.payloadOf(handle).?);
+    try testing.expectEqual(@as(u16, 2), font.glyphFor('A'));
+    try testing.expectEqual(@as(u16, 640), font.glyph(2).advance);
+}
+
+test "a malformed .ttf is refused by name, with its table and glyph" {
+    const gpa = testing.allocator;
+    const good = try asset.sfnt_fixture.build(gpa, asset.sfnt_fixture.basic());
+    defer gpa.free(good);
+    const cases = [_]struct { edit: enum { otto, composite }, says: []const u8 }{
+        .{ .edit = .otto, .says = "fonts/bad.ttf: error: has PostScript (CFF) outlines" },
+        .{ .edit = .composite, .says = "refers to itself or nests deeper than 8 (in its glyf table, glyph 4)" },
+    };
+    for (cases) |case| {
+        var f = try Fixture.init();
+        defer f.deinit();
+        const bytes = try gpa.dupe(u8, good);
+        defer gpa.free(bytes);
+        switch (case.edit) {
+            .otto => @memcpy(bytes[0..4], "OTTO"),
+            .composite => {
+                const at = asset.sfnt_fixture.tableRange(good, "glyf").offset + asset.sfnt_fixture.glyphOffset(good, 4);
+                std.mem.writeInt(u16, bytes[at + 12 ..][0..2], 4, .big);
+            },
+        }
+        try f.write("fonts/bad.ttf", bytes);
+        try testing.expectError(error.ContentInvalid, f.compileIt("demo:content"));
+        var buf: [1024]u8 = undefined;
+        const text = try f.rendered(&buf);
+        try testing.expect(std.mem.indexOf(u8, text, case.says) != null);
+    }
 }
 
 test "a malformed .cube and a tone out of range are refused at their lines" {

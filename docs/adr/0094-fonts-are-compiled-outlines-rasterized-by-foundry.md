@@ -1,6 +1,6 @@
 # ADR-0094: Fonts are compiled outlines that Foundry rasterizes itself
 
-**Status:** Proposed 2026-11-18
+**Status:** Accepted 2026-11-18, when the owner requested M43 Step 1
 **Date:** 2026-11-18
 **Informed by:** ADR-0006, ADR-0016, ADR-0018, ADR-0021, ADR-0065, ADR-0086, `docs/design/text.md` §3–§5
 

@@ -951,6 +951,7 @@ test "export writes a build to a configured destination and never to a path a ca
 // -- background jobs ---------------------------------------------------------------
 
 const compiler_mod = @import("compiler.zig");
+const asset = @import("asset");
 
 /// A package with a generated asset, open with every grant, on `tasks`.
 fn openJobFixture(f: *Fixture, service: *Service) !Handle {
@@ -963,6 +964,10 @@ fn openJobFixture(f: *Fixture, service: *Service) !Handle {
     try f.write("grids/town.grid", "1 1 1\n1 0 1\n1 1 1\n");
     // M42: a `.cube` table, an input the snapshot must carry as it carries a grid.
     try f.write("luts/evening.cube", "LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n0.9 0.8 0.7\n");
+    // M43: a `.ttf` font, the same kind of input.
+    const ttf = try asset.sfnt_fixture.build(testing.allocator, asset.sfnt_fixture.basic());
+    defer testing.allocator.free(ttf);
+    try f.write("fonts/body.ttf", ttf);
     return service.open(try f.root(), .{ .workspace = .{
         .output_root = try f.out(),
         .grants = .{ .edit = true, .save = true, .build = true },
@@ -1012,6 +1017,11 @@ test "a background build is the synchronous build's bytes and the compiler's, in
     const direct_lut = try f.os.readFileConfined(gpa, try f.at("direct"), "luts/evening.flut", 1 << 20);
     defer gpa.free(direct_lut.bytes);
     try testing.expectEqualSlices(u8, direct_lut.bytes, sync_lut);
+    const sync_font = try readCandidate(f, &item.workspace, sync, "runtime/assets/fonts/body.ffnt");
+    defer gpa.free(sync_font);
+    const direct_font = try f.os.readFileConfined(gpa, try f.at("direct"), "fonts/body.ffnt", 1 << 20);
+    defer gpa.free(direct_font.bytes);
+    try testing.expectEqualSlices(u8, direct_font.bytes, sync_font);
 
     for ([_]bool{ false, true }) |held| {
         // Held by the executor until run, or run as it starts.
@@ -1034,6 +1044,9 @@ test "a background build is the synchronous build's bytes and the compiler's, in
         const lut = try readCandidate(f, &item.workspace, build, "runtime/assets/luts/evening.flut");
         defer gpa.free(lut);
         try testing.expectEqualSlices(u8, sync_lut, lut);
+        const built_font = try readCandidate(f, &item.workspace, build, "runtime/assets/fonts/body.ffnt");
+        defer gpa.free(built_font);
+        try testing.expectEqualSlices(u8, sync_font, built_font);
         try service.releaseJob(job);
         try testing.expectError(error.InvalidHandle, service.pollJob(job));
         try service.releaseBuild(handle, build);

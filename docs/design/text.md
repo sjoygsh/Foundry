@@ -1,6 +1,6 @@
 # Design: M43 — Text I: scalable fonts as content, and glyph pages in a texture array
 
-**Status:** Proposed 2026-11-18; awaiting the owner's acceptance of §13. No step has begun.
+**Status:** Accepted 2026-11-18, when the owner asked for Step 1, with §13 as written (row 12: the Go fonts, no OFL); Step 1 is done, its Resolution following §14.
 **Date:** 2026-11-18
 **Baseline:** `c6befde`, tag `m42`. M0–M42 are complete; M45 is parked after its Step 9
 (ADR-0091), resuming at its Step 10 after M44.
@@ -10,13 +10,13 @@
   ADR-0024 (the UI kernel never sees a renderer), ADR-0041 (themes are content), ADR-0063
   (in-place changes outside the submission window), ADR-0084 (texture kinds and layers) and
   ADR-0013 (deterministic-friendly) constrain it.
-- [ADR-0094](../adr/0094-fonts-are-compiled-outlines-rasterized-by-foundry.md) (proposed):
+- [ADR-0094](../adr/0094-fonts-are-compiled-outlines-rasterized-by-foundry.md) (accepted):
   a font is content, `foundry:font`, compiled by `author` from a TrueType file into Foundry's
   own outline format, `.ffnt`; Foundry parses and rasterizes it with its own Zig code in
   `asset`, tested against stb_truetype built in scratch and never by the build. TrueType
   outlines only, no hinting, kerning baked into pairs.
 - [ADR-0095](../adr/0095-glyphs-are-rasterized-into-pages-of-one-texture-array.md)
-  (proposed): `render2d` rasterizes a glyph the first time a frame draws it at a pixel size,
+  (accepted): `render2d` rasterizes a glyph the first time a frame draws it at a pixel size,
   into a page of one `d2_array` coverage texture it owns, reusing the page least recently
   drawn from when the array is full; scalable text has its own pipeline, and the UI kernel
   measures it through a measurer the walker supplies.
@@ -417,3 +417,95 @@ Once these are accepted nothing blocks Step 1.
   unreadable on a 96-DPI display by its owner against the same font hinted.
 - **The page count and size** — revisit if a sample drops a glyph at the default, or if a
   game's text needs more than 64 layers (ADR-0084's 256 is the hard limit).
+
+## Resolution — Step 1: `foundry:font` and `.ffnt` (2026-11-18)
+
+**Accepted.** The owner's "Begin" accepted §13 as written. Row 12 stands: the samples use the Go
+fonts (BSD-3-Clause), and the OFL is not admitted.
+
+**What exists now:**
+- **`asset/font.zig`:** `.ffnt` v1, `write`, `read`, `check`, `Font` with `glyphFor`, `glyph`,
+  `kerning` and `outline`, and `fontLoader`, a split loader like `.flut`'s. `foundry:font` is
+  an asset kind with extension `ffnt` and a `source` field.
+- **`asset/sfnt.zig`:** the TrueType reader that `author` compiles with.
+- **`asset/sfnt_fixture.zig`:** writes small TrueType files in memory for tests here and in
+  `author`, with short vectors, `same` flags and repeats, so the reader's compact paths are
+  exercised.
+- **`author`:** `Walk.fonts`, `compileFonts` (`fonts/body.ttf` → `fonts/body.ffnt`, ID
+  `<ns>:fonts.body`), the build snapshot carrying `.ttf` inputs and verifying them, and
+  `foundry:font` in `engine_schema_names`.
+
+**§4's layout, sharpened.** The design's table holds, with these rules made exact:
+- every reserved word is zero, and so are the on-curve bitset's padding bits; the bitset is
+  `ceil(points / 8)` bytes padded to 4;
+- glyphs own consecutive contours and contours consecutive points, so even an empty glyph's
+  `first_contour` is the running count;
+- an empty glyph's box is all zero, and a glyph's box contains every one of its points, on and
+  off the curve;
+- the file's length is exact, and checked before anything is allocated.
+
+`check` is shared by the writer and the reader, so `fpack` cannot write a font a game refuses.
+
+**§3, corrected and settled:**
+- **No glyph-count refusal.** "More than 65,535 glyphs" cannot happen, since `maxp` counts in 16
+  bits. Its place is taken by `NoGlyphs`, for zero glyphs.
+- **Four refusals added:**
+  - `InvalidComponent`: a composite names a glyph the font lacks;
+  - `OutlineTooLarge`: more than 2²⁴ points flattened, or 65,535 contours in one glyph, which
+    bounds a composite tree's blow-up;
+  - `InvalidCmap`: format 12 groups that overlap or exceed Unicode;
+  - `CompositePointMatching`: a composite placed by point numbers.
+- **Every refusal is reported with its table, and its glyph when one is to blame,** for
+  example `has a composite glyph that refers to itself or nests deeper than 8 (in its glyf
+  table, glyph 4)`.
+- **Checksums are not verified.** A checksum proves a copy, not safety, and every read is
+  bounds-checked anyway.
+- **Kerning:**
+  - `GPOS` is read when it has a `kern` feature for `DFLT` or `latn`, and then `kern` is not
+    read, which is stb_truetype's and HarfBuzz's precedence;
+  - from `kern`, the first horizontal format 0 subtable of a version 0 table, as stb reads it;
+    Apple's version 1 is skipped;
+  - within `GPOS`, the first lookup and subtable to define a pair wins, and only the first
+    glyph's x advance is kept;
+  - extension lookups (type 9) are followed.
+- **Composites:** `SCALED_COMPONENT_OFFSET` is honoured, and `USE_MY_METRICS` is not; the
+  composite's own `hmtx` entry is its metrics, as stb reads it.
+- **Boxes are computed from points,** never taken from the glyph header.
+
+**The reference (§11).** `scripts/m43/stb_dump.c` and `compare.py`, run in the scratchpad
+against stb_truetype 1.26, compared `fpack`'s `.ffnt` with stb's reading of Go Regular and Go
+Mono:
+- both fonts: 712 glyphs, 709 map entries, units per em 2048, metrics 1,935 / −432 / 0;
+- every glyph's map entry, advance, side bearing, contour count and box matched;
+- **no differences**, composites and Go Mono's long `loca` included.
+
+Go Regular (148,672 bytes) compiles to a 101,020-byte `.ffnt`. It is now test data,
+`engine/src/asset/testdata/fonts/Go-Regular.ttf`, recorded in `THIRD_PARTY_LICENSES/go-fonts.md`
+as build-time only. Step 6 makes it distributed. Its compiled facts and bytes are pinned.
+
+**Found for Step 6: the Go fonts have no kerning.** Neither has a `kern` or `GPOS` table, so
+kerning is proved here by fixtures alone: `kern`, `GPOS` pairs, classes and extension lookups
+give the same pairs. §10's kerned pairs in `sandbox`, and the `serif` mod, need a kerned
+TrueType font under a licence ADR-0016 lists. Step 6 chooses it.
+
+**Guards broken, each failing its test:**
+- the `.ffnt` point-box rule (the writer and reader tests);
+- the composite depth limit (the nesting test);
+- `loca` monotonicity (the malformation test). It crashed rather than failing, so the glyph
+  slice now checks its range as well;
+- format 12 overlap;
+- `GPOS` over `kern`;
+- the pair cap;
+- `author`'s font walk (three tests);
+- the snapshot carrying `.ttf` inputs (three service tests).
+
+**Bar:**
+- **Suites:** null 3,269/3,279 (ten skips), Metal 3,302/3,323 (21 skips).
+- **Checks:** all four.
+- **Samples:** the four thirty-frame headless runs.
+- **Other runs:**
+  - `fdt-check`;
+  - `sandbox3d-test` 83/84 and `court-test` 98/100;
+  - `integration-test` 172/180;
+  - `editor-workflow` and `editor-smoke`, since `author` changed.
+- **Not run:** no shader, Vulkan or sample content changed, so the Vulkan checks and `dist`.

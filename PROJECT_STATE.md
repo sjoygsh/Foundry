@@ -1,7 +1,15 @@
 # Foundry Project State
 
 **Last updated:** 2026-11-18
-**Current handoff: M43's design is proposed (2026-11-18): [`docs/design/text.md`](docs/design/text.md), ADR-0094 and ADR-0095; awaiting the owner's acceptance of its §13. Stop before Step 1.** M42 is complete (tag `m42`, not pushed). After M43 come M44, then M45 at its Step 10 (ADR-0091).
+**Current handoff: M43 Step 1 is complete (2026-11-18). Stop before Step 2**, `asset`'s rasterizer and its stb_truetype reference; no rasterizer, glyph pages, layout, theme v2 or sample exists yet. M42 is complete (tag `m42`, not pushed). After M43 come M44, then M45 at its Step 10 (ADR-0091).
+
+**M43 Step 1 is done (2026-11-18): `foundry:font` and `.ffnt`** (ADR-0094).
+- **Accepted:** the owner's "Begin" accepted `text.md` §13 as written; ADR-0094/0095 are accepted and in CLAUDE.md §4.1. The samples keep to the Go fonts; the OFL is not admitted.
+- **New:** `asset/sfnt.zig` reads TrueType, flattening composites and baking `kern` and `GPOS` pair kerning; `asset/font.zig` is `.ffnt` v1 with its loader; `asset/sfnt_fixture.zig` writes test fonts; `author` compiles `.ttf` beside `.cube` and carries it in build snapshots.
+- **Checked against stb_truetype 1.26** in scratch (`scripts/m43/`): Go Regular and Go Mono match glyph for glyph. Go Regular is test data, recorded in `THIRD_PARTY_LICENSES/go-fonts.md` as build-time only.
+- **For Step 6:** the Go fonts have no kerning, so a kerned, permissively licensed font is still to be chosen for `sandbox`'s pairs and `serif`.
+- **Guards:** eight broken, each failing.
+- **Bar:** null 3,269/3,279 (ten skips), Metal 3,302/3,323 (21 skips), every check, the four samples, `fdt-check`, `sandbox3d-test` 83/84, `court-test` 98/100, `integration-test` 172/180, `editor-workflow` and `editor-smoke`.
 
 **M43's design (2026-11-18).** Scalable fonts as content: a `.ttf` compiles to `foundry:font` in Foundry's own `.ffnt`, parsed and rasterized by Foundry's own Zig in `asset` and compared to stb_truetype in scratch (ADR-0094: TrueType outlines only, no hinting, kerning baked into pairs). `render2d` rasterizes glyphs on first draw into pages of one `r8_unorm` `d2_array`, reused by recency, drawn by a `glyph` pipeline; `ui` measures through a `Measurer`, and `foundry:ui_theme` v2 names a face (ADR-0095). Eight steps; Windows/Vulkan at Step 7. Row 12 asks the owner: the samples use BSD-licensed Go fonts, since ADR-0016's list does not name the OFL.
 

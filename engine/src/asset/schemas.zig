@@ -399,6 +399,7 @@ pub const kinds = [_]Kind{
     .{ .name = animation_name, .schema = animation, .extensions = &.{"fanim"} },
     .{ .name = collision_hull_name, .schema = collision_hull, .extensions = &.{collision_hull_extension} },
     .{ .name = color_lut_name, .schema = color_lut, .extensions = &.{color_lut_extension} },
+    .{ .name = font_name, .schema = font, .extensions = &.{font_extension} },
 };
 
 /// Engine-defined record schemas with no source bytes of their own.
@@ -420,6 +421,17 @@ pub const color_lut_extension = "flut";
 /// its size and entries are in the `.flut` it names.
 pub const color_lut: Schema = .{
     .id = SchemaId.fromStringUnchecked(color_lut_name),
+    .version = 1,
+    .fields = &.{.{ .name = source_field, .type = .string }},
+};
+
+pub const font_name = "foundry:font";
+/// The runtime form, compiled by `author` from a `.ttf` file (`font.zig`, `sfnt.zig`).
+pub const font_extension = "ffnt";
+/// A scalable font (`text.md` §3, ADR-0094). The record is a `source` alone: its outlines,
+/// map, metrics and kerning are in the `.ffnt` it names.
+pub const font: Schema = .{
+    .id = SchemaId.fromStringUnchecked(font_name),
     .version = 1,
     .fields = &.{.{ .name = source_field, .type = .string }},
 };
