@@ -1,7 +1,9 @@
 # Foundry Project State
 
 **Last updated:** 2026-11-18
-**Current handoff: M42 is complete (2026-11-18, tag `m42`, not pushed).** Next is M43's design (Text I), then M44, then M45 resumes at its Step 10 (ADR-0091).
+**Current handoff: M43's design is proposed (2026-11-18): [`docs/design/text.md`](docs/design/text.md), ADR-0094 and ADR-0095; awaiting the owner's acceptance of its §13. Stop before Step 1.** M42 is complete (tag `m42`, not pushed). After M43 come M44, then M45 at its Step 10 (ADR-0091).
+
+**M43's design (2026-11-18).** Scalable fonts as content: a `.ttf` compiles to `foundry:font` in Foundry's own `.ffnt`, parsed and rasterized by Foundry's own Zig in `asset` and compared to stb_truetype in scratch (ADR-0094: TrueType outlines only, no hinting, kerning baked into pairs). `render2d` rasterizes glyphs on first draw into pages of one `r8_unorm` `d2_array`, reused by recency, drawn by a `glyph` pipeline; `ui` measures through a `Measurer`, and `foundry:ui_theme` v2 names a face (ADR-0095). Eight steps; Windows/Vulkan at Step 7. Row 12 asks the owner: the samples use BSD-licensed Go fonts, since ADR-0016's list does not name the OFL.
 
 **M42 Step 9 is done (2026-11-18): M42 closed.**
 - **Dated notes** resolve the discrepancies in `light.md`, ADR-0056, `environment.md` and `render3d.md`.

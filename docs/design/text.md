@@ -1,0 +1,419 @@
+# Design: M43 — Text I: scalable fonts as content, and glyph pages in a texture array
+
+**Status:** Proposed 2026-11-18; awaiting the owner's acceptance of §13. No step has begun.
+**Date:** 2026-11-18
+**Baseline:** `c6befde`, tag `m42`. M0–M42 are complete; M45 is parked after its Step 9
+(ADR-0091), resuming at its Step 10 after M44.
+**Decisions:**
+- ADR-0006 (content is data, two representations), ADR-0016 (permissive licences, content
+  licences count), ADR-0018 (Foundry decodes its own PNG), ADR-0021 (a path derives an ID),
+  ADR-0024 (the UI kernel never sees a renderer), ADR-0041 (themes are content), ADR-0063
+  (in-place changes outside the submission window), ADR-0084 (texture kinds and layers) and
+  ADR-0013 (deterministic-friendly) constrain it.
+- [ADR-0094](../adr/0094-fonts-are-compiled-outlines-rasterized-by-foundry.md) (proposed):
+  a font is content, `foundry:font`, compiled by `author` from a TrueType file into Foundry's
+  own outline format, `.ffnt`; Foundry parses and rasterizes it with its own Zig code in
+  `asset`, tested against stb_truetype built in scratch and never by the build. TrueType
+  outlines only, no hinting, kerning baked into pairs.
+- [ADR-0095](../adr/0095-glyphs-are-rasterized-into-pages-of-one-texture-array.md)
+  (proposed): `render2d` rasterizes a glyph the first time a frame draws it at a pixel size,
+  into a page of one `d2_array` coverage texture it owns, reusing the page least recently
+  drawn from when the array is full; scalable text has its own pipeline, and the UI kernel
+  measures it through a measurer the walker supplies.
+
+---
+
+## 1. Purpose and boundary
+
+The roadmap's row for M43 reads: *"Scalable fonts loaded as content; also glyph pages as the
+renderer's first texture array (M41)."* `environment.md` §3.4 and ADR-0084 left the arrays'
+first renderer consumer to this milestone, and `render2d.md` §10 has promised variable-width
+fonts and kerning since M2.
+
+**Runnable result.** The court's HUD, menus and mod screen are drawn in a proportional,
+kerned typeface at the window's own pixel size, sharp on a Retina display and on the PC's
+1080p one, from a `.ttf` in its content package. `sandbox` shows one font at five sizes and a
+paragraph of mixed text beside the bitmap banner. A content-only mod, `serif`, replaces the
+court's font with no code. Both run on macOS/Metal and Windows/Vulkan.
+
+**Exit condition.** Every glyph Foundry rasterizes matches stb_truetype's coverage for the same
+outline and size within the bound §11 fixes, across a corpus of every printable ASCII and
+Latin-1 glyph at eight sizes; the pages read back their pinned hashes on Metal and Vulkan;
+the kernel's measurement of a corpus equals the drawing's placement to the texel; every
+malformed font is refused by name at compile and at load; the court's pins (its replays and
+endings) hold, since text is presentation; frame work stays within M42's pacing with nothing
+skipped and no glyph dropped.
+
+**In the milestone:**
+- `foundry:font` and `.ffnt`, compiled from `.ttf` (TrueType outlines, simple and composite
+  glyphs), with `cmap`, metrics and kerning (§3, §4);
+- Foundry's own rasterizer, coverage by exact signed area (§5);
+- glyph pages: one `r8_unorm` `d2_array`, packed on demand, reused by recency (§6);
+- scalable text in `render2d`: faces, layout with kerning and line metrics, its pipeline on
+  Metal and Vulkan (§7);
+- the UI kernel measuring proportional text, `foundry:ui_theme` v2 naming a face (§8);
+- the court, `sandbox` and the `serif` mod (§10).
+
+**Not in it**, each with its owner (rule 17):
+- CFF and CFF2 outlines (`.otf` with PostScript curves), variable fonts, colour glyphs
+  (`COLR`, `sbix`, `CBDT`), ligatures and every other `GSUB`/`GPOS` feature beyond pair
+  kerning: **M145, Text II**, with the shaping that needs them.
+- Fallback fonts, so a string mixes scripts one font lacks: **M46, Localization**, where a
+  locale first needs glyphs the base font does not have.
+- Wrapping to a width, alignment within a box, and multi-line editing: **M44, Game UI**, whose
+  layouts and editing own them.
+- Signed-distance glyphs for text in the 3D world and magnified far past its raster: **M44**,
+  whose overlay layer and world-anchored widgets are their first consumer.
+- Text gamma, stem darkening and subpixel (LCD) antialiasing: **M122**, the look-only
+  redesign, since each is a judgement about appearance.
+- Publishing scalable text through the table: **M48** (§9).
+- Hinting is **not planned**, by ADR-0094's decision, not deferred: see §5.
+
+## 2. What exists
+
+- **Bitmap text.** `render2d/text.zig` has `BitmapFont` — a fixed grid in a `Region`,
+  `first_codepoint`, `glyph_count`, `substitute` — and `Layout`, the one walk that both
+  `drawText` and `measure` use. Invalid UTF-8 draws the substitute and advances one byte;
+  `\r` is skipped; a trailing `\n` counts a line. A glyph is a sprite: `Renderer.drawText`
+  (`render2d/renderer.zig`) feeds the sprite batcher, so text and sprites from one atlas share
+  a draw call. `Stats.glyphs` counts them.
+- **The font is content already, as a texture.** `foundry:fonts.debug` (`content/core/fonts/
+  debug.png`, generated by `scripts/gen-debug-font.py`) is package zero's 8×8 grid.
+- **The kernel measures cells.** `ui.FontMetrics` (`ui/style.zig`) is `cell`, `letter_spacing`
+  and `line_spacing`, and its `measure` mirrors `Layout` rule for rule. `app/ui_draw.zig`'s
+  `Font` is the only sanctioned way to build one, from a `BitmapFont`, so measuring and drawing
+  agree by construction.
+- **Themes name the grid.** `foundry:ui_theme` v1 (`asset/ui_theme.zig`, read by
+  `app/ui_theme.zig`) has a nested `font { texture cell_w cell_h columns count first
+  letter_spacing line_spacing }`. The court, room and sandbox themes all name the debug font.
+- **The public table** draws bitmap text (`calls_render.zig`, `foundry.h`'s `FoundryFont`), by
+  texture and grid.
+- **Texture arrays.** ADR-0084 gave RHI textures a kind (`d2`, `d2_array`, `cube`) and layers
+  fixed at creation (at most 256), copies that name a layer, and bindings that declare a
+  dimension. Only `render3d`'s shadow atlas and environment cube use non-`d2` kinds; nothing in
+  `render2d` does. `r8_unorm` exists (`rhi/format.zig`).
+- **Compiled assets from text sources.** `.cube` → `.flut` (`asset/color_lut.zig`) is the
+  pattern: `author` compiles a source file in a package into a runtime format whose ID its path
+  derives, refusing a malformed source at its line; the loader validates the runtime form again,
+  because a package is untrusted.
+- **Reference-tested ports.** Ogg Vorbis (ADR-0065) and MikkTSpace (ADR-0086) are Foundry's own
+  Zig, compared to a reference built by `zig cc` in scratch by a developer script.
+- **The window's scale.** `platform.window` reports a scale between points and pixels.
+
+## 3. `foundry:font` (`asset`, ADR-0094)
+
+A font is an asset like a texture: a `.ttf` in a package compiles to a `foundry:font` whose ID
+its path derives (`court/content/fonts/body.ttf` → `court:fonts.body`), and a record may name
+it in another package to override it. There is no hand-written record to author: the font
+file is the authoring form, exactly as a `.png` or a `.cube` is.
+
+**Why compile, and not ship the `.ttf`.** A TrueType file is a container of a dozen tables
+with offsets into each other, composite glyphs referring to other glyphs, and two kerning
+formats. Parsing that at runtime from an untrusted mod means the runtime carries the whole
+attack surface. Compiling it once, in `author`, into a flat format of Foundry's own whose every
+offset is checked in linear time, keeps the runtime parser small and the format versioned
+(I8). It also means a game ships what it needs and nothing else: no hinting bytecode, no
+naming table, no tables Foundry never reads.
+
+**What the compiler reads:** `head` (units per em, `indexToLocFormat`), `maxp`, `hhea` and
+`hmtx` (advances and left side bearings), `OS/2` (typographic metrics when its
+`USE_TYPO_METRICS` bit is set, and the licence's embedding bits, reported and not enforced),
+`cmap` (formats 4 and 12, the Unicode encodings), `loca` and `glyf` (simple glyphs and
+composites, flattened at compile with their transforms), `kern` (format 0) and `GPOS` pair
+adjustment (lookup type 2, formats 1 and 2, under the `kern` feature of the `DFLT` and `latn`
+scripts' default language system). Every other table is skipped.
+
+**What it refuses, by name**: a file that is not an sfnt, a `CFF ` or `CFF2` table in place of
+`glyf` (`error.CffOutlines`, naming M145), a table whose range runs past the file or overlaps
+the header, a `loca` that is not monotonic, a glyph whose point count disagrees with its flags,
+a composite that refers to itself or nests deeper than eight, a `cmap` with no Unicode
+subtable, more than 65,535 glyphs, units per em outside 16 to 16,384, and a kerning table
+whose pairs, expanded, would exceed 1,048,576. A font is untrusted input (CLAUDE.md §5).
+
+## 4. `.ffnt`, the runtime form (`asset`)
+
+```
+0   magic             [4]u8  "FFNT"
+4   format_version    u32    1
+8   units_per_em      u16
+10  glyph_count       u16
+12  ascender          i16    font units, up positive
+14  descender         i16    negative below the baseline
+16  line_gap          i16
+18  flags             u16    zero
+20  map_count         u32    cmap entries
+24  pair_count        u32    kerning pairs
+28  point_count       u32    across every glyph
+32  contour_count     u32
+36  map               [map_count]{ codepoint u32, glyph u16, pad u16 }   sorted by codepoint
+    glyphs            [glyph_count]{ advance u16, lsb i16, x_min i16, y_min i16, x_max i16,
+                                     y_max i16, first_contour u32, contours u16, pad u16 }
+    contours          [contour_count]{ first_point u32, points u32 }
+    points            [point_count]{ x i16, y i16 }  with a parallel bitset of on-curve flags
+    pairs             [pair_count]{ left u16, right u16, adjust i16, pad u16 }  sorted by (left, right)
+```
+
+Composites are flattened, so the runtime never follows a glyph to another; implied on-curve
+midpoints stay implied (the rasterizer inserts them), so a point list is the file's. The loader
+checks every count against the payload's length, every `first_*` and range, sortedness of the
+map and the pairs, and each glyph's points against its box, in one pass, and refuses with
+`error.MalformedFont` and a reason. Lookups are binary searches. Glyph zero is `.notdef` and is
+the substitute a codepoint without a mapping draws, as the bitmap font draws `?` — the font's
+own answer to "missing".
+
+`asset.Font` is the loaded value: the payload borrowed, with `glyphFor(codepoint)`,
+`metrics(glyph)`, `kerning(left, right)` and `outline(glyph)`, all at font units. It holds no
+size: sizes belong to faces (§7).
+
+## 5. The rasterizer (`asset`, ADR-0094)
+
+`asset.font.rasterize(outline, pixel_size, origin_offset, out)` writes 8-bit coverage. It is
+the signed-area accumulation that `font-rs` and stb_truetype's second rasterizer use, written
+for Foundry: each line segment adds its exact signed area and cover into an accumulation
+buffer, and a prefix sum over each row turns that into coverage; quadratic curves are
+flattened adaptively to a tolerance of 1/8 pixel first. Winding is non-zero, which TrueType
+specifies. It allocates nothing of its own beyond a caller-supplied scratch.
+
+It lives in `asset`, beside the PNG and Vorbis decoders, because it is a pure function of an
+outline and a size: `fpack` and tests can run it with no device, and `render2d` calls it.
+
+**No hinting.** TrueType hinting is a bytecode interpreter with a long tail of rendering
+differences; modern platforms (macOS since 10.14, and most game engines) draw unhinted
+outlines with grayscale antialiasing and pixel-aligned baselines instead. Foundry does the
+same: it snaps each glyph's origin and the baseline to whole pixels at the drawn size, and
+nothing else. This is a decision with a trigger, not a deferral (ADR-0094's Revisit).
+
+**The reference.** `scripts/m43/raster_reference.zig`, built by `zig cc` in the scratchpad
+against stb_truetype 1.26 (public domain or MIT), rasterizes the same `.ffnt`-equivalent
+outlines through `stbtt_MakeGlyphBitmapSubpixel` with hinting off and the same origin offsets.
+The script and stb never enter the build; their output is compared in Step 2 and the bound
+recorded.
+
+## 6. Glyph pages (`render2d`, ADR-0095)
+
+`render2d` owns one glyph atlas: a single `d2_array` texture of `r8_unorm` coverage, 1024 by
+1024 texels a page, with `Config.glyph_pages` layers (default 4, at most 64), made when the
+renderer is created. It is the renderer's first texture array.
+
+- **A glyph is keyed** by the font's asset handle and its reload revision, the glyph index and
+  the pixel size (whole pixels, 4 to 256). A larger size is refused by `drawText`, since a
+  glyph bigger than a quarter page is what signed distances are for (M44).
+- **Packing** is shelves within a page, one texel of padding around each glyph so bilinear
+  sampling never reads a neighbour.
+- **A miss** rasterizes on the CPU immediately, into the page's CPU shadow, and records a dirty
+  rectangle; `prepare` uploads the dirty rectangles before the frame's pass. The upload is a
+  copy into a layer outside the submission window, ordered after earlier frames' reads by
+  queue order, the rule ADR-0063 already relies on for runtime textures.
+- **Reuse.** Each page remembers the last frame that drew from it. When no page has room, the
+  page drawn from least recently, and not in this frame, is cleared and its glyphs forgotten;
+  they are rasterized again when next drawn. If every page has been drawn from this frame and
+  none has room, the glyph is not drawn this frame and is counted in `Stats.glyphs_dropped`.
+  A frame that drops a glyph is a configuration too small for its text; the samples' runs fail
+  on one.
+- **Reload.** A reloaded font bumps its revision, so its old glyphs are never matched again and
+  age out of their pages.
+
+Coverage is linear and is used as the glyph's alpha times the tint's, premultiplied, so text
+blends exactly as an alpha sprite does. One texture means a whole screen of scalable text, in
+every face and size, is one texture binding.
+
+## 7. Scalable text in `render2d`
+
+- **`render2d.Face`** is `{ font: asset.Handle, pixel_size: u16 }`, a value, not a resource:
+  drawing at a size needs no creation call.
+- **Layout.** `text.FaceLayout` walks a string as `Layout` does — the same UTF-8, `\r` and `\n`
+  rules — advancing by each glyph's advance plus the kerning with the previous glyph, scaled
+  from font units to the face's pixels. The pen stays fractional; each glyph's origin is
+  rounded to a whole pixel when placed. A line's height is `ascender − descender + line_gap`
+  at the face's size, rounded up; the baseline sits `ascender` (rounded) below the line's top.
+  `TextOptions.position` stays the top-left of the first line, so bitmap and scalable text are
+  placed alike. `letter_spacing`, `line_spacing`, `scale` (world units per face pixel), tint,
+  layer and blend mean what they mean today.
+- **Drawing.** `Renderer.drawFaceText(face, string, options)` beside `drawText`, and
+  `text.measureFace(font, face, string, options)` sharing its walk, as `measure` does. A glyph
+  with no outline (a space) advances and draws nothing.
+- **The pipeline.** A second sprite pipeline, `glyph`, samples the array at a per-vertex layer
+  and reads coverage from the red channel. It is the sprite vertex plus one `u32` layer, shaders
+  in MSL and GLSL beside `sprite`'s. The batcher's key gains the pipeline, so a run of scalable
+  text is one batch and a sprite between two runs breaks it, as a texture change does today;
+  submission order is still the sort, never the pipeline (render2d.md §6). Bitmap text keeps the
+  sprite path, and its one-draw-call property with sprites from its atlas.
+- **Statistics.** `Stats` gains `glyph_pages_used`, `glyphs_rasterized`, `glyph_evictions` and
+  `glyphs_dropped`; the profiler panel shows them.
+
+## 8. The UI kernel and themes (`ui`, `app`, `asset`)
+
+The kernel is L1 and may never see a font file or a renderer (ADR-0024), so it cannot measure
+proportional text itself. `ui.FontMetrics` gains an optional measurer:
+
+```zig
+pub const Measurer = struct {
+    context: *const anyopaque,
+    measure: *const fn (context: *const anyopaque, text: []const u8, scale: f32) Vec2,
+    line_height: f32, // pixels before scale
+};
+```
+
+With one set, `FontMetrics.measure` delegates and the kernel's row heights use `line_height`;
+without one it is the cell arithmetic it is today, so every existing caller and test is
+unchanged. `app/ui_draw.Font` becomes a union of the bitmap font and a face, still the only way
+to build metrics, and for a face it supplies a measurer that calls `render2d.text.measureFace`,
+so measuring and drawing still share one walk. The walker draws a text command with
+`drawFaceText` when the style's font is a face.
+
+**`foundry:ui_theme` v2** adds `face { font <font id> size <points> }` as an alternative to
+`font { … }`; exactly one of the two must be present, and v1 records read as before. The size is
+in points, multiplied by the window's scale at resolution and rounded to whole pixels, so a
+theme names one size and is sharp on both displays. A resolved theme holds its font asset as it
+holds its textures, and resolves again when the scale changes.
+
+The debug overlay keeps package zero's bitmap font: it is the engine's own, and needs no font
+file to start.
+
+## 9. The public table
+
+Nothing in M43. `FoundryApi_v8`'s bitmap text is unchanged; drawing in a scalable font by
+content ID and size, and measuring it, is written into **M48**'s row, with the rest of what
+M27–M47 built. `foundry:font` is content, so a content mod already reaches it (the `serif` mod
+proves it).
+
+## 10. The samples
+
+- **The court.** Its package gains `fonts/body.ttf`; its theme moves to v2 and names
+  `court:fonts.body` at 14 points for body text and its HUD at 20. Its menus, HUD, rebinding and
+  mod screens draw through the theme, so they all change with no per-screen code beyond the
+  theme. Its `noon` mod is unchanged.
+- **`serif`**, a content-only mod beside `noon`, overrides `court:fonts.body` with a serif
+  `.ttf`, proving a font is overridden like any asset.
+- **`sandbox`** adds a text panel: one font at 12, 16, 24, 36 and 64 pixels, kerned pairs
+  (`AV`, `To`, `Wa`), Latin-1 accents, and a missing codepoint drawing `.notdef`.
+- **The fonts.** Go Regular and Go Mono (BSD-3-Clause, the Go project's licence) for the court
+  and the sandbox, and for `serif` a TrueType face under a licence on ADR-0016's list, chosen in
+  Step 6 with its entry. Each lands with a `THIRD_PARTY_LICENSES/` entry in its commit.
+  **Most good fonts are under the SIL Open Font License, which ADR-0016's list does not name**;
+  adopting the OFL for content is a licence decision for the owner, and this design does not
+  take it (§13, row 12).
+
+## 11. Platforms and verification
+
+### Platform assessment
+
+The parser, rasterizer and layout are pure CPU and identical everywhere. What differs is the
+glyph pipeline (MSL and GLSL, the array binding's dimension on each backend) and the layer
+copies, so **Step 7 runs on the Windows PC** (Vulkan, Arc): its suites under validation, the
+page readbacks and the court windowed. Nothing is Linux-specific, so 3d.md §10.2's trigger for a
+Linux run is not met; the Linux cross-checks cover it.
+
+### Verification
+
+- **Parser:** fixtures built in memory by a test helper (a small sfnt writer in
+  `asset/testdata`), covering every table read and **every refusal of §3** by name; a composite
+  and its flattened form; `cmap` 4 and 12; `kern` and both `GPOS` pair formats agreeing on the
+  same pairs; `.ffnt` round-tripped and its every malformation refused at load.
+- **Rasterizer:** squares, triangles and a circle against analytic coverage (within 1/255); the
+  corpus — every glyph of Go Regular mapped from U+0020–U+007E and U+00A0–U+00FF at 8, 11, 12,
+  16, 24, 36, 64 and 128 pixels, at two subpixel offsets — against the stb reference, **each
+  texel within 4/255 and the mean within 0.5/255**, Step 2 tightening that if it can; the
+  corpus's bytes pinned by hash.
+- **Pages:** packing, padding, reuse by recency, a page drawn this frame never cleared, a drop
+  counted, reload revisions, all on the null backend; the array's layers read back and pinned
+  on Metal and Vulkan.
+- **Layout:** kerning applied, origins whole pixels, line height and baseline, `\r`, `\n`,
+  invalid UTF-8 and `.notdef`; the kernel's measurement of the UI corpus equal to the drawing's
+  placement exactly, for a face as it is for a grid today.
+- **Themes:** v2 resolved; both `font` and `face`, or neither, refused; v1 unchanged.
+- **The samples:** the court's replays and endings keep their pins; its headless runs check the
+  theme's face drew glyphs and dropped none; the windowed runs report pages used and frame work.
+- **Guards by mutation**, each step: break a check, watch its test fail.
+
+## 12. Implementation order — eight steps
+
+Each step ends with a Resolution here, an updated `PROJECT_STATE.md`, the bar and a commit.
+There is no automatic chaining.
+
+### Step 1 — `asset`, `author`: `foundry:font` and `.ffnt`
+§3 and §4: the sfnt reader, the compile from `.ttf` to `.ffnt` in `author` (its build snapshot
+copying `.ttf` inputs, which M42 found it had to for `.cube`), the `.ffnt` loader and
+`asset.Font`'s lookups; the in-memory sfnt writer for fixtures; every refusal.
+**Exit:** `fpack` compiles Go Regular into a `.ffnt` whose maps, metrics and pairs match the
+source's, and every malformation of §3 and §4 is refused by name at compile and at load.
+
+### Step 2 — `asset`: the rasterizer and its reference
+§5: flattening, signed-area accumulation and coverage; the analytic shapes; the stb reference in
+`scripts/m43/`, run in the scratchpad; the corpus compared and pinned.
+**Exit:** the corpus is within §11's bound of stb_truetype's coverage, and its hash is pinned.
+
+### Step 3 — `rhi`, `render2d`: glyph pages
+§6: the array, the CPU shadows, shelves, dirty-rectangle uploads in `prepare`, reuse and drops,
+reload revisions, the statistics; on the null backend and Metal.
+**Exit:** a page's layer reads back its pinned bytes on Metal, and every reuse and drop rule is
+proved headlessly.
+
+### Step 4 — `render2d`: faces, layout and the glyph pipeline
+§7: `Face`, `FaceLayout`, `drawFaceText` and `measureFace`, the `glyph` pipeline in MSL and
+GLSL with its SPIR-V profile, the batch key, the profiler panel's lines.
+**Exit:** a kerned, two-line string reads back its pinned frame on Metal, and its measurement
+equals its placement.
+
+### Step 5 — `ui`, `app`, `asset`: measuring and themes
+§8: `Measurer`, `ui_draw.Font` as a union, the walker, `foundry:ui_theme` v2, resolution at the
+window's scale.
+**Exit:** a v2 theme draws the kernel's widgets in a face, the corpus measures equal to its
+drawing, and every v1 theme and test is unchanged.
+
+### Step 6 — the samples, on Metal
+§10: the court's fonts and theme, the `serif` mod, `sandbox`'s panel, the font licences'
+entries; headless runs and pins; windowed runs on the M5 from a relocated ReleaseSafe install;
+the owner's play of the court.
+**Exit:** the court plays in its face at the window's pixel size with every pin held, no glyph
+dropped, and `serif` changing it with no code.
+
+### Step 7 — Windows/Vulkan
+The PC, by a `scripts/m43/windows.ps1` in M42's shape: the suites under validation, the page and
+frame readbacks, the install's files against the Mac's, the court and sandbox windowed.
+**Exit:** every readback passes within ±3/255 on Vulkan and the court runs windowed with nothing
+skipped or dropped.
+
+### Step 8 — Close M43
+Resolve `render2d.md` §10's promise of variable-width fonts and kerning "in M3" with a dated
+note, `ui.md`'s and ADR-0024's fixed-cell metrics with the measurer, ADR-0041's v1 theme, and
+ADR-0084's and `environment.md`'s "M43's glyph pages" with what they found; move ADR-0094 and
+ADR-0095 into CLAUDE.md §4.1 and name M43 in §4.3 (`asset`, `render2d`, `author`, `ui`) and §9;
+write §14's owners into the roadmap rows (M44, M46, M48, M122, M145); `AGENTS.md`'s runs; the
+design index and `PROJECT_STATE.md`; clean the PC; tag `m43`; push when asked; stop before M44's
+design.
+
+## 13. Decisions acceptance fixes
+
+| # | Choice | Where |
+| --- | --- | --- |
+| 1 | A font is content: a `.ttf` in a package compiles to `foundry:font`, its ID derived from its path, overridable like any asset | §3, ADR-0094 |
+| 2 | `author` compiles TrueType into Foundry's own versioned `.ffnt` (flattened composites, sorted maps and pairs); the runtime never parses an sfnt | §3, §4, ADR-0094 |
+| 3 | Foundry writes its own parser and rasterizer in Zig, in `asset`; no FreeType or stb in the build; stb_truetype is a scratch reference only | §5, ADR-0094 |
+| 4 | TrueType (`glyf`) outlines only; CFF, CFF2, variable and colour fonts and shaping features are M145's | §1, §3 |
+| 5 | No hinting, ever, unless ADR-0094's trigger fires; glyph origins and the baseline snap to whole pixels | §5 |
+| 6 | Kerning is `kern` format 0 and `GPOS` pair adjustment, baked into one sorted pair table, capped at 1,048,576 pairs | §3, §4 |
+| 7 | Missing glyphs draw the font's `.notdef` (glyph zero) | §4 |
+| 8 | Glyph pages: one `r8_unorm` `d2_array` in `render2d`, 1024² a page, `Config.glyph_pages` layers (default 4, at most 64), rasterized on first draw, reused by recency, drops counted and failing the samples | §6, ADR-0095 |
+| 9 | Scalable text has its own `glyph` pipeline; the batch key gains the pipeline; bitmap text keeps the sprite path | §7, ADR-0095 |
+| 10 | `ui.FontMetrics` gains an optional `Measurer`; `ui_draw.Font` becomes a union; `foundry:ui_theme` v2 names a `face` in points, resolved at the window's scale | §8, ADR-0095 |
+| 11 | Nothing enters the table; scalable text by content ID is M48's | §9 |
+| 12 | The samples use Go Regular and Go Mono (BSD-3-Clause); OFL fonts are **not** adopted unless the owner extends ADR-0016's list for content | §10 |
+| 13 | Fallback fonts are M46's; wrapping, alignment, editing and signed-distance glyphs M44's; text gamma and LCD antialiasing M122's | §1 |
+| 14 | Eight steps, Windows/Vulkan at Step 7, no Linux run | §11, §12 |
+
+Once these are accepted nothing blocks Step 1.
+
+## 14. What stays open, deliberately
+
+- **CFF/CFF2, variable and colour fonts, ligatures and shaping** — M145, Text II, where complex
+  scripts need them.
+- **Fallback fonts** — M46, Localization: its trigger is a locale whose strings the base font
+  cannot draw.
+- **Wrapping, alignment, multi-line editing and signed-distance glyphs** — M44, Game UI.
+- **Text gamma, stem darkening and LCD antialiasing** — M122.
+- **Scalable text in the table** — M48.
+- **Hinting** — not planned. Revisit if a shipped game's text at 9–12 pixels is judged
+  unreadable on a 96-DPI display by its owner against the same font hinted.
+- **The page count and size** — revisit if a sample drops a glyph at the default, or if a
+  game's text needs more than 64 layers (ADR-0084's 256 is the hard limit).

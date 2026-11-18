@@ -541,7 +541,7 @@ A fixed grid needs **no metrics file**, and that is the whole reason it was chos
 authoring text syntax is a deliberately postponed decision due at M3 (CLAUDE.md §9), and
 inventing a font-metrics format in M2 would resolve part of it opportunistically — exactly
 what the standing instruction on ADR-0003 forbids. Variable-width fonts, kerning, and fonts
-as a real content-system asset arrive in M3 alongside the format that can describe them.
+as a real content-system asset arrive in M3 alongside the format that can describe them. *(2026-11-18: they did not; M43 proposes them, in [`text.md`](text.md).)*
 
 The font is **an asset the game supplies**, not something the engine embeds. `render2d`
 ships no glyphs (I5); `samples/sandbox` ships a font with its licence recorded, and uses the
