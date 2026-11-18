@@ -47,6 +47,9 @@
     step_sound id
     bump_sound id
     hum_sound  id
+    # The scalable font the text panel is drawn in, since M43 (`text.md` §10): one font at five
+    # sizes, kerned pairs, Latin-1 and a character it lacks. Absent, there is no panel.
+    text_font id (since 3) (optional)
 }
 
 settings sandbox:settings.main {
@@ -71,6 +74,8 @@ settings sandbox:settings.main {
     step_sound   sandbox:sounds.step
     bump_sound   sandbox:sounds.bump
     hum_sound    sandbox:sounds.hum
+    # `fonts/slab.ttf`, Roboto Slab Regular (Apache-2.0): kerned, as Go Regular is not.
+    text_font    sandbox:fonts.slab
 }
 
 # An animation clip: a run of cells from a sheet, and how long each is held.

@@ -473,11 +473,22 @@ test "the kernel's widgets draw in a face, and the corpus measures as it draws" 
         // 12 points at 12 or 24 pixels.
         try testing.expectEqual(@as(f32, 12), theme.style.font.lineHeight());
         try testing.expectEqual(@as(f32, 12), theme.style.font.measure("A", 1).y);
+        // A larger text scale is rasterized at its own whole pixel size, not magnified: 18
+        // points are 18 or 36 pixels, drawn one texel to one display pixel.
+        const larger = face.at(.zero, 1.5);
+        try testing.expectEqual(@as(u16, @intFromFloat(18 * pixel_scale)), larger.face.pixel_size);
+        try testing.expectEqual(1 / pixel_scale, larger.options.scale);
+        try testing.expectEqual(@as(f32, 18), theme.style.font.measure("A", 1.5).y);
+        // Past the pages' largest size, the largest is scaled: the only magnified case.
+        const huge = face.at(.zero, 100);
+        try testing.expectEqual(render2d.glyphs.max_pixel_size, huge.face.pixel_size);
+        try testing.expect(huge.options.scale > 1 / pixel_scale);
 
         for (@import("ui_text.zig").corpus) |text| for ([_]f32{ 1, 1.5 }) |text_scale| {
             // What the kernel measures is the walk the walker draws with, exactly.
             const kernel = theme.style.font.measure(text, text_scale);
-            try testing.expectEqual(render2d.measureFace(font.font, face.face, text, face.options(.zero, text_scale)), kernel);
+            const placed = face.at(.zero, text_scale);
+            try testing.expectEqual(render2d.measureFace(font.font, placed.face, text, placed.options), kernel);
 
             // And what the walker draws lies inside it.
             var list: ui.DrawList = .{};

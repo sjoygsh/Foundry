@@ -840,6 +840,7 @@ fn run(
             skipped_frames += 1;
             skipped = true;
         };
+        if (!skipped) field.tallyText();
 
         engine.endFrame();
 
@@ -938,6 +939,13 @@ fn run(
     }
 
     if (skipped_frames > 0) log.info("{d} frame(s) skipped: no presentation image", .{skipped_frames});
+    const t = field.text;
+    if (t.frames == 0) log.info("text: no panel drawn", .{}) else log.info("text: {d} frames of the text panel, {d} glyphs drawn in all, {d} rasterized, at most {d} page(s), {d} dropped", .{ t.frames, t.glyphs, t.rasterized, t.pages, t.dropped });
+    // `text.md` §10: a dropped glyph is a page count too small for the panel's text.
+    if (t.frames != 0 and (t.glyphs == 0 or t.dropped != 0)) {
+        log.err("text: the panel drew {d} glyphs and dropped {d}", .{ t.glyphs, t.dropped });
+        return error.TextDropped;
+    }
     log.info("clean exit after {d} frames, {d} ticks, {d}ms simulated, {d} sound(s) started", .{
         engine.frame_index,
         engine.stepper.tick,
@@ -1104,6 +1112,8 @@ const Settings = struct {
     step_sound: core.ContentId,
     bump_sound: core.ContentId,
     hum_sound: core.ContentId,
+    /// The scalable font the text panel is drawn in (`text.md` §10), or `.none` for no panel.
+    text_font: core.ContentId,
 
     /// Where the record is, and the only content id spelled in this file. Everything else
     /// the sample draws is reached through it.
@@ -1125,6 +1135,7 @@ const Settings = struct {
         .step_sound = .none,
         .bump_sound = .none,
         .hum_sound = .none,
+        .text_font = .none,
     };
 
     /// Reads the record, falling back field by field.
@@ -1155,6 +1166,7 @@ const Settings = struct {
             .step_sound = idField(record, "step_sound"),
             .bump_sound = idField(record, "bump_sound"),
             .hum_sound = idField(record, "hum_sound"),
+            .text_font = idField(record, "text_font"),
         };
     }
 
@@ -1217,6 +1229,16 @@ const Settings = struct {
         const index = record.schema.fieldIndex(name) orelse return .none;
         return (record.fields.idAt(index) catch null) orelse .none;
     }
+};
+
+/// What the text panel cost over a run: frames, glyphs of every kind, and what the glyph
+/// pages rasterized and dropped.
+const TextTally = struct {
+    frames: u64 = 0,
+    glyphs: u64 = 0,
+    rasterized: u64 = 0,
+    dropped: u64 = 0,
+    pages: u32 = 0,
 };
 
 /// The map the sample draws beneath its sprites.
@@ -1766,6 +1788,10 @@ const SpriteField = struct {
     /// noticing (step 10).
     sheet_asset: asset.AssetHandle,
     font_asset: asset.AssetHandle,
+    /// The text panel's scalable font, `.none` when content names none or it did not load.
+    text_font_asset: asset.AssetHandle = .none,
+    /// What the text panel's face drew over the run, for the exit line and its check.
+    text: TextTally = .{},
 
     /// The sheet's grid, as a region. Cells come from `Region.sub`, which cuts in the
     /// *region's* pixel space — so this code is identical whether the sheet is standalone
@@ -1995,6 +2021,12 @@ const SpriteField = struct {
 
         self.sheet_asset = try engine.assets.acquire(engine.gpa, self.settings.sheet);
         self.font_asset = try engine.assets.acquire(engine.gpa, self.settings.font);
+        if (!self.settings.text_font.isNone()) {
+            self.text_font_asset = engine.assets.acquire(engine.gpa, self.settings.text_font) catch |err| blk: {
+                log.warn("the text panel's font {f} did not load ({t}); no panel", .{ self.settings.text_font, err });
+                break :blk .none;
+            };
+        }
         self.font = .{
             .glyphs = .{ .texture = .none, .uv = .{}, .size_px = .{} },
             .cell = .{ .width = 8, .height = 8 },
@@ -2393,6 +2425,9 @@ const SpriteField = struct {
         // keeps its handle, which is the whole point of holding one.
         reacquire(engine, &self.sheet_asset, previous.sheet, self.settings.sheet);
         reacquire(engine, &self.font_asset, previous.font, self.settings.font);
+        if (!self.text_font_asset.isNone() and !self.settings.text_font.isNone()) {
+            reacquire(engine, &self.text_font_asset, previous.text_font, self.settings.text_font);
+        }
         self.deriveRegions(engine);
         // Rebuilt rather than patched. Everything in a plane is *derived* — a region cut
         // from a texture, a slice into a grid's payload — and a reload is exactly the event
@@ -2730,6 +2765,7 @@ const SpriteField = struct {
         self.clips.deinit(self.gpa);
         engine.assets.release(self.sheet_asset);
         engine.assets.release(self.font_asset);
+        if (!self.text_font_asset.isNone()) engine.assets.release(self.text_font_asset);
         _ = engine.assets.unregisterLoader(engine.gpa, asset.schemas.texture.id);
         // The same shape as the texture loader above, with one extra step in the middle.
         // `shutdown` closes the device and hands back the asset reference every playing
@@ -3027,6 +3063,7 @@ const SpriteField = struct {
         }
 
         try self.banner();
+        try self.textPanel(engine, scale);
         if (self.connected) |cn| try cn.draw(engine, &self.renderer, self.uiFont(), self.ui_solid);
         try self.hud();
     }
@@ -3140,6 +3177,57 @@ const SpriteField = struct {
             .tint = .srgb8(120, 200, 255, 220),
             .layer = 4,
         });
+    }
+
+    /// Counts what the last frame's text cost the glyph pages, when the panel is drawn.
+    fn tallyText(self: *SpriteField) void {
+        if (self.text_font_asset.isNone()) return;
+        const stats = self.renderer.frameStats();
+        self.text.frames += 1;
+        self.text.glyphs += stats.glyphs;
+        self.text.rasterized += stats.glyphs_rasterized;
+        self.text.dropped += stats.glyphs_dropped;
+        self.text.pages = @max(self.text.pages, stats.glyph_pages_used);
+    }
+
+    /// Scalable text, in screen space (`text.md` §10): one font at five sizes, pairs its
+    /// kerning closes, Latin-1's accents, and a character it has no glyph for, which draws
+    /// its `.notdef`.
+    ///
+    /// Each size is in points and rasterized at that times the window's scale, drawn at a
+    /// point a display pixel over the scale, so a glyph lands one texel to one pixel on any
+    /// display. The panel sits at the bottom left, under the overlay's panels.
+    fn textPanel(self: *SpriteField, engine: *app.Engine, scale: f32) !void {
+        if (self.text_font_asset.isNone()) return;
+        const sizes = [_]f32{ 12, 16, 24, 36, 64 };
+        const lines = [_][]const u8{
+            "12  Sphinx of black quartz, judge my vow",
+            "16  AV To Wa Yo LT -- kerned pairs",
+            "24  \u{e0}\u{e9}\u{ee}\u{f5}\u{fc} \u{c6}\u{d8}\u{df} \u{bf}\u{a1} \u{a9}\u{b5}",
+            "36  missing: \u{4e2d}",
+            "64  AV To Wa",
+        };
+        try self.renderer.setView(.screen);
+        const font = render2d.resolveFont(&engine.assets, self.text_font_asset) orelse return;
+        var y = self.camera.viewport.h - 16;
+        var i: usize = sizes.len;
+        while (i > 0) {
+            i -= 1;
+            const pixels: u16 = @intFromFloat(std.math.clamp(@round(sizes[i] * scale), 4, 256));
+            const face: render2d.Face = .{ .font = self.text_font_asset, .pixel_size = pixels };
+            const options: render2d.TextOptions = .{
+                .position = .zero,
+                .scale = 1 / scale,
+                .tint = .srgb8(236, 236, 240, 255),
+                .layer = std.math.maxInt(i16) - 1,
+            };
+            const size = render2d.measureFace(font.font, face, lines[i], options);
+            y -= size.y + 4;
+            var at = options;
+            at.position = .init(16, @round(y));
+            try self.renderer.drawFaceText(&engine.assets, face, lines[i], at);
+        }
+        try self.renderer.setView(.world);
     }
 
     /// The selected sprite's index, drawn above it at a **constant size on screen**.

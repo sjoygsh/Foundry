@@ -1,7 +1,14 @@
 # Foundry Project State
 
 **Last updated:** 2026-11-18
-**Current handoff: M43 Step 5 is complete (2026-11-18). Stop before Step 6**, the samples on Metal: the court's font and v2 theme, the `serif` mod, `sandbox`'s text panel and the fonts' licence entries (a kerned, permissively licensed font is still to be chosen). A v2 theme draws the kernel's widgets in a face, but no sample uses one yet. M42 is complete (tag `m42`, not pushed). After M43 come M44, then M45 at its Step 10 (ADR-0091).
+**Current handoff: M43 Step 6 is complete but for the owner's play of the court (2026-11-18). Stop before Step 7**, Windows/Vulkan on the PC (`scripts/m43/windows.ps1`, the `glyph_fragment` profile and frame pin, the suites under validation, the court and sandbox windowed). The owner's play is from the relocated ReleaseSafe install, optionally with `serif` selected. M42 is complete (tag `m42`, not pushed). After M43 come M44, then M45 at its Step 10 (ADR-0091).
+
+**M43 Step 6 is done but for the owner's play (2026-11-18): the samples, on Metal.**
+- **New:** the court's `fonts/body.ttf` (Go Regular) and `court:ui.theme` v2 at 14 points, resolved at the window's scale and again when it changes; `serif`, a content-only mod overriding `court:fonts.body` with Roboto Slab; the sandbox's text panel in `sandbox:fonts.slab` (five sizes, kerned pairs, Latin-1, `.notdef`); both samples report their text at exit and fail a dropped glyph; `THIRD_PARTY_LICENSES/roboto-slab.md`, and Go fonts now distributed.
+- **Sharpened:** the kerned font is Roboto Slab 2.002, Apache-2.0, so §13 row 12 stands with no OFL; `UiFace.at` rasterizes each text scale at its own pixel size; an overriding font record names the compiled `.ffnt`; the court's text is proved by its headless run, since `court-test` has no `rhi`.
+- **Proved:** headless and windowed on the M5 (relocated ReleaseSafe), the court in its face at 28 px with `serif` and without, replays exact, none dropped; the sandbox's panel, none dropped.
+- **Guards:** five broken, each failing; the "theme names a face but none drew" check was added after one survived.
+- **Bar:** null 3,294/3,304, Metal 3,327/3,348, every check, the four samples, `fdt-check`, `sandbox3d-test` 83/84, `court-test` 99/101, `integration-test` 176/184, `editor-workflow`, `editor-smoke`, and `dist` for the court and the sandbox.
 
 **M43 Step 5 is done (2026-11-18): measuring and themes** (ADR-0095).
 - **New:** `ui.Measurer` on `FontMetrics`, with `lineHeight`; `app.UiFont` a union of `.bitmap` and `.face` (`app.UiFace`, whose measurer walks `measureFace`); the walker draws a face with `drawFaceText`; `foundry:ui_theme` v2's `face { font size }` in points; `app.resolveUiThemeAt` with the window's scale; the engine registers the font loader.

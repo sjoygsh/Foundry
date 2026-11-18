@@ -77,6 +77,12 @@ const Screens = struct {
     /// Whether the overlay's open panels are kept between runs: a person's windowed session
     /// only, never a headless or scripted one, which must write nothing of a player's.
     remembers_panels: bool = false,
+    /// The window's pixels per point the theme was resolved at: its face's pixel size is
+    /// whole at this scale, so a window moved to another display resolves it again.
+    theme_scale: f32 = 1,
+    /// What the theme's face drew over the run (`text.md` §10), for its last line and the
+    /// check a headless run makes of it.
+    text: TextTally = .{},
 
     fn init(gpa: std.mem.Allocator, engine: *app.Engine) !Screens {
         var overlay = try render2d.Renderer.init(gpa, engine.gpu, .{ .jobs = engine.jobs() });
@@ -106,12 +112,22 @@ const Screens = struct {
     fn resolveTheme(self: *Screens, engine: *app.Engine) void {
         var diags: data.Diagnostics = .init(self.gpa, .default);
         defer diags.deinit(self.gpa);
-        const fresh = app.resolveUiTheme(self.gpa, &engine.store, &engine.assets, &self.overlay, core.ContentId.fromString(theme_id), &diags) catch |err| blk: {
+        const fresh = app.resolveUiThemeAt(self.gpa, &engine.store, &engine.assets, &self.overlay, core.ContentId.fromString(theme_id), self.theme_scale, &diags) catch |err| blk: {
             log.warn("the ui theme could not be resolved ({t})", .{err});
             break :blk null;
         };
         for (diags.items.items) |d| log.warn("{s}", .{d.message});
-        if (fresh != null) log.info("the screens are drawn from {s}", .{theme_id});
+        if (fresh) |theme| switch (theme.font) {
+            .face => |f| {
+                // The font's name and the package whose definition won, which is `serif`'s
+                // when that mod is selected.
+                const record = if (engine.assets.idOf(f.face.font)) |id| engine.store.lookup(id) else null;
+                const name = if (record) |r| r.name else "?";
+                const from = if (record) |r| if (engine.store.package(r.package)) |p| p.name else "?" else "?";
+                log.info("the screens are drawn from {s}, in {s} from {s} at {d} pixels", .{ theme_id, name, from, f.face.pixel_size });
+            },
+            .bitmap => log.info("the screens are drawn from {s}", .{theme_id}),
+        };
         // The new theme first and then the old one released, so a texture both hold is not
         // unloaded and loaded again in between.
         self.ctx.skin = null;
@@ -144,6 +160,27 @@ const Screens = struct {
         const bytes = engine.readUserFile(self.gpa, panels_file, 4096) orelse return;
         defer self.gpa.free(bytes);
         self.panels.applyState(bytes) catch |err| log.info("the remembered panels are not this build's ({t}); using the defaults", .{err});
+    }
+
+    /// Resolves the theme again when the window's scale is not the one it was resolved at:
+    /// before the frame is described, so what is measured is what is drawn.
+    fn followScale(self: *Screens, engine: *app.Engine, scale: f32) void {
+        if (!(std.math.isFinite(scale) and scale > 0) or scale == self.theme_scale) return;
+        log.info("the window's scale is {d:.2} pixels a point; the screens' face follows it", .{scale});
+        self.theme_scale = scale;
+        self.resolveTheme(engine);
+    }
+
+    /// Counts what the last completed frame's face text cost, when the theme is a face.
+    fn tally(self: *Screens) void {
+        const theme = self.theme orelse return;
+        if (theme.font != .face) return;
+        const stats = self.overlay.frameStats();
+        self.text.frames += 1;
+        self.text.glyphs += stats.glyphs;
+        self.text.rasterized += stats.glyphs_rasterized;
+        self.text.dropped += stats.glyphs_dropped;
+        self.text.pages = @max(self.text.pages, stats.glyph_pages_used);
     }
 
     /// The font the frame is measured and drawn with: the theme's, or the plain fallback.
@@ -206,6 +243,14 @@ const Screens = struct {
         try app.drawUi(&self.ctx.list, &self.overlay, self.font(engine), .screen, options);
         if (self.panels_open) try app.drawUi(&self.panels_ctx.list, &self.overlay, self.plainFont(engine), .screen, .{ .layer = 1 });
     }
+};
+
+const TextTally = struct {
+    frames: u64 = 0,
+    glyphs: u64 = 0,
+    rasterized: u64 = 0,
+    dropped: u64 = 0,
+    pages: u32 = 0,
 };
 
 /// The glyph layout of `foundry:fonts.debug`, before its texture is resident.
@@ -522,6 +567,7 @@ fn run(gpa: std.mem.Allocator, env: []const platform.os.EnvVar, options: Options
 
         const info = engine.windowInfo();
         const logical: platform.Size = if (info) |i| i.logical_size else .{ .width = prefs.width.value, .height = prefs.height.value };
+        if (info) |i| screens.followScale(engine, i.scale);
 
         // 1. What the hands did: a person's devices, or the script's.
         // Play waits for the first mesh (`agents.md` §9), and so do a script's hands.
@@ -725,6 +771,21 @@ fn run(gpa: std.mem.Allocator, env: []const platform.os.EnvVar, options: Options
         log.info("tone: {d} of {d} frames drew with {f}; EV100 {d:.2} to {d:.2}, {d} bloom levels", .{ tone.frames, engine.frame_index, settings.tone, r[0], r[1], stats.bloom_levels });
     } else if (settings.tone.isNone()) log.info("tone: none named; the config's EV100", .{}) else log.info("tone: no frame drew with {f}", .{settings.tone});
     soundtrack.report("at exit");
+    const t = screens.text;
+    if (t.frames == 0) log.info("text: the screens drew no face", .{}) else log.info("text: {d} frames in the theme's face, {d} glyphs drawn, {d} rasterized, at most {d} page(s), {d} dropped", .{ t.frames, t.glyphs, t.rasterized, t.pages, t.dropped });
+    // `text.md` §10: a run whose theme names a face must have drawn glyphs from it and
+    // dropped none, because a dropped glyph is a page count too small for the court's text.
+    // A face the theme names and no frame drew is a theme that did not resolve, which the
+    // fallback style would otherwise hide.
+    const names_face = if (engine.store.lookup(core.ContentId.fromString(theme_id))) |r| if (r.schema.fieldIndex("face")) |i| r.fields.present(@intCast(i)) else false else false;
+    if (names_face and t.frames == 0) {
+        log.err("text: {s} names a face, and no frame drew in it", .{theme_id});
+        return error.TextDropped;
+    }
+    if (t.frames != 0 and (t.glyphs == 0 or t.dropped != 0)) {
+        log.err("text: the theme's face drew {d} glyphs and dropped {d}", .{ t.glyphs, t.dropped });
+        return error.TextDropped;
+    }
     if (script_driver) |d| {
         log.info("replay: {d} tick hashes matched a fresh simulation", .{replay_ticks});
         log.info("play '{s}': {d} of {d} step(s) in {d} frames", .{ @tagName(play_mode.?), d.step, d.script.steps.len, d.ticks });
@@ -928,6 +989,7 @@ fn draw(engine: *app.Engine, renderer: *render3d.Renderer, content: *render3d.Co
     try navigation.draw(renderer);
     try screens.draw(engine, logical, scale);
     try engine.renderScene(.{}, renderer, &screens.overlay);
+    screens.tally();
     return true;
 }
 
@@ -951,4 +1013,5 @@ test {
     _ = @import("mod_tests.zig");
     _ = @import("nav_tests.zig");
     _ = @import("controls_tests.zig");
+    _ = @import("font_tests.zig");
 }

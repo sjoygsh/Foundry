@@ -123,20 +123,39 @@ pub const Face = struct {
         };
     }
 
-    /// The options `drawFaceText` and `measureFace` are both given for text at `scale`.
-    pub fn options(self: *const Face, position: core.math.Vec2, scale: f32) render2d.TextOptions {
+    /// The face and options `drawFaceText` and `measureFace` are both given for text at
+    /// `scale`, the kernel's text scale.
+    ///
+    /// **Each scale is rasterized at its own whole pixel size**, not magnified from the
+    /// theme's: text at 1.5 times a 14-pixel face is drawn from 21-pixel glyphs, one texel to
+    /// one display pixel, so a heading is as sharp as the body. Past the pages' range the
+    /// nearest size they hold is scaled, which is the only case a glyph is magnified.
+    pub fn at(self: *const Face, position: core.math.Vec2, scale: f32) Placed {
+        const base: f32 = @floatFromInt(self.face.pixel_size);
+        const want = if (std.math.isFinite(scale) and scale > 0) base * scale else base;
+        const pixels = std.math.clamp(@round(want), @as(f32, @floatFromInt(render2d.glyphs.min_pixel_size)), @as(f32, @floatFromInt(render2d.glyphs.max_pixel_size)));
+        const magnify = if (pixels == @round(want)) 1 else want / pixels;
         return .{
-            .position = position,
-            .scale = scale / self.pixel_scale,
-            .letter_spacing = self.letter_spacing,
-            .line_spacing = self.line_spacing,
+            .face = .{ .font = self.face.font, .pixel_size = @intFromFloat(pixels) },
+            .options = .{
+                .position = position,
+                .scale = magnify / self.pixel_scale,
+                .letter_spacing = self.letter_spacing,
+                .line_spacing = self.line_spacing,
+            },
         };
     }
+
+    pub const Placed = struct {
+        face: render2d.Face,
+        options: render2d.TextOptions,
+    };
 
     fn measureThrough(context: *const anyopaque, text: []const u8, scale: f32) core.math.Vec2 {
         const self: *const Face = @ptrCast(@alignCast(context));
         const font = render2d.resolveFont(self.assets, self.face.font) orelse return .zero;
-        return render2d.measureFace(font.font, self.face, text, self.options(.zero, scale));
+        const placed = self.at(.zero, scale);
+        return render2d.measureFace(font.font, placed.face, text, placed.options);
     }
 };
 
@@ -328,12 +347,13 @@ pub fn draw(
                 .line_spacing = b.line_spacing,
             }),
             .face => |f| {
-                var text_options = f.options(c.at, c.scale);
+                const placed = f.at(c.at, c.scale);
+                var text_options = placed.options;
                 text_options.tint = tintOf(c.color);
                 text_options.layer = options.layer;
                 // A font that no longer resolves draws nothing, without a word, because this
                 // runs every frame: whoever resolved the face reports it when content changes.
-                r.drawFaceText(f.assets, f.face, list.textOf(c.text), text_options) catch |err| switch (err) {
+                r.drawFaceText(f.assets, placed.face, list.textOf(c.text), text_options) catch |err| switch (err) {
                     error.InvalidFont => {},
                     else => |e| return e,
                 };

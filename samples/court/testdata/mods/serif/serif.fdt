@@ -1,0 +1,11 @@
+# M43's content-only font mod (`text.md` §10): every screen of the court changes typeface, and
+# no screen's code knows. `court:fonts.body` is the court's `fonts/body.ttf`; this record, in a
+# later package, names another source for the same ID, as any asset is overridden (ADR-0021).
+# The theme still asks for `court:fonts.body` at 14 points.
+#
+# The source is the compiled `.ffnt`: `author` compiles `fonts/slab.ttf` into it beside the
+# package (and derives `serif:fonts.slab` for it too), and a runtime reads only that.
+#
+# Roboto Slab Regular, Apache-2.0 (THIRD_PARTY_LICENSES/roboto-slab.md), has kerning, so pairs
+# such as "AV", "To" and "Wa" close up where Go Regular, which has none, leaves them.
+foundry:font court:fonts.body { source "fonts/slab.ffnt" }

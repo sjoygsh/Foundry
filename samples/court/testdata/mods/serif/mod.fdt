@@ -1,0 +1,7 @@
+foundry:mod serif:content {
+    name "Serif"
+    version 1
+    license "Apache-2.0"
+    summary "The court's screens in Roboto Slab, a kerned slab serif: one font record, no code."
+    requires [ { id court:content } ]
+}

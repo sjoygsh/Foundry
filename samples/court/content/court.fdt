@@ -434,10 +434,16 @@ text court:text.main {
 
 # How the court's screens look (ADR-0041): near-black surfaces, hairlines, one mint accent.
 # `textures/ui.png` is drawn by scripts/m26/make_court.py. Colours are sRGB, 0xRRGGBBAA.
+#
+# Since M43 the text is `fonts/body.ttf`, Go Regular, at 14 points: a version 2 `face` in place
+# of the debug font's grid (`text.md` §8). The size is multiplied by the window's scale, so the
+# same 14 points are 28 pixels on a Retina display, and each larger scale the screens ask for --
+# the HUD's count at 1.5, headings at 2, the title at 2.5 -- is rasterized at its own size.
+# `serif` overrides `court:fonts.body`, and every screen changes with it.
 foundry:ui_theme court:ui.theme {
     atlas       court:textures.ui
-    font        { texture foundry:fonts.debug  cell_w 8  cell_h 8  columns 16  count 95 }
-    text_scale  2
+    face        { font court:fonts.body  size 14 }
+    text_scale  1
     line_height 34
     padding_x   14
     padding_y   8

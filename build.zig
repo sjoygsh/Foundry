@@ -897,6 +897,17 @@ pub fn build(b: *std.Build) void {
                 court_test_options.addOptionPath("southpaw_package", southpaw.fpk);
                 // Optional in the installation, never automatically selected, as nocturne is.
                 b.getInstallStep().dependOn(&b.addInstallFileWithDir(southpaw.fpk, .prefix, "content/southpaw.fpk").step);
+                // M43's content-only font mod (`text.md` §10): `court:fonts.body` in a serif.
+                // Its compiled font goes beside its package, as the court's assets do.
+                const serif = release.compilePackage(b, fpack, .{
+                    .dir = "samples/court/testdata/mods/serif",
+                    .stem = "serif",
+                    .dependencies = &.{ core_compiled.?.fpk, compiled.fpk },
+                });
+                court_test_options.addOptionPath("serif_package", serif.fpk);
+                court_test_options.addOptionPath("serif_generated", serif.generated);
+                b.getInstallStep().dependOn(&b.addInstallFileWithDir(serif.fpk, .prefix, "content/serif.fpk").step);
+                b.getInstallStep().dependOn(&b.addInstallDirectory(.{ .source_dir = serif.generated, .install_dir = .prefix, .install_subdir = "content/serif" }).step);
                 court_test_options.addOptionPath("nocturne_sources", b.path("samples/court/testdata/mods/nocturne"));
                 court_test_options.addOptionPath("sources", b.path(pkg.dir));
                 // Optional in the installation, never automatically selected.

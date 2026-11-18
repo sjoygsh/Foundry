@@ -828,3 +828,117 @@ samples, `fdt-check`, `sandbox3d-test` 83/84, `court-test` 98/100, `integration-
 samples, `fdt-check`, `sandbox3d-test` 83/84, `court-test` 98/100, `integration-test` 176/184,
 `editor-workflow` and `editor-smoke`. The ABI is unchanged, so its header check was not
 needed, and no shader changed.
+
+## Resolution — Step 6: the samples, on Metal (2026-11-18)
+
+**What exists now:**
+- **The court's text is a font in its package.**
+  - `samples/court/content/fonts/body.ttf` is Go Regular, the same bytes as the compiler's test
+    font, and compiles to `court:fonts.body`.
+  - `court:ui.theme` is version 2: `face { font court:fonts.body size 14 }` with `text_scale 1`, in
+    place of the debug font's grid at `text_scale 2`.
+  - The menus, HUD, rebinding and mod screens all draw through the theme, so they changed with no
+    per-screen code.
+  - The court resolves its theme with `resolveUiThemeAt` at the window's scale, and again when
+    that scale changes, before the frame is described.
+- **`serif`** (`samples/court/testdata/mods/serif`), a content-only mod, is installed beside
+  `southpaw` and never selected automatically. It is one record:
+  `foundry:font court:fonts.body { source "fonts/slab.ffnt" }`.
+- **The sandbox's text panel**, at the bottom left in screen space, in `sandbox:fonts.slab`:
+  - five sizes, 12, 16, 24, 36 and 64 points, each rasterized at that times the window's scale;
+  - the pairs `AV`, `To`, `Wa`, `Yo` and `LT`;
+  - Latin-1 accents;
+  - U+4E2D, which the font lacks and draws as `.notdef`.
+
+  The font is named by `sandbox:settings.main`'s new `text_font` (schema version 3, optional:
+  absent, there is no panel).
+- **Both samples report their text at exit:** frames, glyphs, rasterizations, the most pages used
+  and drops. A run that drew a face and dropped a glyph, or drew none, exits with
+  `error.TextDropped`.
+- **Licences:** `THIRD_PARTY_LICENSES/roboto-slab.md` is new. `go-fonts.md` is now `distributed`,
+  since the court ships Go Regular.
+
+**§10, sharpened:**
+- **The kerned font is Roboto Slab Regular 2.002, under Apache-2.0.** That licence is on
+  ADR-0016's list, so row 12 of §13 stands as written: no OFL font, and no change to the policy.
+  - It is in Google Fonts' own `apache/` tree, and upstream ships a static TrueType file with
+    `GPOS` kerning. Our compiler expands it to 68,762 pairs.
+  - The Go fonts were the design's choice for the sandbox too, but they have no kerning (Step 1),
+    and a panel showing kerned pairs needs a kerned font. So the sandbox's panel is in Roboto
+    Slab, and Go Regular is the court's alone. Go Mono is not shipped.
+- **A face is rasterized at each text scale's own pixel size, not magnified.**
+  - The court asks for text at 1, 1.5, 2 and 2.5 times the theme's size (body, the HUD's count,
+    headings, the title). Step 5's `UiFace.options` scaled the theme's one raster, so a heading
+    at twice the size was a 14-pixel glyph stretched to 28.
+  - `UiFace.at(position, scale)` now returns the face at `round(pixel_size × scale)` pixels,
+    drawn at one texel to a display pixel. Past the pages' 256-pixel limit, the largest size is
+    scaled, the only case a glyph is magnified.
+  - Measuring and drawing still share the one call, so the corpus test's equality holds
+    unchanged. That test now also checks that 1.5 times a 12-point face is 18 points at 18 and
+    36 pixels.
+- **"Its HUD at 20" is the HUD's count at 1.5 times 14, which is 21 points.** The theme names
+  one face, and the HUD's sizes are its layout's multiples of it, as they were of the grid's
+  16 pixels. Body text is 14 points, headings 28 and the title 35.
+- **A record overriding a font names the compiled `.ffnt`.** `author` compiles a package's
+  `.ttf` into an `.ffnt` beside it, and derives that file's own record (`serif:fonts.slab`). A
+  record taking another package's ID must name what a runtime reads, as a `.cube`'s does. A
+  record naming the `.ttf` compiled and then failed at load with `SourceMissing`. The comment in
+  `serif.fdt` says so.
+- **The court's text is proved by its headless run, not its unit tests.** `court-test` is not
+  granted `rhi`, so it cannot make the renderer a theme resolves against.
+  - **The headless run** checks the theme's face drew glyphs and dropped none, and names the
+    package whose font won.
+  - **`court-test`** proves the font itself, through a real registry: the theme record is
+    version 2; every character the text record uses is in both fonts; Go Regular has no
+    kerning pairs; with `serif` selected, `court:fonts.body` is Roboto Slab and kerns `AV`, `To`
+    and `Wa` narrower than their letters at 64 pixels; and the title measures differently in
+    each.
+  - **Measuring a pair.** A measured width is not the sum of advances: origins round to whole
+    pixels, so Go's "AV" measures one pixel narrower than "A" and "V" apart. So the
+    unkerned check allows that pixel, and the kerned one compares at 64 pixels, where "AV" closes
+    by nine.
+
+**Proved, headless on null:**
+- **The court**, 30 frames: drawn from `court:ui.theme` in `court:fonts.body` at 14 pixels;
+  6,300 glyphs, 49 rasterized, one page, none dropped. With `serif` selected, the same, with
+  the font's definition from `serif:content`.
+- **The sandbox**, 30 frames: 17,300 glyphs in all, 79 rasterized for the panel, one page, none
+  dropped.
+- **The court's replays and endings** keep their pins: `court-test` passes unchanged apart from
+  the new test.
+
+**Windowed on the M5**, from a relocated, read-only ReleaseSafe install, with saves in scratch:
+
+| Run | Face | Frames | Frame work, median / p95 | Text |
+| --- | --- | --- | --- | --- |
+| The court, scripted win | `court:fonts.body` from `court:content`, 28 px at scale 2 | 2,438, none skipped | 1.72 / 1.99 ms | 184,083 glyphs, 72 rasterized, one page, none dropped |
+| The court with `serif`, scripted win | the same ID from `serif:content`, 28 px | 2,438, none skipped | 1.62 / 1.89 ms | the same counts, none dropped |
+| The sandbox | `sandbox:fonts.slab`, five sizes at scale 2 | 900 | — | 774,098 glyphs in all, 79 rasterized, one page, none dropped |
+
+- **Both court runs replayed exactly:** 2,441 and 2,443 tick hashes matched a fresh simulation.
+- **The theme follows the window.** It resolves at 14 pixels before the window reports its
+  scale, then at 28 as the first frame sees 2.00 pixels a point.
+- **The first `serif` run was interrupted** when the window lost focus at tick 68, as the court
+  pauses by design. The rerun completed.
+
+**The owner's play of the court is owed**, and the exit criterion waits on it.
+
+**Guards broken, each failing (5):**
+- `UiFace.at` keeping the theme's pixel size at every scale, which failed the theme test's
+  18-point check;
+- `serif`'s record naming another ID, which failed the court's font test;
+- the court's tally counting no glyphs, which failed its headless run;
+- the sandbox's tally counting a drop every frame, which failed its headless run;
+- the court's theme resolved at a scale that refuses its face. At first this survived: the
+  fallback style drew the screens, and a run that drew no face passed. Now a run whose theme
+  names a face and never drew in it fails, naming the theme.
+
+**Bar:**
+- The null suite ran 3,294 of 3,304 tests (ten skipped) and the Metal suite 3,327 of 3,348
+  (21 skipped).
+- `zig fmt`, every check and the four headless samples passed, as did `fdt-check`,
+  `editor-workflow` and `editor-smoke`.
+- `sandbox3d-test` ran 83 of 84 tests, `court-test` 99 of 101 and `integration-test` on Metal
+  176 of 184.
+- Content changed, so `dist` staged both the court and the sandbox. No Vulkan code or shader
+  changed, so there was no Vulkan check.
