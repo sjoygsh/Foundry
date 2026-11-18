@@ -653,3 +653,89 @@ encoded into `engine/src/asset/testdata/fonts/go-regular.coverage` (1.16 MB, bes
   `integration-test` 172/180, and `editor-workflow` and `editor-smoke`.
 - **Not run:** no shader or Vulkan code changed, so the Vulkan checks. The array's Vulkan path
   is Step 7's.
+
+## Resolution — Step 4: faces, layout and the glyph pipeline (2026-11-18)
+
+**What exists now:**
+- **`render2d.Face`** (`{ font: asset.AssetHandle, pixel_size: u16 }`), **`text.FaceMetrics`**,
+  **`text.FaceLayout`** and **`text.measureFace(font, face, string, options)`**, which walks the
+  same layout drawing does.
+- **`Renderer.drawFaceText(assets, face, string, options)`** and **`render2d.resolveFont(assets,
+  handle)`**, which answers the `glyphs.FontRef` the pages key a glyph by.
+- **The `glyph` pipeline:** `shaders/glyph.metal` and `shaders/glyph.frag.glsl`, with the
+  `glyph_fragment` SPIR-V profile, plus three blend pipelines, a group layout declaring a
+  `d2_array` binding, a linear sampler and one bind group for the whole array. All are made
+  with the array, on first need.
+- **The batcher:** `batch.Pipeline` (`sprite`, `glyph`) on `Item` and `Batch`. A batch breaks
+  on it, and the sort never looks at it.
+- **The profiler panel:** a line of pages used, rasterized, evicted and dropped.
+
+**§7, corrected and sharpened:**
+- **The layer travels in `u`, not in a fifth attribute.** §7 said the glyph vertex is "the
+  sprite vertex plus one `u32` layer". That would give sprites and glyphs two strides. One
+  vertex buffer would then hold two vertex sizes, or every sprite would grow from 20 bytes to
+  24, a fifth more vertex traffic for M12's sprite budget. Instead, a glyph's `u` is its page
+  plus its position in that page, and the fragment stage splits the two with `floor`.
+  - **Why this is safe:** a cell is inset from every page edge by its padding, so `u` never
+    reaches the next whole number.
+  - **Precision:** at 64 pages a float still resolves 1/256 of a texel.
+  - **Result:** the batcher, the vertex buffers and the jobs that write them are shared,
+    unchanged. ADR-0095's "a per-vertex layer" still holds.
+  - **Vertex stage:** the glyph pipeline reuses the sprite's. Metal's library carries its own
+    copy, and Vulkan reuses the sprite's SPIR-V.
+- **`drawFaceText` takes the registry.** The renderer holds none, so the caller passes the
+  registry that holds the font. This is how `render3d`'s content helpers take theirs.
+- **`resolveFont` checks the loader, not only the schema** (`getIfLoader` with
+  `asset.font.fontLoader()`). A payload is read as a `Font` only when the font loader made it.
+  A texture's handle, `.none` and a stale handle all answer `InvalidFont`.
+- **The pixel size is checked before any glyph**, so a refused string adds nothing and makes
+  no page.
+- **Layout rules:**
+  - Pens are in face pixels; kerning is added before the glyph it precedes. A newline resets
+    the pen and the previous glyph, and a carriage return is ignored, kerning included.
+  - A codepoint the font lacks, and a malformed byte (U+FFFD, which the fixture lacks), draw
+    `.notdef`.
+  - Letter spacing is in world units, `column · letter_spacing` past the rounded origin.
+  - A line's measured right edge is its rounded pen after its last advance. `measureFace` is
+    the widest such edge by `lines · line_height · scale` plus the spacing between lines,
+    `measure`'s shape.
+- **Bitmap and scalable text share the UTF-8 step** (`text.step`), so the two cannot drift on
+  `\r`, `\n` or bad bytes.
+
+**Proved:**
+- **Layout, with the fixture font kerned "AA" by −100 units at 20 px:**
+  - the second origin is 11, not 13;
+  - the line height is 20 and the baseline 16;
+  - the second line is 20 down in Y-down and Y-up alike;
+  - spaces, returns, missing codepoints and bad bytes behave as listed above;
+  - measurement includes scale, letter spacing and line spacing.
+- **Through the renderer, on null and Metal:**
+  - a run of glyphs is one batch, a sprite between runs breaks it, and additive text gets its
+    own batch;
+  - each quad is the layout's placement, with the cache's page and cell in its `u`;
+  - pixel sizes 3 and 257 are refused before anything is added.
+- **On Metal, the exit:** the 64×64 frame of "AA\nC" reads back with every lit pixel inside
+  `measureFace`'s 24 × 40 box at the string's position. The rightmost lit column is the kerned
+  'A''s (unkerned, the box would be 26 wide). The frame's bytes are pinned
+  (`0xd0cd82defcf10cf0`, Metal only; Vulkan's is Step 7's).
+- **Through a real registry** (`engine/tests/asset_pipeline.zig`):
+  - a `.ffnt` loads, resolves and draws;
+  - a texture handle and `.none` are refused;
+  - a reload changes the revision;
+  - an evicted handle no longer resolves.
+
+**Guards broken, each failing:**
+- kerning;
+- rounding origins;
+- forgetting the previous glyph at a newline;
+- the pipeline in the batch key. At first this survived, because the test's glyphs had their
+  own texture handle, which split the batch anyway. They now share the sprites' handle;
+- the pixel size checked first;
+- the loader check. Reading a texture's payload as a font aborted the integration test.
+
+**Not proved here:** the `glyph_fragment` profile, including its new check that binding 0 is a
+2D arrayed image, compiles only with the Vulkan SDK. It runs in Step 7, on the PC.
+
+**Bar:** null 3,288/3,298 (ten skips), Metal 3,321/3,342 (21 skips), every check, the four
+samples, `fdt-check`, `sandbox3d-test` 83/84, `court-test` 98/100, `integration-test` 173/181,
+`editor-workflow` and `editor-smoke`. The Vulkan checks need the SDK and are Step 7's.

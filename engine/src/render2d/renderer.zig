@@ -68,6 +68,30 @@ const sprite_stages: ShaderStages = switch (rhi.backend) {
     },
 };
 
+/// The glyph pipeline's stages (`text.md` §7). Its vertex stage is the sprite's: Metal's
+/// library carries its own copy beside the fragment entry, and Vulkan reuses the sprite's
+/// SPIR-V module bytes.
+const glyph_stages: ShaderStages = switch (rhi.backend) {
+    .metal => .{
+        .vertex = @embedFile("glyph_metallib"),
+        .vertex_entry = "vertexMain",
+        .fragment = @embedFile("glyph_metallib"),
+        .fragment_entry = "fragmentMain",
+    },
+    .null => .{
+        .vertex = "null-backend-glyph-shader",
+        .vertex_entry = "vertexMain",
+        .fragment = "null-backend-glyph-shader",
+        .fragment_entry = "fragmentMain",
+    },
+    .vulkan => .{
+        .vertex = @embedFile("sprite_vertex_spirv"),
+        .vertex_entry = "main",
+        .fragment = @embedFile("glyph_fragment_spirv"),
+        .fragment_entry = "main",
+    },
+};
+
 /// The blank patch is larger than the region taken out of it so that filtering at the
 /// edge of a drawn rectangle samples white on both sides. Both samples had independently
 /// picked the same two numbers, which is the strongest argument that they belong here.
@@ -83,6 +107,9 @@ pub const Error = error{
     TextureTooLarge,
     /// Drawing outside a `begin`/`record` pair.
     NotRecording,
+    /// A face whose font handle is stale, or names an asset that is not a loaded
+    /// `foundry:font`.
+    InvalidFont,
 } || glyphs_mod.Error || atlas_mod.Error || camera_mod.CameraError || tilemap_mod.Error || view_mod.Error ||
     rhi.ResourceError || rhi.MapError || rhi.CommandError || Allocator.Error;
 
@@ -214,7 +241,145 @@ const GlyphPages = struct {
     texture: rhi.TextureHandle,
     state: rhi.ResourceState = .undefined,
     staging: []GlyphStaging,
+    /// The `glyph` pipeline and what it binds: made with the array, since nothing else needs
+    /// them. One group for the whole array, so a screen of scalable text binds one texture.
+    draw: GlyphDraw,
 };
+
+const GlyphDraw = struct {
+    vertex_shader: rhi.ShaderModuleHandle,
+    fragment_shader: rhi.ShaderModuleHandle,
+    group_layout: rhi.BindGroupLayoutHandle,
+    pipeline_layout: rhi.PipelineLayoutHandle,
+    pipelines: [BlendMode.count]rhi.RenderPipelineHandle,
+    sampler: rhi.SamplerHandle,
+    group: rhi.BindGroupHandle,
+
+    fn init(device: *rhi.Device, texture: rhi.TextureHandle) Error!GlyphDraw {
+        const shaders = try ShaderPair.init(device, glyph_stages, "render2d glyph");
+        errdefer shaders.deinit(device);
+        const group_layout = try device.createBindGroupLayout(.{
+            .label = "render2d glyph pages",
+            .entries = &.{
+                .{ .binding = 0, .type = .sampled_texture, .visibility = .{ .fragment = true }, .dimension = .d2_array },
+                .{ .binding = 1, .type = .sampler, .visibility = .{ .fragment = true } },
+            },
+        });
+        errdefer device.destroyBindGroupLayout(group_layout);
+        const pipeline_layout = try device.createPipelineLayout(.{
+            .label = "render2d glyph",
+            .bind_group_layouts = &.{group_layout},
+            .inline_constant_bytes = @sizeOf(core.math.Mat4),
+        });
+        errdefer device.destroyPipelineLayout(pipeline_layout);
+        const pipelines = try createQuadPipelines(device, pipeline_layout, shaders, glyph_stages, "render2d glyph ");
+        errdefer for (pipelines) |pl| device.destroyRenderPipeline(pl);
+        // Linear, so text drawn at a scale other than one face pixel a pixel stays smooth;
+        // at one to one, sampling at texel centres is exact either way.
+        const sampler = try device.createSampler(.{ .label = "render2d glyph pages", .min_filter = .linear, .mag_filter = .linear });
+        errdefer device.destroySampler(sampler);
+        const group = try device.createBindGroup(.{
+            .label = "render2d glyph pages",
+            .layout = group_layout,
+            .entries = &.{
+                .{ .binding = 0, .resource = .{ .sampled_texture = texture } },
+                .{ .binding = 1, .resource = .{ .sampler = sampler } },
+            },
+        });
+        return .{
+            .vertex_shader = shaders.vertex,
+            .fragment_shader = shaders.fragment,
+            .group_layout = group_layout,
+            .pipeline_layout = pipeline_layout,
+            .pipelines = pipelines,
+            .sampler = sampler,
+            .group = group,
+        };
+    }
+
+    fn deinit(self: GlyphDraw, device: *rhi.Device) void {
+        device.destroyBindGroup(self.group);
+        device.destroySampler(self.sampler);
+        for (self.pipelines) |pl| device.destroyRenderPipeline(pl);
+        device.destroyPipelineLayout(self.pipeline_layout);
+        device.destroyBindGroupLayout(self.group_layout);
+        (ShaderPair{ .vertex = self.vertex_shader, .fragment = self.fragment_shader }).deinit(device);
+    }
+};
+
+/// A vertex and fragment module, one module when a backend's library holds both entries.
+const ShaderPair = struct {
+    vertex: rhi.ShaderModuleHandle,
+    fragment: rhi.ShaderModuleHandle,
+
+    fn init(device: *rhi.Device, stages: ShaderStages, comptime label: []const u8) Error!ShaderPair {
+        const vertex = try device.createShaderModule(.{ .label = label ++ " vertex", .bytes = stages.vertex });
+        errdefer device.destroyShaderModule(vertex);
+        const shared = stages.vertex.ptr == stages.fragment.ptr and stages.vertex.len == stages.fragment.len;
+        const fragment = if (shared) vertex else try device.createShaderModule(.{ .label = label ++ " fragment", .bytes = stages.fragment });
+        return .{ .vertex = vertex, .fragment = fragment };
+    }
+
+    fn deinit(self: ShaderPair, device: *rhi.Device) void {
+        if (!self.fragment.eql(self.vertex)) device.destroyShaderModule(self.fragment);
+        device.destroyShaderModule(self.vertex);
+    }
+};
+
+/// One pipeline per blend mode over the sprite vertex. The permutation count is exactly this
+/// because the CPU premultiplies, so the modes differ only in blend factors.
+fn createQuadPipelines(
+    device: *rhi.Device,
+    layout: rhi.PipelineLayoutHandle,
+    shaders: ShaderPair,
+    stages: ShaderStages,
+    comptime label: []const u8,
+) Error![BlendMode.count]rhi.RenderPipelineHandle {
+    const caps = device.capabilities();
+    var pipelines: [BlendMode.count]rhi.RenderPipelineHandle = undefined;
+    var built: usize = 0;
+    errdefer for (pipelines[0..built]) |p| device.destroyRenderPipeline(p);
+    inline for (comptime std.enums.values(BlendMode), 0..) |mode, i| {
+        pipelines[i] = try device.createRenderPipeline(.{
+            .label = label ++ @tagName(mode),
+            .layout = layout,
+            .vertex_shader = shaders.vertex,
+            .vertex_entry = stages.vertex_entry,
+            .fragment_shader = shaders.fragment,
+            .fragment_entry = stages.fragment_entry,
+            .vertex_buffers = &.{.{
+                .stride = @sizeOf(Vertex),
+                .attributes = &.{
+                    .{ .location = 0, .offset = @offsetOf(Vertex, "position"), .format = .float32x2 },
+                    .{ .location = 1, .offset = @offsetOf(Vertex, "uv"), .format = .float32x2 },
+                    .{ .location = 2, .offset = @offsetOf(Vertex, "color"), .format = .unorm8x4 },
+                },
+            }},
+            .color_targets = &.{.{
+                .format = caps.surface_format,
+                .blend = switch (mode) {
+                    .alpha => rhi.pipeline.BlendState.premultiplied_alpha,
+                    .additive => rhi.pipeline.BlendState.additive,
+                    .none => null,
+                },
+            }},
+        });
+        built += 1;
+    }
+    return pipelines;
+}
+
+/// The font behind a face's handle, as the glyph pages key it, or null when the handle is
+/// stale or is not a loaded `foundry:font`. The loader is checked, not only the schema, so a
+/// payload is read as a `Font` only when the font loader made it.
+pub fn resolveFont(assets: *asset.Registry, handle: asset.AssetHandle) ?glyphs_mod.FontRef {
+    const found = assets.getIfLoader(handle, asset.font.fontLoader()) orelse return null;
+    return .{
+        .id = handle.bits(),
+        .revision = assets.revisionOf(handle) orelse return null,
+        .font = asset.font.fromPayload(found.payload),
+    };
+}
 
 const GlyphStaging = struct {
     buffer: rhi.BufferHandle = .none,
@@ -287,21 +452,8 @@ pub const Renderer = struct {
 
         const caps = device.capabilities();
 
-        const vertex_shader = try device.createShaderModule(.{
-            .label = "render2d sprite vertex",
-            .bytes = sprite_stages.vertex,
-        });
-        errdefer device.destroyShaderModule(vertex_shader);
-        const stages_share_module = sprite_stages.vertex.ptr == sprite_stages.fragment.ptr and
-            sprite_stages.vertex.len == sprite_stages.fragment.len;
-        const fragment_shader = if (stages_share_module)
-            vertex_shader
-        else
-            try device.createShaderModule(.{
-                .label = "render2d sprite fragment",
-                .bytes = sprite_stages.fragment,
-            });
-        errdefer if (!fragment_shader.eql(vertex_shader)) device.destroyShaderModule(fragment_shader);
+        const shaders = try ShaderPair.init(device, sprite_stages, "render2d sprite");
+        errdefer shaders.deinit(device);
 
         // Group 0 is the material: a texture and its sampler. Ascending `binding` is what
         // §9's walk uses, which is what puts them at texture(0) and sampler(0).
@@ -324,36 +476,8 @@ pub const Renderer = struct {
         });
         errdefer device.destroyPipelineLayout(pipeline_layout);
 
-        var pipelines: [BlendMode.count]rhi.RenderPipelineHandle = undefined;
-        var built: usize = 0;
-        errdefer for (pipelines[0..built]) |p| device.destroyRenderPipeline(p);
-        inline for (comptime std.enums.values(BlendMode), 0..) |mode, i| {
-            pipelines[i] = try device.createRenderPipeline(.{
-                .label = "render2d sprite " ++ @tagName(mode),
-                .layout = pipeline_layout,
-                .vertex_shader = vertex_shader,
-                .vertex_entry = sprite_stages.vertex_entry,
-                .fragment_shader = fragment_shader,
-                .fragment_entry = sprite_stages.fragment_entry,
-                .vertex_buffers = &.{.{
-                    .stride = @sizeOf(Vertex),
-                    .attributes = &.{
-                        .{ .location = 0, .offset = @offsetOf(Vertex, "position"), .format = .float32x2 },
-                        .{ .location = 1, .offset = @offsetOf(Vertex, "uv"), .format = .float32x2 },
-                        .{ .location = 2, .offset = @offsetOf(Vertex, "color"), .format = .unorm8x4 },
-                    },
-                }},
-                .color_targets = &.{.{
-                    .format = caps.surface_format,
-                    .blend = switch (mode) {
-                        .alpha => rhi.pipeline.BlendState.premultiplied_alpha,
-                        .additive => rhi.pipeline.BlendState.additive,
-                        .none => null,
-                    },
-                }},
-            });
-            built += 1;
-        }
+        const pipelines = try createQuadPipelines(device, pipeline_layout, shaders, sprite_stages, "render2d sprite ");
+        errdefer for (pipelines) |p| device.destroyRenderPipeline(p);
 
         const indices = try buildIndexBuffer(device, config.quads_per_buffer);
         errdefer device.destroyBuffer(indices);
@@ -373,8 +497,8 @@ pub const Renderer = struct {
             .config = config,
             .unified = caps.unified_memory,
             .texture_limits = .{ .max_dimension = caps.max_texture_dimension },
-            .vertex_shader = vertex_shader,
-            .fragment_shader = fragment_shader,
+            .vertex_shader = shaders.vertex,
+            .fragment_shader = shaders.fragment,
             .group_layout = group_layout,
             .pipeline_layout = pipeline_layout,
             .pipelines = pipelines,
@@ -413,6 +537,7 @@ pub const Renderer = struct {
         if (self.glyph_pages) |*g| {
             for (g.staging) |st| if (!st.buffer.isNone()) self.device.destroyBuffer(st.buffer);
             self.gpa.free(g.staging);
+            g.draw.deinit(self.device);
             self.device.destroyTexture(g.texture);
             g.cache.deinit();
         }
@@ -886,10 +1011,12 @@ pub const Renderer = struct {
             .layers = self.config.glyph_pages,
         });
         errdefer self.device.destroyTexture(texture);
+        const draw = try GlyphDraw.init(self.device, texture);
+        errdefer draw.deinit(self.device);
         const staging = try self.gpa.alloc(GlyphStaging, self.config.frames_in_flight);
         for (staging) |*st| st.* = .{};
         cache.beginFrame();
-        self.glyph_pages = .{ .cache = cache, .texture = texture, .staging = staging };
+        self.glyph_pages = .{ .cache = cache, .texture = texture, .staging = staging, .draw = draw };
         return &self.glyph_pages.?;
     }
 
@@ -1095,6 +1222,72 @@ pub const Renderer = struct {
         }
     }
 
+    /// Appends one string of scalable text to this frame's draw list (`text.md` §7).
+    ///
+    /// `face.font` is resolved in `assets`, the registry holding it: the renderer holds no
+    /// registry of its own. Each glyph is looked up in the glyph pages, rasterized on a miss,
+    /// and drawn by the `glyph` pipeline as a quad with the sprite's vertex, so it sorts like
+    /// any sprite, by view, layer and submission. A run of scalable text is one batch; a
+    /// sprite between two runs breaks it, as a texture change does. A glyph with no outline
+    /// advances and draws nothing, and a glyph the pages had to drop this frame is skipped
+    /// and counted (`Stats.glyphs_dropped`).
+    ///
+    /// The bytes are untrusted and are never asserted on, as for `drawText`.
+    pub fn drawFaceText(
+        self: *Self,
+        assets: *asset.Registry,
+        face: text_mod.Face,
+        string: []const u8,
+        options: TextOptions,
+    ) Error!void {
+        if (!self.recording) return error.NotRecording;
+        const font = resolveFont(assets, face.font) orelse return error.InvalidFont;
+        return self.drawGlyphs(font, face.pixel_size, string, options);
+    }
+
+    /// `drawFaceText` once its font is resolved: what the unit tests drive, since `render2d`
+    /// is not granted the modules a registry needs.
+    fn drawGlyphs(self: *Self, font: glyphs_mod.FontRef, pixel_size: u16, string: []const u8, options: TextOptions) Error!void {
+        if (!self.recording) return error.NotRecording;
+        // Before any glyph, so a refused string draws nothing rather than part of itself.
+        if (pixel_size < glyphs_mod.min_pixel_size or pixel_size > glyphs_mod.max_pixel_size) return error.InvalidPixelSize;
+
+        const y_axis = self.viewAxis(self.current_view);
+        const page: f32 = @floatFromInt(glyphs_mod.page_size);
+        var layout: text_mod.FaceLayout = .initIn(font.font, pixel_size, string, options, y_axis);
+        while (layout.next()) |placed| {
+            if (placed.placement.texels() == 0) continue;
+            const entry = (try self.glyph(font, placed.glyph, pixel_size)) orelse continue;
+            std.debug.assert(std.meta.eql(entry.placement, placed.placement));
+            try self.batcher.addItem(self.gpa, .{
+                .sprite = .{
+                    .texture = .none,
+                    .position = placed.position,
+                    .size = placed.size,
+                    // The page is the whole-number part of `u`; a cell's padding keeps its
+                    // coverage strictly inside the page, so `u` never reaches the next one.
+                    .uv = .{
+                        .x = @as(f32, @floatFromInt(entry.layer)) + @as(f32, @floatFromInt(entry.x)) / page,
+                        .y = @as(f32, @floatFromInt(entry.y)) / page,
+                        .w = @as(f32, @floatFromInt(entry.placement.width)) / page,
+                        .h = @as(f32, @floatFromInt(entry.placement.height)) / page,
+                    },
+                    .origin = .init(0, switch (y_axis) {
+                        .up => 1,
+                        .down => 0,
+                    }),
+                    .tint = options.tint,
+                    .layer = options.layer,
+                    .blend = options.blend,
+                },
+                .view = self.current_view,
+                .clip = self.current_clip,
+                .pipeline = .glyph,
+            });
+            self.stats.glyphs += 1;
+        }
+    }
+
     /// Appends one layer of a tilemap to this frame's draw list, culled to the current view.
     ///
     /// A tile is a sprite, so this is `drawText`'s shape again: a loop over a pure iterator,
@@ -1223,8 +1416,8 @@ pub const Renderer = struct {
         const frame = self.frame orelse return error.NotRecording;
         const slot = &self.slots[frame.slot];
 
-        var bound_pipeline: ?BlendMode = null;
-        var bound_texture: ?TextureHandle = null;
+        var bound_pipeline: ?rhi.RenderPipelineHandle = null;
+        var bound_group: ?rhi.BindGroupHandle = null;
         var bound_buffer: ?u32 = null;
         var bound_view: ?ViewId = null;
         var bound_clip: ?core.math.Rect = null;
@@ -1234,7 +1427,14 @@ pub const Renderer = struct {
         var clip_bound = false;
 
         for (self.batcher.batches.items) |item| {
-            const state = self.textures.get(item.texture) orelse continue;
+            const group: rhi.BindGroupHandle, const pipeline: rhi.RenderPipelineHandle = switch (item.pipeline) {
+                .sprite => .{
+                    (self.textures.get(item.texture) orelse continue).group,
+                    self.pipelines[@intFromEnum(item.blend)],
+                },
+                // A glyph batch exists only once `glyph` has made the pages.
+                .glyph => if (self.glyph_pages) |*g| .{ g.draw.group, g.draw.pipelines[@intFromEnum(item.blend)] } else continue,
+            };
             // Batches are grouped by view (`batch.zig`), so this changes a handful of
             // times a frame at most. A view whose id the frame no longer has cannot occur
             // — `setView` refused it — but the lookup is bounded rather than trusted.
@@ -1258,9 +1458,9 @@ pub const Renderer = struct {
                 clip_bound = true;
             }
 
-            if (bound_pipeline == null or bound_pipeline.? != item.blend) {
-                pass.setPipeline(self.pipelines[@intFromEnum(item.blend)]);
-                bound_pipeline = item.blend;
+            if (bound_pipeline == null or !bound_pipeline.?.eql(pipeline)) {
+                pass.setPipeline(pipeline);
+                bound_pipeline = pipeline;
                 // Binding a pipeline invalidates inline constants when the layout differs
                 // (`rhi.md` §9), so they are always re-set here rather than only when the
                 // transform changed.
@@ -1269,9 +1469,11 @@ pub const Renderer = struct {
                 // Same pipeline, different space: the constants still have to change.
                 pass.setInlineConstants(std.mem.asBytes(&view.view_projection));
             }
-            if (bound_texture == null or !bound_texture.?.eql(item.texture)) {
-                pass.setBindGroup(0, state.group);
-                bound_texture = item.texture;
+            // The glyph group is never a sprite's, so crossing between the two pipelines,
+            // whose groups have different layouts, always binds the group again.
+            if (bound_group == null or !bound_group.?.eql(group)) {
+                pass.setBindGroup(0, group);
+                bound_group = group;
             }
             if (bound_buffer == null or bound_buffer.? != item.buffer) {
                 pass.setVertexBuffer(0, slot.buffers.items[item.buffer].vertexSource(), 0);
@@ -2583,8 +2785,19 @@ const GlyphTestFont = struct {
     font: asset.font.Font,
 
     fn init() !GlyphTestFont {
+        return initSpec(asset.sfnt_fixture.basic());
+    }
+
+    /// The fixture with "AA" kerned by −100 units, as `text.zig`'s tests have it.
+    fn initKerned() !GlyphTestFont {
+        var spec = asset.sfnt_fixture.basic();
+        spec.kern = &.{.{ .left = 2, .right = 2, .adjust = -100 }};
+        return initSpec(spec);
+    }
+
+    fn initSpec(spec: asset.sfnt_fixture.Spec) !GlyphTestFont {
         const gpa = testing.allocator;
-        const ttf = try asset.sfnt_fixture.build(gpa, asset.sfnt_fixture.basic());
+        const ttf = try asset.sfnt_fixture.build(gpa, spec);
         defer gpa.free(ttf);
         var failure: asset.sfnt.ParseFailure = undefined;
         var compiled = try asset.sfnt.compile(gpa, ttf, &failure);
@@ -2698,4 +2911,134 @@ test "a glyph page count out of range is refused when the array is first needed"
         try testing.expect(renderer.glyph_pages == null);
         try drawFrame(device, &renderer);
     }
+}
+
+test "scalable text is drawn by the glyph pipeline, one batch a run, and a sprite between runs breaks it" {
+    var font = try GlyphTestFont.initKerned();
+    defer font.deinit();
+    var fx = try Fixture.init(64);
+    defer fx.deinit();
+    const r = &fx.renderer;
+
+    try testing.expectError(error.NotRecording, r.drawGlyphs(font.ref(), 20, "A", .{ .position = .init(0, 0) }));
+    try r.begin(fx.view());
+    // Refused before any glyph: nothing is added and no page is made.
+    try testing.expectError(error.InvalidPixelSize, r.drawGlyphs(font.ref(), 3, "A", .{ .position = .init(0, 0) }));
+    try testing.expectError(error.InvalidPixelSize, r.drawGlyphs(font.ref(), 257, "A", .{ .position = .init(0, 0) }));
+    try testing.expectEqual(@as(u32, 0), r.batcher.count());
+    try testing.expect(r.glyph_pages == null);
+
+    try r.drawGlyphs(font.ref(), 20, "AA A", .{ .position = .init(0, 0) });
+    try r.drawSprite(fx.sprite(fx.texture, 0, .alpha));
+    try r.drawGlyphs(font.ref(), 20, "B", .{ .position = .init(0, 0), .blend = .additive });
+    try r.drawGlyphs(font.ref(), 20, "C", .{ .position = .init(0, 0), .blend = .additive });
+    // A space draws nothing, so three glyphs, then the sprite, then two more glyphs.
+    try testing.expectEqual(@as(u32, 6), r.batcher.count());
+    try drawFrame(fx.device, r);
+
+    const stats = r.frameStats();
+    try testing.expectEqual(@as(u32, 5), stats.glyphs);
+    try testing.expectEqual(@as(u32, 3), stats.batches);
+    try testing.expectEqual(@as(u32, 3), stats.draw_calls);
+    // 'A', 'B' and 'C' (the last two composites), each rasterized once.
+    try testing.expectEqual(@as(u32, 3), stats.glyphs_rasterized);
+    const batches = r.batcher.batches.items;
+    try testing.expectEqual(batch_mod.Pipeline.glyph, batches[0].pipeline);
+    try testing.expectEqual(@as(u32, 3), batches[0].quad_count);
+    try testing.expectEqual(batch_mod.Pipeline.sprite, batches[1].pipeline);
+    try testing.expectEqual(batch_mod.Pipeline.glyph, batches[2].pipeline);
+    try testing.expectEqual(BlendMode.additive, batches[2].blend);
+    try testing.expectEqual(@as(u32, 2), batches[2].quad_count);
+    if (rhi.backend == .null) try testing.expectEqual(@as(usize, 0), fx.device.violationCount());
+
+    // Each glyph's quad is the layout's placement, and its page coordinates are the cache's:
+    // the page in the whole part of `u`, the cell inside it.
+    var layout: text_mod.FaceLayout = .initIn(&font.font, 20, "AA A", .{ .position = .init(0, 0) }, .up);
+    var quad: usize = 0;
+    while (layout.next()) |placed| {
+        if (placed.placement.texels() == 0) continue;
+        const item = r.batcher.items.items[quad];
+        try testing.expectEqual(placed.position, item.sprite.position);
+        try testing.expectEqual(placed.size, item.sprite.size);
+        const entry = r.glyph_pages.?.cache.map.get(.{ .id = 1, .revision = 0, .glyph = placed.glyph, .size = 20 }).?;
+        try testing.expectEqual(@as(f32, @floatFromInt(entry.layer)), @floor(item.sprite.uv.x));
+        try testing.expectEqual(@as(f32, @floatFromInt(entry.x)) / 1024, item.sprite.uv.x - @floor(item.sprite.uv.x));
+        quad += 1;
+    }
+    try testing.expectEqual(@as(usize, 3), quad);
+}
+
+test "a kerned two-line string reads back its pinned frame, inside its measured box" {
+    const gpa = testing.allocator;
+    var font = try GlyphTestFont.initKerned();
+    defer font.deinit();
+    const size = 64;
+    const device = try rhi.Device.init(gpa, .{ .surface_size = .{ .width = size, .height = size } });
+    defer device.deinit();
+    var renderer = try Renderer.init(gpa, device, .{});
+    defer renderer.deinit();
+    const readback = try device.createBuffer(.{ .size = size * size * 4, .usage = .{ .copy_dst = true }, .memory = .readback });
+    defer device.destroyBuffer(readback);
+
+    const options: TextOptions = .{ .position = .init(5, 6), .tint = .white };
+    // The kerned line is the wider, so the kerning decides the box.
+    const text = "AA\nC";
+    try renderer.begin(.{ .camera = .{ .viewport = .init(0, 0, size, size) } });
+    try renderer.setView(.screen);
+    try renderer.drawGlyphs(font.ref(), 20, text, options);
+
+    const ctx = try device.beginFrame();
+    const cmd = try device.beginCommandBuffer();
+    try renderer.prepare(cmd, ctx);
+    const pass = try cmd.beginRenderPass(.{
+        .label = "glyph frame",
+        .color = &.{.{
+            .texture = ctx.surface_texture,
+            .load = .{ .clear = .{ .color = .{ 0, 0, 0, 1 } } },
+            .store = .store,
+            .initial_state = .undefined,
+            .final_state = .present,
+        }},
+    });
+    try renderer.record(pass);
+    pass.end();
+    try cmd.textureBarrier(&.{.{ .texture = ctx.surface_texture, .from = .present, .to = .copy_src }});
+    try cmd.copyTextureToBuffer(.{ .src = ctx.surface_texture, .size = .{ .width = size, .height = size }, .dst = readback });
+    try cmd.textureBarrier(&.{.{ .texture = ctx.surface_texture, .from = .copy_src, .to = .present }});
+    try cmd.submit();
+    try device.endFrame();
+    try testing.expectEqual(@as(u32, 3), renderer.frameStats().glyphs);
+    if (rhi.backend == .null) {
+        try testing.expectEqual(@as(usize, 0), device.violationCount());
+        return;
+    }
+    device.waitIdle();
+
+    // The measured box: 24 wide (the first line's kerned advance), two 20-pixel lines.
+    const box = text_mod.measureFace(&font.font, .{ .font = .none, .pixel_size = 20 }, text, options);
+    try testing.expectEqual(core.math.Vec2.init(24, 40), box);
+    const bytes = try device.mapBuffer(readback);
+    defer device.unmapBuffer(readback);
+    var lit: usize = 0;
+    var min_x: usize = size;
+    var max_x: usize = 0;
+    var min_y: usize = size;
+    var max_y: usize = 0;
+    for (0..size) |y| for (0..size) |x| {
+        const texel = bytes[(y * size + x) * 4 ..][0..4];
+        if (texel[0] == 0 and texel[1] == 0 and texel[2] == 0) continue;
+        lit += 1;
+        min_x = @min(min_x, x);
+        max_x = @max(max_x, x);
+        min_y = @min(min_y, y);
+        max_y = @max(max_y, y);
+    };
+    try testing.expect(lit > 0);
+    // Every lit pixel is inside the measured box at the string's position. Unkerned, the
+    // second 'A' would reach column 5 + 25 and the box would be 26 wide.
+    try testing.expect(min_x >= 5 and max_x < 5 + 24);
+    try testing.expect(min_y >= 6 and max_y < 6 + 40);
+    try testing.expectEqual(@as(usize, 5 + 23), max_x);
+    // Metal's frame, pinned. Vulkan's is pinned in Step 7, on the PC.
+    if (rhi.backend == .metal) try testing.expectEqual(@as(u64, 0xd0cd82defcf10cf0), std.hash.Wyhash.hash(0, bytes[0 .. size * size * 4]));
 }

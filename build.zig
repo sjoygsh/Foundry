@@ -443,6 +443,9 @@ pub fn build(b: *std.Build) void {
         modules.get("render2d").?.addAnonymousImport("sprite_metallib", .{
             .root_source_file = metalLibrary(b, "sprite", &.{"engine/src/render2d/shaders/sprite.metal"}),
         });
+        modules.get("render2d").?.addAnonymousImport("glyph_metallib", .{
+            .root_source_file = metalLibrary(b, "glyph", &.{"engine/src/render2d/shaders/glyph.metal"}),
+        });
         modules.get("render3d").?.addAnonymousImport("unlit_metallib", .{
             .root_source_file = metalLibrary(b, "unlit", &.{"engine/src/render3d/shaders/unlit.metal"}),
         });
@@ -1946,6 +1949,7 @@ fn vulkanGraph(
 
     const sprite_vertex = vulkanShaderStage(b, checker, "sprite-vertex", "engine/src/render2d/shaders/sprite.vert.glsl", "vert", "sprite_vertex");
     const sprite_fragment = vulkanShaderStage(b, checker, "sprite-fragment", "engine/src/render2d/shaders/sprite.frag.glsl", "frag", "sprite_fragment");
+    const glyph_fragment = vulkanShaderStage(b, checker, "glyph-fragment", "engine/src/render2d/shaders/glyph.frag.glsl", "frag", "glyph_fragment");
     const quad_vertex = vulkanShaderStage(b, checker, "quad-vertex", "samples/sandbox/shaders/quad.vert.glsl", "vert", "quad_vertex");
     const quad_fragment = vulkanShaderStage(b, checker, "quad-fragment", "samples/sandbox/shaders/quad.frag.glsl", "frag", "quad_fragment");
     const unlit_vertex = vulkanShaderStage(b, checker, "unlit-vertex", "engine/src/render3d/shaders/unlit.vert.glsl", "vert", "unlit_vertex");
@@ -1975,6 +1979,7 @@ fn vulkanGraph(
     }) |stage| rhi_module.addAnonymousImport(stage.name, .{ .root_source_file = stage.bytes });
     render2d_module.addAnonymousImport("sprite_vertex_spirv", .{ .root_source_file = sprite_vertex });
     render2d_module.addAnonymousImport("sprite_fragment_spirv", .{ .root_source_file = sprite_fragment });
+    render2d_module.addAnonymousImport("glyph_fragment_spirv", .{ .root_source_file = glyph_fragment });
     render3d_module.addAnonymousImport("unlit_vertex_spirv", .{ .root_source_file = unlit_vertex });
     render3d_module.addAnonymousImport("unlit_color_vertex_spirv", .{ .root_source_file = unlit_color_vertex });
     render3d_module.addAnonymousImport("unlit_uv_vertex_spirv", .{ .root_source_file = unlit_uv_vertex });

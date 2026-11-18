@@ -130,6 +130,13 @@ fn describeRenderer(view: *View) Allocator.Error!void {
         stats.buffers_used,
         stats.textures_resident,
     });
+    // `text.md` §7: the glyph pages, and what this frame cost them.
+    try view.line("{d} glyph pages  {d} rasterized  {d} evicted  {d} dropped", .{
+        stats.glyph_pages_used,
+        stats.glyphs_rasterized,
+        stats.glyph_evictions,
+        stats.glyphs_dropped,
+    });
 }
 
 /// `render3d`'s counts for the last frame it drew, beside `render2d`'s (`hierarchy.md` §7).

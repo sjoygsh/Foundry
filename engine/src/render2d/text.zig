@@ -18,6 +18,7 @@
 
 const std = @import("std");
 const core = @import("core");
+const asset = @import("asset");
 
 const atlas_mod = @import("atlas.zig");
 const color_mod = @import("color.zig");
@@ -30,6 +31,7 @@ const Extent2D = texture_mod.Extent2D;
 const Region = atlas_mod.Region;
 const Vec2 = core.math.Vec2;
 const YAxis = view_mod.YAxis;
+const Font = asset.font.Font;
 
 /// A font whose glyphs sit on a fixed grid, in codepoint order.
 pub const BitmapFont = struct {
@@ -158,11 +160,6 @@ pub const Layout = struct {
     /// Newlines consumed so far, plus one, or zero before anything has been laid out.
     lines: u32 = 0,
 
-    /// U+FFFD REPLACEMENT CHARACTER. Fed to `glyph`, which will not have it and will
-    /// return the font's substitute — so malformed input and a missing glyph take the same
-    /// path, and there is one behaviour to reason about instead of two.
-    const replacement: u21 = 0xFFFD;
-
     pub fn init(font: BitmapFont, text: []const u8, options: TextOptions) Layout {
         return .{ .font = font, .text = text, .options = options };
     }
@@ -207,37 +204,62 @@ pub const Layout = struct {
     /// already moved the cursor, or a carriage return, which is ignored so that a file
     /// with CRLF endings does not draw a substitute at the end of every line.
     fn decode(self: *Layout) ?u21 {
-        const first = self.text[self.byte];
-        if (first == '\n') {
-            self.byte += 1;
-            self.column = 0;
-            self.line += 1;
-            self.lines = @max(self.lines, 1) + 1;
-            return null;
+        switch (step(self.text, &self.byte)) {
+            .newline => {
+                self.column = 0;
+                self.line += 1;
+                self.lines = @max(self.lines, 1) + 1;
+                return null;
+            },
+            .skipped => return null,
+            .codepoint => |c| return c,
         }
-        if (first == '\r') {
-            self.byte += 1;
-            return null;
-        }
-
-        const len = std.unicode.utf8ByteSequenceLength(first) catch {
-            self.byte += 1;
-            return replacement;
-        };
-        if (self.byte + len > self.text.len) {
-            // Truncated at the end of the slice. One byte, so that a stray lead byte does
-            // not swallow whatever follows it.
-            self.byte += 1;
-            return replacement;
-        }
-        const decoded = std.unicode.utf8Decode(self.text[self.byte..][0..len]) catch {
-            self.byte += 1;
-            return replacement;
-        };
-        self.byte += len;
-        return decoded;
     }
 };
+
+/// What one step through a string found. Bitmap and scalable text walk strings by the same
+/// rules, so they share this.
+const Step = union(enum) {
+    newline,
+    /// A carriage return, ignored.
+    skipped,
+    /// A codepoint, or U+FFFD for bytes that are not valid UTF-8.
+    codepoint: u21,
+};
+
+/// U+FFFD REPLACEMENT CHARACTER, for bytes that are not valid UTF-8. A bitmap font will not
+/// have it and returns its substitute, so malformed input and a missing glyph take the same
+/// path, and there is one behaviour to reason about instead of two.
+const replacement_codepoint: u21 = 0xFFFD;
+
+fn step(text: []const u8, byte: *usize) Step {
+    const first = text[byte.*];
+    if (first == '\n') {
+        byte.* += 1;
+        return .newline;
+    }
+    if (first == '\r') {
+        byte.* += 1;
+        return .skipped;
+    }
+
+    const len = std.unicode.utf8ByteSequenceLength(first) catch {
+        byte.* += 1;
+        return .{ .codepoint = replacement_codepoint };
+    };
+    if (byte.* + len > text.len) {
+        // Truncated at the end of the slice. One byte, so that a stray lead byte does
+        // not swallow whatever follows it.
+        byte.* += 1;
+        return .{ .codepoint = replacement_codepoint };
+    }
+    const decoded = std.unicode.utf8Decode(text[byte.*..][0..len]) catch {
+        byte.* += 1;
+        return .{ .codepoint = replacement_codepoint };
+    };
+    byte.* += len;
+    return .{ .codepoint = decoded };
+}
 
 /// The bounding box of the text, in world units.
 ///
@@ -253,6 +275,153 @@ pub fn measure(font: BitmapFont, text: []const u8, options: TextOptions) Vec2 {
     const height = @as(f32, @floatFromInt(layout.lines)) * size.y +
         @as(f32, @floatFromInt(layout.lines - 1)) * options.line_spacing;
     return .init(layout.max_right, height);
+}
+
+// -- scalable text ----------------------------------------------------------------------
+
+/// A font at a size: a value, not a resource, so drawing at a new size needs no creation call
+/// (`text.md` §7). `font` is a `foundry:font` asset; `pixel_size` is its em in face pixels,
+/// drawn at `glyphs.min_pixel_size` to `glyphs.max_pixel_size`.
+pub const Face = struct {
+    font: asset.AssetHandle,
+    pixel_size: u16,
+};
+
+/// A face's vertical measures, in whole face pixels, and its scale.
+pub const FaceMetrics = struct {
+    /// Face pixels per font unit.
+    scale: f32,
+    /// `ascender − descender + line_gap`, rounded up.
+    line_height: f32,
+    /// How far the baseline sits below a line's top: the ascender, rounded.
+    baseline: f32,
+
+    pub fn of(font: *const Font, pixel_size: u16) FaceMetrics {
+        const m = font.metrics;
+        const scale = @as(f32, @floatFromInt(pixel_size)) / @as(f32, @floatFromInt(m.units_per_em));
+        const height = @as(f32, @floatFromInt(@as(i32, m.ascender) - m.descender + m.line_gap));
+        return .{
+            .scale = scale,
+            .line_height = @max(0, @ceil(height * scale)),
+            .baseline = @round(@as(f32, @floatFromInt(m.ascender)) * scale),
+        };
+    }
+};
+
+/// One glyph of scalable text, placed.
+pub const FacePlacement = struct {
+    codepoint: u21,
+    glyph: u16,
+    /// Top-left of the glyph's coverage, in world units.
+    position: Vec2,
+    /// The coverage's size, in world units.
+    size: Vec2,
+    /// The coverage's box against its pen, in face pixels, as the glyph pages rasterize it
+    /// (`raster.place` at no shift). Empty for a glyph with no outline, which only advances.
+    placement: asset.raster.Placement,
+};
+
+/// Walks a string in a face and says where each glyph goes: `Layout`'s rules for UTF-8, `\r`
+/// and `\n`, advancing by each glyph's advance plus its kerning with the glyph before it, in
+/// font units scaled to the face. The pen stays fractional and each glyph's origin is rounded
+/// to a whole face pixel, so a glyph rasterized once at its origin draws the same everywhere.
+///
+/// **Drawing and measuring share this** (`drawFaceText`, `measureFace`), as they do for bitmap
+/// text. A codepoint the font lacks draws its `.notdef`, glyph 0, the font's own answer to
+/// "missing"; malformed bytes are U+FFFD, which takes the same path unless the font has it.
+pub const FaceLayout = struct {
+    font: *const Font,
+    metrics: FaceMetrics,
+    text: []const u8,
+    options: TextOptions,
+    y_axis: YAxis = .up,
+
+    byte: usize = 0,
+    line: u32 = 0,
+    /// Glyphs placed on this line so far, which is how much letter spacing precedes the next.
+    column: u32 = 0,
+    /// Face pixels from the line's start.
+    pen: f32 = 0,
+    previous: ?u16 = null,
+
+    /// The furthest right a line's advance has reached, relative to `position`, in world
+    /// units. Final once `next` has returned null.
+    max_right: f32 = 0,
+    /// Newlines consumed so far, plus one, or zero before anything has been laid out.
+    lines: u32 = 0,
+
+    pub fn init(font: *const Font, pixel_size: u16, text: []const u8, options: TextOptions) FaceLayout {
+        return .{ .font = font, .metrics = .of(font, pixel_size), .text = text, .options = options };
+    }
+
+    pub fn initIn(font: *const Font, pixel_size: u16, text: []const u8, options: TextOptions, y_axis: YAxis) FaceLayout {
+        var layout: FaceLayout = .init(font, pixel_size, text, options);
+        layout.y_axis = y_axis;
+        return layout;
+    }
+
+    pub fn next(self: *FaceLayout) ?FacePlacement {
+        const m = self.metrics;
+        const scale = self.options.scale;
+        while (self.byte < self.text.len) {
+            const codepoint = switch (step(self.text, &self.byte)) {
+                .newline => {
+                    self.line += 1;
+                    self.lines = @max(self.lines, 1) + 1;
+                    self.column = 0;
+                    self.pen = 0;
+                    self.previous = null;
+                    continue;
+                },
+                .skipped => continue,
+                .codepoint => |c| c,
+            };
+            const glyph = self.font.glyphFor(codepoint);
+            if (self.previous) |left| self.pen += @as(f32, @floatFromInt(self.font.kerning(left, glyph))) * m.scale;
+            const origin = @round(self.pen);
+            const metrics = self.font.glyph(glyph);
+            const placement = asset.raster.place(metrics, m.scale, 0, 0);
+            self.pen += @as(f32, @floatFromInt(metrics.advance)) * m.scale;
+
+            const spacing = @as(f32, @floatFromInt(self.column)) * self.options.letter_spacing;
+            self.column += 1;
+            self.previous = glyph;
+            if (self.lines == 0) self.lines = 1;
+            self.max_right = @max(self.max_right, @round(self.pen) * scale + spacing);
+
+            const x = (origin + @as(f32, @floatFromInt(placement.left))) * scale + spacing;
+            // Down from the first line's top, in world units: whole lines, then the baseline,
+            // then the coverage's top against it (negative above the baseline).
+            const down = @as(f32, @floatFromInt(self.line)) * (m.line_height * scale + self.options.line_spacing) +
+                (m.baseline + @as(f32, @floatFromInt(placement.top))) * scale;
+            return .{
+                .codepoint = codepoint,
+                .glyph = glyph,
+                .position = .init(self.options.position.x + x, switch (self.y_axis) {
+                    .up => self.options.position.y - down,
+                    .down => self.options.position.y + down,
+                }),
+                .size = .init(
+                    @as(f32, @floatFromInt(placement.width)) * scale,
+                    @as(f32, @floatFromInt(placement.height)) * scale,
+                ),
+                .placement = placement,
+            };
+        }
+        return null;
+    }
+};
+
+/// The box scalable text occupies, in world units: the widest line's advance, and its lines'
+/// heights with `line_spacing` between them. Walks the same `FaceLayout` drawing does, so the
+/// two cannot disagree; empty text measures zero and a trailing newline counts as a line, as
+/// `measure` has it.
+pub fn measureFace(font: *const Font, face: Face, text: []const u8, options: TextOptions) Vec2 {
+    var layout: FaceLayout = .init(font, face.pixel_size, text, options);
+    while (layout.next()) |_| {}
+    if (layout.lines == 0) return .zero;
+    const lines = @as(f32, @floatFromInt(layout.lines));
+    return .init(layout.max_right, lines * layout.metrics.line_height * options.scale + (lines - 1) * options.line_spacing);
 }
 
 const testing = std.testing;
@@ -430,4 +599,103 @@ test "measuring is the same in both spaces" {
     var down: Layout = .initIn(font, "hello\\nhi", options, .down);
     while (down.next()) |_| {}
     try testing.expectApproxEqAbs(size.x, down.max_right, 1e-6);
+}
+
+/// `asset.sfnt_fixture`'s font, with "AA" kerned by −100 units: compiled and read as a game's
+/// would be. 1000 units an em, ascender 800, descender −200, no line gap.
+fn kernedFont() !Font {
+    const gpa = testing.allocator;
+    var spec = asset.sfnt_fixture.basic();
+    spec.kern = &.{.{ .left = 2, .right = 2, .adjust = -100 }};
+    const ttf = try asset.sfnt_fixture.build(gpa, spec);
+    defer gpa.free(ttf);
+    var failure: asset.sfnt.ParseFailure = undefined;
+    var compiled = try asset.sfnt.compile(gpa, ttf, &failure);
+    defer compiled.deinit(gpa);
+    const bytes = try asset.font.write(gpa, compiled.description());
+    defer gpa.free(bytes);
+    return asset.font.read(gpa, bytes);
+}
+
+fn facePlacements(font: *const Font, text: []const u8, options: TextOptions, y_axis: YAxis, out: []FacePlacement) []FacePlacement {
+    var layout: FaceLayout = .initIn(font, 20, text, options, y_axis);
+    var n: usize = 0;
+    while (layout.next()) |p| : (n += 1) out[n] = p;
+    return out[0..n];
+}
+
+test "scalable text advances by advance and kerning, with each origin on a whole pixel" {
+    var font = try kernedFont();
+    defer font.deinit(testing.allocator);
+    // 20 pixels an em: 0.02 pixels a unit. 'A' advances 12.8, and "AA" kerns by −2, so the
+    // second origin is round(10.8) = 11, not round(12.8) = 13.
+    const m: FaceMetrics = .of(&font, 20);
+    try testing.expectEqual(@as(f32, 20), m.line_height);
+    try testing.expectEqual(@as(f32, 16), m.baseline);
+
+    var buf: [8]FacePlacement = undefined;
+    const placed = facePlacements(&font, "AA\nA", .{ .position = .init(0, 0) }, .down, &buf);
+    try testing.expectEqual(@as(usize, 3), placed.len);
+    try testing.expectEqual(@as(u16, 2), placed[0].glyph);
+    // The triangle's box at 20 px: 13 wide, 15 tall, its top 15 above the baseline, so one
+    // pixel below the line's top.
+    try testing.expectEqual(asset.raster.Placement{ .left = 0, .top = -15, .width = 13, .height = 15 }, placed[0].placement);
+    try testing.expectEqual(Vec2.init(0, 1), placed[0].position);
+    try testing.expectEqual(Vec2.init(13, 15), placed[0].size);
+    try testing.expectEqual(Vec2.init(11, 1), placed[1].position);
+    // A new line starts at the left with no kerning against the line before, one line
+    // height down.
+    try testing.expectEqual(Vec2.init(0, 21), placed[2].position);
+
+    // In a Y-up space the lines go the other way, and nothing else changes.
+    const up = facePlacements(&font, "AA\nA", .{ .position = .init(0, 100) }, .up, &buf);
+    try testing.expectEqual(Vec2.init(11, 99), up[1].position);
+    try testing.expectEqual(Vec2.init(0, 79), up[2].position);
+}
+
+test "scalable text takes bitmap text's rules for spaces, returns, breaks and bad bytes" {
+    var font = try kernedFont();
+    defer font.deinit(testing.allocator);
+    var buf: [8]FacePlacement = undefined;
+
+    // A space advances 6 and draws nothing; the glyph after it is not kerned against 'A'.
+    const spaced = facePlacements(&font, "A A", .{ .position = .init(0, 0) }, .down, &buf);
+    try testing.expectEqual(@as(u16, 1), spaced[1].glyph);
+    try testing.expectEqual(@as(usize, 0), spaced[1].placement.texels());
+    try testing.expectEqual(@as(f32, 19), spaced[2].position.x);
+
+    // A carriage return is ignored, kerning included.
+    const returned = facePlacements(&font, "A\rA", .{ .position = .init(0, 0) }, .down, &buf);
+    try testing.expectEqual(@as(usize, 2), returned.len);
+    try testing.expectEqual(@as(f32, 11), returned[1].position.x);
+
+    // A codepoint the font lacks, and a byte that is not UTF-8, draw `.notdef`.
+    const missing = facePlacements(&font, "Z\xFFA", .{ .position = .init(0, 0) }, .down, &buf);
+    try testing.expectEqual(@as(usize, 3), missing.len);
+    try testing.expectEqual(@as(u16, 0), missing[0].glyph);
+    try testing.expectEqual(@as(u16, 0), missing[1].glyph);
+    try testing.expectEqual(@as(u21, 0xFFFD), missing[1].codepoint);
+    try testing.expectEqual(@as(u16, 2), missing[2].glyph);
+}
+
+test "a face's measurement is the layout's: widest advance, lines and spacing" {
+    var font = try kernedFont();
+    defer font.deinit(testing.allocator);
+    const face: Face = .{ .font = .none, .pixel_size = 20 };
+
+    try testing.expectEqual(Vec2.init(24, 40), measureFace(&font, face, "AA\nA", .{ .position = .init(0, 0) }));
+    try testing.expectEqual(Vec2.zero, measureFace(&font, face, "", .{ .position = .init(0, 0) }));
+    // A trailing newline is a line.
+    try testing.expectEqual(Vec2.init(13, 40), measureFace(&font, face, "A\n", .{ .position = .init(0, 0) }));
+
+    // Two world units a face pixel, a unit between glyphs and three between lines: the first
+    // line's right edge is 24 · 2 + 1, and its height 2 · 20 · 2 + 3.
+    const options: TextOptions = .{ .position = .init(0, 0), .scale = 2, .letter_spacing = 1, .line_spacing = 3 };
+    try testing.expectEqual(Vec2.init(49, 83), measureFace(&font, face, "AA\nA", options));
+    var buf: [8]FacePlacement = undefined;
+    var layout: FaceLayout = .initIn(&font, 20, "AA\nA", options, .down);
+    var n: usize = 0;
+    while (layout.next()) |p| : (n += 1) buf[n] = p;
+    try testing.expectEqual(Vec2.init(23, 2), buf[1].position);
+    try testing.expectEqual(Vec2.init(0, 45), buf[2].position);
 }

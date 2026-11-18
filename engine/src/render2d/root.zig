@@ -60,6 +60,10 @@ pub const Sprite = sprite.Sprite;
 pub const containsPoint = sprite.containsPoint;
 pub const BitmapFont = text.BitmapFont;
 pub const TextOptions = text.TextOptions;
+pub const Face = text.Face;
+pub const FaceLayout = text.FaceLayout;
+pub const measureFace = text.measureFace;
+pub const resolveFont = renderer.resolveFont;
 /// The bounding box a string would occupy. Runs the layout the drawing runs.
 pub const measureText = text.measure;
 /// One drawable plane of a map. See `Renderer.drawTilemap`.

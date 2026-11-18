@@ -69,6 +69,8 @@ pub const Profile = enum {
     layered_vertex,
     cube_fragment,
     array_fragment,
+    // M43's glyph pipeline (`text.md` §7); its vertex stage is `sprite_vertex`.
+    glyph_fragment,
 };
 
 const magic: u32 = 0x0723_0203;
@@ -282,6 +284,22 @@ fn bindingHasType(bytes: []const u8, set: u32, binding: u32, storage: u32, type_
     return false;
 }
 
+/// Whether a set's binding is a 2D arrayed image: `OpTypeImage`'s `Dim` is 2D (1) and its
+/// `Arrayed` operand is 1.
+fn bindingIsArrayed2d(bytes: []const u8, set: u32, binding: u32) Error!bool {
+    const storage = Storage.uniform_constant;
+    const variable = try bindingVariable(bytes, set, binding, storage) orelse return false;
+    var at: usize = header_words;
+    while (at < bytes.len / 4) {
+        const inst = try instruction(bytes, at);
+        if (inst.opcode == Op.type_image and inst.words >= 9 and
+            word(bytes, at + 3) == 1 and word(bytes, at + 5) == 1 and
+            try variablePointsTo(bytes, variable, storage, word(bytes, at + 1))) return true;
+        at += inst.words;
+    }
+    return false;
+}
+
 fn hasMemberDecoration(
     bytes: []const u8,
     target: u32,
@@ -396,7 +414,7 @@ pub fn validateProfile(bytes: []const u8, profile: Profile) Error!void {
         .shadow_vertex_0, .shadow_vertex_1, .shadow_vertex_2, .shadow_vertex_3 => .vertex,
         .shadow_fragment_0, .shadow_fragment_1, .shadow_fragment_2 => .fragment,
         .sprite_vertex, .quad_vertex, .unlit_vertex, .unlit_color_vertex, .unlit_uv_vertex, .unlit_uv_color_vertex, .lit_vertex_0, .lit_vertex_1, .lit_vertex_2, .lit_vertex_3, .lit_vertex_4, .lit_vertex_5, .lit_vertex_6, .lit_vertex_7, .tone_vertex, .sky_vertex, .layered_vertex => .vertex,
-        .sprite_fragment, .quad_fragment, .unlit_fragment, .unlit_mask_fragment, .lit_fragment_0, .lit_fragment_1, .lit_fragment_2, .lit_fragment_3, .tone_fragment, .particle_fragment, .particle_mask_fragment, .sky_fragment, .cube_fragment, .array_fragment, .bloom_down, .bloom_up => .fragment,
+        .sprite_fragment, .quad_fragment, .unlit_fragment, .unlit_mask_fragment, .lit_fragment_0, .lit_fragment_1, .lit_fragment_2, .lit_fragment_3, .tone_fragment, .particle_fragment, .particle_mask_fragment, .sky_fragment, .cube_fragment, .array_fragment, .glyph_fragment, .bloom_down, .bloom_up => .fragment,
     };
     try require(try hasEntry(bytes, stage, "main"));
 
@@ -430,6 +448,13 @@ pub fn validateProfile(bytes: []const u8, profile: Profile) Error!void {
             try require(try variablePointsTo(bytes, frame_variable, Storage.uniform, frame));
         },
         .layered_vertex => {},
+        .glyph_fragment => {
+            inline for (0..2) |location| try require(try hasLocatedVariable(bytes, location, Storage.input));
+            try require(try hasLocatedVariable(bytes, 0, Storage.output));
+            // The pages are one 2D array, and nothing else would sample a layer.
+            try require(try bindingIsArrayed2d(bytes, 0, 0));
+            try require(try bindingHasType(bytes, 0, 1, Storage.uniform_constant, Op.type_sampler));
+        },
         .cube_fragment, .array_fragment => {
             try require(try hasLocatedVariable(bytes, 0, Storage.output));
             try require(try bindingHasType(bytes, 0, 0, Storage.uniform_constant, Op.type_image));

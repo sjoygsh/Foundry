@@ -143,7 +143,11 @@ const Stack = struct {
     fn frame(self: *Stack, sprite: ?render2d.Sprite) !void {
         try self.renderer.begin(.{ .camera = .{ .viewport = .init(0, 0, 1280, 720) } });
         if (sprite) |s| try self.renderer.drawSprite(s);
+        try self.submit();
+    }
 
+    /// The rest of a frame, after its draws.
+    fn submit(self: *Stack) !void {
         const ctx = try self.device.beginFrame();
         const cmd = try self.device.beginCommandBuffer();
         try self.renderer.prepare(cmd, ctx);
@@ -490,4 +494,55 @@ test "a texture requested on the background pool is the texture acquire makes, l
     try testing.expectEqual(@as(u32, 4), texture_bg.mip_levels);
     try stack.frame(spriteOf(textureOf(stack, requested)));
     try testing.expectEqual(@as(usize, 0), stack.device.violationCount());
+}
+
+const font_source =
+    \\foundry:font foundry:fonts.body { source "fonts/body.ffnt" }
+    \\foundry:texture foundry:textures.sprites { source "textures/sprites.png" }
+;
+
+/// `asset.sfnt_fixture`'s font as the `.ffnt` the compiler would write for it.
+fn fixtureFont(gpa: Allocator) ![]u8 {
+    const ttf = try asset.sfnt_fixture.build(gpa, asset.sfnt_fixture.basic());
+    defer gpa.free(ttf);
+    var failure: asset.sfnt.ParseFailure = undefined;
+    var compiled = try asset.sfnt.compile(gpa, ttf, &failure);
+    defer compiled.deinit(gpa);
+    return asset.font.write(gpa, compiled.description());
+}
+
+test "a face's font resolves through the registry, draws, and anything else is refused" {
+    const stack = try Stack.init();
+    defer stack.deinit();
+    const ffnt = try fixtureFont(stack.gpa);
+    defer stack.gpa.free(ffnt);
+    try stack.writeFile("fonts/body.ffnt", ffnt);
+    try stack.writeFile("textures/sprites.png", &one_pixel_png);
+    try stack.loadPackage("foundry:core", font_source);
+    try stack.assets.registerLoader(stack.gpa, asset.font.fontLoader());
+
+    const font = try stack.assets.acquire(stack.gpa, core.ContentId.fromString("foundry:fonts.body"));
+    const texture = try stack.assets.acquire(stack.gpa, sprites_id);
+    defer stack.assets.release(texture);
+    const resolved = render2d.resolveFont(&stack.assets, font).?;
+    try testing.expectEqual(font.bits(), resolved.id);
+    try testing.expectEqual(@as(u16, 2), resolved.font.glyphFor('A'));
+
+    try stack.renderer.begin(.{ .camera = .{ .viewport = .init(0, 0, 1280, 720) } });
+    try stack.renderer.drawFaceText(&stack.assets, .{ .font = font, .pixel_size = 20 }, "AB", .{ .position = .init(0, 0) });
+    // A texture is not a font, whatever its handle, and nor is no handle at all.
+    try testing.expectError(error.InvalidFont, stack.renderer.drawFaceText(&stack.assets, .{ .font = texture, .pixel_size = 20 }, "A", .{ .position = .init(0, 0) }));
+    try testing.expectError(error.InvalidFont, stack.renderer.drawFaceText(&stack.assets, .{ .font = .none, .pixel_size = 20 }, "A", .{ .position = .init(0, 0) }));
+    try stack.submit();
+    try testing.expectEqual(@as(u32, 2), stack.renderer.frameStats().glyphs);
+    try testing.expectEqual(@as(u32, 1), stack.renderer.frameStats().draw_calls);
+
+    // A reload is a new revision, so its glyphs are new glyphs.
+    try stack.assets.reload(stack.gpa, font);
+    try testing.expect(render2d.resolveFont(&stack.assets, font).?.revision != resolved.revision);
+
+    // Released and evicted, the handle is stale.
+    stack.assets.release(font);
+    _ = stack.assets.evictUnused(stack.gpa);
+    try testing.expect(render2d.resolveFont(&stack.assets, font) == null);
 }

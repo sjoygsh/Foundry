@@ -1,7 +1,14 @@
 # Foundry Project State
 
 **Last updated:** 2026-11-18
-**Current handoff: M43 Step 3 is complete (2026-11-18). Stop before Step 4**, `render2d`'s faces, layout and the `glyph` pipeline. No scalable text is drawn yet, and no theme v2 or sample exists. M42 is complete (tag `m42`, not pushed). After M43 come M44, then M45 at its Step 10 (ADR-0091).
+**Current handoff: M43 Step 4 is complete (2026-11-18). Stop before Step 5**, `ui`'s `Measurer`, `ui_draw.Font` as a union and `foundry:ui_theme` v2. Scalable text draws through `Renderer.drawFaceText`, but no theme names a face and no sample draws one yet. M42 is complete (tag `m42`, not pushed). After M43 come M44, then M45 at its Step 10 (ADR-0091).
+
+**M43 Step 4 is done (2026-11-18): faces, layout and the glyph pipeline** (ADR-0095).
+- **New:** `render2d.Face`, `text.FaceLayout` and `measureFace`, sharing one walk; `Renderer.drawFaceText(assets, face, …)` and `resolveFont`, which checks the font loader made the payload; the `glyph` pipeline (`glyph.metal`, `glyph.frag.glsl`, SPIR-V profile `glyph_fragment`); `batch.Pipeline` in the batch key; the profiler panel's glyph line.
+- **Correction to §7:** the page travels as the whole-number part of `u`, not as a fifth vertex attribute, so sprites keep their 20-byte vertex and share one buffer layout with glyphs.
+- **Proved:** on Metal, a kerned "AA\nC" reads back its pinned frame, every lit pixel inside its measured 24 × 40 box; a real registry resolves, draws and refuses (`asset_pipeline.zig`).
+- **Guards:** six broken, each failing; the batch-key test was strengthened after it first survived.
+- **Bar:** null 3,288/3,298, Metal 3,321/3,342, every check, the four samples, `fdt-check`, `sandbox3d-test` 83/84, `court-test` 98/100, `integration-test` 173/181, `editor-workflow` and `editor-smoke`.
 
 **M43 Step 3 is done (2026-11-18): glyph pages** (ADR-0095).
 - **New:** `render2d/glyphs.zig`, the device-free cache (shelves, shadows, recency, drops); `Renderer.glyph`, with uploads of changed cells in `prepare`; the array made on first need; `Config.glyph_pages`; four new `Stats`.

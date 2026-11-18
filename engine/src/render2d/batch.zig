@@ -15,6 +15,15 @@ const Sprite = sprite_mod.Sprite;
 const TextureHandle = texture_mod.TextureHandle;
 const ViewId = view_mod.ViewId;
 
+/// Which pipeline draws a quad. A glyph from the glyph pages is a quad like a sprite, with the
+/// same vertex, but it samples a texture array's coverage (`text.md` §7), so it is drawn by a
+/// pipeline of its own and a batch breaks between the two, as it does on a texture change.
+pub const Pipeline = enum(u1) {
+    sprite,
+    /// `sprite.texture` is unused (`.none`): every glyph samples the renderer's one array.
+    glyph,
+};
+
 /// One sprite as submitted: what to draw, and which space to draw it in.
 ///
 /// The view lives here rather than on `Sprite` on purpose. It changes per screenful, not
@@ -33,6 +42,8 @@ pub const Item = struct {
     /// key — sorting by clip would reorder overlapping translucent sprites, which is the
     /// same trade `plan` refuses for texture.
     clip: ?Rect = null,
+    /// Never part of the sort key, for the reason `clip` is not.
+    pipeline: Pipeline = .sprite,
 };
 
 /// One `drawIndexed` call.
@@ -44,6 +55,7 @@ pub const Batch = struct {
     view: ViewId,
     texture: TextureHandle,
     blend: BlendMode,
+    pipeline: Pipeline = .sprite,
     /// The scissor for this batch, in screen points, or `null` for the view's whole
     /// viewport. Resolved to pixels by the recorder, which is the only place that knows
     /// the pixel scale.
@@ -114,6 +126,11 @@ pub const Batcher = struct {
         try self.items.append(gpa, .{ .sprite = sprite, .view = view, .clip = clip });
     }
 
+    /// One item, whatever its pipeline.
+    pub fn addItem(self: *Batcher, gpa: Allocator, item: Item) Allocator.Error!void {
+        try self.items.append(gpa, item);
+    }
+
     pub fn count(self: *const Batcher) u32 {
         return @intCast(self.items.items.len);
     }
@@ -172,6 +189,7 @@ pub const Batcher = struct {
                     last.view == item.view and
                     last.texture.eql(item.sprite.texture) and
                     last.blend == item.sprite.blend and
+                    last.pipeline == item.pipeline and
                     clipEql(last.clip, item.clip))
                 {
                     last.quad_count += 1;
@@ -184,6 +202,7 @@ pub const Batcher = struct {
                 .view = item.view,
                 .texture = item.sprite.texture,
                 .blend = item.sprite.blend,
+                .pipeline = item.pipeline,
                 .clip = item.clip,
                 .first_quad = quad,
                 .quad_count = 1,
@@ -255,7 +274,7 @@ fn planned(gpa: Allocator, quads_per_buffer: u32, sprites: []const Sprite) !Batc
 fn plannedInViews(gpa: Allocator, items: []const Item) !Batcher {
     var b: Batcher = .init(1024);
     errdefer b.deinit(gpa);
-    for (items) |it| try b.add(gpa, it.sprite, it.view, it.clip);
+    for (items) |it| try b.addItem(gpa, it);
     try b.plan(gpa);
     return b;
 }
@@ -503,4 +522,27 @@ test "the clip travels with the sprite, not with the submission position" {
     try testing.expectEqual(@as(usize, 2), b.batches.items.len);
     try testing.expectEqual(@as(?Rect, null), b.batches.items[0].clip);
     try testing.expectEqual(a, b.batches.items[1].clip.?);
+}
+
+test "a pipeline change breaks a batch, and the sort never looks at it" {
+    const gpa = testing.allocator;
+    // The glyphs share the sprites' texture handle here, so only the pipeline can split them.
+    const glyph = at(0, 1, .alpha);
+    var b = try plannedInViews(gpa, &.{
+        .{ .sprite = at(0, 1, .alpha), .view = .world },
+        .{ .sprite = glyph, .view = .world, .pipeline = .glyph },
+        .{ .sprite = glyph, .view = .world, .pipeline = .glyph },
+        .{ .sprite = at(0, 1, .alpha), .view = .world },
+        // Submitted last at a lower layer, so drawn first: the pipeline is not a sort key.
+        .{ .sprite = at(-1, 1, .alpha), .view = .world, .pipeline = .glyph },
+    });
+    defer b.deinit(gpa);
+
+    try testing.expectEqual(@as(usize, 4), b.batches.items.len);
+    try testing.expectEqual(Pipeline.glyph, b.batches.items[0].pipeline);
+    try testing.expectEqual(@as(u32, 1), b.batches.items[0].quad_count);
+    try testing.expectEqual(Pipeline.sprite, b.batches.items[1].pipeline);
+    try testing.expectEqual(Pipeline.glyph, b.batches.items[2].pipeline);
+    try testing.expectEqual(@as(u32, 2), b.batches.items[2].quad_count);
+    try testing.expectEqual(Pipeline.sprite, b.batches.items[3].pipeline);
 }
