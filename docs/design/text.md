@@ -575,3 +575,81 @@ encoded into `engine/src/asset/testdata/fonts/go-regular.coverage` (1.16 MB, bes
 - **Checks and samples:** every check, and the four samples.
 - **Other runs:** `fdt-check`, `sandbox3d-test` 83/84, `court-test` 98/100,
   `integration-test` 172/180, and `editor-workflow` and `editor-smoke`.
+
+## Resolution — Step 3: glyph pages (2026-11-18)
+
+**What exists now:**
+- **`render2d/glyphs.zig`, the bookkeeping, with no device in it:** `Cache` (pages, shelves,
+  CPU shadows, the key map, recency and the counters), `FontRef`, `Key`, `Entry` and `Rect`.
+  Every reuse and drop rule is a plain test there.
+- **`Renderer.glyph(font, glyph, pixel_size)`:** answers an `Entry` (layer, texel, and the
+  coverage's `raster.Placement` against the pen), an empty entry for a glyph with no outline,
+  or null for a glyph dropped this frame. It works only while recording, between `begin`
+  and `prepare`.
+- **`prepare`:** uploads what changed.
+- **`Stats`:** gains `glyph_pages_used`, `glyphs_rasterized`, `glyph_evictions` and
+  `glyphs_dropped`.
+- **`Config.glyph_pages`** (default 4, 1 to 64).
+- **`asset.Registry.revisionOf(handle)`:** new, below.
+
+**§6, sharpened:**
+- **The array is made on first need,** as ADR-0081's transmittance twin is, so a game that
+  never draws a scalable glyph holds neither the 4 MiB array nor its 4 MiB of shadows. A page
+  count out of range is refused then, with `InvalidPageCount`, and nothing is made.
+- **A reload is told by the registry, never by a pointer.** §6 keys a glyph by its font's
+  "reload revision", which nothing provided. `asset.Registry` entries now carry a
+  `revision`, bumped whenever their payload is replaced, and `revisionOf` answers it. The
+  cache never compares payload addresses, which I1 rules out because a freed address can come
+  back. A `FontRef` is the handle's bits, that revision and the loaded font; Step 4's faces
+  resolve one from an asset handle.
+- **Cells.** A glyph's cell is its coverage plus one texel of zero on every side. Shelves are
+  first-fit, and an existing shelf takes a cell only if it is at most a quarter (plus two
+  texels) taller, so a page of small text does not fill with rows sized for one tall glyph.
+  A 256-pixel square of the fixture font is a 131×182 cell, 35 to a page.
+- **Uploads.** Each page's dirty rectangle is the union of the cells placed since its last
+  upload, copied from the shadow. A cleared page's shadow is zeroed, so a new glyph's padding
+  goes up as zero over whatever the old one left. Staging is a buffer per frame slot, grown in
+  64 KiB steps, with each rectangle's offset aligned to 4 as Vulkan needs. A rectangle is
+  forgotten only after its copy is recorded, so a frame that fails in `prepare` loses no glyph.
+- **The texture** is `r8_unorm`, `d2_array`, 1024² a layer, sampled and copy-destination, plus
+  copy-source so a page can be read back. Its state is tracked across frames
+  (`undefined` → `copy_dst` → `shader_read`).
+- **Placement.** Glyphs are rasterized at shift (0, 0), each origin on a whole pixel, as §7 will
+  place them.
+
+**Proved:**
+- **Headlessly:**
+  - a glyph is rasterized once, its border texels are zero, its coverage is the rasterizer's,
+    and its cell is the dirty rectangle;
+  - a space is empty and takes no room, and pixel sizes 3 and 257 are refused while 4 and
+    256 are not;
+  - a reload's revision makes new glyphs;
+  - with one page full in a frame, the next glyph is dropped and counted, never evicting;
+    the next frame clears the page and forgets its glyphs;
+  - of three full pages, with the newest drawn from this frame, the one drawn from least
+    recently is cleared and the other's glyphs survive. The first version had two pages,
+    where only one could be cleared anyway, and a reversed comparison survived it.
+- **Through the renderer, on null and Metal:**
+  - the array is absent until the first `glyph`, and `glyph` outside a frame is refused;
+  - 16 glyphs rasterize and upload in frame 1, a repeat frame uploads nothing, and one new
+    glyph, partway along an existing shelf, uploads exactly its cell;
+  - the shadow is pinned by hash, the null backend records no violation, and **on Metal page 0
+    reads back equal to its shadow** in every cell, padding included.
+- **The allocation-failure sweep** now makes the array and draws a glyph, and leaks nothing.
+
+**Guards broken, each failing:**
+- never clearing a page drawn this frame;
+- recency (after the three-page fix);
+- the zero padding (two tests);
+- the revision in the key (three tests);
+- the registry's revision bump on reload;
+- the copy's origin. This failed on the Metal readback only after the late glyph was moved
+  off the page's left edge: at x = 0 a dropped x origin was invisible.
+
+**Bar:**
+- **Suites:** null 3,281/3,291 (ten skips), Metal 3,314/3,335 (21 skips).
+- **Checks and samples:** every check, and the four samples.
+- **Other runs:** `fdt-check`, `sandbox3d-test` 83/84, `court-test` 98/100,
+  `integration-test` 172/180, and `editor-workflow` and `editor-smoke`.
+- **Not run:** no shader or Vulkan code changed, so the Vulkan checks. The array's Vulkan path
+  is Step 7's.

@@ -6,6 +6,7 @@ const rhi = @import("rhi");
 const asset = @import("asset");
 
 const atlas_mod = @import("atlas.zig");
+const glyphs_mod = @import("glyphs.zig");
 const batch_mod = @import("batch.zig");
 const camera_mod = @import("camera.zig");
 const color_mod = @import("color.zig");
@@ -82,7 +83,7 @@ pub const Error = error{
     TextureTooLarge,
     /// Drawing outside a `begin`/`record` pair.
     NotRecording,
-} || atlas_mod.Error || camera_mod.CameraError || tilemap_mod.Error || view_mod.Error ||
+} || glyphs_mod.Error || atlas_mod.Error || camera_mod.CameraError || tilemap_mod.Error || view_mod.Error ||
     rhi.ResourceError || rhi.MapError || rhi.CommandError || Allocator.Error;
 
 pub const Config = struct {
@@ -96,6 +97,9 @@ pub const Config = struct {
     /// hands the renderer its engine's workers; ordering and RHI recording stay on the
     /// calling thread (ADR-0036).
     jobs: core.Jobs = core.jobs.serial,
+    /// Layers of the glyph array, 1024 by 1024 each, made the first time a glyph is drawn
+    /// (`text.md` §6, ADR-0095). 1 to `glyphs.max_pages`.
+    glyph_pages: u32 = glyphs_mod.default_pages,
 };
 
 /// What the camera contributes to a frame.
@@ -131,6 +135,14 @@ pub const Stats = struct {
     /// How many views the frame used. Its floor on the batch count, so a frame with more
     /// batches than expected is worth checking against this first.
     views: u32 = 0,
+    /// Glyph pages holding a glyph (`text.md` §6).
+    glyph_pages_used: u32 = 0,
+    /// Glyphs this frame rasterized, pages it cleared to make room, and glyphs it could not
+    /// place because every page was drawn from this frame. A dropped glyph is a page count too
+    /// small for the frame's text.
+    glyphs_rasterized: u32 = 0,
+    glyph_evictions: u32 = 0,
+    glyphs_dropped: u32 = 0,
 };
 
 /// One vertex buffer's worth of storage for one frame slot.
@@ -195,6 +207,20 @@ const VertexWrite = struct {
 
 /// What the renderer keeps for each live atlas: a texture it owns, and where the free
 /// space is. The packer holds no GPU state, which is what makes it testable on its own.
+/// The glyph array and what feeds it: one `d2_array` of `r8_unorm` coverage, the cache that
+/// packs it, and a staging buffer per frame slot for the rectangles that changed.
+const GlyphPages = struct {
+    cache: glyphs_mod.Cache,
+    texture: rhi.TextureHandle,
+    state: rhi.ResourceState = .undefined,
+    staging: []GlyphStaging,
+};
+
+const GlyphStaging = struct {
+    buffer: rhi.BufferHandle = .none,
+    size: u64 = 0,
+};
+
 const AtlasState = struct {
     texture: TextureHandle,
     size: Extent2D,
@@ -251,6 +277,7 @@ pub const Renderer = struct {
     /// Generation of the current frame's view table. Zero is reserved for no frame, and
     /// every begin advances it so a public view cannot survive a renderer frame boundary.
     view_generation: u32,
+    glyph_pages: ?GlyphPages = null,
 
     const Self = @This();
 
@@ -383,6 +410,12 @@ pub const Renderer = struct {
     /// each object until the work that could use it has finished, and its own teardown waits
     /// for that (`rhi.md` §3). Idling the device here would only hide a lifetime bug.
     pub fn deinit(self: *Self) void {
+        if (self.glyph_pages) |*g| {
+            for (g.staging) |st| if (!st.buffer.isNone()) self.device.destroyBuffer(st.buffer);
+            self.gpa.free(g.staging);
+            self.device.destroyTexture(g.texture);
+            g.cache.deinit();
+        }
         for (self.slots) |*slot| {
             for (slot.buffers.items) |buffer| {
                 self.device.destroyBuffer(buffer.upload);
@@ -821,7 +854,101 @@ pub const Renderer = struct {
         self.batcher.reset();
         self.planned_items = null;
         self.stats = .{};
+        if (self.glyph_pages) |*g| g.cache.beginFrame();
         self.recording = true;
+    }
+
+    // -- glyph pages -----------------------------------------------------------------
+
+    /// Where a glyph of `font` at `pixel_size` is in the glyph array, rasterizing it into a
+    /// page on a miss (`text.md` §6, ADR-0095). Null when every page has been drawn from this
+    /// frame and none has room: the glyph is dropped for this frame and counted. An entry
+    /// with an empty placement draws nothing. Only between `begin` and `prepare`, which
+    /// uploads what changed.
+    pub fn glyph(self: *Self, font: glyphs_mod.FontRef, glyph_index: u16, pixel_size: u16) Error!?glyphs_mod.Entry {
+        if (!self.recording) return error.NotRecording;
+        const pages = try self.glyphPages();
+        return pages.cache.lookup(font, glyph_index, pixel_size);
+    }
+
+    /// Made on first need, so a game that never draws a scalable glyph holds no array.
+    fn glyphPages(self: *Self) Error!*GlyphPages {
+        if (self.glyph_pages) |*g| return g;
+        var cache = try glyphs_mod.Cache.init(self.gpa, self.config.glyph_pages);
+        errdefer cache.deinit();
+        const texture = try self.device.createTexture(.{
+            .label = "render2d glyph pages",
+            .size = .{ .width = glyphs_mod.page_size, .height = glyphs_mod.page_size },
+            .format = .r8_unorm,
+            // `copy_src` so a page can be read back and compared with its shadow.
+            .usage = .{ .sampled = true, .copy_dst = true, .copy_src = true },
+            .kind = .d2_array,
+            .layers = self.config.glyph_pages,
+        });
+        errdefer self.device.destroyTexture(texture);
+        const staging = try self.gpa.alloc(GlyphStaging, self.config.frames_in_flight);
+        for (staging) |*st| st.* = .{};
+        cache.beginFrame();
+        self.glyph_pages = .{ .cache = cache, .texture = texture, .staging = staging };
+        return &self.glyph_pages.?;
+    }
+
+    /// Copies every page's changed rectangle from its shadow into the array, through this
+    /// slot's staging buffer, before the frame's pass. Outside the submission window and in
+    /// queue order after earlier frames' reads (ADR-0063). A rectangle is forgotten only once
+    /// its copy is recorded, so a frame that fails here loses nothing.
+    fn uploadGlyphs(self: *Self, cmd: *rhi.CommandBuffer, slot_index: u32) Error!void {
+        const g: *GlyphPages = if (self.glyph_pages) |*pages| pages else return;
+        var total: u64 = 0;
+        for (0..g.cache.pages.len) |i| if (g.cache.dirty(@intCast(i))) |r| {
+            total = std.mem.alignForward(u64, total, 4) + @as(u64, r.width) * r.height;
+        };
+        if (total == 0) return;
+
+        const st = &g.staging[slot_index];
+        if (st.size < total) {
+            const size = std.mem.alignForward(u64, total, 64 * 1024);
+            const buffer = try self.device.createBuffer(.{
+                .label = "render2d glyph staging",
+                .size = size,
+                .usage = .{ .copy_src = true },
+                .memory = .upload,
+            });
+            if (!st.buffer.isNone()) self.device.destroyBuffer(st.buffer);
+            st.* = .{ .buffer = buffer, .size = size };
+        }
+        {
+            const bytes = try self.device.mapBuffer(st.buffer);
+            defer self.device.unmapBuffer(st.buffer);
+            var at: u64 = 0;
+            for (0..g.cache.pages.len) |i| if (g.cache.dirty(@intCast(i))) |r| {
+                at = std.mem.alignForward(u64, at, 4);
+                const page = g.cache.layer(@intCast(i));
+                for (0..r.height) |row| {
+                    const src = (r.y + row) * glyphs_mod.page_size + r.x;
+                    @memcpy(bytes[@intCast(at + row * r.width)..][0..r.width], page[src..][0..r.width]);
+                }
+                at += @as(u64, r.width) * r.height;
+            };
+        }
+
+        try cmd.textureBarrier(&.{.{ .texture = g.texture, .from = g.state, .to = .copy_dst }});
+        var at: u64 = 0;
+        for (0..g.cache.pages.len) |i| if (g.cache.dirty(@intCast(i))) |r| {
+            at = std.mem.alignForward(u64, at, 4);
+            try cmd.copyBufferToTexture(.{
+                .src = st.buffer,
+                .src_offset = at,
+                .dst = g.texture,
+                .dst_layer = @intCast(i),
+                .dst_origin = .{ .x = r.x, .y = r.y },
+                .size = .{ .width = r.width, .height = r.height },
+            });
+            at += @as(u64, r.width) * r.height;
+        };
+        try cmd.textureBarrier(&.{.{ .texture = g.texture, .from = .copy_dst, .to = .shader_read }});
+        g.state = .shader_read;
+        for (0..g.cache.pages.len) |i| g.cache.clearDirty(@intCast(i));
     }
 
     /// The generation attached to views issued by the current frame. The ABI uses this
@@ -1075,6 +1202,14 @@ pub const Renderer = struct {
         self.stats.vertex_bytes = self.stats.vertices * @sizeOf(Vertex);
         self.stats.textures_resident = self.textures.count();
         self.stats.views = @intCast(self.views.items.len);
+
+        try self.uploadGlyphs(cmd, frame.slot);
+        if (self.glyph_pages) |*g| {
+            self.stats.glyph_pages_used = g.cache.pagesUsed();
+            self.stats.glyphs_rasterized = g.cache.counters.rasterized;
+            self.stats.glyph_evictions = g.cache.counters.evictions;
+            self.stats.glyphs_dropped = g.cache.counters.dropped;
+        }
     }
 
     /// Emits the draw calls. Called by `app`, into the pass it opened.
@@ -2369,6 +2504,8 @@ fn createDrawAndDestroy(gpa: Allocator) !void {
     @memset(image.pixels, 0xFF);
 
     const texture = try renderer.createTexture(image, .{ .label = "sweep" });
+    var test_font = try GlyphTestFont.init();
+    defer test_font.deinit();
     // An odd size, so the chain's allocation, its staging buffer and all three copies are
     // each a place to fail.
     var odd = try asset.Image.alloc(gpa, 5, 3);
@@ -2381,6 +2518,8 @@ fn createDrawAndDestroy(gpa: Allocator) !void {
     const view: FrameView = .{ .camera = .{ .viewport = .init(0, 0, 64, 64) } };
     try renderer.begin(view);
     try renderer.drawSprite(.{ .texture = texture, .position = .init(0, 0), .size = .init(2, 2) });
+    // The glyph array is made here, on first need, and uploaded in `prepare`.
+    _ = try renderer.glyph(test_font.ref(), 2, 16);
     try renderer.drawSprite(.{ .texture = mipped, .position = .init(0, 4), .size = .init(2, 1) });
     try renderer.drawSprite(.{
         .texture = region.texture,
@@ -2434,5 +2573,129 @@ test "both memory paths submit a command stream that respects every declared usa
         }
         try testing.expectEqual(@as(u32, 2), renderer.frameStats().buffers_used);
         try testing.expectEqual(@as(usize, 0), device.violationCount());
+    }
+}
+
+// -- glyph pages ---------------------------------------------------------------------
+
+/// The fixture font of `asset.sfnt_fixture`, compiled and read as a game would.
+const GlyphTestFont = struct {
+    font: asset.font.Font,
+
+    fn init() !GlyphTestFont {
+        const gpa = testing.allocator;
+        const ttf = try asset.sfnt_fixture.build(gpa, asset.sfnt_fixture.basic());
+        defer gpa.free(ttf);
+        var failure: asset.sfnt.ParseFailure = undefined;
+        var compiled = try asset.sfnt.compile(gpa, ttf, &failure);
+        defer compiled.deinit(gpa);
+        const bytes = try asset.font.write(gpa, compiled.description());
+        defer gpa.free(bytes);
+        return .{ .font = try asset.font.read(gpa, bytes) };
+    }
+
+    fn deinit(self: *GlyphTestFont) void {
+        self.font.deinit(testing.allocator);
+    }
+
+    fn ref(self: *const GlyphTestFont) glyphs_mod.FontRef {
+        return .{ .id = 1, .revision = 0, .font = &self.font };
+    }
+};
+
+test "glyph pages are made on first need, upload only what changed, and read back as their shadow" {
+    const gpa = testing.allocator;
+    var font = try GlyphTestFont.init();
+    defer font.deinit();
+    const device = try rhi.Device.init(gpa, .{});
+    defer device.deinit();
+    var renderer = try Renderer.init(gpa, device, .{ .glyph_pages = 2 });
+    defer renderer.deinit();
+    const view: FrameView = .{ .camera = .{ .viewport = .init(0, 0, 64, 64) } };
+
+    try testing.expectError(error.NotRecording, renderer.glyph(font.ref(), 2, 16));
+    try testing.expect(renderer.glyph_pages == null);
+
+    // Frame 1: four glyphs at four sizes, all onto page 0.
+    try renderer.begin(view);
+    for ([_]u16{ 12, 24, 48, 96 }) |size| for ([_]u16{ 0, 2, 3, 4 }) |g| {
+        const entry = (try renderer.glyph(font.ref(), g, size)).?;
+        try testing.expectEqual(@as(u16, 0), entry.layer);
+    };
+    _ = (try renderer.glyph(font.ref(), 1, 24)).?; // a space: empty, no room
+    try drawFrame(device, &renderer);
+    var stats = renderer.frameStats();
+    try testing.expectEqual(@as(u32, 16), stats.glyphs_rasterized);
+    try testing.expectEqual(@as(u32, 1), stats.glyph_pages_used);
+    try testing.expectEqual(@as(u32, 0), stats.glyphs_dropped);
+    try testing.expectEqual(@as(?glyphs_mod.Rect, null), renderer.glyph_pages.?.cache.dirty(0));
+
+    // Frame 2: the same glyphs cost nothing, and nothing is uploaded.
+    try renderer.begin(view);
+    for ([_]u16{ 12, 24, 48, 96 }) |size| _ = (try renderer.glyph(font.ref(), 2, size)).?;
+    try testing.expectEqual(@as(?glyphs_mod.Rect, null), renderer.glyph_pages.?.cache.dirty(0));
+    try drawFrame(device, &renderer);
+    stats = renderer.frameStats();
+    try testing.expectEqual(@as(u32, 0), stats.glyphs_rasterized);
+
+    // Frame 3: one more glyph, partway along an existing shelf, and only its cell is
+    // uploaded, so the copy's origin is not the page's corner.
+    try renderer.begin(view);
+    const late = (try renderer.glyph(font.ref(), 2, 11)).?;
+    try testing.expect(late.x > glyphs_mod.padding);
+    const cell = renderer.glyph_pages.?.cache.dirty(0).?;
+    try testing.expectEqual(glyphs_mod.Rect{ .x = late.x - glyphs_mod.padding, .y = late.y - glyphs_mod.padding, .width = late.placement.width + 2, .height = late.placement.height + 2 }, cell);
+    try drawFrame(device, &renderer);
+    try testing.expectEqual(@as(u32, 1), renderer.frameStats().glyphs_rasterized);
+    if (rhi.backend == .null) try testing.expectEqual(@as(usize, 0), device.violationCount());
+
+    // The shadow is pinned; the page read back from the device is the shadow, byte for byte,
+    // wherever a cell was uploaded (the rest of a page is never sampled and never defined).
+    const shadow = renderer.glyph_pages.?.cache.layer(0);
+    try testing.expectEqual(@as(u64, 0x15f91d0c91c823c), std.hash.Wyhash.hash(0, shadow));
+    device.waitIdle();
+    const readback = try device.createBuffer(.{ .size = glyphs_mod.page_size * glyphs_mod.page_size, .usage = .{ .copy_dst = true }, .memory = .readback });
+    defer device.destroyBuffer(readback);
+    const g = &renderer.glyph_pages.?;
+    const cmd = try device.beginCommandBuffer();
+    try cmd.textureBarrier(&.{.{ .texture = g.texture, .from = .shader_read, .to = .copy_src }});
+    try cmd.copyTextureToBuffer(.{ .src = g.texture, .src_layer = 0, .size = .{ .width = glyphs_mod.page_size, .height = glyphs_mod.page_size }, .dst = readback });
+    try cmd.textureBarrier(&.{.{ .texture = g.texture, .from = .copy_src, .to = .shader_read }});
+    try cmd.submit();
+    device.waitIdle();
+    if (rhi.backend == .null) {
+        try testing.expectEqual(@as(usize, 0), device.violationCount());
+        return;
+    }
+    const bytes = try device.mapBuffer(readback);
+    defer device.unmapBuffer(readback);
+    var it = g.cache.map.iterator();
+    var compared: usize = 0;
+    while (it.next()) |e| {
+        const entry = e.value_ptr.*;
+        if (entry.isEmpty() or entry.layer != 0) continue;
+        const p = entry.placement;
+        for (entry.y - glyphs_mod.padding..entry.y + p.height + glyphs_mod.padding) |row| {
+            const at = row * glyphs_mod.page_size + entry.x - glyphs_mod.padding;
+            const width = p.width + 2 * glyphs_mod.padding;
+            try testing.expectEqualSlices(u8, shadow[at..][0..width], bytes[at..][0..width]);
+            compared += width;
+        }
+    }
+    try testing.expect(compared > 0);
+}
+
+test "a glyph page count out of range is refused when the array is first needed" {
+    var font = try GlyphTestFont.init();
+    defer font.deinit();
+    const device = try rhi.Device.init(testing.allocator, .{});
+    defer device.deinit();
+    for ([_]u32{ 0, glyphs_mod.max_pages + 1 }) |pages| {
+        var renderer = try Renderer.init(testing.allocator, device, .{ .glyph_pages = pages });
+        defer renderer.deinit();
+        try renderer.begin(.{ .camera = .{ .viewport = .init(0, 0, 8, 8) } });
+        try testing.expectError(error.InvalidPageCount, renderer.glyph(font.ref(), 2, 16));
+        try testing.expect(renderer.glyph_pages == null);
+        try drawFrame(device, &renderer);
     }
 }

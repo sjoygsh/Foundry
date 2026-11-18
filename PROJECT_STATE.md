@@ -1,7 +1,14 @@
 # Foundry Project State
 
 **Last updated:** 2026-11-18
-**Current handoff: M43 Step 2 is complete (2026-11-18); Step 3, glyph pages in `render2d`, follows in this session at the owner's request.** No glyph pages, layout, theme v2 or sample exists yet. M42 is complete (tag `m42`, not pushed). After M43 come M44, then M45 at its Step 10 (ADR-0091).
+**Current handoff: M43 Step 3 is complete (2026-11-18). Stop before Step 4**, `render2d`'s faces, layout and the `glyph` pipeline. No scalable text is drawn yet, and no theme v2 or sample exists. M42 is complete (tag `m42`, not pushed). After M43 come M44, then M45 at its Step 10 (ADR-0091).
+
+**M43 Step 3 is done (2026-11-18): glyph pages** (ADR-0095).
+- **New:** `render2d/glyphs.zig`, the device-free cache (shelves, shadows, recency, drops); `Renderer.glyph`, with uploads of changed cells in `prepare`; the array made on first need; `Config.glyph_pages`; four new `Stats`.
+- **`asset.Registry.revisionOf`:** new, so a reloaded font is told apart without comparing pointers (I1).
+- **Proved:** every reuse and drop rule, headlessly; on Metal, page 0 reads back equal to its shadow in every uploaded cell.
+- **Guards:** six broken, each failing. Two survived at first (recency with only two pages, and a copy origin at x = 0), and their tests were strengthened.
+- **Bar:** null 3,281/3,291, Metal 3,314/3,335, every check, the four samples, `fdt-check`, `sandbox3d-test` 83/84, `court-test` 98/100, `integration-test` 172/180, `editor-workflow` and `editor-smoke`.
 
 **M43 Step 2 is done (2026-11-18): the rasterizer** (ADR-0094).
 - **New:** `asset/raster.zig`, exact-area coverage with non-zero winding, curves flattened to 1/64 px (§5 said 1/8, which lost 1.1% of a circle).

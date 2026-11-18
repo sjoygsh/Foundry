@@ -21,6 +21,8 @@ pub const color = @import("color.zig");
 pub const loader = @import("loader.zig");
 pub const renderer = @import("renderer.zig");
 pub const sprite = @import("sprite.zig");
+/// Glyph pages: the scalable glyphs a frame draws, packed into one texture array (ADR-0095).
+pub const glyphs = @import("glyphs.zig");
 pub const text = @import("text.zig");
 pub const texture = @import("texture.zig");
 pub const tilemap = @import("tilemap.zig");
@@ -82,6 +84,7 @@ test {
     _ = loader;
     _ = renderer;
     _ = sprite;
+    _ = glyphs;
     _ = text;
     _ = texture;
     _ = tilemap;

@@ -374,6 +374,10 @@ pub const Registry = struct {
         state: State = .ready,
         /// The load or background reload in flight for this entry. Never two.
         job: ?*Job = null,
+        /// Bumped each time `payload` is set after the entry is made, so a cache keyed by
+        /// handle can tell a reloaded asset from the one it cached (`text.md` §6). Never a
+        /// pointer (I1): a freed payload's address can come back.
+        revision: u32 = 0,
     };
 
     /// One requested load or background reload: a two-node graph, a read and decode in the
@@ -996,6 +1000,13 @@ pub const Registry = struct {
         return .{ .id = entry.id, .schema_id = entry.schema_id, .payload = entry.payload };
     }
 
+    /// A number that changes whenever the payload behind `handle` is replaced, and only
+    /// then: two equal answers mean the same payload. Null for a stale handle.
+    pub fn revisionOf(self: *Registry, handle: AssetHandle) ?u32 {
+        const entry = self.entries.get(handle) orelse return null;
+        return entry.revision;
+    }
+
     pub fn payloadOf(self: *Registry, handle: AssetHandle) ?Payload {
         const entry = self.entries.get(handle) orelse return null;
         if (entry.state != .ready) return null;
@@ -1062,6 +1073,7 @@ pub const Registry = struct {
             old.unload(old.ctx, gpa, entry.payload);
         }
         entry.payload = loaded.payload;
+        entry.revision +%= 1;
         entry.loader = loader_index;
         entry.schema_id = record.schema_id;
         entry.stamp = loaded.stamp;
@@ -1350,6 +1362,7 @@ pub const Registry = struct {
             old.unload(old.ctx, job.gpa, entry.payload);
         }
         entry.payload = payload;
+        entry.revision +%= 1;
         entry.loader = job.loader_index;
         entry.schema_id = job.record.schema_id;
         entry.stamp = job.stamp;
@@ -1438,6 +1451,7 @@ pub const Registry = struct {
         };
         const settled = self.entries.get(handle).?;
         settled.payload = loaded.payload;
+        settled.revision +%= 1;
         settled.stamp = loaded.stamp;
         settled.state = .ready;
     }
@@ -1986,10 +2000,13 @@ test "a changed file reloads behind the handle, and the handle does not move" {
     defer fx.registry.release(handle);
     const before = fx.payload(handle);
     try testing.expectEqual(@as(u32, 1), before.width);
+    try testing.expectEqual(@as(?u32, 0), fx.registry.revisionOf(handle));
 
     // A different image at the same path: what an artist saving over a sprite does.
     try fx.writeFile("textures/sprites.png", &four_pixel_png);
     try fx.registry.reload(fx.gpa, handle);
+    // The revision says so, for a cache keyed by the handle.
+    try testing.expectEqual(@as(?u32, 1), fx.registry.revisionOf(handle));
 
     // Same handle, same reference count, new payload. Everything holding the handle
     // follows without being told, which is the whole of §6's mechanism.
