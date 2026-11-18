@@ -34,11 +34,15 @@ const schema = asset.ui_theme;
 /// How long an icon's name may be. A name is a key a game looks up, not text a player reads.
 pub const max_icon_name = 64;
 
-/// A theme, resolved. Holds its atlas and font textures until `deinit`.
+/// A theme, resolved. Holds its atlas and its font, a texture or a `foundry:font`, until
+/// `deinit`.
 pub const Theme = struct {
     style: ui.Style,
     skin: ui.Skin,
     font: ui_draw.Font,
+    /// The window's pixels per point it was resolved at. A face's pixel size depends on it, so
+    /// a host resolves again when the window's scale changes (`text.md` §8).
+    pixel_scale: f32,
     /// The walker's image table (`UiDrawOptions.images`). Its only entry is the atlas.
     images: [1]render2d.TextureHandle,
     held: [2]asset.AssetHandle,
@@ -63,7 +67,8 @@ pub const Theme = struct {
 };
 
 /// Resolves theme `id` against the content and textures loaded now, or returns null and adds
-/// exactly one warning to `diags`, naming the theme and the first thing wrong with it.
+/// exactly one warning to `diags`, naming the theme and the first thing wrong with it. At one
+/// pixel a point; `resolveAt` names the window's scale, which a theme with a face needs.
 pub fn resolve(
     gpa: Allocator,
     store: *const data.Store,
@@ -72,9 +77,23 @@ pub fn resolve(
     id: ContentId,
     diags: *data.Diagnostics,
 ) Allocator.Error!?Theme {
+    return resolveAt(gpa, store, assets, renderer, id, 1, diags);
+}
+
+/// `resolve` for a window of `pixel_scale` pixels per point (`platform.WindowInfo`): a face's
+/// size in points becomes that many whole pixels, so its glyphs land one to one on the display.
+pub fn resolveAt(
+    gpa: Allocator,
+    store: *const data.Store,
+    assets: *asset.Registry,
+    renderer: *render2d.Renderer,
+    id: ContentId,
+    pixel_scale: f32,
+    diags: *data.Diagnostics,
+) Allocator.Error!?Theme {
     var why: []const u8 = "";
     var label: []const u8 = "";
-    return build(gpa, store, assets, renderer, id, &why, &label) catch |err| switch (err) {
+    return build(gpa, store, assets, renderer, id, pixel_scale, &why, &label) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         error.Refused => {
             // By its spelling when a record was found; a theme nobody loaded has only its hash.
@@ -144,6 +163,7 @@ fn build(
     assets: *asset.Registry,
     renderer: *render2d.Renderer,
     id: ContentId,
+    pixel_scale: f32,
     why: *[]const u8,
     label: *[]const u8,
 ) Error!Theme {
@@ -181,41 +201,49 @@ fn build(
         });
     }
 
-    const font_block = top.nested("font") orelse return refuse(why, "has no font");
-    const cell_w = font_block.uint("cell_w") orelse 0;
-    const cell_h = font_block.uint("cell_h") orelse 0;
-    const columns = font_block.uint("columns") orelse 0;
-    const glyph_count = font_block.uint("count") orelse 0;
-    if (cell_w == 0 or cell_h == 0 or columns == 0 or glyph_count == 0) {
-        return refuse(why, "has a font whose cell, columns or count is not a positive whole number");
-    }
-    const first = font_block.uint("first") orelse return refuse(why, "has a font whose first codepoint is not a number");
-    if (@as(u64, first) + glyph_count - 1 > 0x10FFFF) return refuse(why, "has a font whose glyphs run past the last codepoint");
-    const letter_spacing = font_block.float("letter_spacing") orelse 0;
-    const line_spacing = font_block.float("line_spacing") orelse 0;
+    // Exactly one of a bitmap grid and, since version 2, a face.
+    const has_font = if (top.index("font")) |i| top.fields.present(i) else false;
+    const has_face = if (top.index("face")) |i| top.fields.present(i) else false;
+    if (has_font and has_face) return refuse(why, "names both a font and a face");
+    if (!has_font and !has_face) return refuse(why, "names neither a font nor a face");
 
-    // The textures, by content id and only as textures.
+    var grid: Grid = undefined;
+    var face_numbers: FaceNumbers = undefined;
+    if (has_font) {
+        grid = try gridOf(top.nested("font") orelse return refuse(why, "has a font that cannot be read"), why);
+    } else {
+        face_numbers = try faceOf(top.nested("face") orelse return refuse(why, "has a face that cannot be read"), pixel_scale, why);
+    }
+
+    // The textures and the font, by content id and only as their own kinds.
     const atlas_id = top.id("atlas") orelse return refuse(why, "has no atlas");
-    const font_id = font_block.id("texture") orelse return refuse(why, "has a font with no texture");
     const atlas_handle = assets.acquireOf(gpa, atlas_id, asset.schemas.texture.id) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         else => return refuse(why, "has an atlas that is not a texture that loads"),
     };
     errdefer assets.release(atlas_handle);
-    const font_handle = assets.acquireOf(gpa, font_id, asset.schemas.texture.id) catch |err| switch (err) {
+    const font_handle = if (has_font) assets.acquireOf(gpa, grid.texture, asset.schemas.texture.id) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         else => return refuse(why, "has a font texture that is not a texture that loads"),
+    } else assets.acquireOf(gpa, face_numbers.font, asset.schemas.font.id) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => return refuse(why, "has a face whose font is not a foundry:font that loads"),
     };
     errdefer assets.release(font_handle);
 
     const atlas_texture = textureOf(assets, atlas_handle);
-    const font_texture = textureOf(assets, font_handle);
     const atlas_size = renderer.textureSize(atlas_texture) orelse return refuse(why, "has an atlas with no texture behind it");
-    const font_size = renderer.textureSize(font_texture) orelse return refuse(why, "has a font with no texture behind it");
-
-    const rows = (glyph_count + columns - 1) / columns;
-    if (@as(u64, columns) * cell_w > font_size.width or @as(u64, rows) * cell_h > font_size.height) {
-        return refuse(why, "has a font grid larger than its texture");
+    var font_texture: render2d.TextureHandle = .none;
+    var font_size: render2d.Extent2D = .{};
+    if (has_font) {
+        font_texture = textureOf(assets, font_handle);
+        font_size = renderer.textureSize(font_texture) orelse return refuse(why, "has a font with no texture behind it");
+        const rows = (grid.count + grid.columns - 1) / grid.columns;
+        if (@as(u64, grid.columns) * grid.cell_w > font_size.width or @as(u64, rows) * grid.cell_h > font_size.height) {
+            return refuse(why, "has a font grid larger than its texture");
+        }
+    } else if (render2d.resolveFont(assets, font_handle) == null) {
+        return refuse(why, "has a face whose font is not loaded");
     }
 
     var arena: std.heap.ArenaAllocator = .init(gpa);
@@ -263,16 +291,27 @@ fn build(
         skin.icons = out;
     }
 
-    const font: ui_draw.Font = .{
+    const font: ui_draw.Font = if (has_font) .{ .bitmap = .{
         .font = .{
             .glyphs = render2d.Region.whole(font_texture, font_size),
-            .cell = .{ .width = cell_w, .height = cell_h },
-            .columns = columns,
-            .first_codepoint = @intCast(first),
-            .glyph_count = glyph_count,
+            .cell = .{ .width = grid.cell_w, .height = grid.cell_h },
+            .columns = grid.columns,
+            .first_codepoint = @intCast(grid.first),
+            .glyph_count = grid.count,
         },
-        .letter_spacing = letter_spacing,
-        .line_spacing = line_spacing,
+        .letter_spacing = grid.letter_spacing,
+        .line_spacing = grid.line_spacing,
+    } } else blk: {
+        // In the arena, so the measurer's pointer to it survives the theme being moved.
+        const face = try arena.allocator().create(ui_draw.Face);
+        face.* = .{
+            .assets = assets,
+            .face = .{ .font = font_handle, .pixel_size = face_numbers.pixel_size },
+            .pixel_scale = pixel_scale,
+            .letter_spacing = face_numbers.letter_spacing,
+            .line_spacing = face_numbers.line_spacing,
+        };
+        break :blk .{ .face = face };
     };
     var style: ui.Style = .{
         .font = font.metrics(),
@@ -296,9 +335,67 @@ fn build(
         .style = style,
         .skin = skin,
         .font = font,
+        .pixel_scale = pixel_scale,
         .images = .{atlas_texture},
         .held = .{ atlas_handle, font_handle },
         .arena = arena,
+    };
+}
+
+/// A version 1 font block's grid, checked.
+const Grid = struct {
+    texture: ContentId,
+    cell_w: u32,
+    cell_h: u32,
+    columns: u32,
+    first: u32,
+    count: u32,
+    letter_spacing: f32,
+    line_spacing: f32,
+};
+
+fn gridOf(block: Block, why: *[]const u8) Error!Grid {
+    const cell_w = block.uint("cell_w") orelse 0;
+    const cell_h = block.uint("cell_h") orelse 0;
+    const columns = block.uint("columns") orelse 0;
+    const count = block.uint("count") orelse 0;
+    if (cell_w == 0 or cell_h == 0 or columns == 0 or count == 0) {
+        return refuse(why, "has a font whose cell, columns or count is not a positive whole number");
+    }
+    const first = block.uint("first") orelse return refuse(why, "has a font whose first codepoint is not a number");
+    if (@as(u64, first) + count - 1 > 0x10FFFF) return refuse(why, "has a font whose glyphs run past the last codepoint");
+    return .{
+        .texture = block.id("texture") orelse return refuse(why, "has a font with no texture"),
+        .cell_w = cell_w,
+        .cell_h = cell_h,
+        .columns = columns,
+        .first = first,
+        .count = count,
+        .letter_spacing = block.float("letter_spacing") orelse 0,
+        .line_spacing = block.float("line_spacing") orelse 0,
+    };
+}
+
+/// A version 2 face block, checked, with its size in whole pixels at the window's scale.
+const FaceNumbers = struct {
+    font: ContentId,
+    pixel_size: u16,
+    letter_spacing: f32,
+    line_spacing: f32,
+};
+
+fn faceOf(block: Block, pixel_scale: f32, why: *[]const u8) Error!FaceNumbers {
+    const size = positive(block.float("size")) orelse return refuse(why, "has a face whose size is not a positive number");
+    if (!(std.math.isFinite(pixel_scale) and pixel_scale > 0)) return refuse(why, "was resolved at a window scale that is not a positive number");
+    const pixels = @round(size * pixel_scale);
+    if (!(pixels >= @as(f32, @floatFromInt(render2d.glyphs.min_pixel_size)) and pixels <= @as(f32, @floatFromInt(render2d.glyphs.max_pixel_size)))) {
+        return refuse(why, "has a face whose size is outside 4 to 256 pixels at this window's scale");
+    }
+    return .{
+        .font = block.id("font") orelse return refuse(why, "has a face with no font"),
+        .pixel_size = @intFromFloat(pixels),
+        .letter_spacing = block.float("letter_spacing") orelse 0,
+        .line_spacing = block.float("line_spacing") orelse 0,
     };
 }
 

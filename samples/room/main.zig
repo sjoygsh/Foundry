@@ -1126,7 +1126,7 @@ fn nextRow(remaining: core.math.Rect, line_height: f32) core.math.Rect {
 /// this is the sample's single producer of one, so the text the kernel measures and the
 /// text the walker draws cannot be given different numbers (`ui.md` §8).
 fn uiFontOf(font: render2d.BitmapFont) app.UiFont {
-    return .{ .font = font };
+    return .{ .bitmap = .{ .font = font } };
 }
 
 /// What the card looks like **when no theme can be used**.

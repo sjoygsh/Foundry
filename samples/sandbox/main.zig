@@ -3217,7 +3217,7 @@ const SpriteField = struct {
 /// text arithmetic is decided. `engine/tests/ui_text.zig` is what stops the two sides of
 /// that conversion drifting apart.
 fn uiFontOf(font: render2d.BitmapFont) app.UiFont {
-    return .{ .font = font };
+    return .{ .bitmap = .{ .font = font } };
 }
 
 /// What the debug overlay looks like.

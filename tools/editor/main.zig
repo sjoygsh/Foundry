@@ -177,7 +177,7 @@ fn run(
         .columns = 16,
         .glyph_count = 95,
     };
-    const fallback: app.UiFont = .{ .font = fallback_font };
+    const fallback: app.UiFont = .{ .bitmap = .{ .font = fallback_font } };
     var context: ui.Context = .init(gpa, fallbackStyle(fallback));
     defer context.deinit();
 

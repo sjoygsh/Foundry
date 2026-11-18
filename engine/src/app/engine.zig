@@ -582,6 +582,12 @@ pub fn EngineOf(comptime P: type, comptime G: type) type {
                 // The registry is one line old and has nothing in it.
                 error.LoaderExists => unreachable,
             };
+            // A font, likewise, is decoded values and needs no device: the renderer
+            // rasterizes from the payload (`text.md` §3).
+            self.assets.registerLoader(gpa, asset.font.fontLoader()) catch |err| switch (err) {
+                error.OutOfMemory => return error.OutOfMemory,
+                error.LoaderExists => unreachable,
+            };
             self.stepper.max_steps_per_frame = config.max_steps_per_frame;
 
             // From here what the engine logs — loading content, coming up — carries frame 0 at

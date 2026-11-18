@@ -1240,7 +1240,7 @@ const Sample = struct {
             .shadow_ground = shadow_ground,
             .shadow_material = shadow_material,
             .orrery = orrery,
-            .ui = .init(gpa, overlayStyle(.{ .font = placeholderFont() })),
+            .ui = .init(gpa, overlayStyle(.{ .bitmap = .{ .font = placeholderFont() } })),
             .panels = panels,
             .shadow_tint = options.shadow_tint,
             .local_shadows = options.local_shadows,
@@ -1851,7 +1851,7 @@ const Sample = struct {
         if (engine.assets.payloadOf(self.font_asset)) |payload| {
             if (self.overlay.textureRegion(payload.asHandle(render2d.TextureHandle))) |glyphs| font.glyphs = glyphs;
         }
-        return .{ .font = font };
+        return .{ .bitmap = .{ .font = font } };
     }
 
     /// The model `id` names, acquired once and kept until content changes. One that will not
@@ -2088,7 +2088,7 @@ const Sample = struct {
         }
 
         if (self.panels_open) {
-            try app.drawUi(&self.ui.list, &self.overlay, .{ .font = font }, .screen, .{});
+            try app.drawUi(&self.ui.list, &self.overlay, .{ .bitmap = .{ .font = font } }, .screen, .{});
         }
     }
 

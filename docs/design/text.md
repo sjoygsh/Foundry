@@ -739,3 +739,92 @@ encoded into `engine/src/asset/testdata/fonts/go-regular.coverage` (1.16 MB, bes
 **Bar:** null 3,288/3,298 (ten skips), Metal 3,321/3,342 (21 skips), every check, the four
 samples, `fdt-check`, `sandbox3d-test` 83/84, `court-test` 98/100, `integration-test` 173/181,
 `editor-workflow` and `editor-smoke`. The Vulkan checks need the SDK and are Step 7's.
+
+## Resolution — Step 5: measuring and themes (2026-11-18)
+
+**What exists now:**
+- **`ui.Measurer`** (a context, a measure function and a line height) on
+  `ui.FontMetrics.measurer`, and `FontMetrics.lineHeight()`.
+  - With a measurer set, `measure` and `lineHeight` ask it; without one, the grid arithmetic is
+    unchanged.
+  - The text field's caret, the one place the kernel read the cell's height, now asks
+    `lineHeight`.
+- **`app.UiFont` is now a union:** `.bitmap`, the former struct renamed `ui_draw.Bitmap` with
+  `Font.ofBitmap` beside it, and `.face`, a `*const app.UiFace`.
+  - A `UiFace` is the registry, a `render2d.Face`, the window's `pixel_scale` and spacing in
+    points.
+  - Its `metrics` returns a measurer that walks `render2d.measureFace`.
+  - The walker draws a face's text commands with `drawFaceText`.
+- **`foundry:ui_theme` v2:**
+  - `face { font <id> size <points> letter_spacing line_spacing }`, appended with
+    `since 2`.
+  - `font` is now optional. `asset.ui_theme.ui_theme_v1` keeps version 1's exact shape.
+- **`app.resolveUiThemeAt(…, pixel_scale, …)`** beside `resolveUiTheme`, which is it at one
+  pixel a point. `Theme.pixel_scale` records the scale a theme was resolved at.
+- **The engine registers the font loader** beside the tile grid's: a font needs no device.
+
+**§8, sharpened:**
+- **A face's measurer points at a `UiFace` that must not move.** The design's
+  `Measurer.context` is a pointer, and `ui_draw.Font` is passed by value. So the face variant
+  holds a pointer, and a resolved theme allocates its `UiFace` in its own arena, which
+  survives the `Theme` being returned and moved.
+- **Points and pixels.**
+  - **The size:** a theme's size in points times the window's scale, rounded, is the face's
+    pixel size. It must land in 4 to 256 pixels, or the theme is refused by name.
+  - **Drawing and measuring:** both use `1 / pixel_scale` points a face pixel
+    (`UiFace.options`), so a glyph lands one to one on the display.
+  - **The line height:** the face's line height in pixels over the scale. 12 points measure 12
+    tall at 12 and at 24 pixels.
+- **The font is resolved in the registry on every measure and draw**, never cached as a
+  pointer (I1), so a reloaded font is the one used.
+  - **When it no longer resolves:** it measures zero and the walker draws nothing, silently,
+    as an unresolvable image does. The theme's resolution is where it is reported.
+- **Exactly one of `font` and `face`**, checked when `app` resolves the record, as every other
+  theme refusal is:
+  - "names both a font and a face";
+  - "names neither a font nor a face";
+  - "a face whose font is not a `foundry:font` that loads" (a texture's ID, or nothing);
+  - a size that is not positive;
+  - a size outside 4 to 256 pixels at the window's scale.
+
+  Each is one warning and the fallback style. A refused face keeps nothing acquired.
+- **Version 1 is unchanged.** `font` changing from required to optional is allowed by the
+  schema registry's additive rule, which compares names and types. A v1 package still loads,
+  a v1 theme resolves exactly as before at any scale, and every v1 theme test passes
+  untouched apart from reading the grid through `.bitmap`.
+- **The debug overlay keeps package zero's bitmap font**, as §8 has it.
+- **Call sites.** Making `ui_draw.Font` a union changed every place that built one:
+  - in `app`;
+  - the court, room, sandbox and sandbox3d samples;
+  - the editor;
+  - the overlay, text and theme integration tests.
+
+  Each now builds the `.bitmap` variant, with no change in behaviour.
+
+**Proved** (`engine/tests/ui_theme.zig`, through a real registry and the fixture font kerned
+"AA"):
+- **Resolution:** a v2 theme resolves at scales 1, 2 and 1.25 to 10, 20 and 13 pixels, with the
+  kernel's line height in points.
+- **Refusals:** the seven malformed faces are each refused with one warning naming the fault.
+- **The corpus** (`ui_text.zig`'s, now shared), at window scales 1 and 2 and text scales 1 and
+  1.5:
+  - the kernel's measurement equals `measureFace` with the walker's options exactly;
+  - every glyph quad the walker draws lies inside the kernel's measured box;
+  - every quad is on the glyph pipeline.
+- **A label:** laid out by the kernel and drawn by the walker, it draws its three glyphs at the
+  vertical centre the face's height gives.
+
+**Guards broken, each failing:**
+- the measurer delegation;
+- the measurer's line height;
+- exactly one of `font` and `face`;
+- the pixel-size range;
+- acquiring the face's font as a font only;
+- the points-per-pixel scale. At first this survived, because measuring and drawing share
+  `UiFace.options` and moved together. The test now checks that a line measures 12 points at
+  both scales.
+
+**Bar:** null 3,293/3,303 (ten skips), Metal 3,326/3,347 (21 skips), every check, the four
+samples, `fdt-check`, `sandbox3d-test` 83/84, `court-test` 98/100, `integration-test` 176/184,
+`editor-workflow` and `editor-smoke`. The ABI is unchanged, so its header check was not
+needed, and no shader changed.

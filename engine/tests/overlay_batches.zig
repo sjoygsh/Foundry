@@ -56,14 +56,14 @@ const Fixture = struct {
             .device = device,
             .solid = app.uiSolidRegion(&renderer, texture, .{ .x = 122, .y = 42, .width = 4, .height = 4 }).?,
             .renderer = renderer,
-            .font = .{
+            .font = .{ .bitmap = .{
                 .font = .{
                     .glyphs = renderer.textureRegion(texture).?,
                     .cell = .{ .width = 8, .height = 8 },
                     .columns = 16,
                     .glyph_count = 95,
                 },
-            },
+            } },
         };
     }
 
@@ -381,7 +381,7 @@ fn drawn(fx: *Fixture) !std.ArrayList(render2d.batch.Item) {
 test "rectangles from the font's own texture leave only the clip breaks, and draw the same things" {
     var fx = try Fixture.init();
     defer fx.deinit();
-    const font_texture = fx.font.font.glyphs.texture;
+    const font_texture = fx.font.bitmap.font.glyphs.texture;
     const blank = fx.renderer.blankRegion();
 
     const separate = try measure(&fx, 5, null);

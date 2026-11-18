@@ -45,6 +45,20 @@ pub const Color = extern struct {
     }
 };
 
+/// How a proportional font is measured, by whoever can see it (`text.md` §8, ADR-0095).
+///
+/// The kernel cannot read a font file or see a renderer (ADR-0024), so a font whose glyphs
+/// are not a grid is measured through this: a context and a function from the layer that
+/// draws it, which walks the same layout its drawing does. A function pointer, not an import,
+/// so the kernel stays on `core` and `platform`.
+pub const Measurer = struct {
+    context: *const anyopaque,
+    /// The box `text` occupies at `scale`, in the kernel's units, exactly as it will draw.
+    measure: *const fn (context: *const anyopaque, text: []const u8, scale: f32) Vec2,
+    /// One line's height before `scale`.
+    line_height: f32,
+};
+
 /// Everything the kernel needs to know about a font in order to lay text out.
 ///
 /// **This is the piece that decided ADR-0024's module edge.** `render2d.BitmapFont` has six
@@ -62,6 +76,14 @@ pub const FontMetrics = struct {
     /// Extra units between cells and between lines. Zero means the cells touch.
     letter_spacing: f32 = 0,
     line_spacing: f32 = 0,
+    /// Set for a proportional font: `measure` and `lineHeight` then ask it, and `cell` and the
+    /// spacing above are not read. Null is a grid, measured by the arithmetic below.
+    measurer: ?Measurer = null,
+
+    /// One line's height before scale: the cell's, or the measurer's.
+    pub fn lineHeight(self: FontMetrics) f32 {
+        return if (self.measurer) |m| m.line_height else self.cell.y;
+    }
 
     /// The bounding box `text` would occupy at `scale`.
     ///
@@ -72,6 +94,7 @@ pub const FontMetrics = struct {
     /// invalid byte advances one byte and counts as one glyph, because that is what the
     /// renderer will draw a substitute for. Empty text measures zero.
     pub fn measure(self: FontMetrics, text: []const u8, scale: f32) Vec2 {
+        if (self.measurer) |m| return m.measure(m.context, text, scale);
         const size = self.cell.scale(scale);
 
         var byte: usize = 0;
@@ -211,4 +234,19 @@ test "a multi-byte codepoint is one glyph, and an invalid byte is one glyph" {
     // stray lead byte — two glyphs here, not one. The renderer decodes it the same way, and
     // that agreement is the point: this is the arithmetic `ui.md` §8's drift test pins.
     try testing.expectEqual(@as(f32, 16), m.measure("\xe4\xb8", 1).x);
+}
+
+test "a measurer, when set, measures and sets the line height, and the grid is not read" {
+    const Fake = struct {
+        width: f32,
+        fn measure(context: *const anyopaque, text: []const u8, scale: f32) Vec2 {
+            const self: *const @This() = @ptrCast(@alignCast(context));
+            return .init(self.width * @as(f32, @floatFromInt(text.len)) * scale, 13 * scale);
+        }
+    };
+    const fake: Fake = .{ .width = 3 };
+    const m: FontMetrics = .{ .cell = .init(8, 8), .measurer = .{ .context = &fake, .measure = Fake.measure, .line_height = 13 } };
+    try testing.expectEqual(Vec2.init(18, 26), m.measure("abc", 2));
+    try testing.expectEqual(@as(f32, 13), m.lineHeight());
+    try testing.expectEqual(@as(f32, 8), testMetrics().lineHeight());
 }

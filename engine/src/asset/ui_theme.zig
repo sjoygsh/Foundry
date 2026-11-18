@@ -4,6 +4,8 @@
 //! foundry:ui_theme room:ui.theme {
 //!     atlas       room:textures.ui           # a foundry:texture: every patch and icon
 //!     font        { texture foundry:fonts.debug  cell_w 8  cell_h 8  columns 16  count 95 }
+//!     # or, since version 2, a scalable font in points (exactly one of the two):
+//!     # face      { font room:fonts.body  size 14 }
 //!     text_scale  1.5
 //!     line_height 20   padding_x 10   padding_y 8   spacing 5
 //!     patch_scale 2                          # screen units per atlas pixel, for borders
@@ -52,6 +54,16 @@ pub const font_fields = [_]Field{
     .{ .name = "line_spacing", .type = .f32, .presence = .{ .default = .{ .float = 0 } } },
 };
 
+/// A scalable font and its size, since version 2 (`text.md` §8): `font` is a `foundry:font`,
+/// `size` its em in points. The size is multiplied by the window's scale and rounded to whole
+/// pixels when the theme is resolved, so one theme is sharp on every display.
+pub const face_fields = [_]Field{
+    .{ .name = "font", .type = .id },
+    .{ .name = "size", .type = .f32 },
+    .{ .name = "letter_spacing", .type = .f32, .presence = .{ .default = .{ .float = 0 } } },
+    .{ .name = "line_spacing", .type = .f32, .presence = .{ .default = .{ .float = 0 } } },
+};
+
 /// Every colour a theme names, in this order: the seven `ui.Style` reads, then the four only
 /// a game screen uses, which go to `ui.Skin`. Each is sRGB, packed `0xRRGGBBAA`, because
 /// that is how a person writes a colour; the conversion to linear light happens above the
@@ -94,10 +106,12 @@ const icon_type: FieldType = .{ .nested = &icon_fields };
 
 pub const ui_theme: Schema = .{
     .id = SchemaId.fromStringUnchecked(name),
-    .version = 1,
+    .version = 2,
     .fields = &.{
         .{ .name = "atlas", .type = .id },
-        .{ .name = "font", .type = .{ .nested = &font_fields } },
+        // Required in version 1. Optional since 2, when `face` may stand in its place; a theme
+        // names exactly one of them, which `app` checks when it resolves the record.
+        .{ .name = "font", .type = .{ .nested = &font_fields }, .presence = .optional },
         .{ .name = "text_scale", .type = .f32, .presence = .{ .default = .{ .float = 1 } } },
         .{ .name = "line_height", .type = .f32 },
         .{ .name = "padding_x", .type = .f32 },
@@ -111,7 +125,21 @@ pub const ui_theme: Schema = .{
         .{ .name = "colors", .type = .{ .nested = &color_fields } },
         .{ .name = "patches", .type = .{ .list = &patch_type }, .presence = .optional },
         .{ .name = "icons", .type = .{ .list = &icon_type }, .presence = .optional },
+        .{ .name = "face", .type = .{ .nested = &face_fields }, .presence = .optional, .since = 2 },
     },
+};
+
+/// Version 1, as M14 compiled it: what an older package was written against.
+pub const ui_theme_v1: Schema = .{
+    .id = ui_theme.id,
+    .version = 1,
+    .fields = &v1_fields,
+};
+
+const v1_fields = blk: {
+    var fields = ui_theme.fields[0 .. ui_theme.fields.len - 1].*;
+    fields[1].presence = .required;
+    break :blk fields;
 };
 
 pub fn registerAll(gpa: Allocator, registry: *Registry) (data.schema.RegisterError || Allocator.Error)!void {
@@ -159,4 +187,19 @@ fn compiles(registry: *Registry, source: []const u8) !bool {
         else => return err,
     };
     return !diags.failed;
+}
+
+test "version 2 adds a face, and a version 1 package still loads against it" {
+    var registry: Registry = .init(testing.allocator, .default);
+    defer registry.deinit(testing.allocator);
+    _ = try registry.register(testing.allocator, ui_theme_v1);
+    try registerAll(testing.allocator, &registry);
+    try testing.expectEqual(@as(u32, 2), registry.lookup(ui_theme.id).?.version);
+
+    const colors = "colors { text 0xffffffff text_dim 0x808080ff surface 0x000000cc control 0x333333ff " ++
+        "control_hot 0x444444ff control_active 0x555555ff accent 0x3366ffff positive 0x33cc33ff " ++
+        "negative 0xcc3333ff warning 0xffcc00ff selection 0x3366ff80 }";
+    const face = "foundry:ui_theme t:theme { atlas t:atlas face { font t:fonts.body size 14 } " ++
+        "line_height 20 padding_x 4 padding_y 4 spacing 2 " ++ colors ++ " }";
+    try testing.expect(try compiles(&registry, face));
 }

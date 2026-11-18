@@ -465,9 +465,9 @@ pub fn textField(ctx: *Context, id: Id, buffer: []u8, len: *usize) Allocator.Err
         const thickness = @max(0, style.separator_thickness);
         try ctx.list.addRect(ctx.gpa, .init(
             @round(inner.x + before.x),
-            @round(bounds.y + (bounds.h - style.font.cell.y * style.text_scale) / 2),
+            @round(bounds.y + (bounds.h - style.font.lineHeight() * style.text_scale) / 2),
             thickness,
-            style.font.cell.y * style.text_scale,
+            style.font.lineHeight() * style.text_scale,
         ), style.accent);
     }
     return changed;

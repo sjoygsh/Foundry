@@ -43,6 +43,7 @@ pub const ui_draw = @import("ui_draw.zig");
 pub const ui_theme = @import("ui_theme.zig");
 pub const UiTheme = ui_theme.Theme;
 pub const resolveUiTheme = ui_theme.resolve;
+pub const resolveUiThemeAt = ui_theme.resolveAt;
 
 pub const ModSet = mods.ModSet;
 pub const Engine = engine.Engine;
@@ -73,6 +74,7 @@ pub const contentDirOf = engine.contentDirOf;
 /// way to build the `ui.FontMetrics` the kernel measures with.
 pub const drawUi = ui_draw.draw;
 pub const UiFont = ui_draw.Font;
+pub const UiFace = ui_draw.Face;
 pub const UiDrawOptions = ui_draw.Options;
 /// A solid patch in a font's texture, and the check that turns one into `UiDrawOptions.solid`.
 pub const UiSolidPatch = ui_draw.SolidPatch;

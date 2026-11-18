@@ -85,9 +85,9 @@ const Screens = struct {
         return .{
             .gpa = gpa,
             .overlay = overlay,
-            .ctx = .init(gpa, fallbackStyle(.{ .font = placeholderFont() })),
+            .ctx = .init(gpa, fallbackStyle(.{ .bitmap = .{ .font = placeholderFont() } })),
             .panels = panels,
-            .panels_ctx = .init(gpa, panelStyle(.{ .font = placeholderFont() })),
+            .panels_ctx = .init(gpa, panelStyle(.{ .bitmap = .{ .font = placeholderFont() } })),
         };
     }
 
@@ -153,7 +153,7 @@ const Screens = struct {
         if (engine.assets.payloadOf(self.font_asset)) |payload| {
             if (self.overlay.textureRegion(payload.asHandle(render2d.TextureHandle))) |glyphs| fallback.glyphs = glyphs;
         }
-        return .{ .font = fallback };
+        return .{ .bitmap = .{ .font = fallback } };
     }
 
     /// The engine's plain font, which the debug overlay always uses.
@@ -162,7 +162,7 @@ const Screens = struct {
         if (engine.assets.payloadOf(self.font_asset)) |payload| {
             if (self.overlay.textureRegion(payload.asHandle(render2d.TextureHandle))) |glyphs| plain.glyphs = glyphs;
         }
-        return .{ .font = plain };
+        return .{ .bitmap = .{ .font = plain } };
     }
 
     /// The debug overlay's frame, over the court's own. The renderers and the mixer are the

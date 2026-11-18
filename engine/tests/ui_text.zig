@@ -29,7 +29,7 @@ const Vec2 = core.math.Vec2;
 /// Everything §8 names, and nothing that is only a longer version of something already
 /// here: empty, plain ASCII, multi-byte UTF-8, a codepoint no font in the corpus has, an
 /// invalid byte, a truncated sequence, several lines, and the awkward line breaks.
-const corpus = [_][]const u8{
+pub const corpus = [_][]const u8{
     "",
     " ",
     "A",
@@ -73,17 +73,19 @@ const spacings = [_]f32{ 0, 1, 2.5, -1 };
 
 fn fontWith(cell: render2d.Extent2D, letter: f32, line: f32) app.UiFont {
     return .{
-        .font = .{
-            // `.none` is a texture that does not exist, which is fine: measuring never
-            // touches one, and that is precisely why the kernel can do it at all.
-            .glyphs = .whole(.none, .{ .width = cell.width * 16, .height = cell.height * 6 }),
-            .cell = cell,
-            .columns = 16,
-            .first_codepoint = ' ',
-            .glyph_count = 96,
+        .bitmap = .{
+            .font = .{
+                // `.none` is a texture that does not exist, which is fine: measuring never
+                // touches one, and that is precisely why the kernel can do it at all.
+                .glyphs = .whole(.none, .{ .width = cell.width * 16, .height = cell.height * 6 }),
+                .cell = cell,
+                .columns = 16,
+                .first_codepoint = ' ',
+                .glyph_count = 96,
+            },
+            .letter_spacing = letter,
+            .line_spacing = line,
         },
-        .letter_spacing = letter,
-        .line_spacing = line,
     };
 }
 
@@ -99,7 +101,7 @@ test "the kernel and the renderer measure every string identically" {
                 for (scales) |scale| {
                     for (corpus) |text| {
                         const kernel = metrics.measure(text, scale);
-                        const drawn = render2d.measureText(font.font, text, .{
+                        const drawn = render2d.measureText(font.bitmap.font, text, .{
                             .position = .zero,
                             .scale = scale,
                             .letter_spacing = letter,
@@ -131,13 +133,13 @@ test "a font the kernel cannot see the glyphs of still measures the same" {
     // these strings is outside the range — because the renderer still advances a cell for
     // a glyph it cannot draw, and the two must agree about the space it took.
     var font = fontWith(.{ .width = 8, .height = 8 }, 0, 0);
-    font.font.first_codepoint = 'a';
-    font.font.glyph_count = 1;
-    font.font.substitute = null;
+    font.bitmap.font.first_codepoint = 'a';
+    font.bitmap.font.glyph_count = 1;
+    font.bitmap.font.substitute = null;
 
     for (corpus) |text| {
         try testing.expectEqual(
-            render2d.measureText(font.font, text, .{ .position = .zero, .scale = 1 }),
+            render2d.measureText(font.bitmap.font, text, .{ .position = .zero, .scale = 1 }),
             font.metrics().measure(text, 1),
         );
     }
@@ -171,11 +173,11 @@ test "a style built from a font measures what that font will draw" {
     try ui.widget.label(&ctx, text);
     ctx.end();
 
-    const drawn = render2d.measureText(font.font, text, .{
+    const drawn = render2d.measureText(font.bitmap.font, text, .{
         .position = .zero,
         .scale = scale,
-        .letter_spacing = font.letter_spacing,
-        .line_spacing = font.line_spacing,
+        .letter_spacing = font.bitmap.letter_spacing,
+        .line_spacing = font.bitmap.line_spacing,
     });
 
     // The label centred itself vertically in a 24-tall row using the kernel's height, and

@@ -1,7 +1,14 @@
 # Foundry Project State
 
 **Last updated:** 2026-11-18
-**Current handoff: M43 Step 4 is complete (2026-11-18). Stop before Step 5**, `ui`'s `Measurer`, `ui_draw.Font` as a union and `foundry:ui_theme` v2. Scalable text draws through `Renderer.drawFaceText`, but no theme names a face and no sample draws one yet. M42 is complete (tag `m42`, not pushed). After M43 come M44, then M45 at its Step 10 (ADR-0091).
+**Current handoff: M43 Step 5 is complete (2026-11-18). Stop before Step 6**, the samples on Metal: the court's font and v2 theme, the `serif` mod, `sandbox`'s text panel and the fonts' licence entries (a kerned, permissively licensed font is still to be chosen). A v2 theme draws the kernel's widgets in a face, but no sample uses one yet. M42 is complete (tag `m42`, not pushed). After M43 come M44, then M45 at its Step 10 (ADR-0091).
+
+**M43 Step 5 is done (2026-11-18): measuring and themes** (ADR-0095).
+- **New:** `ui.Measurer` on `FontMetrics`, with `lineHeight`; `app.UiFont` a union of `.bitmap` and `.face` (`app.UiFace`, whose measurer walks `measureFace`); the walker draws a face with `drawFaceText`; `foundry:ui_theme` v2's `face { font size }` in points; `app.resolveUiThemeAt` with the window's scale; the engine registers the font loader.
+- **Sharpened:** a theme keeps its `UiFace` in its arena, so the measurer's pointer survives the theme moving; exactly one of `font` and `face` is checked at resolution, and so is a pixel size of 4 to 256.
+- **Proved:** through a real registry, the shared corpus measures exactly as the walker draws at window scales 1 and 2, every glyph inside the box; seven malformed faces refused by name; v1 themes unchanged.
+- **Guards:** six broken, each failing; the points-per-pixel test was strengthened after it first survived.
+- **Bar:** null 3,293/3,303, Metal 3,326/3,347, every check, the four samples, `fdt-check`, `sandbox3d-test` 83/84, `court-test` 98/100, `integration-test` 176/184, `editor-workflow` and `editor-smoke`.
 
 **M43 Step 4 is done (2026-11-18): faces, layout and the glyph pipeline** (ADR-0095).
 - **New:** `render2d.Face`, `text.FaceLayout` and `measureFace`, sharing one walk; `Renderer.drawFaceText(assets, face, …)` and `resolveFont`, which checks the font loader made the payload; the `glyph` pipeline (`glyph.metal`, `glyph.frag.glsl`, SPIR-V profile `glyph_fragment`); `batch.Pipeline` in the batch key; the profiler panel's glyph line.

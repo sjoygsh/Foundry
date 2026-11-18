@@ -25,6 +25,7 @@
 
 const std = @import("std");
 const core = @import("core");
+const asset = @import("asset");
 const render2d = @import("render2d");
 const ui = @import("ui");
 
@@ -39,28 +40,49 @@ const log = core.log.scoped(.app);
 /// leave the rest of the frame clipped to a panel.
 const max_clip_depth = 16;
 
-/// A `render2d` font and the spacing it is laid out with, in one value.
+/// The font the kernel measures with and the walker draws with, in one value: a bitmap grid
+/// or a scalable face (`text.md` §8).
 ///
-/// **This is the only sanctioned way to build a `ui.FontMetrics`.** The kernel needs cell
-/// size and spacing to measure; the renderer needs the same spacing on every
-/// `TextOptions` to draw. Deriving both from one value is what makes them agree by
-/// construction rather than by everyone remembering to pass the same two numbers twice.
+/// **This is the only sanctioned way to build a `ui.FontMetrics`.** The kernel needs a font's
+/// measurements; the renderer needs the same font and spacing to draw. Deriving both from one
+/// value is what makes them agree by construction rather than by everyone remembering to pass
+/// the same numbers twice.
+pub const Font = union(enum) {
+    bitmap: Bitmap,
+    /// Borrowed, and **it must not move** while a style built from it is in use: the
+    /// measurer `metrics` returns points at it. A resolved theme keeps its own in its arena.
+    face: *const Face,
+
+    /// A bitmap font with its spacing.
+    pub fn ofBitmap(font: render2d.BitmapFont, letter_spacing: f32, line_spacing: f32) Font {
+        return .{ .bitmap = .{ .font = font, .letter_spacing = letter_spacing, .line_spacing = line_spacing } };
+    }
+
+    /// What `ui.Style.font` should be set to.
+    pub fn metrics(self: Font) ui.FontMetrics {
+        return switch (self) {
+            .bitmap => |b| b.metrics(),
+            .face => |f| f.metrics(),
+        };
+    }
+};
+
+/// A `render2d` bitmap font and the spacing it is laid out with.
 ///
 /// The pairing exists because `render2d.BitmapFont` has no spacing fields: spacing is a
 /// property of how a font is *used*, so it lives with the style, and this is the value the
 /// style is built from.
-pub const Font = struct {
+pub const Bitmap = struct {
     font: render2d.BitmapFont,
     /// Extra units between cells and between lines, exactly as `render2d.TextOptions`
     /// means them: not scaled, so a bigger `text_scale` does not spread the letters.
     letter_spacing: f32 = 0,
     line_spacing: f32 = 0,
 
-    /// What `ui.Style.font` should be set to. `BitmapFont.cell` is in pixels and
-    /// `FontMetrics.cell` is in pixels before scale, so this is a widening and nothing
-    /// more — which is the point: a conversion with arithmetic in it is a conversion that
-    /// can be wrong.
-    pub fn metrics(self: Font) ui.FontMetrics {
+    /// `BitmapFont.cell` is in pixels and `FontMetrics.cell` is in pixels before scale, so
+    /// this is a widening and nothing more — which is the point: a conversion with arithmetic
+    /// in it is a conversion that can be wrong.
+    pub fn metrics(self: Bitmap) ui.FontMetrics {
         return .{
             .cell = .init(
                 @floatFromInt(self.font.cell.width),
@@ -69,6 +91,52 @@ pub const Font = struct {
             .letter_spacing = self.letter_spacing,
             .line_spacing = self.line_spacing,
         };
+    }
+};
+
+/// A scalable face as the kernel and the walker use it (`text.md` §8).
+///
+/// The face's pixel size is whole **device** pixels; the kernel works in points. `pixel_scale`
+/// is the window's pixels per point, so a glyph drawn at `1 / pixel_scale` points a face pixel
+/// lands one to one on the display, and a theme that names 14 points is sharp at any scale.
+pub const Face = struct {
+    /// The registry the font is resolved in, on every measure and draw, so a reloaded font is
+    /// the one used.
+    assets: *asset.Registry,
+    face: render2d.Face,
+    pixel_scale: f32 = 1,
+    /// In points, unscaled, as `Bitmap`'s are.
+    letter_spacing: f32 = 0,
+    line_spacing: f32 = 0,
+
+    /// The kernel's metrics: a measurer that walks `render2d.measureFace`, the walk drawing
+    /// uses. A font that does not resolve measures zero and has no line height, and draws
+    /// nothing.
+    pub fn metrics(self: *const Face) ui.FontMetrics {
+        const line_height = if (render2d.resolveFont(self.assets, self.face.font)) |font|
+            render2d.text.FaceMetrics.of(font.font, self.face.pixel_size).line_height / self.pixel_scale
+        else
+            0;
+        return .{
+            .cell = .zero,
+            .measurer = .{ .context = self, .measure = measureThrough, .line_height = line_height },
+        };
+    }
+
+    /// The options `drawFaceText` and `measureFace` are both given for text at `scale`.
+    pub fn options(self: *const Face, position: core.math.Vec2, scale: f32) render2d.TextOptions {
+        return .{
+            .position = position,
+            .scale = scale / self.pixel_scale,
+            .letter_spacing = self.letter_spacing,
+            .line_spacing = self.line_spacing,
+        };
+    }
+
+    fn measureThrough(context: *const anyopaque, text: []const u8, scale: f32) core.math.Vec2 {
+        const self: *const Face = @ptrCast(@alignCast(context));
+        const font = render2d.resolveFont(self.assets, self.face.font) orelse return .zero;
+        return render2d.measureFace(font.font, self.face, text, self.options(.zero, scale));
     }
 };
 
@@ -250,14 +318,27 @@ pub fn draw(
                 });
             }
         },
-        .text => |c| try r.drawText(font.font, list.textOf(c.text), .{
-            .position = c.at,
-            .scale = c.scale,
-            .tint = tintOf(c.color),
-            .layer = options.layer,
-            .letter_spacing = font.letter_spacing,
-            .line_spacing = font.line_spacing,
-        }),
+        .text => |c| switch (font) {
+            .bitmap => |b| try r.drawText(b.font, list.textOf(c.text), .{
+                .position = c.at,
+                .scale = c.scale,
+                .tint = tintOf(c.color),
+                .layer = options.layer,
+                .letter_spacing = b.letter_spacing,
+                .line_spacing = b.line_spacing,
+            }),
+            .face => |f| {
+                var text_options = f.options(c.at, c.scale);
+                text_options.tint = tintOf(c.color);
+                text_options.layer = options.layer;
+                // A font that no longer resolves draws nothing, without a word, because this
+                // runs every frame: whoever resolved the face reports it when content changes.
+                r.drawFaceText(f.assets, f.face, list.textOf(c.text), text_options) catch |err| switch (err) {
+                    error.InvalidFont => {},
+                    else => |e| return e,
+                };
+            },
+        },
         // Already intersected with everything outside it by the kernel, so the walker
         // applies the rectangle it is given rather than doing the arithmetic twice.
         .clip_push => |bounds| {
@@ -294,7 +375,6 @@ fn tintOf(c: ui.Color) render2d.Color {
 
 const testing = std.testing;
 const rhi = @import("rhi");
-const asset = @import("asset");
 
 /// A renderer on the current backend, plus a font whose texture actually exists.
 const Fixture = struct {
@@ -318,7 +398,7 @@ const Fixture = struct {
         @memset(image.pixels, 0xFF);
         const texture = try renderer.createTexture(image, .{ .label = "walker font" });
 
-        const font: Font = .{
+        const font: Font = .{ .bitmap = .{
             .font = .{
                 .glyphs = .whole(texture, .{ .width = 128, .height = 48 }),
                 .cell = .{ .width = 8, .height = 8 },
@@ -326,7 +406,7 @@ const Fixture = struct {
                 .glyph_count = 96,
             },
             .line_spacing = 4,
-        };
+        } };
 
         return .{
             .device = device,
@@ -387,7 +467,7 @@ fn testStyle(font: Font) ui.Style {
 }
 
 test "the metrics a font produces are the font's own numbers" {
-    const font: Font = .{
+    const font: Font = .{ .bitmap = .{
         .font = .{
             .glyphs = .whole(.none, .{ .width = 128, .height = 48 }),
             .cell = .{ .width = 6, .height = 11 },
@@ -396,7 +476,7 @@ test "the metrics a font produces are the font's own numbers" {
         },
         .letter_spacing = 1.5,
         .line_spacing = 3,
-    };
+    } };
 
     const metrics = font.metrics();
     try testing.expectEqual(core.math.Vec2.init(6, 11), metrics.cell);
@@ -408,7 +488,7 @@ test "a solid patch in the font's own texture puts a fill and its label in one b
     var fx = try Fixture.init();
     defer fx.deinit();
 
-    const solid = solidRegion(&fx.renderer, fx.font.font.glyphs.texture, .{ .x = 122, .y = 42, .width = 4, .height = 4 }).?;
+    const solid = solidRegion(&fx.renderer, fx.font.bitmap.font.glyphs.texture, .{ .x = 122, .y = 42, .width = 4, .height = 4 }).?;
 
     // A button: a fill and then its label. From the blank that is two textures, so two batches.
     for ([_]?render2d.Region{ null, solid }, [_]u32{ 2, 1 }) |choice, batches| {
@@ -437,7 +517,7 @@ test "a solid region whose texture is gone, or that names nothing, draws from th
     const stale = solidRegion(&fx.renderer, doomed, .{ .x = 2, .y = 2, .width = 4, .height = 4 }).?;
     fx.renderer.destroyTexture(doomed);
 
-    const font_texture = fx.font.font.glyphs.texture;
+    const font_texture = fx.font.bitmap.font.glyphs.texture;
     const empty: render2d.Region = .{ .texture = font_texture, .uv = .{}, .size_px = .{} };
     const beyond: render2d.Region = .{
         .texture = font_texture,
@@ -464,7 +544,7 @@ test "a solid region whose texture is gone, or that names nothing, draws from th
 test "a solid patch is refused unless it is non-empty and wholly inside the texture as loaded" {
     var fx = try Fixture.init();
     defer fx.deinit();
-    const texture = fx.font.font.glyphs.texture;
+    const texture = fx.font.bitmap.font.glyphs.texture;
 
     // Flush with the far corner of the 128x48 sheet is inside.
     const corner = solidRegion(&fx.renderer, texture, .{ .x = 124, .y = 44, .width = 4, .height = 4 }).?;
@@ -642,7 +722,7 @@ test "an image draws one sprite from the rectangle of the texture its number nam
     defer fx.deinit();
     const gpa = testing.allocator;
     const atlas = try withAtlas(&fx);
-    const table = [_]render2d.TextureHandle{ fx.font.font.glyphs.texture, atlas };
+    const table = [_]render2d.TextureHandle{ fx.font.bitmap.font.glyphs.texture, atlas };
 
     var list: ui.DrawList = .{};
     defer list.deinit(gpa);
@@ -667,7 +747,7 @@ test "a nine-slice draws its nine pieces from its texture, in one batch" {
     defer fx.deinit();
     const gpa = testing.allocator;
     const atlas = try withAtlas(&fx);
-    const table = [_]render2d.TextureHandle{ fx.font.font.glyphs.texture, atlas };
+    const table = [_]render2d.TextureHandle{ fx.font.bitmap.font.glyphs.texture, atlas };
 
     var list: ui.DrawList = .{};
     defer list.deinit(gpa);
@@ -694,7 +774,7 @@ test "an image from the font's own texture shares the text's batch" {
     defer fx.deinit();
     const gpa = testing.allocator;
     // One texture for glyphs and icons is the reason a theme names a single atlas.
-    const table = [_]render2d.TextureHandle{fx.font.font.glyphs.texture};
+    const table = [_]render2d.TextureHandle{fx.font.bitmap.font.glyphs.texture};
 
     var list: ui.DrawList = .{};
     defer list.deinit(gpa);

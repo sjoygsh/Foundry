@@ -132,12 +132,26 @@ const Stack = struct {
         try asset.schemas.registerAll(gpa, &self.schemas);
         try asset.ui_theme.registerAll(gpa, &self.schemas);
         try self.assets.registerLoader(gpa, render2d.textureLoader(&self.renderer));
+        try self.assets.registerLoader(gpa, asset.font.fontLoader());
 
         // A 64x32 atlas and the 128x48 shape of the debug font.
         for ([_]struct { []const u8, u32, u32 }{ .{ "textures/atlas.png", 64, 32 }, .{ "textures/font.png", 128, 48 } }) |image| {
             const png = try solidPng(gpa, image[1], image[2]);
             defer gpa.free(png);
             try self.writeFile(image[0], png);
+        }
+        // `asset.sfnt_fixture`'s font, kerned "AA" by −100 units, as the compiler writes it.
+        {
+            var spec = asset.sfnt_fixture.basic();
+            spec.kern = &.{.{ .left = 2, .right = 2, .adjust = -100 }};
+            const ttf = try asset.sfnt_fixture.build(gpa, spec);
+            defer gpa.free(ttf);
+            var failure: asset.sfnt.ParseFailure = undefined;
+            var compiled = try asset.sfnt.compile(gpa, ttf, &failure);
+            defer compiled.deinit(gpa);
+            const ffnt = try asset.font.write(gpa, compiled.description());
+            defer gpa.free(ffnt);
+            try self.writeFile("fonts/body.ffnt", ffnt);
         }
         return self;
     }
@@ -190,11 +204,16 @@ const Stack = struct {
     fn resolve(self: *Stack, id: []const u8) !?app.UiTheme {
         return app.resolveUiTheme(self.gpa, &self.store, &self.assets, &self.renderer, core.ContentId.fromString(id), &self.diags);
     }
+
+    fn resolveAt(self: *Stack, id: []const u8, pixel_scale: f32) !?app.UiTheme {
+        return app.resolveUiThemeAt(self.gpa, &self.store, &self.assets, &self.renderer, core.ContentId.fromString(id), pixel_scale, &self.diags);
+    }
 };
 
 const textures =
     \\foundry:texture t:textures.atlas { source "textures/atlas.png" }
     \\foundry:texture t:textures.font  { source "textures/font.png" }
+    \\foundry:font    t:fonts.body     { source "fonts/body.ffnt" }
     \\
 ;
 
@@ -250,8 +269,8 @@ test "a valid theme resolves into a style, a skin, a font and the walker's table
     try testing.expectEqual(srgb(0x6e583cff), style.control_active);
     // The metrics the kernel measures with are the font the walker draws with.
     try testing.expectEqual(theme.font.metrics(), style.font);
-    try testing.expectEqual(@as(u32, 95), theme.font.font.glyph_count);
-    try testing.expectEqual(@as(u21, ' '), theme.font.font.first_codepoint);
+    try testing.expectEqual(@as(u32, 95), theme.font.bitmap.font.glyph_count);
+    try testing.expectEqual(@as(u21, ' '), theme.font.bitmap.font.first_codepoint);
 
     const skin = theme.skin;
     try testing.expectEqual(@as(f32, 2), skin.patch_scale);
@@ -356,4 +375,141 @@ test "a later package's theme wins, and resolving again re-skins" {
     try testing.expectEqual(@as(f32, 2), after.style.text_scale);
     try testing.expectEqual(srgb(0x55aaffff), after.style.accent);
     try testing.expectEqual(@as(usize, 0), stack.diags.count());
+}
+
+const grid_line = "font { texture t:textures.font  cell_w 8  cell_h 8  columns 16  count 95 }";
+
+/// The base theme in version 2's shape: a face where the grid was.
+fn faceTheme(gpa: Allocator, id: []const u8, face: []const u8) ![]u8 {
+    const renamed = try std.fmt.allocPrint(gpa, "{s} {{", .{id});
+    defer gpa.free(renamed);
+    const first = try std.mem.replaceOwned(u8, gpa, base_theme, "t:ui.theme {", renamed);
+    defer gpa.free(first);
+    return std.mem.replaceOwned(u8, gpa, first, grid_line, face);
+}
+
+test "a v2 theme names a face in points, resolved to whole pixels at the window's scale" {
+    const stack = try Stack.init();
+    defer stack.deinit();
+    const theme_source = try faceTheme(stack.gpa, "t:ui.face", "face { font t:fonts.body  size 10  letter_spacing 1 }");
+    defer stack.gpa.free(theme_source);
+    try stack.loadPackage("t:content", textures ++ base_theme);
+    try stack.loadPackage("t:faces", theme_source);
+
+    for ([_]struct { f32, u16 }{ .{ 1, 10 }, .{ 2, 20 }, .{ 1.25, 13 } }) |case| {
+        var theme = (try stack.resolveAt("t:ui.face", case[0])).?;
+        defer theme.deinit(&stack.assets);
+        try testing.expectEqual(@as(usize, 0), stack.diags.count());
+        try testing.expectEqual(case[0], theme.pixel_scale);
+        const face = theme.font.face;
+        try testing.expectEqual(case[1], face.face.pixel_size);
+        try testing.expectEqual(@as(f32, 1), face.letter_spacing);
+        // The kernel's line is the face's, in points: ceil(1000 units at the pixel size)
+        // over the window's scale.
+        try testing.expectEqual(@ceil(@as(f32, @floatFromInt(case[1]))) / case[0], theme.style.font.lineHeight());
+        try testing.expect(theme.style.font.measurer != null);
+    }
+
+    // A version 1 theme resolves exactly as it did, at any scale.
+    var grid = (try stack.resolveAt("t:ui.theme", 2)).?;
+    defer grid.deinit(&stack.assets);
+    try testing.expectEqual(@as(u32, 95), grid.font.bitmap.font.glyph_count);
+    try testing.expect(grid.style.font.measurer == null);
+}
+
+test "a theme with both a font and a face, neither, or a face that cannot be one is refused by name" {
+    const stack = try Stack.init();
+    defer stack.deinit();
+    const cases = [_]struct { id: []const u8, face: []const u8, says: []const u8, scale: f32 = 1 }{
+        .{ .id = "t:ui.both", .face = grid_line ++ " face { font t:fonts.body size 10 }", .says = "both a font and a face" },
+        .{ .id = "t:ui.neither", .face = "", .says = "neither a font nor a face" },
+        .{ .id = "t:ui.texture", .face = "face { font t:textures.font size 10 }", .says = "not a foundry:font" },
+        .{ .id = "t:ui.missing", .face = "face { font t:fonts.nowhere size 10 }", .says = "not a foundry:font" },
+        .{ .id = "t:ui.zero", .face = "face { font t:fonts.body size 0 }", .says = "size" },
+        .{ .id = "t:ui.small", .face = "face { font t:fonts.body size 3 }", .says = "4 to 256 pixels" },
+        .{ .id = "t:ui.large", .face = "face { font t:fonts.body size 200 }", .says = "4 to 256 pixels", .scale = 2 },
+    };
+    var source: std.ArrayList(u8) = .empty;
+    defer source.deinit(stack.gpa);
+    try source.appendSlice(stack.gpa, textures);
+    for (cases) |case| {
+        const theme = try faceTheme(stack.gpa, case.id, case.face);
+        defer stack.gpa.free(theme);
+        try source.appendSlice(stack.gpa, theme);
+    }
+    try stack.loadPackage("t:content", source.items);
+
+    for (cases) |case| {
+        stack.freshDiagnostics();
+        try testing.expect(try stack.resolveAt(case.id, case.scale) == null);
+        try testing.expectEqual(@as(usize, 1), stack.diags.count());
+        const message = stack.diags.items.items[0].message;
+        if (std.mem.indexOf(u8, message, case.says) == null) {
+            std.debug.print("{s}: '{s}' does not mention '{s}'\n", .{ case.id, message, case.says });
+            return error.TestUnexpectedResult;
+        }
+    }
+    // A refused face acquires nothing it keeps.
+    try testing.expectEqual(@as(?u32, null), blk: {
+        const handle = stack.assets.find(core.ContentId.fromString("t:fonts.body")) orelse break :blk null;
+        break :blk stack.assets.refCount(handle);
+    });
+}
+
+test "the kernel's widgets draw in a face, and the corpus measures as it draws" {
+    const stack = try Stack.init();
+    defer stack.deinit();
+    const theme_source = try faceTheme(stack.gpa, "t:ui.face", "face { font t:fonts.body  size 12  letter_spacing 0.5  line_spacing 2 }");
+    defer stack.gpa.free(theme_source);
+    try stack.loadPackage("t:content", textures);
+    try stack.loadPackage("t:faces", theme_source);
+
+    for ([_]f32{ 1, 2 }) |pixel_scale| {
+        var theme = (try stack.resolveAt("t:ui.face", pixel_scale)).?;
+        defer theme.deinit(&stack.assets);
+        const face = theme.font.face;
+        const font = render2d.resolveFont(&stack.assets, face.face.font).?;
+        // In points whatever the window's scale: one line measures the kernel's line height,
+        // 12 points at 12 or 24 pixels.
+        try testing.expectEqual(@as(f32, 12), theme.style.font.lineHeight());
+        try testing.expectEqual(@as(f32, 12), theme.style.font.measure("A", 1).y);
+
+        for (@import("ui_text.zig").corpus) |text| for ([_]f32{ 1, 1.5 }) |text_scale| {
+            // What the kernel measures is the walk the walker draws with, exactly.
+            const kernel = theme.style.font.measure(text, text_scale);
+            try testing.expectEqual(render2d.measureFace(font.font, face.face, text, face.options(.zero, text_scale)), kernel);
+
+            // And what the walker draws lies inside it.
+            var list: ui.DrawList = .{};
+            defer list.deinit(stack.gpa);
+            try list.addText(stack.gpa, .init(30, 40), text, .white, text_scale);
+            try stack.renderer.begin(.{ .camera = .{ .viewport = .init(0, 0, 1280, 720) } });
+            try app.drawUi(&list, &stack.renderer, theme.font, .screen, theme.drawOptions(0));
+            for (stack.renderer.batcher.items.items) |item| {
+                try testing.expectEqual(render2d.batch.Pipeline.glyph, item.pipeline);
+                const s = item.sprite;
+                try testing.expect(s.position.x >= 30 and s.position.y >= 40);
+                try testing.expect(s.position.x + s.size.x <= 30 + kernel.x + 1e-3);
+                try testing.expect(s.position.y + s.size.y <= 40 + kernel.y + 1e-3);
+            }
+        };
+
+        // A label laid out by the kernel and drawn by the walker, in the face, at the
+        // vertical centre the kernel's line height gives it.
+        var ctx: ui.Context = .init(stack.gpa, theme.style);
+        defer ctx.deinit();
+        ctx.begin(.{}, .init(0, 0, 400, 300));
+        try ui.widget.label(&ctx, "AA A");
+        ctx.end();
+        try stack.renderer.begin(.{ .camera = .{ .viewport = .init(0, 0, 1280, 720) } });
+        try app.drawUi(&ctx.list, &stack.renderer, theme.font, .screen, theme.drawOptions(0));
+        var glyphs: usize = 0;
+        for (stack.renderer.batcher.items.items) |item| {
+            if (item.pipeline == .glyph) glyphs += 1;
+        }
+        try testing.expectEqual(@as(usize, 3), glyphs);
+        const at = ctx.list.items()[0].text.at;
+        const measured = theme.style.font.measure("AA A", theme.style.text_scale);
+        try testing.expectEqual(@round((theme.style.line_height - measured.y) / 2), at.y);
+    }
 }
