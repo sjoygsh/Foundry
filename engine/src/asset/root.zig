@@ -74,6 +74,8 @@ pub const color_lut = @import("color_lut.zig");
 pub const font = @import("font.zig");
 /// The TrueType reader `author` compiles a `.ttf` with (ADR-0094).
 pub const sfnt = @import("sfnt.zig");
+/// Glyph coverage by exact area, unhinted (ADR-0094).
+pub const raster = @import("raster.zig");
 /// Small TrueType files written in memory, for tests here and in `author`.
 pub const sfnt_fixture = @import("sfnt_fixture.zig");
 pub const particle_emitter = @import("particle_emitter.zig");
@@ -200,6 +202,7 @@ test {
     _ = color_lut;
     _ = font;
     _ = sfnt;
+    _ = raster;
     _ = ogg;
     _ = vorbis;
     _ = tangents;

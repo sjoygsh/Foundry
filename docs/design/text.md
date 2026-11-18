@@ -509,3 +509,69 @@ TrueType font under a licence ADR-0016 lists. Step 6 chooses it.
   - `integration-test` 172/180;
   - `editor-workflow` and `editor-smoke`, since `author` changed.
 - **Not run:** no shader, Vulkan or sample content changed, so the Vulkan checks and `dist`.
+
+## Resolution — Step 2: the rasterizer and its reference (2026-11-18)
+
+**What exists now:**
+- **`asset/raster.zig`:** `place(glyph, scale, shift_x, shift_y)` gives a glyph's pixel box,
+  computed exactly as stb_truetype computes its bitmap box; `rasterize(scratch, outline, scale,
+  shift_x, shift_y, placement, out)` writes 8-bit coverage, rows top first.
+- **The method:** each flattened edge adds its exact trapezoid area to the accumulation cells
+  it crosses, and a prefix sum per row gives coverage. Coverage is `min(|sum|, 1)`, which is
+  non-zero winding as it shows in coverage: overlapping contours of one winding saturate and
+  opposed ones cancel.
+- **Location:** the rasterizer is its own file rather than a function in `font.zig`, as §5
+  named it, because it is a pure function of an outline and needs nothing of the format.
+- **Size guard:** a box over `max_side` (2,048 pixels) on a side places nothing.
+
+**§5, corrected: curves are held to 1/64 pixel, not 1/8.**
+- At 1/8, chords lost 1.1% of a ten-pixel circle's area, 3.5 px² against the 314.25 its eight
+  quadratics enclose.
+- At 1/64 the loss is 0.53 px², and flattening stays cheap: about four times the square root
+  of a curve's second difference in segments, capped at 256.
+
+**The reference, and what it showed.** `scripts/m43/raster_reference.c` (a C file, where §5
+said `.zig`, since it links stb) renders the corpus with stb_truetype 1.26. The corpus is
+Go Regular's 189 inked printable ASCII and Latin-1 glyphs, at 8, 11, 12, 16, 24, 36, 64 and
+128 pixels and shifts (0, 0) and (0.25, 0.5), 3,024 renders in all. stb is called through
+`stbtt_Rasterize` with flatness 1/64, so both sides flatten alike. The output is run-length
+encoded into `engine/src/asset/testdata/fonts/go-regular.coverage` (1.16 MB, beside Vorbis's
+1.1 MB reference). Measured:
+- **Every placement equals stb's.**
+- **The scan conversion agrees with stb's within the bound.** Rasterized with stb's rounding
+  of implied midpoints, every texel is within **3/255** and the mean difference is
+  **0.038/255**, against §11's 4/255 and 0.5/255. Flattening both at 1/1024 changed little,
+  which ruled flattening out as the cause of the difference below.
+- **Foundry keeps exact midpoints, and that is the one real difference.** stb computes
+  TrueType's implied on-curve point between two off-curve points as `(a + b) >> 1` in whole
+  font units, half a unit off. At 128 pixels on a 2,048-unit em that moves an edge by about
+  0.03 pixel. Foundry's exact output differs from stb's by at most **16/255**, in 0.1% of
+  texels (2,888 of 2,968,349 over 4/255), with a mean of **0.052/255**.
+- **The test holds both sides.** An internal comptime mode, `Midpoints.stb`, reproduces stb's
+  rounding, and the test holds it to §11's bound. The exact output, the only one anything
+  draws with, is held to its measured bound (16/255, mean under 0.1/255), and its bytes and
+  placements are pinned by hash.
+
+**Analytic tests:**
+- squares, a triangle, a thin sliver and a 24-gon at four subpixel shifts, each texel within
+  one level of its exact clipped area;
+- a whole-pixel square solid with no fringe, and a half-pixel one with 128 edges;
+- the TrueType circle (eight off-curve points), within 1 px² of the exact area its curves
+  enclose and mirror-symmetric on both axes;
+- one square drawn twice saturating, and a square with its reverse cancelling.
+
+**Guards broken, each failing:**
+- the single-cell area split (three tests);
+- coverage by magnitude, against clamping the signed sum (the corpus);
+- the flatness (the circle and the corpus);
+- the implied start of an all-off-curve contour. It survived the area check, so the
+  circle's symmetry check was added, which catches it;
+- the largest-bitmap guard;
+- exact midpoints (the pin).
+
+**Bar:**
+- **Suites:** null 3,274/3,284 (ten skips), Metal 3,307/3,328 (21 skips). Metal was run again
+  on the committed tree alone, with the same counts.
+- **Checks and samples:** every check, and the four samples.
+- **Other runs:** `fdt-check`, `sandbox3d-test` 83/84, `court-test` 98/100,
+  `integration-test` 172/180, and `editor-workflow` and `editor-smoke`.

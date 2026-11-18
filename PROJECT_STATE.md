@@ -1,7 +1,13 @@
 # Foundry Project State
 
 **Last updated:** 2026-11-18
-**Current handoff: M43 Step 1 is complete (2026-11-18). Stop before Step 2**, `asset`'s rasterizer and its stb_truetype reference; no rasterizer, glyph pages, layout, theme v2 or sample exists yet. M42 is complete (tag `m42`, not pushed). After M43 come M44, then M45 at its Step 10 (ADR-0091).
+**Current handoff: M43 Step 2 is complete (2026-11-18); Step 3, glyph pages in `render2d`, follows in this session at the owner's request.** No glyph pages, layout, theme v2 or sample exists yet. M42 is complete (tag `m42`, not pushed). After M43 come M44, then M45 at its Step 10 (ADR-0091).
+
+**M43 Step 2 is done (2026-11-18): the rasterizer** (ADR-0094).
+- **New:** `asset/raster.zig`, exact-area coverage with non-zero winding, curves flattened to 1/64 px (§5 said 1/8, which lost 1.1% of a circle).
+- **Against stb_truetype 1.26:** a committed corpus of 3,024 renders, from `scripts/m43/raster_reference.c`. Every placement equals stb's. With stb's integer midpoints, every texel is within 3/255 (mean 0.038). Foundry's exact midpoints differ by at most 16/255 in 0.1% of texels (mean 0.052), the half-unit stb rounds away. Both bounds are tested, and the exact output is pinned.
+- **Guards:** six broken, each failing; one survivor led to the circle's symmetry check.
+- **Bar:** null 3,274/3,284, Metal 3,307/3,328 (rerun on the clean tree), every check, the four samples, `fdt-check`, `sandbox3d-test` 83/84, `court-test` 98/100, `integration-test` 172/180, `editor-workflow` and `editor-smoke`.
 
 **M43 Step 1 is done (2026-11-18): `foundry:font` and `.ffnt`** (ADR-0094).
 - **Accepted:** the owner's "Begin" accepted `text.md` §13 as written; ADR-0094/0095 are accepted and in CLAUDE.md §4.1. The samples keep to the Go fonts; the OFL is not admitted.
