@@ -921,7 +921,10 @@ needed, and no shader changed.
 - **The first `serif` run was interrupted** when the window lost focus at tick 68, as the court
   pauses by design. The rerun completed.
 
-**The owner's play of the court is owed**, and the exit criterion waits on it.
+**The owner played the court on 2026-11-19** from a relocated ReleaseSafe Metal install and won
+at tick 3078: the text read in the court's own font, and the rest played as before. The exit
+reported 3,187 frames in the theme's face, 487,308 glyphs, 66 rasterized, one page, none
+dropped; frame work 1.51 / 2.58 ms. Step 6's exit criterion is met.
 
 **Guards broken, each failing (5):**
 - `UiFace.at` keeping the theme's pixel size at every scale, which failed the theme test's

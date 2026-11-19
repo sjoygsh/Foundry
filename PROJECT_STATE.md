@@ -1,9 +1,9 @@
 # Foundry Project State
 
 **Last updated:** 2026-11-18
-**Current handoff: M43 Step 6 is complete but for the owner's play of the court (2026-11-18). Stop before Step 7**, Windows/Vulkan on the PC (`scripts/m43/windows.ps1`, the `glyph_fragment` profile and frame pin, the suites under validation, the court and sandbox windowed). The owner's play is from the relocated ReleaseSafe install, optionally with `serif` selected. M42 is complete (tag `m42`, not pushed). After M43 come M44, then M45 at its Step 10 (ADR-0091).
+**Current handoff: M43 Step 6 is complete; the owner played the court on 2026-11-19. Stop before Step 7**, Windows/Vulkan on the PC (`scripts/m43/windows.ps1`, the `glyph_fragment` profile and frame pin, the suites under validation, the court and sandbox windowed). M42 is complete (tag `m42`, not pushed). After M43 come M44, then M45 at its Step 10 (ADR-0091).
 
-**M43 Step 6 is done but for the owner's play (2026-11-18): the samples, on Metal.**
+**M43 Step 6 is done (2026-11-18; the owner played the court 2026-11-19 and won, its text in the court's font, nothing dropped): the samples, on Metal.**
 - **New:** the court's `fonts/body.ttf` (Go Regular) and `court:ui.theme` v2 at 14 points, resolved at the window's scale and again when it changes; `serif`, a content-only mod overriding `court:fonts.body` with Roboto Slab; the sandbox's text panel in `sandbox:fonts.slab` (five sizes, kerned pairs, Latin-1, `.notdef`); both samples report their text at exit and fail a dropped glyph; `THIRD_PARTY_LICENSES/roboto-slab.md`, and Go fonts now distributed.
 - **Sharpened:** the kerned font is Roboto Slab 2.002, Apache-2.0, so §13 row 12 stands with no OFL; `UiFace.at` rasterizes each text scale at its own pixel size; an overriding font record names the compiled `.ffnt`; the court's text is proved by its headless run, since `court-test` has no `rhi`.
 - **Proved:** headless and windowed on the M5 (relocated ReleaseSafe), the court in its face at 28 px with `serif` and without, replays exact, none dropped; the sandbox's panel, none dropped.
