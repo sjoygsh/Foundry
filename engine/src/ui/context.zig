@@ -25,6 +25,7 @@ const Nav = @import("input.zig").Nav;
 const draw = @import("draw.zig");
 const layout = @import("layout.zig");
 const Skin = @import("skin.zig").Skin;
+const motion = @import("motion.zig");
 const state_mod = @import("state.zig");
 const style_mod = @import("style.zig");
 const Style = style_mod.Style;
@@ -89,6 +90,8 @@ pub const Popup = struct {
     modal: bool,
     /// The pointer is inside a popup opened from within this one, found as those end first.
     pointer_inside: bool = false,
+    /// The fade around it, given back when it ends.
+    fade: f32 = 1,
 };
 
 pub const Context = struct {
@@ -222,6 +225,14 @@ pub const Context = struct {
     return_to: [max_popups + 1]Id = @splat(.none),
     /// The innermost popup described this frame: what `back` closes.
     top_popup: Id = .none,
+    /// Values in motion (`motion.zig`, `game-ui.md` §6).
+    motion: motion.Store = .{},
+    /// Counts frames begun, so a value asked for twice in one frame steps once. Not
+    /// `Input.frame`, which a caller may leave at zero.
+    serial: u64 = 0,
+    /// The product of every fade open now (a popup fading in, a screen entering); a disabled
+    /// scope dims further by `Style.disabled_alpha`.
+    fade: f32 = 1,
 
     pub fn init(gpa: Allocator, style: Style) Context {
         return .{ .gpa = gpa, .style = style };
@@ -232,6 +243,7 @@ pub const Context = struct {
         self.regions.deinit(self.gpa);
         self.seen.deinit(self.gpa);
         self.states.deinit(self.gpa);
+        self.motion.deinit(self.gpa);
         self.focusables.deinit(self.gpa);
         self.* = undefined;
     }
@@ -272,7 +284,10 @@ pub const Context = struct {
         self.pointer_blocked = false;
         self.keyboard_blocked = false;
         self.disabled_depth = 0;
+        self.fade = 1;
+        self.serial +%= 1;
         self.states.sweep(input.frame);
+        self.motion.sweep(input.frame);
     }
 
     /// Resolve what the frame described. After this the draw list is complete and the
@@ -514,7 +529,7 @@ pub const Context = struct {
     /// does.
     pub fn beginDisabled(self: *Context) void {
         self.disabled_depth += 1;
-        self.list.fade = self.style.disabled_alpha;
+        self.refade();
     }
 
     /// Closes the innermost disabled scope. An unmatched call is reported, not asserted: from
@@ -525,7 +540,74 @@ pub const Context = struct {
             return;
         }
         self.disabled_depth -= 1;
-        if (self.disabled_depth == 0) self.list.fade = 1;
+        self.refade();
+    }
+
+    /// The draw list's fade from the fades open and the disabled scope.
+    fn refade(self: *Context) void {
+        self.list.fade = if (self.disabled_depth != 0) self.fade * self.style.disabled_alpha else self.fade;
+    }
+
+    /// Multiply the fade by `by` until `popFade` is given what this returned.
+    pub fn pushFade(self: *Context, by: f32) f32 {
+        const saved = self.fade;
+        self.fade = saved * std.math.clamp(by, 0, 1);
+        self.refade();
+        return saved;
+    }
+
+    pub fn popFade(self: *Context, saved: f32) void {
+        self.fade = saved;
+        self.refade();
+    }
+
+    // -- motion ------------------------------------------------------------------------
+
+    /// Step the value `id` toward `target` over `seconds` on `ease`, by this frame's
+    /// `Input.dt`, and return it (`game-ui.md` §6). Created at its target, so a value that
+    /// starts where it should be never moves; `animateFrom` names a start. A `dt` of zero
+    /// jumps to the target.
+    pub fn animate(self: *Context, id: Id, target: f32, seconds: f32, ease: motion.Ease) f32 {
+        return self.animateFrom(id, target, target, seconds, ease);
+    }
+
+    /// `animate`, created at `start` the first time it is asked for.
+    pub fn animateFrom(self: *Context, id: Id, start: f32, target: f32, seconds: f32, ease: motion.Ease) f32 {
+        return self.motion.step(self.gpa, id, .{
+            .start = start,
+            .target = target,
+            .seconds = seconds,
+            .ease = ease,
+            .dt = self.input.dt,
+            .serial = self.serial,
+            .frame = self.input.frame,
+        });
+    }
+
+    /// Forget the motion of `id`, so it starts again the next time it is asked for.
+    pub fn restartMotion(self: *Context, id: Id) void {
+        self.motion.forget(id);
+    }
+
+    /// How far into view `id` has come since it appeared, 0 to 1, over `seconds`.
+    pub fn appear(self: *Context, id: Id, seconds: f32) f32 {
+        return self.animateFrom(id.child(motion_appear), 0, 1, seconds, .out_cubic);
+    }
+
+    /// Forget that `id` appeared, so its next appearance comes into view again.
+    pub fn disappear(self: *Context, id: Id) void {
+        self.motion.forget(id.child(motion_appear));
+    }
+
+    /// A control's fill for `interaction`: `base` blending toward `hot` over the style's
+    /// `hover` and toward `active` over its `press`, instead of switching. With a `dt` of zero
+    /// it is exactly the colour the state names: `active` when pressed, else `hot` when hot,
+    /// else `base`.
+    pub fn blendFill(self: *Context, id: Id, base: style_mod.Color, hot: style_mod.Color, active: style_mod.Color, interaction: Interaction) style_mod.Color {
+        const t = self.style.transitions;
+        const toward_hot = self.animate(id.child(motion_hot), if (interaction.hot) 1 else 0, t.hover, .out_cubic);
+        const toward_active = self.animate(id.child(motion_active), if (interaction.active) 1 else 0, t.press, .out_cubic);
+        return mix(mix(base, hot, toward_hot), active, toward_active);
     }
 
     pub fn isDisabled(self: *const Context) bool {
@@ -753,6 +835,8 @@ pub const Context = struct {
     /// the kernel's, like a header's (`state.zig`), so the caller says when, not whether.
     pub fn openPopup(self: *Context, id: Id) void {
         if (id.isNone()) return;
+        // Opened again, it fades in again.
+        if (!self.isPopupOpen(id)) self.disappear(id);
         self.stateOf(id).open = true;
     }
 
@@ -785,7 +869,8 @@ pub const Context = struct {
         }
         if (!try self.list.beginScope(self.gpa, .popup)) return false;
         const clean = layout.sanitize(bounds);
-        self.popups[self.popup_depth] = .{ .id = id, .bounds = clean, .anchor = anchor, .modal = modal };
+        self.popups[self.popup_depth] = .{ .id = id, .bounds = clean, .anchor = anchor, .modal = modal, .fade = self.fade };
+        _ = self.pushFade(self.appear(id, self.style.transitions.popup));
         self.popup_depth += 1;
         self.top_popup = id;
         // A modal holds the pointer everywhere, and the keyboard with it: the game behind it
@@ -810,6 +895,7 @@ pub const Context = struct {
         _ = try self.list.endScope(self.gpa);
         self.popup_depth -= 1;
         const popup = self.popups[self.popup_depth];
+        self.popFade(popup.fade);
         const pointer = self.input.pointer;
         const inside = popup.pointer_inside or popup.bounds.contains(pointer) or
             (!popup.modal and popup.anchor.contains(pointer));
@@ -1145,6 +1231,23 @@ test "clipping is a draw concern and leaves layout alone" {
     ctx.end();
 
     try testing.expectEqual(@as(u32, 0), ctx.list.clipDepth());
+}
+
+/// The motion ids a widget's own id is salted with, one per value it moves.
+const motion_hot = "\x00motion.hot";
+const motion_active = "\x00motion.active";
+const motion_appear = "\x00motion.appear";
+
+/// `a` toward `b` by `t`, and exactly `a` at 0 and `b` at 1.
+fn mix(a: style_mod.Color, b: style_mod.Color, t: f32) style_mod.Color {
+    if (t <= 0) return a;
+    if (t >= 1) return b;
+    return .{
+        .r = a.r + (b.r - a.r) * t,
+        .g = a.g + (b.g - a.g) * t,
+        .b = a.b + (b.b - a.b) * t,
+        .a = a.a + (b.a - a.a) * t,
+    };
 }
 
 fn centre(r: Rect) Vec2 {

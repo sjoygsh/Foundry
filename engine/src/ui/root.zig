@@ -35,6 +35,7 @@ pub const game = @import("game.zig");
 pub const id = @import("id.zig");
 pub const input = @import("input.zig");
 pub const layout = @import("layout.zig");
+pub const motion = @import("motion.zig");
 pub const popup = @import("popup.zig");
 pub const skin = @import("skin.zig");
 pub const state = @import("state.zig");
@@ -130,6 +131,21 @@ pub const tooltip = popup.tooltip;
 pub const PopupPlacement = popup.Placement;
 pub const max_popups = context.max_popups;
 
+// Motion stepped by the caller's `Input.dt` (`game-ui.md` §6, ADR-0097): the eases, the
+// durations a theme sets, and how a screen enters.
+pub const Ease = motion.Ease;
+pub const Transitions = style.Transitions;
+pub const Enter = popup.Enter;
+pub const Entering = popup.Entering;
+pub const beginEnter = popup.beginEnter;
+pub const endEnter = popup.endEnter;
+
+/// Step a game's own value toward `target` over `seconds` by this frame's `Input.dt`, a HUD
+/// counter's pulse for example. `Context.animateFrom` names a start.
+pub fn animate(ctx: *Context, id_: Id, target: f32, seconds: f32, ease: Ease) f32 {
+    return ctx.animate(id_, target, seconds, ease);
+}
+
 test {
     _ = context;
     _ = draw;
@@ -137,10 +153,12 @@ test {
     _ = id;
     _ = input;
     _ = layout;
+    _ = motion;
     _ = popup;
     _ = skin;
     _ = state;
     _ = style;
     _ = widget;
     _ = @import("nav_tests.zig");
+    _ = @import("motion_tests.zig");
 }

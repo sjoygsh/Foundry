@@ -74,14 +74,7 @@ pub fn tabs(
         // A click returns the next value; the following frame draws it selected. This also
         // avoids painting both the old and new tabs as selected on the release frame.
         const on = current == i;
-        const fallback = if (interaction.active)
-            style.control_active
-        else if (interaction.hot)
-            style.control_hot
-        else if (on)
-            selectedColor(ctx)
-        else
-            style.control;
+        const fallback = ctx.blendFill(id.childIndex(i), if (on) selectedColor(ctx) else style.control, style.control_hot, style.control_active, interaction);
         try drawPart(ctx, bounds, if (on) .tab_on else .tab, fallback);
         try drawText(ctx, text, bounds, style.text, .center);
         x += width + extent(style.spacing);
@@ -111,14 +104,7 @@ pub fn selectableIn(
     const clean = layout.sanitize(bounds);
     const interaction = ctx.interact(id, clean);
     const focus = try ctx.focusable(id, clean, interaction);
-    const fallback = if (interaction.active)
-        ctx.style.control_active
-    else if (interaction.hot)
-        ctx.style.control_hot
-    else if (selected)
-        selectedColor(ctx)
-    else
-        ctx.style.control;
+    const fallback = ctx.blendFill(id, if (selected) selectedColor(ctx) else ctx.style.control, ctx.style.control_hot, ctx.style.control_active, interaction);
     try drawPart(ctx, clean, if (selected) .row_selected else .row, fallback);
     try drawText(ctx, text, inset(clean, .init(ctx.style.padding.x, 0)), ctx.style.text, .left);
     return interaction.clicked or focus.accept;

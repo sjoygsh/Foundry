@@ -1,7 +1,20 @@
 # Foundry Project State
 
-**Last updated:** 2026-11-19
-**Current handoff: M44 Step 3 of 13 is done (focus and navigation). Stop before Step 4**, `ui`, `asset` and `app`: transitions and `foundry:ui_theme` version 3 (`docs/design/game-ui.md` §6). No motion, theme v3, new widgets, layouts or distance glyphs exist yet. M42's and M43's tags are not pushed. After M44, M45 resumes at its Step 10.
+**Last updated:** 2026-11-20
+**Current handoff: M44 Step 4 of 13 is done (transitions and theme version 3). Stop before Step 5**, `ui`: the widget set (dropdown, radio group, stepper, progress bar, image button, a slider's explicit step, and `In` forms; `docs/design/game-ui.md` §7). There is no multi-line editing, layouts, screen runner or distance glyphs yet. M42's and M43's tags are not pushed. After M44, M45 resumes at its Step 10.
+
+**M44 Step 4 is done (2026-11-20): transitions and `foundry:ui_theme` version 3** (ADR-0097).
+- **New:**
+  - `ui.motion`, a store of values eased toward a target by `Input.dt`, with `ui.Ease`, `ui.animate`, `Context.animateFrom`, `appear` and `disappear`, and `blendFill`;
+  - control fills that blend toward hot and pressed;
+  - popups, modals with their scrim, and tooltips that fade and rise in, close at once, and fade in again when shown again;
+  - `ui.beginEnter` and `endEnter` (`none`, `fade`, `slide_up`), for Step 8's runner;
+  - nested fades: a disabled scope multiplies the fade instead of replacing it.
+- **Theme v3:** `transitions`, `tooltip`, and `focus` and `scrim` as top-level optional fields. Top-level because `colors` cannot grow additively. v2 is frozen as `ui_theme_v2`. Out-of-range values are refused by name. The §7 part names are in `ui.SkinPart`.
+- **`dt` zero:** every frame equals the frame without transitions, command for command. Hosts pass no `dt` yet, so nothing on screen moves until Step 10.
+- **Changed pin:** the court's font test now pins the theme's schema version at 3.
+- **Bar:** null 3,359/3,369 (ten skips), Metal 3,374/3,395 (21 skips). All four `check` variants, `fdt-check`, the four samples' 30-frame headless runs, `sandbox3d-test` 83/84, `court-test` 99/101, `integration-test` 183/186, `editor-workflow`, `editor-smoke`, and `vulkan-check` for Windows and Linux all pass.
+- **Guards:** nine, each broken and failing.
 
 **M44 Step 3 is done (2026-11-19): focus and navigation** (ADR-0097).
 - **New:**

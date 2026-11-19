@@ -74,12 +74,13 @@ test "court: the theme names the court's own font, and serif replaces it with no
     const gpa = t.allocator;
     const body = core.ContentId.fromString("court:fonts.body");
 
-    // The theme asks for `court:fonts.body` at 14 points, a version 2 face.
+    // The theme asks for `court:fonts.body` at 14 points, a face (version 2), compiled against
+    // the schema the engine has now (version 3, M44).
     {
         const fonts = try Fonts.init(gpa, false);
         defer fonts.deinit(gpa);
         const theme = fonts.store.lookup(core.ContentId.fromString("court:ui.theme")).?;
-        try t.expectEqual(@as(u32, 2), theme.schema.version);
+        try t.expectEqual(@as(u32, 3), theme.schema.version);
     }
 
     var widths: [2]f32 = undefined;

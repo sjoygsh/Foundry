@@ -192,6 +192,8 @@ fn build(
         style_extras.disabled_alpha = a;
     };
 
+    const motion = try motionOf(top, why);
+
     const colors = top.nested("colors") orelse return refuse(why, "has no colors");
     var palette: [schema.color_names.len]ui.Color = undefined;
     for (&palette, schema.color_names) |*c, name| {
@@ -330,6 +332,11 @@ fn build(
     if (style_extras.separator) |v| style.separator_thickness = v;
     if (style_extras.scrollbar) |v| style.scrollbar = v;
     if (style_extras.disabled_alpha) |v| style.disabled_alpha = v;
+    style.transitions = motion.transitions;
+    if (motion.tooltip_delay) |v| style.tooltip_delay = v;
+    if (motion.tooltip_width) |v| style.tooltip_width = v;
+    if (motion.focus) |c| style.focus = c;
+    if (motion.scrim) |c| style.scrim = c;
 
     return .{
         .style = style,
@@ -340,6 +347,49 @@ fn build(
         .held = .{ atlas_handle, font_handle },
         .arena = arena,
     };
+}
+
+/// Version 3's motion, tooltips and colours, checked; a version 1 or 2 record has none of them,
+/// and every one is then `ui.Style`'s default.
+const Motion = struct {
+    transitions: ui.Transitions = .{},
+    tooltip_delay: ?f32 = null,
+    tooltip_width: ?f32 = null,
+    focus: ?ui.Color = null,
+    scrim: ?ui.Color = null,
+};
+
+/// The longest a transition or a tooltip's delay may be. Longer is a screen that seems stuck,
+/// and a mistake more often than a choice.
+pub const max_seconds: f32 = 10;
+
+fn motionOf(top: Block, why: *[]const u8) Error!Motion {
+    var out: Motion = .{};
+    if (present(top, "transitions")) {
+        const block = top.nested("transitions") orelse return refuse(why, "has transitions that cannot be read");
+        inline for (.{ "hover", "press", "popup", "screen" }) |field| {
+            @field(out.transitions, field) = seconds(block.float(field)) orelse
+                return refuse(why, "has a transition that is not a number of seconds from 0 to 10");
+        }
+    }
+    if (present(top, "tooltip")) {
+        const block = top.nested("tooltip") orelse return refuse(why, "has a tooltip block that cannot be read");
+        out.tooltip_delay = seconds(block.float("delay")) orelse return refuse(why, "has a tooltip delay that is not a number of seconds from 0 to 10");
+        out.tooltip_width = positive(block.float("width")) orelse return refuse(why, "has a tooltip width that is not a positive number");
+    }
+    if (present(top, "focus")) out.focus = colorOf(top.uint("focus") orelse return refuse(why, "has a focus colour that is not 0xRRGGBBAA"));
+    if (present(top, "scrim")) out.scrim = colorOf(top.uint("scrim") orelse return refuse(why, "has a scrim colour that is not 0xRRGGBBAA"));
+    return out;
+}
+
+fn present(block: Block, name: []const u8) bool {
+    const i = block.index(name) orelse return false;
+    return block.fields.present(i);
+}
+
+fn seconds(v: ?f32) ?f32 {
+    const value = v orelse return null;
+    return if (value >= 0 and value <= max_seconds) value else null;
 }
 
 /// A version 1 font block's grid, checked.

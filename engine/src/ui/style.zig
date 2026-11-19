@@ -81,6 +81,16 @@ pub const Wrap = struct {
     }
 };
 
+/// The durations of the kernel's own transitions, in seconds: a control's colour toward hot and
+/// back, toward pressed and back, a popup, modal or tooltip fading in, and a screen entering.
+/// Closing is never animated, so a closed popup can never take a click while it fades.
+pub const Transitions = struct {
+    hover: f32 = 0.08,
+    press: f32 = 0.05,
+    popup: f32 = 0.12,
+    screen: f32 = 0.18,
+};
+
 /// Everything the kernel needs to know about a font in order to lay text out.
 ///
 /// **This is the piece that decided ADR-0024's module edge.** `render2d.BitmapFont` has six
@@ -280,6 +290,13 @@ pub const Style = struct {
     scrim: Color = .{ .r = 0, .g = 0, .b = 0, .a = 0.5 },
     /// The focus ring's colour when the skin has no `focus` part; the accent when null.
     focus: ?Color = null,
+    /// How long each transition takes, in `Input.dt` seconds (`game-ui.md` §6). A theme sets
+    /// them from version 3; zero turns one off, and a `dt` of zero turns them all off.
+    transitions: Transitions = .{},
+    /// How far a popup or tooltip rises into place as it fades in, and how far a screen
+    /// entering by `slide_up` travels, in points.
+    popup_rise: f32 = 6,
+    screen_rise: f32 = 24,
 
     text: Color,
     text_dim: Color,

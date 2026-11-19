@@ -147,7 +147,7 @@ pub fn buttonIn(ctx: *Context, id: Id, text: []const u8, bounds: Rect) Allocator
 
     // A duplicate id still draws. An inert control is easier to find than a missing one,
     // and the log line from `interact` says which id was reused.
-    _ = try drawPart(ctx, bounds, buttonPart(state), fillFor(ctx.style, state));
+    _ = try drawPart(ctx, bounds, buttonPart(state), fillFor(ctx, id, state));
     try drawText(ctx, text, bounds, ctx.style.text, .center);
     return state.clicked or focus.accept;
 }
@@ -170,7 +170,7 @@ pub fn checkbox(ctx: *Context, id: Id, text: []const u8, value: *bool) Allocator
     if (changed) value.* = !value.*;
 
     const tick = squareIn(bounds, style, side);
-    const skinned = try drawPart(ctx, tick, if (value.*) .check_on else .check_off, fillFor(style, state));
+    const skinned = try drawPart(ctx, tick, if (value.*) .check_on else .check_off, fillFor(ctx, id, state));
     if (value.* and !skinned) {
         // The mark is the box inset by the same padding everything else uses, clamped so a
         // generous padding cannot swallow it. **A quarter of the box, not a half**: half
@@ -246,7 +246,7 @@ pub fn slider(
         }
     }
 
-    try drawTrack(ctx, bounds, state, fractionOf(value.*, min, max));
+    try drawTrack(ctx, id, bounds, state, fractionOf(value.*, min, max));
     try drawText(ctx, text, bounds, style.text, .center);
     return changed;
 }
@@ -306,7 +306,7 @@ pub fn sliderInt(
         }
     }
 
-    try drawTrack(ctx, bounds, state, fractionOf(@floatFromInt(value.*), low, high));
+    try drawTrack(ctx, id, bounds, state, fractionOf(@floatFromInt(value.*), low, high));
     try drawText(ctx, text, bounds, style.text, .center);
     return changed;
 }
@@ -334,7 +334,7 @@ pub fn collapsingHeader(ctx: *Context, id: Id, text: []const u8) Allocator.Error
     if (interaction.clicked or focus.accept) state.open = !state.open;
     const open = state.open;
 
-    _ = try drawPart(ctx, bounds, .row, fillFor(style, interaction));
+    _ = try drawPart(ctx, bounds, .row, fillFor(ctx, id, interaction));
 
     // A filled square when open and a hollow one when closed. A triangle would read better
     // and the draw list has no triangle in it (`ui.md` §6); adding one to the vocabulary
@@ -519,7 +519,7 @@ pub fn textField(ctx: *Context, id: Id, buffer: []u8, len: *usize) Allocator.Err
         changed = edit(ctx, buffer, len, state);
     }
 
-    _ = try drawPart(ctx, bounds, .field, fillFor(style, interaction));
+    _ = try drawPart(ctx, bounds, .field, fillFor(ctx, id, interaction));
     const text = buffer[0..len.*];
     const inner = inset(bounds, .init(style.padding.x, 0));
     try drawText(ctx, text, inner, style.text, .left);
@@ -543,10 +543,11 @@ pub fn textField(ctx: *Context, id: Id, buffer: []u8, len: *usize) Allocator.Err
 
 // -- shared --------------------------------------------------------------------------
 
-fn fillFor(style: Style, state: Interaction) Color {
-    if (state.active) return style.control_active;
-    if (state.hot) return style.control_hot;
-    return style.control;
+/// A control's flat fill: the style's control colour, blending toward hot and pressed over the
+/// theme's transitions (`Context.blendFill`).
+fn fillFor(ctx: *Context, id: Id, state: Interaction) Color {
+    const style = ctx.style;
+    return ctx.blendFill(id, style.control, style.control_hot, style.control_active, state);
 }
 
 fn buttonPart(state: Interaction) SkinPart {
@@ -619,9 +620,9 @@ fn valueAtWide(x: f32, bounds: Rect, min: f64, max: f64) f64 {
 }
 
 /// A slider's two rectangles: the whole row, and the part of it left of the value.
-fn drawTrack(ctx: *Context, bounds: Rect, state: Interaction, t: f32) Allocator.Error!void {
+fn drawTrack(ctx: *Context, id: Id, bounds: Rect, state: Interaction, t: f32) Allocator.Error!void {
     const style = ctx.style;
-    _ = try drawPart(ctx, bounds, .field, fillFor(style, state));
+    _ = try drawPart(ctx, bounds, .field, fillFor(ctx, id, state));
     try ctx.list.addRect(ctx.gpa, .init(bounds.x, bounds.y, bounds.w * t, bounds.h), style.accent);
 }
 
@@ -670,7 +671,7 @@ fn scrollbar(
         ctx,
         .init(track.x, track.y + travel * at, width, thumb_h),
         .scroll_thumb,
-        fillFor(style, interaction),
+        fillFor(ctx, id, interaction),
     );
 }
 

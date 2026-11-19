@@ -1162,3 +1162,101 @@ Each item names the milestone that owns it (rule 17).
 - **Checks:** all four `check` variants, `fdt-check`, and `vulkan-check` for Windows and Linux.
 - **Runs:** the four samples' headless runs, `editor-workflow` and `editor-smoke`.
 - **Suites:** `sandbox3d-test` 83/84, `court-test` 99/101, `integration-test` 182/185.
+
+## Resolution — Step 4: transitions and theme version 3 (2026-11-20)
+
+**What exists now:**
+- **`ui.motion`:** a store beside `state.Store`, keyed by `ui.Id` and swept by the same age
+  rule. Each value moves from where it is toward a target over a duration, on `ui.Ease`
+  (`linear`, `out_cubic`, `in_out_cubic`), stepped by `Input.dt`.
+  - **One step a frame:** a new `Context.serial` counts frames begun, so a value asked for
+    twice in a frame moves once.
+  - **Jumps:** a `dt` or duration of zero, below zero or not finite jumps to the target.
+  - **No allocation failure:** if the map can't grow, the value is its target.
+- **Calls:**
+  - `Context.animate` and `animateFrom`;
+  - `ui.animate` for a game's own value;
+  - `appear` and `disappear`, a 0-to-1 arrival that can be forgotten so it plays again;
+  - `restartMotion`;
+  - `blendFill`.
+- **Control colours:** every flat fill now blends instead of switching: button, checkbox,
+  slider tracks, header rows, field, scrollbar thumb, tabs and selectable. The blend runs toward
+  hot over `hover` and toward pressed over `press`. With `dt` zero, the blend returns exactly the
+  colour the state names, because `mix` returns its ends exactly.
+- **Popups and modals:** they fade in over `popup` and rise `Style.popup_rise` (6) points into
+  place, and a modal's scrim fades with it.
+  - **Fading again:** `openPopup` forgets the arrival when the popup was closed, so each
+    opening fades in again.
+  - **Closing:** it is immediate, as designed.
+- **Tooltips:** fade and rise the same way, and are forgotten while hidden, so each showing
+  fades in.
+- **`ui.beginEnter(ctx, id, enter, bounds)` and `endEnter`,** with `ui.Enter` = `none`, `fade`
+  or `slide_up`:
+  - the screen fades over `screen`, and `slide_up` also starts `Style.screen_rise` (24) points
+    low;
+  - the screen is laid out in the returned bounds;
+  - Step 8's runner calls it with the root's `enter`.
+- **Fades nest:** `Context.fade` is the product of the fades open (`pushFade`/`popFade`), and a
+  disabled scope multiplies it by `disabled_alpha` instead of replacing it.
+- **`ui.Transitions` on `Style`:** defaults `0.08 0.05 0.12 0.18`.
+- **`foundry:ui_theme` version 3:**
+  - four optional top-level fields: `transitions { hover press popup screen }`,
+    `tooltip { delay width }`, and `focus` and `scrim`;
+  - v2 is now frozen as `ui_theme_v2`, and v1 is derived from it;
+  - `app` sets each onto the style;
+  - **refused by name:** a transition or tooltip delay outside 0 to 10 seconds, and a tooltip
+    width that is not positive.
+- **Skin parts:** the §6 widget part names (`dropdown` … `stepper_right`) were added to
+  `ui.SkinPart`, so a theme may name them now.
+
+**Sharpened in the design:**
+- **The colours are top-level fields, not two more inside `colors`.** A nested block's shape is
+  part of its field's type, and `data`'s additive check compares types whole, so `colors` cannot
+  grow without breaking every compiled package. The design's "two colours" stand. Their place is
+  `focus 0x…` and `scrim 0x…` beside `colors`.
+- **A skinned part still switches.** A nine-slice image cannot be blended, so a themed button
+  changes patch at once and only flat fills blend. Blending patches would need a second image
+  command per control. No game asks for it, and nothing in §6 does.
+- **The rise moves only what is drawn.** The popup's recorded bounds, used for the pointer,
+  stay at their place, so for those 0.12 seconds a click is judged against where the popup is
+  going.
+- **The court's font test pinned the theme's schema version at 2.** Packages now carry
+  version 3, so the pin moved to 3. No record bytes the court reads changed.
+
+**Exit, proved:** `ui/motion_tests.zig`, with no device:
+- **`dt` zero:** a scene with every moving thing, described with `dt` zero, equals the same
+  scene with every transition off, command for command, through hover, leaving and press. The
+  scene has a button, checkbox, tabs, row, popup, modal with scrim, tooltip and a sliding
+  screen. The pressed button is exactly `control_active`.
+- **Timing:**
+  - a control reaches hot in exactly its hover time and pressed in its press time;
+  - a popup fades and rises over its time, is gone the frame after it closes, and fades in
+    again when reopened;
+  - a modal's scrim fades in;
+  - a tooltip fades in each time it shows;
+  - a screen slides up over its time, once, and again after `disappear`;
+  - a fade nests inside a disabled scope.
+- **Motion's own tests:** the eases' ends, a value reaching its target in its duration,
+  stepping once a frame, turning back from where it is, and forget and sweep.
+- **Theme:** a v3 theme resolves its fields with defaults filled in, a v1 theme keeps the
+  kernel's defaults, and four bad values are each refused by name. The schema registers over
+  v1 and v2 in either order.
+- **Step 3's tests are unchanged and pass:** they run at `dt` zero, or check text and
+  rectangles.
+
+**Guards broken, each failing:**
+- zero `dt` not jumping (six tests);
+- hover switching instead of blending;
+- the popup not fading (two);
+- a reopened popup not fading again;
+- a disabled scope dropping the fade;
+- a tooltip fading only once;
+- nothing rising (two);
+- no upper bound on seconds;
+- v3's transitions ignored.
+
+**Bar:**
+- **Tests:** null 3,359/3,369 (ten skips), Metal 3,374/3,395 (21 skips).
+- **Checks:** all four `check` variants, `fdt-check`, and `vulkan-check` for Windows and Linux.
+- **Runs:** the four samples' headless runs, `editor-workflow` and `editor-smoke`.
+- **Suites:** `sandbox3d-test` 83/84, `court-test` 99/101, `integration-test` 183/186.

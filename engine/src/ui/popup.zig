@@ -64,8 +64,9 @@ fn clampInto(r: Rect, viewport: Rect) Rect {
 pub fn beginPopup(ctx: *Context, id: Id, anchor: Rect, size: Vec2, placement: Placement) Allocator.Error!bool {
     const bounds = place(anchor, size, placement, ctx.viewport);
     if (!try ctx.pushPopup(id, bounds, anchor, false)) return false;
-    try panel(ctx, bounds, .popup);
-    try ctx.beginRegion(inset(bounds, ctx.style.padding), .vertical, ctx.style.spacing, id);
+    const drawn = risen(ctx, id, bounds);
+    try panel(ctx, drawn, .popup);
+    try ctx.beginRegion(inset(drawn, ctx.style.padding), .vertical, ctx.style.spacing, id);
     return true;
 }
 
@@ -82,8 +83,9 @@ pub fn beginModal(ctx: *Context, id: Id, size: Vec2) Allocator.Error!bool {
     const bounds = clampInto(.init(vp.x + (vp.w - size.x) / 2, vp.y + (vp.h - size.y) / 2, @max(0, size.x), @max(0, size.y)), vp);
     if (!try ctx.pushPopup(id, bounds, .{}, true)) return false;
     try ctx.list.addRect(ctx.gpa, vp, ctx.style.scrim);
-    try panel(ctx, bounds, .popup);
-    try ctx.beginRegion(inset(bounds, ctx.style.padding), .vertical, ctx.style.spacing, id);
+    const drawn = risen(ctx, id, bounds);
+    try panel(ctx, drawn, .popup);
+    try ctx.beginRegion(inset(drawn, ctx.style.padding), .vertical, ctx.style.spacing, id);
     return true;
 }
 
@@ -102,7 +104,9 @@ pub fn tooltip(ctx: *Context, text: []const u8) Allocator.Error!void {
     const hovered = ctx.hover == id and ctx.hot == id and ctx.hover_time >= delay;
     // For a pad or keyboard user, the focus waiting there as long (`game-ui.md` §5).
     const focused = ctx.focus == id and ctx.focus_visible and ctx.focus_time >= delay;
-    if (!hovered and !focused) return;
+    // Forgotten while hidden, so each showing fades in.
+    const motion_id = id.child(tooltip_motion);
+    if (!hovered and !focused) return ctx.disappear(motion_id);
 
     const style = ctx.style;
     const pad = style.padding;
@@ -113,12 +117,66 @@ pub fn tooltip(ctx: *Context, text: []const u8) Allocator.Error!void {
         ctx.input.pointer.add(.init(pad.x, style.line_height))
     else
         Vec2.init(ctx.last_bounds.x, ctx.last_bounds.y + ctx.last_bounds.h + pad.y);
-    const bounds = clampInto(.init(at.x, at.y, size.x + pad.x * 2, size.y + pad.y * 2), ctx.viewport);
+    const placed = clampInto(.init(at.x, at.y, size.x + pad.x * 2, size.y + pad.y * 2), ctx.viewport);
 
     if (!try ctx.list.beginScope(ctx.gpa, .tooltip)) return;
+    const shown = ctx.appear(motion_id, style.transitions.popup);
+    const saved = ctx.pushFade(shown);
+    defer ctx.popFade(saved);
+    const bounds = risenBy(placed, shown, style.popup_rise);
     try panel(ctx, bounds, .tooltip);
     try ctx.list.addTextIn(ctx.gpa, .init(bounds.x + pad.x, bounds.y + pad.y), text, style.text, style.text_scale, .{ .width = wrap });
     _ = try ctx.list.endScope(ctx.gpa);
+}
+
+const tooltip_motion = "\x00tooltip";
+
+/// How a screen comes into view the first time it is described (`game-ui.md` §6, §9).
+pub const Enter = enum {
+    /// At once.
+    none,
+    /// Fading in over the style's `screen` transition.
+    fade,
+    /// Fading in while rising `Style.screen_rise` points into place.
+    slide_up,
+};
+
+/// What `beginEnter` changed, for `endEnter` to give back.
+pub const Entering = struct {
+    /// Where the screen is drawn this frame: its bounds, lower while it slides up.
+    bounds: Rect,
+    /// How far in it is, 0 to 1.
+    progress: f32,
+    saved_fade: f32,
+};
+
+/// Begin describing screen `id`, laid out in `bounds`, as it enters by `enter`: everything
+/// described until `endEnter` fades with it, and a screen sliding up is described in the
+/// returned `bounds`. A screen enters once, the first time it is described, and again after
+/// `Context.disappear(id)`; with a `dt` of zero it is in place at once.
+pub fn beginEnter(ctx: *Context, id: Id, enter: Enter, bounds: Rect) Entering {
+    const progress: f32 = if (enter == .none) 1 else ctx.appear(id, ctx.style.transitions.screen);
+    const rise: f32 = if (enter == .slide_up) ctx.style.screen_rise else 0;
+    return .{
+        .bounds = risenBy(bounds, progress, rise),
+        .progress = progress,
+        .saved_fade = ctx.pushFade(progress),
+    };
+}
+
+pub fn endEnter(ctx: *Context, entering: Entering) void {
+    ctx.popFade(entering.saved_fade);
+}
+
+/// A popup's bounds as drawn while it fades in: lower by what it has still to rise.
+fn risen(ctx: *Context, id: Id, bounds: Rect) Rect {
+    return risenBy(bounds, ctx.appear(id, ctx.style.transitions.popup), ctx.style.popup_rise);
+}
+
+/// `r` moved down by `(1 - progress) * rise` whole points; exactly `r` once in place.
+fn risenBy(r: Rect, progress: f32, rise: f32) Rect {
+    if (progress >= 1 or !std.math.isFinite(rise)) return r;
+    return .init(r.x, r.y + @round((1 - std.math.clamp(progress, 0, 1)) * rise), r.w, r.h);
 }
 
 /// A popup's or tooltip's panel: its skin part when the theme has one, the surface colour

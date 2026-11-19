@@ -377,6 +377,71 @@ test "a later package's theme wins, and resolving again re-skins" {
     try testing.expectEqual(@as(usize, 0), stack.diags.count());
 }
 
+/// The base theme with version 3's fields added after its icons, under `id`.
+fn motionTheme(gpa: Allocator, id: []const u8, extra: []const u8) ![]u8 {
+    const renamed = try std.fmt.allocPrint(gpa, "{s} {{", .{id});
+    defer gpa.free(renamed);
+    const first = try std.mem.replaceOwned(u8, gpa, base_theme, "t:ui.theme {", renamed);
+    defer gpa.free(first);
+    const tail = try std.fmt.allocPrint(gpa, "h 8 }} ]\n    {s}\n}}", .{extra});
+    defer gpa.free(tail);
+    return std.mem.replaceOwned(u8, gpa, first, "h 8 } ]\n}", tail);
+}
+
+test "a v3 theme sets the transitions, the tooltip and two colours, and an older one keeps the defaults" {
+    const stack = try Stack.init();
+    defer stack.deinit();
+    const cases = [_]struct { id: []const u8, extra: []const u8, says: []const u8 = "" }{
+        .{ .id = "t:ui.motion", .extra = "transitions { hover 0.2  popup 0 } tooltip { delay 0.25  width 200 } focus 0xffd070ff scrim 0x00000080" },
+        .{ .id = "t:ui.negative", .extra = "transitions { press -0.1 }", .says = "transition" },
+        .{ .id = "t:ui.slow", .extra = "transitions { screen 11 }", .says = "seconds from 0 to 10" },
+        .{ .id = "t:ui.wait", .extra = "tooltip { delay 30 }", .says = "tooltip delay" },
+        .{ .id = "t:ui.narrow", .extra = "tooltip { width 0 }", .says = "tooltip width" },
+    };
+    var source: std.ArrayList(u8) = .empty;
+    defer source.deinit(stack.gpa);
+    try source.appendSlice(stack.gpa, textures ++ base_theme);
+    for (cases) |case| {
+        const theme = try motionTheme(stack.gpa, case.id, case.extra);
+        defer stack.gpa.free(theme);
+        try source.appendSlice(stack.gpa, theme);
+    }
+    try stack.loadPackage("t:content", source.items);
+
+    var theme = (try stack.resolve("t:ui.motion")).?;
+    defer theme.deinit(&stack.assets);
+    try testing.expectEqual(@as(usize, 0), stack.diags.count());
+    const t = theme.style.transitions;
+    // Named, and defaulted where not named.
+    try testing.expectEqual(@as(f32, 0.2), t.hover);
+    try testing.expectEqual(@as(f32, 0.05), t.press);
+    try testing.expectEqual(@as(f32, 0), t.popup);
+    try testing.expectEqual(@as(f32, 0.18), t.screen);
+    try testing.expectEqual(@as(f32, 0.25), theme.style.tooltip_delay);
+    try testing.expectEqual(@as(f32, 200), theme.style.tooltip_width);
+    try testing.expectEqual(srgb(0xffd070ff), theme.style.focus.?);
+    try testing.expectEqual(srgb(0x00000080), theme.style.scrim);
+
+    // Without them, the kernel's own defaults, so an older theme moves as the kernel does.
+    var plain = (try stack.resolve("t:ui.theme")).?;
+    defer plain.deinit(&stack.assets);
+    const defaults: ui.Transitions = .{};
+    try testing.expectEqual(defaults, plain.style.transitions);
+    try testing.expectEqual(@as(f32, 0.5), plain.style.tooltip_delay);
+    try testing.expectEqual(@as(?ui.Color, null), plain.style.focus);
+
+    for (cases[1..]) |case| {
+        stack.freshDiagnostics();
+        try testing.expect(try stack.resolve(case.id) == null);
+        try testing.expectEqual(@as(usize, 1), stack.diags.count());
+        const message = stack.diags.items.items[0].message;
+        if (std.mem.indexOf(u8, message, case.says) == null) {
+            std.debug.print("{s}: '{s}' does not mention '{s}'\n", .{ case.id, message, case.says });
+            return error.TestUnexpectedResult;
+        }
+    }
+}
+
 const grid_line = "font { texture t:textures.font  cell_w 8  cell_h 8  columns 16  count 95 }";
 
 /// The base theme in version 2's shape: a face where the grid was.

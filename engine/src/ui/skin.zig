@@ -42,6 +42,18 @@ pub const Part = enum {
     tooltip,
     /// The ring around the focused widget, drawn just outside it (`game-ui.md` §5).
     focus,
+    /// The widgets of `game-ui.md` §7, named with theme version 3 (§6) so a theme can draw
+    /// them from the step they arrive in.
+    dropdown,
+    dropdown_open,
+    radio_off,
+    radio_on,
+    progress_track,
+    progress_fill,
+    slider_track,
+    slider_thumb,
+    stepper_left,
+    stepper_right,
 };
 
 /// A rectangle of an image, cut into nine by its insets.
