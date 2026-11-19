@@ -23,6 +23,7 @@ const Allocator = std.mem.Allocator;
 const Rect = core.math.Rect;
 const Vec2 = core.math.Vec2;
 const Color = @import("style.zig").Color;
+const Wrap = @import("style.zig").Wrap;
 const layout = @import("layout.zig");
 
 /// Where a string lives in the list's own text storage.
@@ -51,6 +52,9 @@ pub const TextCommand = struct {
     text: TextRef,
     color: Color,
     scale: f32,
+    /// How the walker wraps and aligns it, exactly as the kernel measured it (`game-ui.md` §3):
+    /// passed through to `render2d.TextOptions`, never recomputed.
+    wrap: Wrap = .{},
 };
 
 /// An image, as the caller numbers them. Opaque to the kernel: what number means which
@@ -203,10 +207,23 @@ pub const DrawList = struct {
         color: Color,
         scale: f32,
     ) Allocator.Error!void {
+        return self.addTextIn(gpa, at, text, color, scale, .{});
+    }
+
+    /// `addText`, wrapped and aligned as `wrap` says.
+    pub fn addTextIn(
+        self: *DrawList,
+        gpa: Allocator,
+        at: Vec2,
+        text: []const u8,
+        color: Color,
+        scale: f32,
+        wrap: Wrap,
+    ) Allocator.Error!void {
         if (text.len == 0) return;
         const ref = try self.intern(gpa, text);
         try self.commands.append(gpa, .{
-            .text = .{ .at = at, .text = ref, .color = self.faded(color), .scale = scale },
+            .text = .{ .at = at, .text = ref, .color = self.faded(color), .scale = scale, .wrap = wrap },
         });
     }
 

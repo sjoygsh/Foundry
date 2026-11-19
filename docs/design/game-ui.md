@@ -1,6 +1,6 @@
 # Design: M44 — Game UI: layouts as content, focus and layers, and text that wraps
 
-**Status:** Proposed 2026-11-19; awaiting the owner's acceptance of §14. No step has begun.
+**Status:** Accepted 2026-11-19, when the owner asked for Step 1, with §14 as written. Each step's Resolution follows §16.
 **Date:** 2026-11-19
 **Baseline:** `52263cd`, tag `m43`. M0–M43 are complete; M45 is parked after its Step 9
 (ADR-0091), resuming at its Step 10 after M44 closes.
@@ -945,3 +945,68 @@ Each item names the milestone that owns it (rule 17).
 - **The 72 px threshold and the 48 px base:** a `Config` default.
   - **Revisit if** a sample's text visibly changes weight where it crosses the threshold, or a
     distance glyph's edge shows its texels at the sandbox's largest scale.
+
+## Resolution — Step 1: wrapping and alignment (2026-11-19)
+
+**What exists now:**
+- **`render2d.TextOptions`** gains `wrap_width` (world units; zero, negative or non-finite wraps
+  nothing) and `alignment` (`render2d.TextAlignment`: left, center, right).
+- **Both walks:** `Layout` and `FaceLayout` plan their lines through one `scanLine`, which is the
+  whole break rule. Each walk lends it a `Probe`, a copy of its line state that advances exactly
+  as the walk does, so a line measures exactly as it draws. `measureText` and `measureFace`
+  report the box.
+- **The kernel:** `ui.Wrap` (a width and a `ui.TextAlignment`) and `FontMetrics.measureIn`. The
+  grid repeats the rule by arithmetic; a face's `Measurer.measure` takes the wrap and walks
+  `FaceLayout` itself.
+- **The draw list:** `TextCommand.wrap` and `DrawList.addTextIn` carry the wrap, and the walker
+  passes it to `render2d` unchanged (`wrapInto`).
+- **The widgets:** `ui.paragraph` and `ui.paragraphIn`.
+
+**Sharpened in the design:**
+- **When a walk plans its lines:** only when it wraps or aligns. Otherwise it keeps its single
+  pass, so every existing string draws byte for byte as before. The old corpus and M43's pinned
+  glyph frame are unchanged.
+- **Spaces:**
+  - A run of spaces becomes a break only after a non-space glyph on the line, so a paragraph's
+    indent stays and is never a break.
+  - Only a glyph after an inked glyph may overflow, so a line always holds at least one glyph
+    and the walk always advances.
+  - Spaces before a hard break still count in the line's width, as they did unwrapped.
+  - Spaces consumed at a soft break are not drawn.
+- **Alignment offsets** are rounded *down* to whole font pixels (`TextOptions.scale` world units),
+  not to the nearest. This keeps glyphs on their raster grid, and no line can leave the box
+  that measured it.
+- **The measured width:**
+  - left-aligned text reports its widest line;
+  - aligned text reports its box (the wrap, or the widest line), wider only when one glyph is
+    wider than the wrap.
+- **A space at a break:** `scanLine`'s overflow test uses the glyph's right edge after its
+  advance. So "aa bb" exactly fills a width of 40, and a trailing space never forces a break.
+
+**Proved:**
+- **The bitmap drift corpus,** M43's strings plus nine paragraphs (runs of spaces, hyphens, an
+  overlong word, an indent, a hard break, Latin-1):
+  - measured by kernel and renderer at widths 17, 40 and 96, in all three alignments, four cells,
+    two letter spacings and three scales;
+  - identical in every case, and every placed glyph inside the box.
+- **A face:** the same strings in the court's test face at window scales 1 and 2, kernel against
+  `measureFace` exactly, every sprite the walker draws inside the box.
+- **Unit tests:** in `render2d` and `ui`, for spaces, overlong words, hyphens, indents, hard
+  breaks, widths that are not positive numbers, centring rounded down, and no kerning across a
+  break.
+- **On Metal:** "AA A AAA" at 20 px in 40, centred, reads back as "AA", "A" and "AAA". Every
+  lit pixel is inside its measured 40 × 60 box, each line's ink is centred within two pixels,
+  and the frame is pinned at `0xe73d783b2f1e473b`. Vulkan's pin is Step 12's.
+
+**Guards broken, each failing:**
+- kerning kept across a break (the face wrap test);
+- the kernel's break at `>=` instead of `>` (four tests);
+- the offset rounded to nearest (the drift corpus and the alignment test);
+- the bitmap walker dropping the wrap (the walker test). That test's first draft assumed a
+  sprite's position was its top-left, and it now compares against the first glyph.
+
+**Bar:**
+- **Tests:** null 3,322/3,332 (ten skips), Metal 3,337/3,358 (21 skips).
+- **Checks:** all four `check` variants, `fdt-check`, and `vulkan-check` for Windows and Linux.
+- **Runs:** the four samples' thirty-frame headless runs, `editor-workflow` and `editor-smoke`.
+- **Suites:** `sandbox3d-test` 83/84, `court-test` 99/101, `integration-test` 182/185.

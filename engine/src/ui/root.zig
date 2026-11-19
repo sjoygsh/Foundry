@@ -49,6 +49,9 @@ pub const Command = draw.Command;
 pub const Context = context.Context;
 pub const DrawList = draw.DrawList;
 pub const FontMetrics = style.FontMetrics;
+/// How a text wraps and aligns, and where its lines sit (`game-ui.md` §3, ADR-0098).
+pub const Wrap = style.Wrap;
+pub const TextAlignment = style.Alignment;
 /// A widget's identity. **Not a `ContentId`** — see `id.zig` for why the resemblance is a
 /// trap and why this deliberately does not call `core.id.fnv1a64`.
 pub const Id = id.Id;
@@ -85,6 +88,8 @@ pub const buttonIn = widget.buttonIn;
 pub const checkbox = widget.checkbox;
 pub const collapsingHeader = widget.collapsingHeader;
 pub const label = widget.label;
+pub const paragraph = widget.paragraph;
+pub const paragraphIn = widget.paragraphIn;
 pub const plot = widget.plot;
 pub const PlotOptions = widget.PlotOptions;
 pub const separator = widget.separator;

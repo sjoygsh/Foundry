@@ -60,6 +60,7 @@ pub const Sprite = sprite.Sprite;
 pub const containsPoint = sprite.containsPoint;
 pub const BitmapFont = text.BitmapFont;
 pub const TextOptions = text.TextOptions;
+pub const TextAlignment = text.Alignment;
 pub const Face = text.Face;
 pub const FaceLayout = text.FaceLayout;
 pub const measureFace = text.measureFace;

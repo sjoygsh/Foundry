@@ -30,6 +30,7 @@ const SkinPart = @import("skin.zig").Part;
 const state_mod = @import("state.zig");
 const Color = @import("style.zig").Color;
 const Style = @import("style.zig").Style;
+const style_mod = @import("style.zig");
 
 // -- containers ----------------------------------------------------------------------
 
@@ -80,6 +81,26 @@ pub fn label(ctx: *Context, text: []const u8) Allocator.Error!void {
     const size = style.font.measure(text, style.text_scale);
     const bounds = ctx.take(.init(size.x + style.padding.x * 2, style.line_height));
     try drawText(ctx, text, inset(bounds, .init(style.padding.x, 0)), style.text, .left);
+}
+
+/// Text wrapped to the region's width and aligned within it, taking the height it measures
+/// (`game-ui.md` §3). A label that may need more than one line: a description, a tooltip's
+/// body, a paragraph of a game's story.
+pub fn paragraph(ctx: *Context, text: []const u8, alignment: style_mod.Alignment) Allocator.Error!void {
+    const style = ctx.style;
+    const width = @max(0, ctx.region().remaining().w - style.padding.x * 2);
+    const size = style.font.measureIn(text, style.text_scale, .{ .width = width, .alignment = alignment });
+    const bounds = ctx.take(.init(width + style.padding.x * 2, @max(style.line_height, size.y + style.padding.y * 2)));
+    try paragraphIn(ctx, text, inset(bounds, style.padding), alignment);
+}
+
+/// `paragraph` in explicit bounds: wrapped to their width, drawn from their top-left. Text
+/// that measures taller than the bounds is not clipped here; a caller that may overflow opens
+/// a clip around it.
+pub fn paragraphIn(ctx: *Context, text: []const u8, bounds: Rect, alignment: style_mod.Alignment) Allocator.Error!void {
+    if (text.len == 0) return;
+    const wrap: style_mod.Wrap = .{ .width = @max(0, bounds.w), .alignment = alignment };
+    try ctx.list.addTextIn(ctx.gpa, .init(@round(bounds.x), @round(bounds.y)), text, ctx.style.text, ctx.style.text_scale, wrap);
 }
 
 /// A dividing line across the region, with a gap either side of it.
@@ -1633,4 +1654,23 @@ test "disabled scopes nest, an unmatched end is reported, and an open one ends w
     try ctx.list.addRect(ctx.gpa, box, .white);
     try testing.expectEqual(@as(f32, 1), ctx.list.items()[0].rect.color.a);
     ctx.end();
+}
+
+test "a paragraph wraps to its region, takes the height it measures, and carries its wrap" {
+    var ctx: Context = .init(testing.allocator, testStyle());
+    defer ctx.deinit();
+    ctx.begin(.{}, .init(0, 0, 48, 300));
+    // 48 wide less 4 a side leaves 40: "aa bb" and "cc", two 8-unit lines.
+    try paragraph(&ctx, "aa bb cc", .center);
+    try label(&ctx, "next");
+    ctx.end();
+
+    const items = ctx.list.items();
+    const text = items[0].text;
+    try testing.expectEqual(Vec2.init(4, 4), text.at);
+    try testing.expectEqual(@as(f32, 40), text.wrap.width);
+    try testing.expectEqual(style_mod.Alignment.center, text.wrap.alignment);
+    // The paragraph takes 16 plus its padding, 24, then the spacing of 2: the label's row
+    // starts at 26 and centres its 8-unit text at 32.
+    try testing.expectEqual(@as(f32, 32), items[1].text.at.y);
 }

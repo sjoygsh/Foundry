@@ -118,7 +118,104 @@ pub const TextOptions = struct {
     /// which is what a font with built-in margin wants.
     letter_spacing: f32 = 0,
     line_spacing: f32 = 0,
+    /// The width lines wrap to, in world units; zero (or anything not a positive number) wraps
+    /// nothing (`game-ui.md` §3, ADR-0098). A line breaks at a space, consuming the run of
+    /// spaces, or after a hyphen; a word wider than the width breaks between glyphs; `\n`
+    /// always breaks; no kerning is applied across a break.
+    wrap_width: f32 = 0,
+    /// Where each line sits: within `wrap_width`, or within the widest line when nothing wraps.
+    /// Offsets are whole font pixels, rounded down, so every glyph stays on the pixel grid it
+    /// was rasterized for and no line leaves its box.
+    alignment: Alignment = .left,
 };
+
+pub const Alignment = enum { left, center, right };
+
+/// One line of a wrapped or aligned walk: where its glyphs stop, where the next line resumes
+/// (past a consumed run of spaces or a `\n`), and its right edge from the line's start.
+const Line = struct {
+    end: usize,
+    next: usize,
+    width: f32,
+};
+
+fn wrapOf(options: TextOptions) f32 {
+    const w = options.wrap_width;
+    return if (std.math.isFinite(w) and w > 0) w else 0;
+}
+
+/// Whether a walk plans its lines. A walk that neither wraps nor aligns keeps its single pass,
+/// byte for byte what it was before M44.
+fn plans(options: TextOptions) bool {
+    return wrapOf(options) > 0 or options.alignment != .left;
+}
+
+/// Find the line starting at `start`, placing glyphs on a copy of a walk's line state (`probe`,
+/// whose `place` returns the right edge after a codepoint). This is the whole break rule, and
+/// both walks and nothing else use it, so a line measures exactly as it draws.
+fn scanLine(comptime Probe: type, fresh: Probe, text: []const u8, start: usize, wrap: f32) Line {
+    var probe = fresh;
+    var byte = start;
+    var right: f32 = 0;
+    // A non-space glyph is on the line: only then may a space be a break, or a glyph overflow.
+    var inked = false;
+    var opportunity: ?Line = null;
+    var space: ?struct { end: usize, width: f32 } = null;
+    while (byte < text.len) {
+        const at = byte;
+        switch (step(text, &byte)) {
+            .newline => return .{ .end = at, .next = byte, .width = right },
+            .skipped => continue,
+            .codepoint => |c| {
+                var trial = probe;
+                const edge = trial.place(c);
+                if (c == ' ') {
+                    if (space == null and inked) space = .{ .end = at, .width = right };
+                    probe = trial;
+                    right = @max(right, edge);
+                    continue;
+                }
+                if (space) |s| {
+                    opportunity = .{ .end = s.end, .next = at, .width = s.width };
+                    space = null;
+                }
+                if (wrap > 0 and inked and edge > wrap) {
+                    return opportunity orelse .{ .end = at, .next = at, .width = right };
+                }
+                probe = trial;
+                right = @max(right, edge);
+                inked = true;
+                if (c == '-') opportunity = .{ .end = byte, .next = byte, .width = right };
+            },
+        }
+    }
+    return .{ .end = text.len, .next = text.len, .width = right };
+}
+
+/// The widest line of a walk that aligns without wrapping: the box its lines are placed in.
+fn widestLine(comptime Probe: type, fresh: Probe, text: []const u8) f32 {
+    var widest: f32 = 0;
+    var start: usize = 0;
+    while (true) {
+        const line = scanLine(Probe, fresh, text, start, 0);
+        widest = @max(widest, line.width);
+        if (line.end >= text.len) return widest;
+        start = line.next;
+    }
+}
+
+/// How far a line of `width` moves right in a box of `box`, in whole `unit`s, rounded down.
+fn alignOffset(alignment: Alignment, box: f32, width: f32, unit: f32) f32 {
+    const room = box - width;
+    if (!(room > 0)) return 0;
+    const raw = switch (alignment) {
+        .left => 0,
+        .center => room / 2,
+        .right => room,
+    };
+    if (!(std.math.isFinite(unit) and unit > 0)) return raw;
+    return @floor(raw / unit) * unit;
+}
 
 /// One glyph, placed.
 pub const Placement = struct {
@@ -157,8 +254,17 @@ pub const Layout = struct {
     /// The furthest right any cell has reached, relative to `position`. Grows as the
     /// layout is walked, so it is final only once `next` has returned null.
     max_right: f32 = 0,
-    /// Newlines consumed so far, plus one, or zero before anything has been laid out.
+    /// Line breaks so far, plus one, or zero before anything has been laid out.
     lines: u32 = 0,
+
+    /// A planned walk's current line (`plans`): where its glyphs stop, where the next resumes,
+    /// and how far it moves right.
+    end: usize = 0,
+    resume_at: usize = 0,
+    offset: f32 = 0,
+    open: bool = false,
+    /// The width lines are aligned in, once the first line has been opened.
+    box: f32 = 0,
 
     pub fn init(font: BitmapFont, text: []const u8, options: TextOptions) Layout {
         return .{ .font = font, .text = text, .options = options };
@@ -168,14 +274,57 @@ pub const Layout = struct {
         return .{ .font = font, .text = text, .options = options, .y_axis = y_axis };
     }
 
+    /// A line's state, for `scanLine`: the next column, and each cell's right edge.
+    const Probe = struct {
+        column: u32 = 0,
+        advance: f32,
+        width: f32,
+
+        fn place(self: *Probe, _: u21) f32 {
+            const x = @as(f32, @floatFromInt(self.column)) * self.advance;
+            self.column += 1;
+            return x + self.width;
+        }
+    };
+
+    fn probe(self: *const Layout) Probe {
+        const size = self.font.cellSize(self.options.scale);
+        return .{ .advance = size.x + self.options.letter_spacing, .width = size.x };
+    }
+
     pub fn next(self: *Layout) ?Placement {
+        if (!plans(self.options)) return self.place(self.text.len);
+        while (true) {
+            if (!self.open) {
+                if (self.lines == 0 and self.byte == 0) {
+                    const wrap = wrapOf(self.options);
+                    self.box = if (wrap > 0) wrap else widestLine(Probe, self.probe(), self.text);
+                }
+                const line = scanLine(Probe, self.probe(), self.text, self.byte, wrapOf(self.options));
+                self.end = line.end;
+                self.resume_at = line.next;
+                self.offset = alignOffset(self.options.alignment, self.box, line.width, self.options.scale);
+                self.open = true;
+            }
+            if (self.place(self.end)) |p| return p;
+            if (self.end >= self.text.len) return null;
+            self.byte = self.resume_at;
+            self.column = 0;
+            self.line += 1;
+            self.lines = @max(self.lines, 1) + 1;
+            self.open = false;
+        }
+    }
+
+    /// The next glyph before byte `limit`.
+    fn place(self: *Layout, limit: usize) ?Placement {
         const size = self.font.cellSize(self.options.scale);
 
-        while (self.byte < self.text.len) {
+        while (self.byte < limit) {
             const codepoint = self.decode() orelse continue;
 
             const x = @as(f32, @floatFromInt(self.column)) *
-                (size.x + self.options.letter_spacing);
+                (size.x + self.options.letter_spacing) + self.offset;
             const y = @as(f32, @floatFromInt(self.line)) *
                 (size.y + self.options.line_spacing);
             self.column += 1;
@@ -261,6 +410,12 @@ fn step(text: []const u8, byte: *usize) Step {
     return .{ .codepoint = decoded };
 }
 
+/// A walk's measured width: the widest line, or, when it aligns, the box its lines sit in
+/// (wider only when one glyph is wider than the wrap).
+fn boxWidth(max_right: f32, box: f32, options: TextOptions) f32 {
+    return if (options.alignment == .left) max_right else @max(box, max_right);
+}
+
 /// The bounding box of the text, in world units.
 ///
 /// Runs the same `Layout` the drawing does, so the two cannot disagree. Empty text
@@ -274,7 +429,7 @@ pub fn measure(font: BitmapFont, text: []const u8, options: TextOptions) Vec2 {
     const size = font.cellSize(options.scale);
     const height = @as(f32, @floatFromInt(layout.lines)) * size.y +
         @as(f32, @floatFromInt(layout.lines - 1)) * options.line_spacing;
-    return .init(layout.max_right, height);
+    return .init(boxWidth(layout.max_right, layout.box, options), height);
 }
 
 // -- scalable text ----------------------------------------------------------------------
@@ -347,8 +502,46 @@ pub const FaceLayout = struct {
     /// The furthest right a line's advance has reached, relative to `position`, in world
     /// units. Final once `next` has returned null.
     max_right: f32 = 0,
-    /// Newlines consumed so far, plus one, or zero before anything has been laid out.
+    /// Line breaks so far, plus one, or zero before anything has been laid out.
     lines: u32 = 0,
+
+    /// A planned walk's current line, as `Layout` has it.
+    end: usize = 0,
+    resume_at: usize = 0,
+    offset: f32 = 0,
+    open: bool = false,
+    box: f32 = 0,
+
+    /// A line's state, for `scanLine`: the pen, the glyph before it and the column, advanced
+    /// exactly as `place` advances them.
+    const Probe = struct {
+        font: *const Font,
+        units: f32,
+        scale: f32,
+        letter_spacing: f32,
+        pen: f32 = 0,
+        previous: ?u16 = null,
+        column: u32 = 0,
+
+        fn place(self: *Probe, codepoint: u21) f32 {
+            const glyph = self.font.glyphFor(codepoint);
+            if (self.previous) |left| self.pen += @as(f32, @floatFromInt(self.font.kerning(left, glyph))) * self.units;
+            self.pen += @as(f32, @floatFromInt(self.font.glyph(glyph).advance)) * self.units;
+            const spacing = @as(f32, @floatFromInt(self.column)) * self.letter_spacing;
+            self.column += 1;
+            self.previous = glyph;
+            return @round(self.pen) * self.scale + spacing;
+        }
+    };
+
+    fn probe(self: *const FaceLayout) Probe {
+        return .{
+            .font = self.font,
+            .units = self.metrics.scale,
+            .scale = self.options.scale,
+            .letter_spacing = self.options.letter_spacing,
+        };
+    }
 
     pub fn init(font: *const Font, pixel_size: u16, text: []const u8, options: TextOptions) FaceLayout {
         return .{ .font = font, .metrics = .of(font, pixel_size), .text = text, .options = options };
@@ -361,9 +554,37 @@ pub const FaceLayout = struct {
     }
 
     pub fn next(self: *FaceLayout) ?FacePlacement {
+        if (!plans(self.options)) return self.place(self.text.len);
+        while (true) {
+            if (!self.open) {
+                if (self.lines == 0 and self.byte == 0) {
+                    const wrap = wrapOf(self.options);
+                    self.box = if (wrap > 0) wrap else widestLine(Probe, self.probe(), self.text);
+                }
+                const line = scanLine(Probe, self.probe(), self.text, self.byte, wrapOf(self.options));
+                self.end = line.end;
+                self.resume_at = line.next;
+                self.offset = alignOffset(self.options.alignment, self.box, line.width, self.options.scale);
+                self.open = true;
+            }
+            if (self.place(self.end)) |p| return p;
+            if (self.end >= self.text.len) return null;
+            // A break: a new line at the left, with nothing kerned against the line before.
+            self.byte = self.resume_at;
+            self.line += 1;
+            self.lines = @max(self.lines, 1) + 1;
+            self.column = 0;
+            self.pen = 0;
+            self.previous = null;
+            self.open = false;
+        }
+    }
+
+    /// The next glyph before byte `limit`.
+    fn place(self: *FaceLayout, limit: usize) ?FacePlacement {
         const m = self.metrics;
         const scale = self.options.scale;
-        while (self.byte < self.text.len) {
+        while (self.byte < limit) {
             const codepoint = switch (step(self.text, &self.byte)) {
                 .newline => {
                     self.line += 1;
@@ -387,9 +608,9 @@ pub const FaceLayout = struct {
             self.column += 1;
             self.previous = glyph;
             if (self.lines == 0) self.lines = 1;
-            self.max_right = @max(self.max_right, @round(self.pen) * scale + spacing);
+            self.max_right = @max(self.max_right, @round(self.pen) * scale + spacing + self.offset);
 
-            const x = (origin + @as(f32, @floatFromInt(placement.left))) * scale + spacing;
+            const x = (origin + @as(f32, @floatFromInt(placement.left))) * scale + spacing + self.offset;
             // Down from the first line's top, in world units: whole lines, then the baseline,
             // then the coverage's top against it (negative above the baseline).
             const down = @as(f32, @floatFromInt(self.line)) * (m.line_height * scale + self.options.line_spacing) +
@@ -421,7 +642,7 @@ pub fn measureFace(font: *const Font, face: Face, text: []const u8, options: Tex
     while (layout.next()) |_| {}
     if (layout.lines == 0) return .zero;
     const lines = @as(f32, @floatFromInt(layout.lines));
-    return .init(layout.max_right, lines * layout.metrics.line_height * options.scale + (lines - 1) * options.line_spacing);
+    return .init(boxWidth(layout.max_right, layout.box, options), lines * layout.metrics.line_height * options.scale + (lines - 1) * options.line_spacing);
 }
 
 const testing = std.testing;
@@ -698,4 +919,100 @@ test "a face's measurement is the layout's: widest advance, lines and spacing" {
     while (layout.next()) |p| : (n += 1) buf[n] = p;
     try testing.expectEqual(Vec2.init(23, 2), buf[1].position);
     try testing.expectEqual(Vec2.init(0, 45), buf[2].position);
+}
+
+fn linesOf(font: BitmapFont, text: []const u8, options: TextOptions, out: []Placement) []Placement {
+    var layout: Layout = .initIn(font, text, options, .down);
+    var n: usize = 0;
+    while (layout.next()) |p| : (n += 1) out[n] = p;
+    return out[0..n];
+}
+
+test "a line wraps at a space, consuming the run, and the next starts at the left" {
+    const font = testFont();
+    var buf: [32]Placement = undefined;
+    // Eight-unit cells in a 40-unit width: "aa bb" is exactly 40 and fits, "cc" wraps.
+    const placed = linesOf(font, "aa bb   cc", .{ .position = .zero, .wrap_width = 40 }, &buf);
+    try testing.expectEqual(@as(usize, 7), placed.len);
+    try testing.expectEqual(@as(u21, 'c'), placed[5].codepoint);
+    try testing.expectEqual(Vec2.init(0, 8), placed[5].position);
+    try testing.expectEqual(Vec2.init(40, 16), measure(font, "aa bb   cc", .{ .position = .zero, .wrap_width = 40 }));
+    // Unwrapped, the same text is one line, unchanged.
+    try testing.expectEqual(Vec2.init(80, 8), measure(font, "aa bb   cc", .{ .position = .zero }));
+}
+
+test "a word wider than the width breaks between glyphs, and a hyphen is a break" {
+    const font = testFont();
+    var buf: [32]Placement = undefined;
+    const long = linesOf(font, "abcdefg", .{ .position = .zero, .wrap_width = 24 }, &buf);
+    try testing.expectEqual(Vec2.init(0, 8), long[3].position);
+    try testing.expectEqual(Vec2.init(0, 16), long[6].position);
+    try testing.expectEqual(Vec2.init(24, 24), measure(font, "abcdefg", .{ .position = .zero, .wrap_width = 24 }));
+
+    // After the hyphen, not before it: "ab-" stays on the first line.
+    const hyphen = linesOf(font, "ab-cd", .{ .position = .zero, .wrap_width = 32 }, &buf);
+    try testing.expectEqual(@as(u21, '-'), hyphen[2].codepoint);
+    try testing.expectEqual(Vec2.init(16, 0), hyphen[2].position);
+    try testing.expectEqual(Vec2.init(0, 8), hyphen[3].position);
+
+    // One glyph wider than the width still draws, one a line.
+    try testing.expectEqual(Vec2.init(8, 16), measure(font, "ab", .{ .position = .zero, .wrap_width = 4 }));
+    // A hard break still breaks, and a width that is not a positive number wraps nothing.
+    try testing.expectEqual(Vec2.init(16, 16), measure(font, "ab\ncd", .{ .position = .zero, .wrap_width = 400 }));
+    for ([_]f32{ 0, -5, std.math.nan(f32), std.math.inf(f32) }) |w| {
+        try testing.expectEqual(Vec2.init(40, 8), measure(font, "ab cd", .{ .position = .zero, .wrap_width = w }));
+    }
+}
+
+test "leading spaces stay, and are never a break" {
+    const font = testFont();
+    var buf: [32]Placement = undefined;
+    // The paragraph's indent is kept; the long word after it breaks inside itself.
+    const placed = linesOf(font, "  abcd", .{ .position = .zero, .wrap_width = 32 }, &buf);
+    try testing.expectEqual(Vec2.init(16, 0), placed[2].position);
+    try testing.expectEqual(Vec2.init(0, 8), placed[4].position);
+}
+
+test "lines align within the wrap, or within the widest line, on whole font pixels" {
+    const font = testFont();
+    var buf: [32]Placement = undefined;
+    // Centred in 40: "ab" is 16 wide, so it moves 12; "abcd" fills its line.
+    const centred = linesOf(font, "ab\nabcd", .{ .position = .zero, .wrap_width = 40, .alignment = .center }, &buf);
+    try testing.expectEqual(Vec2.init(12, 0), centred[0].position);
+    try testing.expectEqual(Vec2.init(4, 8), centred[2].position);
+    try testing.expectEqual(Vec2.init(40, 16), measure(font, "ab\nabcd", .{ .position = .zero, .wrap_width = 40, .alignment = .center }));
+
+    // Right in the widest line when nothing wraps; scale 2 makes a font pixel 2 units.
+    const right = linesOf(font, "a\nabc", .{ .position = .zero, .scale = 2, .alignment = .right }, &buf);
+    try testing.expectEqual(Vec2.init(32, 0), right[0].position);
+    try testing.expectEqual(Vec2.init(48, 32), measure(font, "a\nabc", .{ .position = .zero, .scale = 2, .alignment = .right }));
+    // An odd room centres rounded down to a whole font pixel: 7 units of room at scale 1
+    // moves 3, never 3.5.
+    const odd = linesOf(font, "a", .{ .position = .zero, .wrap_width = 15, .alignment = .center }, &buf);
+    try testing.expectEqual(@as(f32, 3), odd[0].position.x);
+}
+
+test "wrapped scalable text breaks the same way, with no kerning across a break" {
+    var font = try kernedFont();
+    defer font.deinit(testing.allocator);
+    const face: Face = .{ .font = .none, .pixel_size = 20 };
+    var buf: [16]FacePlacement = undefined;
+
+    // "AA" is 24 wide kerned; in a width of 23 the second 'A' wraps, and on its new line it is
+    // not kerned against the first, so it starts at the left.
+    const placed = facePlacements(&font, "AA", .{ .position = .init(0, 0), .wrap_width = 23 }, .down, &buf);
+    try testing.expectEqual(Vec2.init(0, 21), placed[1].position);
+    try testing.expectEqual(Vec2.init(13, 40), measureFace(&font, face, "AA", .{ .position = .init(0, 0), .wrap_width = 23 }));
+    // At 24 they fit, kerned, exactly as unwrapped.
+    try testing.expectEqual(Vec2.init(24, 20), measureFace(&font, face, "AA", .{ .position = .init(0, 0), .wrap_width = 24 }));
+
+    // A space breaks: "A A" at 20 is "A" then "A", the space consumed.
+    const spaced = facePlacements(&font, "A A", .{ .position = .init(0, 0), .wrap_width = 20 }, .down, &buf);
+    try testing.expectEqual(@as(usize, 2), spaced.len);
+    try testing.expectEqual(Vec2.init(0, 21), spaced[1].position);
+
+    // Centred in 40, the 13-wide line moves 13 face pixels (27 of room, rounded down).
+    const centred = facePlacements(&font, "A", .{ .position = .init(0, 0), .wrap_width = 40, .alignment = .center }, .down, &buf);
+    try testing.expectEqual(Vec2.init(13, 1), centred[0].position);
+    try testing.expectEqual(Vec2.init(40, 20), measureFace(&font, face, "A", .{ .position = .init(0, 0), .wrap_width = 40, .alignment = .center }));
 }

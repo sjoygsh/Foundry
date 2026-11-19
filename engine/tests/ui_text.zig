@@ -127,6 +127,73 @@ test "the kernel and the renderer measure every string identically" {
     try testing.expect(checked >= 1000);
 }
 
+/// What wrapping adds to the corpus: spaces in runs, hyphens, words longer than any width,
+/// leading spaces and a hard break inside a wrapped line (`game-ui.md` §3).
+pub const paragraphs = [_][]const u8{
+    "The warden walks the court at night, and every beacon you light is one more it must avoid.",
+    "a  b   c    d",
+    "well-lit, half-seen, ever-watchful",
+    "supercalifragilistic",
+    "   indented start of a paragraph",
+    "first line\nsecond, which runs on long enough to wrap",
+    "ends in spaces   ",
+    "-leading hyphen and trailing-",
+    "\u{e9}t\u{e9} \u{e0} l'h\u{f4}tel",
+};
+
+/// Three wrap widths, in kernel units: narrower than most words, a phrase, a line.
+pub const wrap_widths = [_]f32{ 17, 40, 96 };
+pub const alignments = [_]ui.TextAlignment{ .left, .center, .right };
+
+fn renderAlignment(a: ui.TextAlignment) render2d.TextAlignment {
+    return switch (a) {
+        .left => .left,
+        .center => .center,
+        .right => .right,
+    };
+}
+
+test "the kernel and the renderer wrap and align every string identically" {
+    var checked: usize = 0;
+    for (cells) |cell| {
+        for ([_]f32{ 0, 2.5 }) |letter| {
+            const font = fontWith(cell, letter, 1);
+            const metrics = font.metrics();
+            for ([_]f32{ 0.5, 1, 2 }) |scale| {
+                for (wrap_widths) |width| for (alignments) |alignment| {
+                    for (corpus ++ paragraphs) |text| {
+                        const kernel = metrics.measureIn(text, scale, .{ .width = width, .alignment = alignment });
+                        const options: render2d.TextOptions = .{
+                            .position = .zero,
+                            .scale = scale,
+                            .letter_spacing = letter,
+                            .line_spacing = 1,
+                            .wrap_width = width,
+                            .alignment = renderAlignment(alignment),
+                        };
+                        const drawn = render2d.measureText(font.bitmap.font, text, options);
+                        testing.expectEqual(drawn, kernel) catch |err| {
+                            std.debug.print("wrap drift: cell {d}x{d} scale {d} width {d} {s} text \"{f}\"\n", .{
+                                cell.width, cell.height, scale, width, @tagName(alignment), std.zig.fmtString(text),
+                            });
+                            return err;
+                        };
+                        // Every glyph the walk places lies inside the box it measures.
+                        var layout: render2d.text.Layout = .initIn(font.bitmap.font, text, options, .down);
+                        while (layout.next()) |p| {
+                            try testing.expect(p.position.x >= 0 and p.position.y >= 0);
+                            try testing.expect(p.position.x + p.size.x <= kernel.x + 1e-3);
+                            try testing.expect(p.position.y + p.size.y <= kernel.y + 1e-3);
+                        }
+                        checked += 1;
+                    }
+                };
+            }
+        }
+    }
+    try testing.expect(checked >= 1000);
+}
+
 test "a font the kernel cannot see the glyphs of still measures the same" {
     // The kernel has no `glyph_count`, no `columns` and no substitute: it counts cells and
     // that is all. So the interesting case is a font whose *lookups* fail — every one of

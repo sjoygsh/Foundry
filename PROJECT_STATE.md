@@ -1,9 +1,27 @@
 # Foundry Project State
 
 **Last updated:** 2026-11-19
-**Current handoff: M44's design is proposed (`docs/design/game-ui.md`, ADR-0096–0098); awaiting the owner's acceptance of §14. Stop before Step 1.** M42's and M43's tags are not pushed. After M44, M45 resumes at its Step 10.
+**Current handoff: M44 Step 1 of 13 is done (wrapping and alignment). Stop before Step 2**, `platform` and `ui`: layers, popups, modals, tooltips and double-click (`docs/design/game-ui.md` §4). No layers, focus, motion, layouts or distance glyphs exist yet. M42's and M43's tags are not pushed. After M44, M45 resumes at its Step 10.
 
-**M44's design is proposed (2026-11-19): Game UI.** Thirteen steps: wrapping and alignment in the one text walk; layers, popups, modals, tooltips and double-click; focus and navigation from a `Nav` intent the host fills from actions; transitions stepped by a given `dt` and `foundry:ui_theme` v3; the fuller widget set; multi-line editing with selection, clipboard and undo; `foundry:ui_layout`; the box layout and `ui.Screen`; signed-distance glyphs and anchored widgets on Metal; the court's screens as layouts (with `compact`) and the owner's play; the sandbox; Windows/Vulkan; the close. ADR-0096 (layouts are content the kernel runs, ids derived from the layout's ID and node name), ADR-0097 (focus, layers and motion are kernel state, fed by intents and a given time), ADR-0098 (wrapping in the one walk, distance glyphs in the same array). No Linux run; the PC is needed at Step 12. Nothing in the table; M48 publishes it.
+**M44 Step 1 is done (2026-11-19): wrapping and alignment** (ADR-0098). The design and ADR-0096–0098 were accepted when the owner asked for Step 1, and they are in CLAUDE.md §4.1.
+- **New:**
+  - `render2d.TextOptions.wrap_width` and `alignment`, planned by one `scanLine` that both walks share through a `Probe` of their own arithmetic;
+  - `ui.Wrap`, `FontMetrics.measureIn` and the face measurer taking the wrap;
+  - `TextCommand.wrap`, `DrawList.addTextIn`, and the walker passing it through;
+  - `ui.paragraph` and `paragraphIn`.
+- **Sharpened:**
+  - a walk that neither wraps nor aligns keeps its single pass, so every old frame and pin is unchanged;
+  - spaces break only after an inked glyph;
+  - offsets round down to whole font pixels;
+  - aligned text measures its box.
+- **Proved:**
+  - the bitmap drift corpus plus nine paragraphs, at three widths and three alignments, kernel equal to renderer, every glyph inside the box;
+  - the same in a face at window scales 1 and 2;
+  - on Metal, a wrapped, centred "AA A AAA" reads back inside its 40 × 60 box, pinned at `0xe73d783b2f1e473b`.
+- **Guards:** four broken, each failing.
+- **Bar:** null 3,322/3,332, Metal 3,337/3,358, every check, the four samples, `fdt-check`, `sandbox3d-test` 83/84, `court-test` 99/101, `integration-test` 182/185, `editor-workflow`, `editor-smoke`, and `vulkan-check` for Windows and Linux.
+
+**M44's design (2026-11-19, accepted with Step 1): Game UI.** Thirteen steps: wrapping and alignment in the one text walk; layers, popups, modals, tooltips and double-click; focus and navigation from a `Nav` intent the host fills from actions; transitions stepped by a given `dt` and `foundry:ui_theme` v3; the fuller widget set; multi-line editing with selection, clipboard and undo; `foundry:ui_layout`; the box layout and `ui.Screen`; signed-distance glyphs and anchored widgets on Metal; the court's screens as layouts (with `compact`) and the owner's play; the sandbox; Windows/Vulkan; the close. ADR-0096 (layouts are content the kernel runs, ids derived from the layout's ID and node name), ADR-0097 (focus, layers and motion are kernel state, fed by intents and a given time), ADR-0098 (wrapping in the one walk, distance glyphs in the same array). No Linux run; the PC is needed at Step 12. Nothing in the table; M48 publishes it.
 
 **M43 is closed (2026-11-19): Text I.** Fonts are content: a `.ttf` compiles to `foundry:font` (`.ffnt`), Foundry parses and rasterizes it in its own Zig, `render2d` draws faces from glyph pages in one texture array, and `foundry:ui_theme` v2 names a face the kernel measures. The court's screens are drawn in Go Regular, `serif` swaps them to Roboto Slab with no code, and the sandbox shows a text panel. Proved on Metal and Windows/Vulkan; the owner played the court. Step 8 resolved `render2d.md` §10, `ui.md` §7, ADR-0024, ADR-0041, ADR-0084 and `environment.md` by dated notes, put ADR-0094/0095 in CLAUDE.md §4.1, §4.3 and §9, §14's owners in the roadmap (M44, M46, M48, M122, M145), M43's runs in `AGENTS.md`, and cleaned the PC and the Mac's scratch. No code changed, so the bar is Step 7's.
 

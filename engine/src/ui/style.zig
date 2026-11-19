@@ -53,10 +53,32 @@ pub const Color = extern struct {
 /// so the kernel stays on `core` and `platform`.
 pub const Measurer = struct {
     context: *const anyopaque,
-    /// The box `text` occupies at `scale`, in the kernel's units, exactly as it will draw.
-    measure: *const fn (context: *const anyopaque, text: []const u8, scale: f32) Vec2,
+    /// The box `text` occupies at `scale`, wrapped and aligned as `wrap` says, in the kernel's
+    /// units, exactly as it will draw.
+    measure: *const fn (context: *const anyopaque, text: []const u8, scale: f32, wrap: Wrap) Vec2,
     /// One line's height before `scale`.
     line_height: f32,
+};
+
+/// Where each line of a text sits (`game-ui.md` §3): `render2d.TextOptions.alignment`'s three
+/// cases, declared again because `ui` cannot see `render2d`.
+pub const Alignment = enum { left, center, right };
+
+/// How a text wraps and aligns: the width lines break at, in the kernel's units (zero for
+/// none), and where each line sits within it, or within the widest line when nothing wraps.
+/// The break rule is `render2d`'s, restated in `FontMetrics.measureIn` for a grid and walked by
+/// the renderer itself for a face (ADR-0098).
+pub const Wrap = struct {
+    width: f32 = 0,
+    alignment: Alignment = .left,
+
+    fn widthOf(self: Wrap) f32 {
+        return if (std.math.isFinite(self.width) and self.width > 0) self.width else 0;
+    }
+
+    fn plans(self: Wrap) bool {
+        return self.widthOf() > 0 or self.alignment != .left;
+    }
 };
 
 /// Everything the kernel needs to know about a font in order to lay text out.
@@ -94,7 +116,17 @@ pub const FontMetrics = struct {
     /// invalid byte advances one byte and counts as one glyph, because that is what the
     /// renderer will draw a substitute for. Empty text measures zero.
     pub fn measure(self: FontMetrics, text: []const u8, scale: f32) Vec2 {
-        if (self.measurer) |m| return m.measure(m.context, text, scale);
+        return self.measureIn(text, scale, .{});
+    }
+
+    /// The box `text` occupies at `scale`, wrapped and aligned. For a grid this is
+    /// `render2d.text`'s break rule by arithmetic: a line breaks at a space (the run consumed)
+    /// or after a hyphen once a later glyph would pass the width, a word wider than the width
+    /// breaks between glyphs, and `\n` always breaks. The width is the widest line, or, when it
+    /// aligns, the box the lines sit in. `engine/tests/ui_text.zig` pins the two together.
+    pub fn measureIn(self: FontMetrics, text: []const u8, scale: f32, wrap: Wrap) Vec2 {
+        if (self.measurer) |m| return m.measure(m.context, text, scale, wrap);
+        if (wrap.plans()) return self.measureLines(text, scale, wrap);
         const size = self.cell.scale(scale);
 
         var byte: usize = 0;
@@ -128,6 +160,74 @@ pub const FontMetrics = struct {
             @as(f32, @floatFromInt(lines)) * size.y +
                 @as(f32, @floatFromInt(lines - 1)) * self.line_spacing,
         );
+    }
+
+    fn measureLines(self: FontMetrics, text: []const u8, scale: f32, wrap: Wrap) Vec2 {
+        const size = self.cell.scale(scale);
+        const limit = wrap.widthOf();
+        var widest: f32 = 0;
+        var breaks: u32 = 0;
+        var glyphs = false;
+        var start: usize = 0;
+        while (true) {
+            const line = self.scanLine(text, start, size, limit);
+            widest = @max(widest, line.width);
+            glyphs = glyphs or line.glyphs;
+            if (line.end >= text.len) break;
+            breaks += 1;
+            start = line.next;
+        }
+        if (breaks == 0 and !glyphs) return .zero;
+        const lines = breaks + 1;
+        const box = if (limit > 0) limit else widest;
+        return .init(
+            if (wrap.alignment == .left) widest else @max(box, widest),
+            @as(f32, @floatFromInt(lines)) * size.y + @as(f32, @floatFromInt(lines - 1)) * self.line_spacing,
+        );
+    }
+
+    const Line = struct { end: usize, next: usize, width: f32, glyphs: bool };
+
+    /// One line of a grid from `start`: `render2d.text.scanLine` with a cell's arithmetic.
+    fn scanLine(self: FontMetrics, text: []const u8, start: usize, size: Vec2, limit: f32) Line {
+        var byte = start;
+        var column: u32 = 0;
+        var right: f32 = 0;
+        var inked = false;
+        var glyphs = false;
+        var opportunity: ?Line = null;
+        var space: ?struct { end: usize, width: f32 } = null;
+        while (byte < text.len) {
+            const at = byte;
+            const first = text[byte];
+            if (first == '\n') return .{ .end = at, .next = byte + 1, .width = right, .glyphs = glyphs };
+            if (first == '\r') {
+                byte += 1;
+                continue;
+            }
+            byte += glyphLength(text, byte);
+            const edge = @as(f32, @floatFromInt(column)) * (size.x + self.letter_spacing) + size.x;
+            if (first == ' ') {
+                if (space == null and inked) space = .{ .end = at, .width = right };
+                column += 1;
+                right = @max(right, edge);
+                glyphs = true;
+                continue;
+            }
+            if (space) |s| {
+                opportunity = .{ .end = s.end, .next = at, .width = s.width, .glyphs = true };
+                space = null;
+            }
+            if (limit > 0 and inked and edge > limit) {
+                return opportunity orelse .{ .end = at, .next = at, .width = right, .glyphs = true };
+            }
+            column += 1;
+            right = @max(right, edge);
+            inked = true;
+            glyphs = true;
+            if (first == '-') opportunity = .{ .end = byte, .next = byte, .width = right, .glyphs = true };
+        }
+        return .{ .end = text.len, .next = text.len, .width = right, .glyphs = glyphs };
     }
 
     /// How many bytes one glyph consumes. A malformed sequence consumes exactly one, so a
@@ -239,7 +339,7 @@ test "a multi-byte codepoint is one glyph, and an invalid byte is one glyph" {
 test "a measurer, when set, measures and sets the line height, and the grid is not read" {
     const Fake = struct {
         width: f32,
-        fn measure(context: *const anyopaque, text: []const u8, scale: f32) Vec2 {
+        fn measure(context: *const anyopaque, text: []const u8, scale: f32, _: Wrap) Vec2 {
             const self: *const @This() = @ptrCast(@alignCast(context));
             return .init(self.width * @as(f32, @floatFromInt(text.len)) * scale, 13 * scale);
         }
@@ -249,4 +349,20 @@ test "a measurer, when set, measures and sets the line height, and the grid is n
     try testing.expectEqual(Vec2.init(18, 26), m.measure("abc", 2));
     try testing.expectEqual(@as(f32, 13), m.lineHeight());
     try testing.expectEqual(@as(f32, 8), testMetrics().lineHeight());
+}
+
+test "a grid wraps and aligns by render2d's rule" {
+    const m = testMetrics();
+    // "aa bb" fills 40 exactly; "cc" wraps, the run of spaces consumed.
+    try testing.expectEqual(Vec2.init(40, 16), m.measureIn("aa bb   cc", 1, .{ .width = 40 }));
+    // A long word breaks inside itself; one glyph wider than the width still takes a line.
+    try testing.expectEqual(Vec2.init(24, 24), m.measureIn("abcdefg", 1, .{ .width = 24 }));
+    try testing.expectEqual(Vec2.init(8, 16), m.measureIn("ab", 1, .{ .width = 4 }));
+    // Aligned, the box is the wrap, or the widest line when nothing wraps.
+    try testing.expectEqual(Vec2.init(40, 16), m.measureIn("ab\nabcd", 1, .{ .width = 40, .alignment = .center }));
+    try testing.expectEqual(Vec2.init(48, 32), m.measureIn("a\nabc", 2, .{ .alignment = .right }));
+    // Neither wrapping nor aligning is the measure that was always there.
+    try testing.expectEqual(m.measure("ab cd\nef", 1), m.measureIn("ab cd\nef", 1, .{ .width = -1 }));
+    try testing.expectEqual(Vec2.zero, m.measureIn("", 1, .{ .width = 10 }));
+    try testing.expectEqual(Vec2.init(0, 16), m.measureIn("\n", 1, .{ .width = 10 }));
 }

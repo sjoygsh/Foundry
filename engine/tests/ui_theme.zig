@@ -505,6 +505,34 @@ test "the kernel's widgets draw in a face, and the corpus measures as it draws" 
             }
         };
 
+        // Wrapped and aligned, the walk the kernel measures is the walk the walker draws, at
+        // three widths and three alignments (`game-ui.md` §3), and every glyph lies inside it.
+        const ui_text = @import("ui_text.zig");
+        for (ui_text.corpus ++ ui_text.paragraphs) |text| for (ui_text.wrap_widths) |width| for (ui_text.alignments) |alignment| {
+            const wrap: ui.Wrap = .{ .width = width * 2, .alignment = alignment };
+            const kernel = theme.style.font.measureIn(text, 1, wrap);
+            var placed = face.at(.zero, 1);
+            placed.options.wrap_width = wrap.width;
+            placed.options.alignment = switch (alignment) {
+                .left => .left,
+                .center => .center,
+                .right => .right,
+            };
+            try testing.expectEqual(render2d.measureFace(font.font, placed.face, text, placed.options), kernel);
+
+            var list: ui.DrawList = .{};
+            defer list.deinit(stack.gpa);
+            try list.addTextIn(stack.gpa, .init(30, 40), text, .white, 1, wrap);
+            try stack.renderer.begin(.{ .camera = .{ .viewport = .init(0, 0, 1280, 720) } });
+            try app.drawUi(&list, &stack.renderer, theme.font, .screen, theme.drawOptions(0));
+            for (stack.renderer.batcher.items.items) |item| {
+                const sp = item.sprite;
+                try testing.expect(sp.position.x >= 30 and sp.position.y >= 40);
+                try testing.expect(sp.position.x + sp.size.x <= 30 + kernel.x + 1e-3);
+                try testing.expect(sp.position.y + sp.size.y <= 40 + kernel.y + 1e-3);
+            }
+        };
+
         // A label laid out by the kernel and drawn by the walker, in the face, at the
         // vertical centre the kernel's line height gives it.
         var ctx: ui.Context = .init(stack.gpa, theme.style);

@@ -151,10 +151,11 @@ pub const Face = struct {
         options: render2d.TextOptions,
     };
 
-    fn measureThrough(context: *const anyopaque, text: []const u8, scale: f32) core.math.Vec2 {
+    fn measureThrough(context: *const anyopaque, text: []const u8, scale: f32, wrap: ui.Wrap) core.math.Vec2 {
         const self: *const Face = @ptrCast(@alignCast(context));
         const font = render2d.resolveFont(self.assets, self.face.font) orelse return .zero;
-        const placed = self.at(.zero, scale);
+        var placed = self.at(.zero, scale);
+        wrapInto(&placed.options, wrap);
         return render2d.measureFace(font.font, placed.face, text, placed.options);
     }
 };
@@ -338,17 +339,22 @@ pub fn draw(
             }
         },
         .text => |c| switch (font) {
-            .bitmap => |b| try r.drawText(b.font, list.textOf(c.text), .{
-                .position = c.at,
-                .scale = c.scale,
-                .tint = tintOf(c.color),
-                .layer = options.layer,
-                .letter_spacing = b.letter_spacing,
-                .line_spacing = b.line_spacing,
-            }),
+            .bitmap => |b| {
+                var text_options: render2d.TextOptions = .{
+                    .position = c.at,
+                    .scale = c.scale,
+                    .tint = tintOf(c.color),
+                    .layer = options.layer,
+                    .letter_spacing = b.letter_spacing,
+                    .line_spacing = b.line_spacing,
+                };
+                wrapInto(&text_options, c.wrap);
+                try r.drawText(b.font, list.textOf(c.text), text_options);
+            },
             .face => |f| {
                 const placed = f.at(c.at, c.scale);
                 var text_options = placed.options;
+                wrapInto(&text_options, c.wrap);
                 text_options.tint = tintOf(c.color);
                 text_options.layer = options.layer;
                 // A font that no longer resolves draws nothing, without a word, because this
@@ -380,6 +386,18 @@ pub fn draw(
                 if (depth < max_clip_depth) try r.setClip(open[depth]);
             }
         },
+    };
+}
+
+/// The kernel's wrap, as `render2d` takes it: the same width in the same units, and the same
+/// three alignments, passed through and never recomputed, so a line breaks where it was
+/// measured to (`game-ui.md` §3).
+fn wrapInto(options: *render2d.TextOptions, wrap: ui.Wrap) void {
+    options.wrap_width = wrap.width;
+    options.alignment = switch (wrap.alignment) {
+        .left => .left,
+        .center => .center,
+        .right => .right,
     };
 }
 
@@ -626,6 +644,24 @@ test "a rectangle becomes one sprite and a label becomes its glyphs" {
     try testing.expectEqual(@as(u32, 4), stats.glyphs);
     // The fill, plus one sprite per glyph: a glyph is a sprite, here as everywhere.
     try testing.expectEqual(@as(u32, 5), stats.sprites);
+}
+
+test "a wrapped, aligned text command draws where the kernel measured it" {
+    var fx = try Fixture.init();
+    defer fx.deinit();
+
+    try fx.beginFrame();
+    // Eight-unit cells in 40: "aa bb" fills the first line, "cc" is centred on the second.
+    try fx.ctx.list.addTextIn(testing.allocator, .init(10, 10), "aa bb cc", .white, 1, .{ .width = 40, .alignment = .center });
+    try draw(&fx.ctx.list, &fx.renderer, fx.font, .screen, .{});
+    // Against the first glyph, whatever point of a glyph's sprite its position names: the last
+    // 'c' is one line down (a cell and the fixture's 4 of line spacing), and 12 + 8 to the
+    // right of where the first 'a' began.
+    const items = fx.renderer.batcher.items.items;
+    const first = items[0].sprite.position;
+    const last = items[items.len - 1].sprite.position;
+    try testing.expectEqual(core.math.Vec2.init(first.x + 12 + 8, first.y + 8 + 4), last);
+    try fx.endFrame();
 }
 
 test "a clip in the list becomes a batch break" {

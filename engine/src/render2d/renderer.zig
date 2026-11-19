@@ -2968,6 +2968,88 @@ test "scalable text is drawn by the glyph pipeline, one batch a run, and a sprit
     try testing.expectEqual(@as(usize, 3), quad);
 }
 
+test "a wrapped, centred paragraph reads back its pinned frame, inside its measured box" {
+    const gpa = testing.allocator;
+    var font = try GlyphTestFont.initKerned();
+    defer font.deinit();
+    const size = 64;
+    const device = try rhi.Device.init(gpa, .{ .surface_size = .{ .width = size, .height = size } });
+    defer device.deinit();
+    var renderer = try Renderer.init(gpa, device, .{});
+    defer renderer.deinit();
+    const readback = try device.createBuffer(.{ .size = size * size * 4, .usage = .{ .copy_dst = true }, .memory = .readback });
+    defer device.destroyBuffer(readback);
+
+    // At 20 px in a width of 40 the words break "AA" / "A" / "AAA" (game-ui.md §3): each a
+    // line, each centred on a whole pixel.
+    const options: TextOptions = .{ .position = .init(12, 2), .tint = .white, .wrap_width = 40, .alignment = .center };
+    const text = "AA A AAA";
+    try renderer.begin(.{ .camera = .{ .viewport = .init(0, 0, size, size) } });
+    try renderer.setView(.screen);
+    try renderer.drawGlyphs(font.ref(), 20, text, options);
+
+    const ctx = try device.beginFrame();
+    const cmd = try device.beginCommandBuffer();
+    try renderer.prepare(cmd, ctx);
+    const pass = try cmd.beginRenderPass(.{
+        .label = "paragraph frame",
+        .color = &.{.{
+            .texture = ctx.surface_texture,
+            .load = .{ .clear = .{ .color = .{ 0, 0, 0, 1 } } },
+            .store = .store,
+            .initial_state = .undefined,
+            .final_state = .present,
+        }},
+    });
+    try renderer.record(pass);
+    pass.end();
+    try cmd.textureBarrier(&.{.{ .texture = ctx.surface_texture, .from = .present, .to = .copy_src }});
+    try cmd.copyTextureToBuffer(.{ .src = ctx.surface_texture, .size = .{ .width = size, .height = size }, .dst = readback });
+    try cmd.textureBarrier(&.{.{ .texture = ctx.surface_texture, .from = .copy_src, .to = .present }});
+    try cmd.submit();
+    try device.endFrame();
+    // Six 'A's; the two spaces at the breaks are consumed, not drawn.
+    try testing.expectEqual(@as(u32, 6), renderer.frameStats().glyphs);
+    if (rhi.backend == .null) {
+        try testing.expectEqual(@as(usize, 0), device.violationCount());
+        return;
+    }
+    device.waitIdle();
+
+    const box = text_mod.measureFace(&font.font, .{ .font = .none, .pixel_size = 20 }, text, options);
+    try testing.expectEqual(core.math.Vec2.init(40, 60), box);
+    const bytes = try device.mapBuffer(readback);
+    defer device.unmapBuffer(readback);
+    var lit: usize = 0;
+    // Each line's lit columns, to see each centred.
+    var rows_min = [_]usize{size} ** 3;
+    var rows_max = [_]usize{0} ** 3;
+    for (0..size) |y| for (0..size) |x| {
+        const texel = bytes[(y * size + x) * 4 ..][0..4];
+        if (texel[0] == 0 and texel[1] == 0 and texel[2] == 0) continue;
+        lit += 1;
+        try testing.expect(x >= 12 and x < 12 + 40);
+        try testing.expect(y >= 2 and y < 2 + 60);
+        const line = (y - 2) / 20;
+        rows_min[line] = @min(rows_min[line], x);
+        rows_max[line] = @max(rows_max[line], x);
+    };
+    try testing.expect(lit > 0);
+    // Lines 24, 13 and 34 wide in 40 move 8, 13 and 3 (rounded down). The ink is centred to
+    // within two pixels: rounding down, and a glyph's ink reaching a pixel past its advance.
+    for (rows_min, rows_max) |lo, hi| {
+        const left: i64 = @intCast(lo - 12);
+        const right: i64 = @intCast(12 + 40 - 1 - hi);
+        try testing.expect(@abs(right - left) <= 2);
+    }
+    try testing.expectEqual([3]usize{ 20, 25, 15 }, rows_min);
+    const pin: ?u64 = switch (rhi.backend) {
+        .metal => 0xe73d783b2f1e473b,
+        else => null,
+    };
+    if (pin) |hash| try testing.expectEqual(hash, std.hash.Wyhash.hash(0, bytes[0 .. size * size * 4]));
+}
+
 test "a kerned two-line string reads back its pinned frame, inside its measured box" {
     const gpa = testing.allocator;
     var font = try GlyphTestFont.initKerned();
