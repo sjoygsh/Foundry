@@ -1,7 +1,14 @@
 # Foundry Project State
 
-**Last updated:** 2026-11-18
-**Current handoff: M43 Step 6 is complete; the owner played the court on 2026-11-19. Stop before Step 7**, Windows/Vulkan on the PC (`scripts/m43/windows.ps1`, the `glyph_fragment` profile and frame pin, the suites under validation, the court and sandbox windowed). M42 is complete (tag `m42`, not pushed). After M43 come M44, then M45 at its Step 10 (ADR-0091).
+**Last updated:** 2026-11-19
+**Current handoff: M43 Step 7 is complete (2026-11-19). Stop before Step 8**, M43's close: the dated notes in `render2d.md`, `ui.md`, ADR-0024, ADR-0041, ADR-0084 and `environment.md`; ADR-0094/0095 into §4.1, §4.3 and §9; §14's owners into the roadmap; `AGENTS.md`'s runs; cleaning the PC (`%USERPROFILE%\src\Foundry-m43` and `%USERPROFILE%\m43`, the install's read-only ACL reset first); tag `m43`. M42 is complete (tag `m42`, not pushed). After M43 come M44, then M45 at its Step 10 (ADR-0091).
+
+**M43 Step 7 is done (2026-11-19): text on Windows/Vulkan.**
+- **New:** `scripts/m43/` (setup, `windows.ps1` build and desktop modes, launch), in M42's shape; the glyph frame test compares every backend with Metal's frame (`render2d/testdata/glyph_frame.gray`) within 3/255 a channel, and pins Vulkan's frame, `0xcb5c44c3f6fc4bf9`, beside Metal's.
+- **Sharpened:** the page readbacks are exact on Vulkan too, so only a drawn frame takes the tolerance; the `glyph_fragment` profile ran for the first time; the PC draws at a pixel scale of 1 (14 px), the M5 at 2.
+- **Proved on the Arc A750:** null 3,285/3,304 (19 skips); Vulkan under validation 3,587/3,617 (30 skips), and 3,347/3,377 with the pin; `court-test` and `integration-test` at ReleaseSafe 280/285; the install's content identical to the Mac's but for `orbiter`'s native library. Windowed from a relocated read-only install, each also under validation: the court's win, caught and fell, and its win with `serif`, no frame skipped, no glyph dropped, every replay matched, frame work 0.56/0.66 ms on the win; the sandbox 900 frames, 783,270 glyphs, none dropped. The validation logs are clean.
+- **Guard broken, failing:** the Metal reference off by 4 in one byte.
+- **Bar (Mac):** null 3,294/3,304 (ten skips), Metal 3,327/3,348 (21 skips), every check, the four samples, `fdt-check`, `sandbox3d-test` 83/84, `court-test` 99/101, `integration-test` 176/184, `editor-workflow`, `editor-smoke`, `vulkan-check` for Windows and Linux.
 
 **M43 Step 6 is done (2026-11-18; the owner played the court 2026-11-19 and won, its text in the court's font, nothing dropped): the samples, on Metal.**
 - **New:** the court's `fonts/body.ttf` (Go Regular) and `court:ui.theme` v2 at 14 points, resolved at the window's scale and again when it changes; `serif`, a content-only mod overriding `court:fonts.body` with Roboto Slab; the sandbox's text panel in `sandbox:fonts.slab` (five sizes, kerned pairs, Latin-1, `.notdef`); both samples report their text at exit and fail a dropped glyph; `THIRD_PARTY_LICENSES/roboto-slab.md`, and Go fonts now distributed.

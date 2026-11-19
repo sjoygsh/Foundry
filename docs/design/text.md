@@ -945,3 +945,70 @@ dropped; frame work 1.51 / 2.58 ms. Step 6's exit criterion is met.
   176 of 184.
 - Content changed, so `dist` staged both the court and the sandbox. No Vulkan code or shader
   changed, so there was no Vulkan check.
+
+## Resolution — Step 7: Windows/Vulkan (2026-11-19)
+
+**What exists now:**
+- **`scripts/m43/`**, in M42's shape, run from a scratch folder on the PC:
+  - `m43-setup.ps1` clones the repository and checks out the Mac's commit from a bundle;
+  - `windows.ps1 -Mode build` runs the suites, the release tests and a relocated, read-only
+    ReleaseSafe install;
+  - `windows.ps1 -Mode desktop`, started by `m43-launch.ps1` from a scheduled task, runs the
+    samples windowed from that install.
+- **The glyph frame is compared across backends.** `testdata/glyph_frame.gray` is Metal's
+  64×64 frame of the kerned "AA\nC", one byte a pixel: the tint is white over black, so the
+  frame is grey, and Metal's red, green and blue were checked equal before it was kept.
+  - On every device backend, each channel of every pixel must be within 3/255 of it, and
+    alpha 255. This is the exit's "every readback within ±3/255".
+  - Each backend's frame is also pinned: Metal's `0xd0cd82defcf10cf0`, as Step 4 left it, and
+    now Vulkan's `0xcb5c44c3f6fc4bf9`, on the Arc A750.
+  - The two frames are not equal, but they are within the tolerance.
+
+**§11, sharpened:**
+- **The page readbacks needed no tolerance.** A page read back from the device is its CPU
+  shadow, byte for byte, on Vulkan as on Metal (Step 3's test, unchanged). Only a drawn frame,
+  which samples and blends, differs between backends, so only the frame takes the ±3.
+- **The `glyph_fragment` profile compiled and validated.** It is the first time the GLSL glyph
+  stage and its 2D-arrayed binding ran: Steps 3 and 4 could only compile them on the Mac.
+- **The PC draws at a pixel scale of 1.** The court's theme resolved at 14 pixels, not the
+  M5's 28, so the PC proves the unscaled path and the Mac the scaled one.
+
+**Proved on the PC** (Windows 11, Intel Arc A750, Vulkan SDK 1.4.357.0), from `5cb6998` with
+this step's two files overlaid and hash-checked:
+- **Suites:**
+  - null 3,285/3,304 (19 skipped, Windows-conditional);
+  - `test` and `vulkan-test` on Vulkan under validation, synchronization included,
+    3,587/3,617 (30 skipped). The glyph pages read back as their shadows, and the frame
+    reads within ±3/255 of Metal's;
+  - `court-test` and `integration-test` at ReleaseSafe on Vulkan, 280/285 (5 skipped);
+  - with Vulkan's pin in place, `test` on Vulkan again, 3,347/3,377 (30 skipped).
+- **The install's content matches the Mac's.** 235 of 236 files in `content/` are identical,
+  by SHA-256. The one that differs is the `orbiter` mod's native library, a `.dll` on Windows and
+  a `.dylib` on the Mac.
+- **Windowed, from the relocated install, each run also repeated under validation:**
+
+| Run | Face | Frames | Frame work, median / p95 | Text |
+| --- | --- | --- | --- | --- |
+| The court, scripted win | `court:fonts.body` from `court:content`, 14 px | 2,428, none skipped | 0.56 / 0.66 ms | 182,583 glyphs, 72 rasterized, one page, none dropped |
+| The court, caught | the same | 78, none skipped | 0.55 / 1.75 ms | 11,728 glyphs, none dropped |
+| The court, fell | the same | 177, none skipped | 0.57 / 1.28 ms | 26,556 glyphs, none dropped |
+| The court with `serif`, scripted win | the same ID from `serif:content` | 2,427, none skipped | 0.56 / 0.61 ms | 182,433 glyphs, 72 rasterized, none dropped |
+| The sandbox | `sandbox:fonts.slab`, five sizes | 900 | — | 783,270 glyphs in all, 79 rasterized, one page, none dropped |
+
+  - Every ending's replay matched a fresh simulation, tick for tick.
+  - The validation logs hold only the layer's start-up information.
+  - The install was unchanged afterwards, and no run wrote preferences.
+
+**Guard broken, failing:** one byte of the Metal reference raised by 4 failed the frame test
+on Metal. Restored byte-identical.
+
+**Bar, on the Mac:**
+- The null suite ran 3,294 of 3,304 tests (ten skipped) and the Metal suite 3,327 of 3,348
+  (21 skipped).
+- `zig fmt`, every check and the four headless samples passed, as did `fdt-check`,
+  `editor-workflow` and `editor-smoke`.
+- `sandbox3d-test` ran 83 of 84 tests, `court-test` 99 of 101 and `integration-test` on Metal
+  176 of 184.
+- A shader's test changed, so `vulkan-check` ran for Windows and Linux, and passed. No content
+  changed, so there was no `dist`.
+

@@ -3039,6 +3039,22 @@ test "a kerned two-line string reads back its pinned frame, inside its measured 
     try testing.expect(min_x >= 5 and max_x < 5 + 24);
     try testing.expect(min_y >= 6 and max_y < 6 + 40);
     try testing.expectEqual(@as(usize, 5 + 23), max_x);
-    // Metal's frame, pinned. Vulkan's is pinned in Step 7, on the PC.
-    if (rhi.backend == .metal) try testing.expectEqual(@as(u64, 0xd0cd82defcf10cf0), std.hash.Wyhash.hash(0, bytes[0 .. size * size * 4]));
+    // Every backend draws Metal's frame within 3/255 a channel (text.md Step 7's exit). The
+    // tint is white over black, so the frame is grey: `testdata/glyph_frame.gray` is its one
+    // channel, read back on Metal.
+    const reference = @embedFile("testdata/glyph_frame.gray");
+    var worst: u8 = 0;
+    for (0..size * size) |i| {
+        const texel = bytes[i * 4 ..][0..4];
+        for (texel[0..3]) |channel| worst = @max(worst, @max(channel, reference[i]) - @min(channel, reference[i]));
+        try testing.expectEqual(@as(u8, 255), texel[3]);
+    }
+    try testing.expect(worst <= 3);
+    // And each backend's own frame, pinned: Vulkan's on the Arc A750 (text.md Step 7).
+    const pin: ?u64 = switch (rhi.backend) {
+        .metal => 0xd0cd82defcf10cf0,
+        .vulkan => 0xcb5c44c3f6fc4bf9,
+        else => null,
+    };
+    if (pin) |hash| try testing.expectEqual(hash, std.hash.Wyhash.hash(0, bytes[0 .. size * size * 4]));
 }
