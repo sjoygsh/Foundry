@@ -21,6 +21,7 @@ const Rect = core.math.Rect;
 const Vec2 = core.math.Vec2;
 const Id = @import("id.zig").Id;
 const Input = @import("input.zig").Input;
+const Nav = @import("input.zig").Nav;
 const draw = @import("draw.zig");
 const layout = @import("layout.zig");
 const Skin = @import("skin.zig").Skin;
@@ -54,6 +55,24 @@ pub const Interaction = struct {
     /// window system's click count (`platform.MouseState.clicks`), so the user's own
     /// double-click setting decides it and the kernel keeps no timer (ADR-0097).
     double_clicked: bool = false,
+};
+
+/// What a focusable widget learns about navigation from `Context.focusable`.
+pub const Focus = struct {
+    /// Navigation is on this widget.
+    focused: bool = false,
+    /// `accept` was pressed with focus here: what a pointer click would have been. Consumed.
+    accept: bool = false,
+};
+
+/// A direction or edge of `Nav` a focused widget may take for itself (`Context.takeNav`).
+pub const NavIntent = enum { up, down, left, right, next, previous, accept, back };
+
+/// One widget that can take focus this frame, in description order.
+const Focusable = struct {
+    id: Id,
+    bounds: Rect,
+    rank: u8,
 };
 
 /// How many popups may be open inside one another (`game-ui.md` §4). A ninth is refused with
@@ -173,6 +192,37 @@ pub const Context = struct {
     /// The widget the last press went down on, so a double-click is one on the same widget.
     last_press: Id = .none,
 
+    // -- focus and navigation (`game-ui.md` §5) ---------------------------------------------
+
+    /// Every widget that could take focus this frame, in description order with its rank.
+    focusables: std.ArrayList(Focusable) = .empty,
+    /// The intents a focused widget took for itself this frame, so focus does not also move.
+    nav_taken: Nav = .{},
+    /// The focus ring shows: set by a navigation intent, cleared when the pointer moves, so a
+    /// mouse user never sees it and a pad user always does.
+    focus_visible: bool = false,
+    /// Moving the pointer onto a focusable widget moves the focus to it: the host's switch,
+    /// for a game menu whose rows highlight under the pointer. A resting pointer never holds
+    /// the focus against the keys.
+    focus_follows_pointer: bool = false,
+    /// The widget consuming typing and the arrows: a field taken by a press or by `accept`.
+    /// Always the focused widget or none.
+    editing: Id = .none,
+    /// `back` reached the game this frame: no popup took it and nothing was being edited.
+    back_requested: bool = false,
+    /// How long focus has been where it is, in `Input.dt` seconds: a tooltip's delay for a
+    /// pad user.
+    focus_time: f32 = 0,
+    /// Where the pointer was last frame, so a frame knows whether it moved.
+    last_pointer: Vec2 = .{},
+    pointer_moved: bool = false,
+    /// The highest rank any focusable reached last frame, and, per rank, the widget focus left
+    /// when a popup of that rank took it, to give it back when the popup closes.
+    last_top_rank: u8 = 0,
+    return_to: [max_popups + 1]Id = @splat(.none),
+    /// The innermost popup described this frame: what `back` closes.
+    top_popup: Id = .none,
+
     pub fn init(gpa: Allocator, style: Style) Context {
         return .{ .gpa = gpa, .style = style };
     }
@@ -182,6 +232,7 @@ pub const Context = struct {
         self.regions.deinit(self.gpa);
         self.seen.deinit(self.gpa);
         self.states.deinit(self.gpa);
+        self.focusables.deinit(self.gpa);
         self.* = undefined;
     }
 
@@ -203,6 +254,16 @@ pub const Context = struct {
         self.next_hot_rank = 0;
         self.block_rank = 0;
         self.last_widget = .none;
+        self.focusables.clearRetainingCapacity();
+        self.nav_taken = .{};
+        self.back_requested = false;
+        self.top_popup = .none;
+        self.pointer_moved = !std.meta.eql(input.pointer, self.last_pointer);
+        self.last_pointer = input.pointer;
+        // The ring follows the hand in use: hidden by a moving pointer, shown by navigation,
+        // and decided before the frame's widgets draw it.
+        if (self.pointer_moved) self.focus_visible = false;
+        if (input.nav.any()) self.focus_visible = true;
         self.list.reset();
         self.regions.reset(.init(viewport, .vertical, self.style.spacing, .root));
         self.seen.clearRetainingCapacity();
@@ -259,6 +320,7 @@ pub const Context = struct {
         // rest of focus handling is tab order, and `ui.md` §14 leaves that out of M6.
         if (self.input.pointerPressed() and candidate.isNone()) {
             self.focus = .none;
+            self.editing = .none;
             self.last_press = .none;
         }
 
@@ -266,8 +328,12 @@ pub const Context = struct {
         // a slider drag. Otherwise the topmost widget the pointer reached becomes hot.
         self.hot = if (self.active.isNone()) candidate else self.active;
 
+        const focus_before = self.focus;
+        self.navigate(candidate);
+
         // How long the hot widget has been hot, in the caller's seconds: a tooltip's delay.
         const dt = if (std.math.isFinite(self.input.dt) and self.input.dt > 0) self.input.dt else 0;
+        self.focus_time = if (self.focus == focus_before and !self.focus.isNone()) self.focus_time + dt else 0;
         if (!self.hot.isNone() and self.hot == self.hover) {
             self.hover_time += dt;
         } else {
@@ -373,6 +439,7 @@ pub const Context = struct {
         self.hot = .none;
         self.active = .none;
         self.focus = .none;
+        self.editing = .none;
         self.next_hot = .none;
         self.pointer_blocked = false;
         self.keyboard_blocked = false;
@@ -499,6 +566,187 @@ pub const Context = struct {
         self.keyboard_blocked = true;
     }
 
+    // -- focus and navigation ------------------------------------------------------------
+
+    /// Declare that `id`, answered by `interaction` and occupying `bounds`, can take focus,
+    /// and learn what navigation does to it. Every widget that can be acted on calls this
+    /// after `interact`; a label or an image never does. A disabled or duplicate widget is
+    /// not focusable. Draws the focus ring around it when it is focused and the ring shows.
+    pub fn focusable(self: *Context, id: Id, bounds: Rect, interaction: Interaction) Allocator.Error!Focus {
+        if (id.isNone() or interaction.disabled or interaction.duplicate) return .{};
+        self.focusables.append(self.gpa, .{ .id = id, .bounds = bounds, .rank = self.popup_depth }) catch {
+            // Losing one widget's place in the focus order under memory pressure is better
+            // than losing the widget.
+            log.warn("out of memory recording the focus order; widget 0x{x:0>16} is not focusable this frame", .{id.bits()});
+        };
+        if (self.focus != id) return .{};
+        if (self.focus_visible) try self.drawRing(bounds);
+        return .{ .focused = true, .accept = self.takeNav(id, .accept) };
+    }
+
+    /// Take one of this frame's intents for the focused widget `id`, so focus does not also
+    /// move by it: a slider takes `left` and `right`, a field being edited takes the arrows.
+    /// False when `id` is not focused, the intent was not pressed, or something took it first.
+    pub fn takeNav(self: *Context, id: Id, intent: NavIntent) bool {
+        if (id.isNone() or self.focus != id) return false;
+        switch (intent) {
+            inline else => |tag| {
+                const name = @tagName(tag);
+                if (!@field(self.input.nav, name) or @field(self.nav_taken, name)) return false;
+                @field(self.nav_taken, name) = true;
+                return true;
+            },
+        }
+    }
+
+    /// Put the focus on `id` now: a screen's first control, or a layout's named node.
+    pub fn setFocus(self: *Context, id: Id) void {
+        self.focus = id;
+        if (self.editing != id) self.editing = .none;
+    }
+
+    pub fn isEditing(self: *const Context, id: Id) bool {
+        return self.editing == id and !id.isNone();
+    }
+
+    /// `id` takes typing and the arrows until `endEditing`, focus leaving it, or `back`.
+    pub fn beginEditing(self: *Context, id: Id) void {
+        self.focus = id;
+        self.editing = id;
+    }
+
+    pub fn endEditing(self: *Context) void {
+        self.editing = .none;
+    }
+
+    /// `back` reached the game this frame: no popup closed and no edit ended. What a game
+    /// reads after `end` to pop its own screen.
+    pub fn backRequested(self: *const Context) bool {
+        return self.back_requested;
+    }
+
+    /// Move the focus at `end`, by this frame's intents, over this frame's focusable widgets.
+    fn navigate(self: *Context, hot: Id) void {
+        const nav = self.input.nav;
+        const all = self.focusables.items;
+        var top: u8 = 0;
+        for (all) |f| top = @max(top, f.rank);
+        const here = self.indexOf(self.focus, top);
+
+        // A popup took the stage: remember where focus was, and move it inside. A popup closed:
+        // give the focus back to what opened it, if that is still here.
+        if (top > self.last_top_rank) {
+            self.return_to[top] = self.focus;
+            if (here == null) self.focus = self.firstAt(top);
+        } else if (top < self.last_top_rank and here == null) {
+            const back_to = self.return_to[self.last_top_rank];
+            if (self.indexOf(back_to, top) != null) self.focus = back_to;
+        }
+        self.last_top_rank = top;
+
+        // `back` closes the innermost popup before it reaches the game.
+        if (nav.back and !self.nav_taken.back) {
+            if (!self.top_popup.isNone()) self.closePopup(self.top_popup) else self.back_requested = true;
+        }
+
+        if (self.indexOf(self.focus, top)) |at| {
+            if (nav.next and !self.nav_taken.next) {
+                self.focus = self.nthAt(top, at, 1);
+            } else if (nav.previous and !self.nav_taken.previous) {
+                self.focus = self.nthAt(top, at, -1);
+            } else if (self.direction()) |dir| {
+                if (self.nearest(all[at], dir, top)) |to| self.focus = to;
+            }
+        } else if (nav.next or (self.direction() != null)) {
+            self.focus = self.firstAt(top);
+        } else if (nav.previous) {
+            self.focus = self.lastAt(top);
+        }
+
+        if (self.focus_follows_pointer and self.pointer_moved and self.indexOf(hot, top) != null) self.focus = hot;
+        if (self.editing != self.focus) self.editing = .none;
+    }
+
+    /// The direction pressed and not taken, as a unit vector in screen space (+y down).
+    fn direction(self: *const Context) ?Vec2 {
+        const nav = self.input.nav;
+        const taken = self.nav_taken;
+        if (nav.up and !taken.up) return .init(0, -1);
+        if (nav.down and !taken.down) return .init(0, 1);
+        if (nav.left and !taken.left) return .init(-1, 0);
+        if (nav.right and !taken.right) return .init(1, 0);
+        return null;
+    }
+
+    /// The focusable of rank `top` nearest `from` in direction `dir`: its centre within 45° of
+    /// the direction, scored by the distance along it plus twice the distance across it, ties
+    /// to description order. Null when nothing lies that way, and the focus stays.
+    fn nearest(self: *const Context, from: Focusable, dir: Vec2, top: u8) ?Id {
+        const origin = centre(from.bounds);
+        var best: ?Id = null;
+        var best_score: f32 = std.math.inf(f32);
+        for (self.focusables.items) |f| {
+            if (f.rank != top or f.id == from.id) continue;
+            const delta = centre(f.bounds).sub(origin);
+            const along = delta.dot(dir);
+            const across = @abs(delta.x * dir.y - delta.y * dir.x);
+            if (!(along > 0) or across > along) continue;
+            const score = along + 2 * across;
+            if (score < best_score) {
+                best_score = score;
+                best = f.id;
+            }
+        }
+        return best;
+    }
+
+    fn indexOf(self: *const Context, id: Id, top: u8) ?usize {
+        if (id.isNone()) return null;
+        for (self.focusables.items, 0..) |f, i| if (f.rank == top and f.id == id) return i;
+        return null;
+    }
+
+    fn firstAt(self: *const Context, top: u8) Id {
+        for (self.focusables.items) |f| if (f.rank == top) return f.id;
+        return .none;
+    }
+
+    fn lastAt(self: *const Context, top: u8) Id {
+        var last: Id = .none;
+        for (self.focusables.items) |f| if (f.rank == top) {
+            last = f.id;
+        };
+        return last;
+    }
+
+    /// The focusable of rank `top` one place from the one at `at`, forward when `by` is positive, wrapping.
+    fn nthAt(self: *const Context, top: u8, at: usize, by: i2) Id {
+        const items = self.focusables.items;
+        var i = at;
+        for (0..items.len) |_| {
+            i = if (by > 0) (i + 1) % items.len else (i + items.len - 1) % items.len;
+            if (items[i].rank == top) return items[i].id;
+        }
+        return items[at].id;
+    }
+
+    /// The ring around a focused widget: the theme's `focus` part when it has one, otherwise
+    /// a frame of the focus colour just outside the widget, so it never covers the widget.
+    fn drawRing(self: *Context, bounds: Rect) Allocator.Error!void {
+        const t = @max(1, self.style.separator_thickness * 2);
+        const ring: Rect = .init(bounds.x - t, bounds.y - t, bounds.w + t * 2, bounds.h + t * 2);
+        if (self.skin) |skin| {
+            if (skin.patch(.focus)) |patch| {
+                return self.list.addNineSlice(self.gpa, ring, patch.source, patch.insets, skin.patch_scale, .white);
+            }
+        }
+        const color = self.style.focus orelse self.style.accent;
+        try self.list.addRect(self.gpa, .init(ring.x, ring.y, ring.w, t), color);
+        try self.list.addRect(self.gpa, .init(ring.x, ring.y + ring.h - t, ring.w, t), color);
+        try self.list.addRect(self.gpa, .init(ring.x, ring.y + t, t, ring.h - t * 2), color);
+        try self.list.addRect(self.gpa, .init(ring.x + ring.w - t, ring.y + t, t, ring.h - t * 2), color);
+    }
+
     // -- popups ------------------------------------------------------------------------
 
     /// Open the popup or modal `id` from the next frame it is described. Its open state is
@@ -539,6 +787,7 @@ pub const Context = struct {
         const clean = layout.sanitize(bounds);
         self.popups[self.popup_depth] = .{ .id = id, .bounds = clean, .anchor = anchor, .modal = modal };
         self.popup_depth += 1;
+        self.top_popup = id;
         // A modal holds the pointer everywhere, and the keyboard with it: the game behind it
         // is waiting for an answer (`game-ui.md` §4).
         if (modal or clean.contains(self.input.pointer)) {
@@ -896,4 +1145,8 @@ test "clipping is a draw concern and leaves layout alone" {
     ctx.end();
 
     try testing.expectEqual(@as(u32, 0), ctx.list.clipDepth());
+}
+
+fn centre(r: Rect) Vec2 {
+    return .init(r.x + r.w / 2, r.y + r.h / 2);
 }

@@ -1,7 +1,24 @@
 # Foundry Project State
 
 **Last updated:** 2026-11-19
-**Current handoff: M44 Step 2 of 13 is done (layers, popups, modals, tooltips, double-click). Stop before Step 3**, `ui` and `app`: focus and navigation (`docs/design/game-ui.md` §5). No `Nav`, focus order, motion, layouts or distance glyphs exist yet. M42's and M43's tags are not pushed. After M44, M45 resumes at its Step 10.
+**Current handoff: M44 Step 3 of 13 is done (focus and navigation). Stop before Step 4**, `ui`, `asset` and `app`: transitions and `foundry:ui_theme` version 3 (`docs/design/game-ui.md` §6). No motion, theme v3, new widgets, layouts or distance glyphs exist yet. M42's and M43's tags are not pushed. After M44, M45 resumes at its Step 10.
+
+**M44 Step 3 is done (2026-11-19): focus and navigation** (ADR-0097).
+- **New:**
+  - `ui.Nav` in `Input`;
+  - `Context.focusable` and `takeNav`, and `navigate` at `end`: tab order, geometric directions in a 45° cone, popup scopes giving the focus back, and `back` closing the innermost popup before `backRequested`;
+  - editing as distinct from focus;
+  - the ring (skin `focus` part, style `focus` colour), shown by navigation and hidden by the pointer;
+  - `focus_follows_pointer`;
+  - tooltips on focus;
+  - `app.uiNav` with `UiNavActions`;
+  - the focusable widgets: buttons, checkboxes, sliders, headers, fields, tabs and selectables.
+- **Sharpened:**
+  - a press edits a field at once, navigation only arrives, and `accept` begins the edit;
+  - `wantsKeyboard` follows editing;
+  - sliders step a twentieth of the range, and the integer slider steps one.
+- **Guards:** eight broken, each failing.
+- **Bar:** null 3,346/3,356, Metal 3,361/3,382, every check, the four samples, `fdt-check`, `sandbox3d-test` 83/84, `court-test` 99/101, `integration-test` 182/185, `editor-workflow`, `editor-smoke`, and `vulkan-check` for Windows and Linux.
 
 **M44 Step 2 is done (2026-11-19): layers, popups, modals, tooltips and double-click** (ADR-0097).
 - **New:**

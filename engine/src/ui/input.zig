@@ -17,6 +17,28 @@ const Vec2 = core.math.Vec2;
 /// ask for them through `keys.mouse`; the kernel's hot/active model uses this one.
 pub const primary: platform.MouseButton = .left;
 
+/// One frame's navigation intents, as edges (`game-ui.md` §5, ADR-0097). **The kernel is told,
+/// never asks**: it reads no key or action for navigation, so the host fills this, usually with
+/// `app.uiNav` from the actions a game names, and a test fills it by hand.
+pub const Nav = struct {
+    up: bool = false,
+    down: bool = false,
+    left: bool = false,
+    right: bool = false,
+    /// Tab order: description order within the topmost open layer, wrapping at the ends.
+    next: bool = false,
+    previous: bool = false,
+    /// Act on the focused widget: a button clicks, a checkbox toggles, a field begins editing.
+    accept: bool = false,
+    /// Close the topmost popup, end an edit, or, with neither, ask the game to go back.
+    back: bool = false,
+
+    pub fn any(self: Nav) bool {
+        return self.up or self.down or self.left or self.right or self.next or self.previous or
+            self.accept or self.back;
+    }
+};
+
 pub const Input = struct {
     /// Keyboard and mouse state and edges. By value: `InputSnapshot` documents itself as
     /// containing no pointers and no allocation precisely so it can be copied.
@@ -45,6 +67,8 @@ pub const Input = struct {
     /// transitions step by. Zero, the default, stops time: nothing waits and nothing moves,
     /// which is how a test or a scripted run stays exact. Never read by a simulation tick.
     dt: f32 = 0,
+    /// This frame's navigation intents.
+    nav: Nav = .{},
 
     pub fn pointerHeld(self: *const Input) bool {
         return self.keys.mouse.isHeld(primary);

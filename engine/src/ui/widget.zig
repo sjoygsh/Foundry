@@ -143,12 +143,13 @@ pub fn button(ctx: *Context, id: Id, text: []const u8) Allocator.Error!bool {
 /// so a caller that runs out of memory mid-frame has already been told what the user did.
 pub fn buttonIn(ctx: *Context, id: Id, text: []const u8, bounds: Rect) Allocator.Error!bool {
     const state = ctx.interact(id, bounds);
+    const focus = try ctx.focusable(id, bounds, state);
 
     // A duplicate id still draws. An inert control is easier to find than a missing one,
     // and the log line from `interact` says which id was reused.
     _ = try drawPart(ctx, bounds, buttonPart(state), fillFor(ctx.style, state));
     try drawText(ctx, text, bounds, ctx.style.text, .center);
-    return state.clicked;
+    return state.clicked or focus.accept;
 }
 
 /// A box that toggles `value`, with its label to the right. True on the frame it changed,
@@ -164,7 +165,8 @@ pub fn checkbox(ctx: *Context, id: Id, text: []const u8, value: *bool) Allocator
     const bounds = ctx.take(.init(width, style.line_height));
 
     const state = ctx.interact(id, bounds);
-    const changed = state.clicked;
+    const focus = try ctx.focusable(id, bounds, state);
+    const changed = state.clicked or focus.accept;
     if (changed) value.* = !value.*;
 
     const tick = squareIn(bounds, style, side);
@@ -215,14 +217,32 @@ pub fn slider(
     const bounds = ctx.take(.init(size.x + style.padding.x * 4, style.line_height));
 
     const state = ctx.interact(id, bounds);
+    _ = try ctx.focusable(id, bounds, state);
     var changed = false;
     // A range that is not two numbers is a caller's mistake, and from M7 a mod's: the
     // control draws and refuses to move rather than writing a NaN into the caller's value.
-    if (state.active and !bounds.isEmpty() and std.math.isFinite(min) and std.math.isFinite(max)) {
+    const range_ok = std.math.isFinite(min) and std.math.isFinite(max);
+    if (state.active and !bounds.isEmpty() and range_ok) {
         const wanted = valueAt(ctx.input.pointer.x, bounds, min, max);
         if (wanted != value.*) {
             value.* = wanted;
             changed = true;
+        }
+    }
+    // Focused, `left` and `right` step it a twentieth of its range and do not move the focus
+    // (`game-ui.md` §5). A finer step is the layout's (Step 5).
+    if (range_ok) {
+        const steps: f32 = @as(f32, @floatFromInt(@intFromBool(ctx.takeNav(id, .right)))) -
+            @as(f32, @floatFromInt(@intFromBool(ctx.takeNav(id, .left))));
+        if (steps != 0) {
+            const lo = @min(min, max);
+            const hi = @max(min, max);
+            const current = if (std.math.isFinite(value.*)) value.* else lo;
+            const wanted = std.math.clamp(current + steps * (max - min) / 20, lo, hi);
+            if (wanted != value.*) {
+                value.* = wanted;
+                changed = true;
+            }
         }
     }
 
@@ -259,7 +279,19 @@ pub fn sliderInt(
     const high_wide: f64 = @floatFromInt(max);
 
     const state = ctx.interact(id, bounds);
+    _ = try ctx.focusable(id, bounds, state);
     var changed = false;
+    // Focused, `left` and `right` step it by one.
+    const delta = @as(i64, @intFromBool(ctx.takeNav(id, .right))) - @as(i64, @intFromBool(ctx.takeNav(id, .left)));
+    if (delta != 0) {
+        const lo = @min(min, max);
+        const hi = @max(min, max);
+        const wanted: i32 = @intCast(std.math.clamp(@as(i64, value.*) + delta, lo, hi));
+        if (wanted != value.*) {
+            value.* = wanted;
+            changed = true;
+        }
+    }
     if (state.active and !bounds.isEmpty()) {
         // Rounded rather than truncated, so the two halves of a step are the same width and
         // the ends of the range are reachable.
@@ -297,8 +329,9 @@ pub fn collapsingHeader(ctx: *Context, id: Id, text: []const u8) Allocator.Error
     const bounds = ctx.take(.init(width, style.line_height));
 
     const interaction = ctx.interact(id, bounds);
+    const focus = try ctx.focusable(id, bounds, interaction);
     const state = ctx.stateOf(id);
-    if (interaction.clicked) state.open = !state.open;
+    if (interaction.clicked or focus.accept) state.open = !state.open;
     const open = state.open;
 
     _ = try drawPart(ctx, bounds, .row, fillFor(style, interaction));
@@ -454,6 +487,20 @@ pub fn textField(ctx: *Context, id: Id, buffer: []u8, len: *usize) Allocator.Err
     const bounds = ctx.take(.init(style.line_height * 8, style.line_height));
 
     const interaction = ctx.interact(id, bounds);
+    const focus = try ctx.focusable(id, bounds, interaction);
+    // A press edits at once; navigation only arrives, and `accept` begins the edit, so a pad
+    // passing over a field does not start typing into it. `accept` again, or `back`, ends it
+    // (`game-ui.md` §5).
+    if (interaction.pressed) {
+        ctx.beginEditing(id);
+    } else if (focus.accept) {
+        if (ctx.isEditing(id)) ctx.endEditing() else ctx.beginEditing(id);
+    }
+    if (ctx.isEditing(id)) {
+        // The arrows move the caret, not the focus; `back` ends the edit and goes no further.
+        for ([_]@import("context.zig").NavIntent{ .up, .down, .left, .right }) |intent| _ = ctx.takeNav(id, intent);
+        if (ctx.takeNav(id, .back)) ctx.endEditing();
+    }
     const state = ctx.stateOf(id);
 
     // A caller may have rewritten the buffer since last frame, so nothing about the caret
@@ -463,7 +510,7 @@ pub fn textField(ctx: *Context, id: Id, buffer: []u8, len: *usize) Allocator.Err
     state.caret = @intCast(alignBoundary(buffer[0..len.*], state.caret));
 
     var changed = false;
-    if (ctx.isFocused(id)) {
+    if (ctx.isEditing(id)) {
         // **The one widget that eats typing, and the only thing that says so.** A game
         // reads `wantsKeyboard` to decide whether "w" was a step or a letter, and the
         // answer is this call rather than "something has focus" — a slider with focus is
@@ -481,7 +528,7 @@ pub fn textField(ctx: *Context, id: Id, buffer: []u8, len: *usize) Allocator.Err
     // test run, because the number driving it is the one the caller passed in (I9).
     const period = @max(1, style.caret_blink_frames);
     const lit = (ctx.input.frame / period) % 2 == 0;
-    if (ctx.isFocused(id) and lit) {
+    if (ctx.isEditing(id) and lit) {
         const before = style.font.measure(text[0..@min(state.caret, text.len)], style.text_scale);
         const thickness = @max(0, style.separator_thickness);
         try ctx.list.addRect(ctx.gpa, .init(
@@ -1429,7 +1476,8 @@ test "a text field refuses what it cannot hold and what it cannot show" {
     var buffer: [4]u8 = undefined;
     var len: usize = 0;
 
-    ctx.focus = id;
+    // Edited, not merely focused: focus alone does not take typing (`game-ui.md` §5).
+    ctx.beginEditing(id);
     const long = [_]platform.event.TextInput{platform.event.TextInput.fromSlice("abcdefgh").?};
     ctx.begin(withText(frameOf(over, .up), &long), viewport);
     _ = try textField(&ctx, id, &buffer, &len);
@@ -1457,7 +1505,7 @@ test "the caret blinks on the frame counter, not on a clock" {
     const id = Id.root.child("filter");
     var buffer: [8]u8 = undefined;
     var len: usize = 0;
-    ctx.focus = id;
+    ctx.beginEditing(id);
 
     var lit: usize = 0;
     for (0..testStyle().caret_blink_frames * 4) |i| {

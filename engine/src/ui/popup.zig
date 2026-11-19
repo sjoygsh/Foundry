@@ -98,13 +98,21 @@ pub fn endModal(ctx: *Context) Allocator.Error!void {
 pub fn tooltip(ctx: *Context, text: []const u8) Allocator.Error!void {
     const id = ctx.last_widget;
     if (id.isNone() or text.len == 0) return;
-    if (ctx.hover != id or ctx.hot != id or ctx.hover_time < ctx.style.tooltip_delay) return;
+    const delay = ctx.style.tooltip_delay;
+    const hovered = ctx.hover == id and ctx.hot == id and ctx.hover_time >= delay;
+    // For a pad or keyboard user, the focus waiting there as long (`game-ui.md` §5).
+    const focused = ctx.focus == id and ctx.focus_visible and ctx.focus_time >= delay;
+    if (!hovered and !focused) return;
 
     const style = ctx.style;
     const pad = style.padding;
     const wrap = @max(0, @min(style.tooltip_width, ctx.viewport.w) - pad.x * 2);
     const size = style.font.measureIn(text, style.text_scale, .{ .width = wrap });
-    const at = ctx.input.pointer.add(.init(pad.x, style.line_height));
+    // Below and right of the pointer, or under the focused widget's left edge.
+    const at = if (hovered)
+        ctx.input.pointer.add(.init(pad.x, style.line_height))
+    else
+        Vec2.init(ctx.last_bounds.x, ctx.last_bounds.y + ctx.last_bounds.h + pad.y);
     const bounds = clampInto(.init(at.x, at.y, size.x + pad.x * 2, size.y + pad.y * 2), ctx.viewport);
 
     if (!try ctx.list.beginScope(ctx.gpa, .tooltip)) return;

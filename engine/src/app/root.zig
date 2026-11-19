@@ -38,6 +38,7 @@ pub const mods = @import("mods.zig");
 pub const profiles = @import("profiles.zig");
 pub const settings = @import("settings.zig");
 pub const ui_draw = @import("ui_draw.zig");
+pub const ui_nav = @import("ui_nav.zig");
 /// A `foundry:ui_theme` record resolved into a style, a skin, a font and the walker's image
 /// table, or one warning and the host's fallback (ADR-0041).
 pub const ui_theme = @import("ui_theme.zig");
@@ -73,6 +74,9 @@ pub const contentDirOf = engine.contentDirOf;
 /// a renderer; this is the only thing that sees both, and `UiFont` is the only sanctioned
 /// way to build the `ui.FontMetrics` the kernel measures with.
 pub const drawUi = ui_draw.draw;
+/// `ui.Nav` from the actions a game names (`game-ui.md` §5).
+pub const uiNav = ui_nav.uiNav;
+pub const UiNavActions = ui_nav.UiNavActions;
 pub const UiFont = ui_draw.Font;
 pub const UiFace = ui_draw.Face;
 pub const UiDrawOptions = ui_draw.Options;
@@ -102,5 +106,6 @@ test {
     _ = profiles;
     _ = settings;
     _ = ui_draw;
+    _ = ui_nav;
     _ = ui_theme;
 }

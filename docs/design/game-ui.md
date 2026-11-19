@@ -1089,3 +1089,76 @@ Each item names the milestone that owns it (rule 17).
 - **Checks:** all four `check` variants, `fdt-check`, and `vulkan-check` for Windows and Linux.
 - **Runs:** the four samples' headless runs, `editor-workflow` and `editor-smoke`.
 - **Suites:** `sandbox3d-test` 83/84, `court-test` 99/101, `integration-test` 182/185.
+
+## Resolution — Step 3: focus and navigation (2026-11-19)
+
+**What exists now:**
+- **`ui.Nav`** in `Input`.
+- **`Context.focusable(id, bounds, interaction)`:** every widget that can be acted on calls it
+  after `interact`, and it returns a `ui.Focus`, focused and accept.
+- **`Context.takeNav(id, intent)`:** a focused widget takes an intent for itself.
+- **Other calls:** `setFocus`, `beginEditing`, `endEditing` and `isEditing`; `backRequested`;
+  `focus_follows_pointer`.
+- **`navigate` at `end`,** which does all of this:
+  - tab order;
+  - geometric directions;
+  - entering and leaving a popup's scope, with the focus given back to the widget it left;
+  - `back` closing the innermost popup.
+- **The ring:** drawn just outside the focused widget while it shows, from the skin's new
+  `focus` part or the style's new `focus` colour (the accent when null).
+- **Tooltips** now also show for the focused widget, under it, after the same delay.
+- **`app.uiNav(frame, snapshot, UiNavActions)`.**
+- **Focusable widgets:**
+  - `button`, `checkbox`, `slider`, `sliderInt`, `collapsingHeader`, `textField`, each tab and
+    `selectable`;
+  - not labels, images, scrollbars or reorder grips.
+
+**Sharpened in the design:**
+- **Focus and editing are now two things.** `editing` is the field taking typing and the arrows.
+  - **How it starts:** a press begins editing at once. Navigation only arrives, and `accept`
+    begins editing, so a pad passing over a field never types into it.
+  - **How it ends:** `accept` again, `back` (which goes no further), or focus leaving.
+  - **`wantsKeyboard`** follows editing, not focus.
+  - **Two tests changed:** they set the focus directly and expected typing, so they now begin
+    editing. This is the intended change, not a regression.
+- **The ring is drawn while widgets describe themselves,** so it lags focus moved at `end` by
+  one frame, as `hot` does. It sits outside the widget, so no fill covers it.
+- **Focus visibility is decided in `begin`:** a moved pointer hides the ring, and an intent shows
+  it, the intent winning when both happen.
+- **Slider steps:** `slider` steps a twentieth of its range and `sliderInt` steps one. An
+  explicit step is Step 5's, with the layout's `step`.
+- **Scope:** navigation runs only among the highest-ranked focusables registered this frame (the
+  innermost popup's), so the screen behind an open popup or modal cannot be reached.
+- **A press on nothing** clears focus and editing, as it always cleared focus.
+
+**Proved:** kernel tests with no device:
+- a column walked both ways with nothing past its ends;
+- tab order wrapping both ways;
+- a row;
+- a 3×3 grid moving straight, and crossing a gap;
+- a far-off widget outside the cone not counting as below;
+- a focused slider taking left and right while accept clicks a button;
+- `back` closing a popup before reaching the game;
+- a popup taking the focus, keeping it from the screen, and giving it back;
+- the ring shown by navigation and hidden by the pointer;
+- `focus_follows_pointer`, with a resting pointer not holding the focus;
+- a field passed over, edited by accept, holding its arrows and let go by back;
+- a focus tooltip under its widget.
+
+`app.uiNav` turns an evaluated frame's presses and Tab or Shift+Tab into `Nav`.
+
+**Guards broken, each failing:**
+- the cone;
+- taking without consuming (two tests);
+- focus not given back;
+- `back` skipping the popup (two);
+- the ring never hidden;
+- a resting pointer holding the focus;
+- navigation starting an edit;
+- no tooltip on focus. Its first mutation was a compile error and was redone.
+
+**Bar:**
+- **Tests:** null 3,346/3,356 (ten skips), Metal 3,361/3,382 (21 skips).
+- **Checks:** all four `check` variants, `fdt-check`, and `vulkan-check` for Windows and Linux.
+- **Runs:** the four samples' headless runs, `editor-workflow` and `editor-smoke`.
+- **Suites:** `sandbox3d-test` 83/84, `court-test` 99/101, `integration-test` 182/185.

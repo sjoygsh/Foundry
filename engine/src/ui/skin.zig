@@ -40,6 +40,8 @@ pub const Part = enum {
     /// additive: a theme that names neither draws both flat.
     popup,
     tooltip,
+    /// The ring around the focused widget, drawn just outside it (`game-ui.md` §5).
+    focus,
 };
 
 /// A rectangle of an image, cut into nine by its insets.

@@ -278,6 +278,8 @@ pub const Style = struct {
     tooltip_width: f32 = 280,
     /// What a modal dims everything under it with.
     scrim: Color = .{ .r = 0, .g = 0, .b = 0, .a = 0.5 },
+    /// The focus ring's colour when the skin has no `focus` part; the accent when null.
+    focus: ?Color = null,
 
     text: Color,
     text_dim: Color,

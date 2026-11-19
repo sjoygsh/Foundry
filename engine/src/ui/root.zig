@@ -58,6 +58,10 @@ pub const TextAlignment = style.Alignment;
 pub const Id = id.Id;
 pub const Input = input.Input;
 pub const Interaction = context.Interaction;
+/// One frame's navigation intents, filled by the host (`game-ui.md` §5, ADR-0097).
+pub const Nav = input.Nav;
+pub const Focus = context.Focus;
+pub const NavIntent = context.NavIntent;
 /// Where a command paints: the screen, its popups, or the tooltip over both (ADR-0097).
 pub const Layer = draw.Layer;
 pub const Region = layout.Region;
@@ -138,4 +142,5 @@ test {
     _ = state;
     _ = style;
     _ = widget;
+    _ = @import("nav_tests.zig");
 }

@@ -67,7 +67,8 @@ pub fn tabs(
         const width = extent(style.font.measure(text, style.text_scale).x + style.padding.x * 2);
         const bounds: Rect = .init(x, strip.y, width, strip.h);
         const interaction = ctx.interact(id.childIndex(i), bounds);
-        if (interaction.clicked) chosen = i;
+        const focus = try ctx.focusable(id.childIndex(i), bounds, interaction);
+        if (interaction.clicked or focus.accept) chosen = i;
 
         // The caller owns the selection, so this frame is drawn from the value it passed.
         // A click returns the next value; the following frame draws it selected. This also
@@ -109,6 +110,7 @@ pub fn selectableIn(
 ) Allocator.Error!bool {
     const clean = layout.sanitize(bounds);
     const interaction = ctx.interact(id, clean);
+    const focus = try ctx.focusable(id, clean, interaction);
     const fallback = if (interaction.active)
         ctx.style.control_active
     else if (interaction.hot)
@@ -119,7 +121,7 @@ pub fn selectableIn(
         ctx.style.control;
     try drawPart(ctx, clean, if (selected) .row_selected else .row, fallback);
     try drawText(ctx, text, inset(clean, .init(ctx.style.padding.x, 0)), ctx.style.text, .left);
-    return interaction.clicked;
+    return interaction.clicked or focus.accept;
 }
 
 /// Place an arbitrary image in the current region. `size` is the drawn size; the slot may
