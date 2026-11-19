@@ -35,6 +35,7 @@ pub const game = @import("game.zig");
 pub const id = @import("id.zig");
 pub const input = @import("input.zig");
 pub const layout = @import("layout.zig");
+pub const popup = @import("popup.zig");
 pub const skin = @import("skin.zig");
 pub const state = @import("state.zig");
 pub const style = @import("style.zig");
@@ -57,6 +58,8 @@ pub const TextAlignment = style.Alignment;
 pub const Id = id.Id;
 pub const Input = input.Input;
 pub const Interaction = context.Interaction;
+/// Where a command paints: the screen, its popups, or the tooltip over both (ADR-0097).
+pub const Layer = draw.Layer;
 pub const Region = layout.Region;
 pub const Style = style.Style;
 /// A theme's images and extra colours for the game widget set (ADR-0041).
@@ -113,6 +116,16 @@ pub const reorderButton = game.reorderButton;
 pub const ReorderMove = game.ReorderMove;
 pub const ReorderDirection = game.ReorderDirection;
 
+// What floats over a screen (`game-ui.md` §4, ADR-0097): popups opened from a rectangle,
+// modals that hold everything under them, and tooltips attached to the widget before them.
+pub const beginPopup = popup.beginPopup;
+pub const endPopup = popup.endPopup;
+pub const beginModal = popup.beginModal;
+pub const endModal = popup.endModal;
+pub const tooltip = popup.tooltip;
+pub const PopupPlacement = popup.Placement;
+pub const max_popups = context.max_popups;
+
 test {
     _ = context;
     _ = draw;
@@ -120,6 +133,7 @@ test {
     _ = id;
     _ = input;
     _ = layout;
+    _ = popup;
     _ = skin;
     _ = state;
     _ = style;

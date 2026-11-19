@@ -40,6 +40,11 @@ pub const Input = struct {
     /// caret, a held-button repeat — counts frames, so a hundred frames of a test blink the
     /// same way on every run and on every machine.
     frame: u64 = 0,
+    /// The frame's presentation time in seconds, **supplied by the caller** from its own frame
+    /// clock (`game-ui.md` §6, ADR-0097). What a tooltip's delay counts, and from Step 4 what
+    /// transitions step by. Zero, the default, stops time: nothing waits and nothing moves,
+    /// which is how a test or a scripted run stays exact. Never read by a simulation tick.
+    dt: f32 = 0,
 
     pub fn pointerHeld(self: *const Input) bool {
         return self.keys.mouse.isHeld(primary);

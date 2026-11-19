@@ -127,6 +127,22 @@ pub const Command = union(enum) {
     clip_pop,
 };
 
+/// Where a command paints, back to front (`game-ui.md` §4, ADR-0097): the screen's widgets,
+/// then every popup and modal, then the one tooltip. A popup described before a later widget
+/// still paints over it, which one ordered list could not do.
+pub const Layer = enum(u8) { base, popup, tooltip };
+
+/// The most scopes open at once: a popup nested eight deep and the tooltip over it.
+pub const max_open_scopes = 9;
+
+/// One popup's or tooltip's commands, recorded apart and joined after the base in `finish`.
+/// Its own clip stack, so a popup opened from inside a scrolled list is not clipped by it.
+const Scope = struct {
+    layer: Layer = .popup,
+    commands: std.ArrayList(Command) = .empty,
+    clips: std.ArrayList(Rect) = .empty,
+};
+
 /// The kernel's output for one frame. Public and read-only once the frame has ended: the
 /// walker reads it, a test asserting a rectangle is where it should be reads it, and a tool
 /// dumping a layout reads the same array.
@@ -144,11 +160,23 @@ pub const DrawList = struct {
     /// scope looks (`Context.beginDisabled`): the kernel fades what it is told to draw, and
     /// the style says how far.
     fade: f32 = 1,
+    /// Every popup and tooltip scope begun this frame, in the order begun, which is their
+    /// paint order within a layer. Kept between frames for their capacity.
+    scopes: std.ArrayList(Scope) = .empty,
+    used_scopes: u32 = 0,
+    /// The scopes open now, innermost last, as indices into `scopes`. Empty is the base.
+    open: [max_open_scopes]u32 = undefined,
+    open_len: u32 = 0,
 
     pub fn deinit(self: *DrawList, gpa: Allocator) void {
         self.commands.deinit(gpa);
         self.text_bytes.deinit(gpa);
         self.clip_stack.deinit(gpa);
+        for (self.scopes.items) |*scope| {
+            scope.commands.deinit(gpa);
+            scope.clips.deinit(gpa);
+        }
+        self.scopes.deinit(gpa);
         self.* = .{};
     }
 
@@ -157,13 +185,82 @@ pub const DrawList = struct {
         self.text_bytes.clearRetainingCapacity();
         self.clip_stack.clearRetainingCapacity();
         self.fade = 1;
+        self.used_scopes = 0;
+        self.open_len = 0;
+    }
+
+    /// Record into a new scope of `layer` until the matching `endScope`. False, recording
+    /// nothing new, when `max_open_scopes` are already open: a caller nesting deeper is
+    /// reported by whoever asked, not asserted.
+    pub fn beginScope(self: *DrawList, gpa: Allocator, layer: Layer) Allocator.Error!bool {
+        if (self.open_len == max_open_scopes) return false;
+        if (self.used_scopes == self.scopes.items.len) try self.scopes.append(gpa, .{});
+        const index = self.used_scopes;
+        const scope = &self.scopes.items[index];
+        scope.layer = layer;
+        scope.commands.clearRetainingCapacity();
+        scope.clips.clearRetainingCapacity();
+        self.used_scopes += 1;
+        self.open[self.open_len] = index;
+        self.open_len += 1;
+        return true;
+    }
+
+    /// Close the innermost scope. False when none is open. Clips the scope left open are
+    /// dropped with it: they belonged to it alone, and its commands were recorded inside them.
+    pub fn endScope(self: *DrawList, gpa: Allocator) Allocator.Error!bool {
+        if (self.open_len == 0) return false;
+        const scope = &self.scopes.items[self.open[self.open_len - 1]];
+        for (scope.clips.items) |_| try scope.commands.append(gpa, .clip_pop);
+        scope.clips.clearRetainingCapacity();
+        self.open_len -= 1;
+        return true;
+    }
+
+    /// How many scopes are open: zero while recording into the base.
+    pub fn scopeDepth(self: *const DrawList) u32 {
+        return self.open_len;
+    }
+
+    /// The layer commands are recorded into now.
+    pub fn currentLayer(self: *const DrawList) Layer {
+        if (self.open_len == 0) return .base;
+        return self.scopes.items[self.open[self.open_len - 1]].layer;
+    }
+
+    /// Join the frame's scopes after the base, popups first in the order begun, then
+    /// tooltips, so `items` is one array in paint order and the walker never learns of
+    /// layers. Scopes still open are closed first. Called by `Context.end`.
+    pub fn finish(self: *DrawList, gpa: Allocator) Allocator.Error!void {
+        while (try self.endScope(gpa)) {}
+        for ([_]Layer{ .popup, .tooltip }) |layer| {
+            for (self.scopes.items[0..self.used_scopes]) |*scope| {
+                if (scope.layer == layer) try self.commands.appendSlice(gpa, scope.commands.items);
+            }
+        }
+        self.used_scopes = 0;
+    }
+
+    fn out(self: *DrawList) *std.ArrayList(Command) {
+        if (self.open_len == 0) return &self.commands;
+        return &self.scopes.items[self.open[self.open_len - 1]].commands;
+    }
+
+    fn clips(self: *DrawList) *std.ArrayList(Rect) {
+        if (self.open_len == 0) return &self.clip_stack;
+        return &self.scopes.items[self.open[self.open_len - 1]].clips;
+    }
+
+    fn clipsOf(self: *const DrawList) []const Rect {
+        if (self.open_len == 0) return self.clip_stack.items;
+        return self.scopes.items[self.open[self.open_len - 1]].clips.items;
     }
 
     pub fn addRect(self: *DrawList, gpa: Allocator, bounds: Rect, color: Color) Allocator.Error!void {
         // An empty rectangle is not an error and not worth a command; a layout that
         // produces one is usually a container with nothing in it yet.
         if (bounds.isEmpty()) return;
-        try self.commands.append(gpa, .{ .rect = .{ .bounds = bounds, .color = self.faded(color) } });
+        try self.out().append(gpa, .{ .rect = .{ .bounds = bounds, .color = self.faded(color) } });
     }
 
     /// `source`, stretched over `bounds`. Nothing is recorded for an empty rectangle or an
@@ -171,7 +268,7 @@ pub const DrawList = struct {
     pub fn addImage(self: *DrawList, gpa: Allocator, bounds: Rect, source: Source, tint: Color) Allocator.Error!void {
         const clean = layout.sanitize(bounds);
         if (clean.isEmpty() or source.isEmpty()) return;
-        try self.commands.append(gpa, .{ .image = .{ .bounds = clean, .source = source, .tint = self.faded(tint) } });
+        try self.out().append(gpa, .{ .image = .{ .bounds = clean, .source = source, .tint = self.faded(tint) } });
     }
 
     /// `source` as a nine-slice over `bounds`. Nothing is recorded for an empty rectangle,
@@ -190,7 +287,7 @@ pub const DrawList = struct {
         const clean = layout.sanitize(bounds);
         if (clean.isEmpty() or source.isEmpty()) return;
         if (!std.math.isFinite(scale) or scale <= 0) return;
-        try self.commands.append(gpa, .{ .nine_slice = .{
+        try self.out().append(gpa, .{ .nine_slice = .{
             .bounds = clean,
             .source = source,
             .insets = insets,
@@ -222,7 +319,7 @@ pub const DrawList = struct {
     ) Allocator.Error!void {
         if (text.len == 0) return;
         const ref = try self.intern(gpa, text);
-        try self.commands.append(gpa, .{
+        try self.out().append(gpa, .{
             .text = .{ .at = at, .text = ref, .color = self.faded(color), .scale = scale, .wrap = wrap },
         });
     }
@@ -235,29 +332,31 @@ pub const DrawList = struct {
         const resolved = if (self.currentClip()) |open| open.intersect(requested) else requested;
         // Both or neither: a command recorded without its stack entry would unbalance every
         // pop after it, and a stack entry without its command would clip nothing.
-        try self.clip_stack.ensureUnusedCapacity(gpa, 1);
-        try self.commands.append(gpa, .{ .clip_push = resolved });
-        self.clip_stack.appendAssumeCapacity(resolved);
+        try self.clips().ensureUnusedCapacity(gpa, 1);
+        try self.out().append(gpa, .{ .clip_push = resolved });
+        self.clips().appendAssumeCapacity(resolved);
     }
 
     /// Popping an empty stack is a caller bug — from M7 possibly a mod's — so it is
     /// reported by returning false rather than asserted (CLAUDE.md §7). The command is not
     /// recorded, which keeps the list walkable whatever the caller did.
     pub fn popClip(self: *DrawList, gpa: Allocator) Allocator.Error!bool {
-        if (self.clip_stack.items.len == 0) return false;
-        try self.commands.append(gpa, .clip_pop);
-        _ = self.clip_stack.pop();
+        if (self.clips().items.len == 0) return false;
+        try self.out().append(gpa, .clip_pop);
+        _ = self.clips().pop();
         return true;
     }
 
-    /// The rectangle currently in force, or null when nothing is clipped.
+    /// The rectangle currently in force in the scope being recorded, or null when nothing is
+    /// clipped there.
     pub fn currentClip(self: *const DrawList) ?Rect {
-        if (self.clip_stack.items.len == 0) return null;
-        return self.clip_stack.items[self.clip_stack.items.len - 1];
+        const open = self.clipsOf();
+        if (open.len == 0) return null;
+        return open[open.len - 1];
     }
 
     pub fn clipDepth(self: *const DrawList) u32 {
-        return @intCast(self.clip_stack.items.len);
+        return @intCast(self.clipsOf().len);
     }
 
     /// The bytes a `TextRef` names. Valid until the next `reset`.
@@ -573,4 +672,44 @@ test "a fade dims everything recorded while it is set, and a reset clears it" {
 
     list.reset();
     try testing.expectEqual(@as(f32, 1), list.fade);
+}
+
+test "a popup scope paints after the base, whatever was described after it" {
+    const gpa = testing.allocator;
+    var list: DrawList = .{};
+    defer list.deinit(gpa);
+
+    try list.addRect(gpa, .init(0, 0, 1, 1), .white);
+    try testing.expect(try list.beginScope(gpa, .tooltip));
+    try list.addRect(gpa, .init(3, 0, 1, 1), .white);
+    try testing.expect(try list.endScope(gpa));
+    try testing.expect(try list.beginScope(gpa, .popup));
+    try testing.expectEqual(Layer.popup, list.currentLayer());
+    // A popup's clip is its own: nothing outside it is open in here.
+    try testing.expect(list.currentClip() == null);
+    try list.pushClip(gpa, .init(0, 0, 5, 5));
+    try list.addRect(gpa, .init(2, 0, 1, 1), .white);
+    // Left open: closing the scope closes it, so the joined list stays balanced.
+    try testing.expect(try list.endScope(gpa));
+    try list.addRect(gpa, .init(1, 0, 1, 1), .white);
+    try testing.expect(!try list.endScope(gpa));
+    try list.finish(gpa);
+
+    // Base (0, then 1, described after the popup), then the popup, then the tooltip.
+    const items = list.items();
+    try testing.expectEqual(@as(usize, 6), items.len);
+    try testing.expectEqual(@as(f32, 0), items[0].rect.bounds.x);
+    try testing.expectEqual(@as(f32, 1), items[1].rect.bounds.x);
+    try testing.expect(items[2] == .clip_push);
+    try testing.expectEqual(@as(f32, 2), items[3].rect.bounds.x);
+    try testing.expect(items[4] == .clip_pop);
+    try testing.expectEqual(@as(f32, 3), items[5].rect.bounds.x);
+
+    // At most nine open at once; the tenth is refused and records nothing new.
+    list.reset();
+    for (0..max_open_scopes) |_| try testing.expect(try list.beginScope(gpa, .popup));
+    try testing.expect(!try list.beginScope(gpa, .popup));
+    try testing.expectEqual(@as(u32, max_open_scopes), list.scopeDepth());
+    try list.finish(gpa);
+    try testing.expectEqual(@as(u32, 0), list.scopeDepth());
 }

@@ -36,6 +36,10 @@ pub const Part = enum {
     tab_on,
     scroll_track,
     scroll_thumb,
+    /// A popup's or modal's panel, and a tooltip's (`game-ui.md` §4). Part names were always
+    /// additive: a theme that names neither draws both flat.
+    popup,
+    tooltip,
 };
 
 /// A rectangle of an image, cut into nine by its insets.

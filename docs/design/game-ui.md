@@ -1010,3 +1010,82 @@ Each item names the milestone that owns it (rule 17).
 - **Checks:** all four `check` variants, `fdt-check`, and `vulkan-check` for Windows and Linux.
 - **Runs:** the four samples' thirty-frame headless runs, `editor-workflow` and `editor-smoke`.
 - **Suites:** `sandbox3d-test` 83/84, `court-test` 99/101, `integration-test` 182/185.
+
+## Resolution — Step 2: layers, popups, modals, tooltips and double-click (2026-11-19)
+
+**What exists now:**
+- **`platform`:**
+  - `MouseButtonEvent.clicks`, SDL's count on a press;
+  - `MouseState.clicks`, the count of the frame's last primary press, an edge cleared each
+    `capture`. A backend that cannot count still clicks once.
+- **The draw list:**
+  - `ui.Layer` (`base`, `popup`, `tooltip`) and `DrawList.beginScope` and `endScope`, each scope
+    with its own commands and its own clip stack;
+  - `finish`, called by `Context.end`, which joins the scopes after the base, popups in the
+    order begun and then tooltips. `items()` stays one array, and the walker is unchanged.
+- **`Context`:**
+  - `openPopup`, `closePopup` and `isPopupOpen`, the open state kept in widget state;
+  - `pushPopup` and `popPopup`, at most eight deep;
+  - `rank` (how many popups are open around a widget), with `next_hot_rank` and `block_rank`,
+    so hot is resolved top layer first;
+  - `Interaction.double_clicked`;
+  - `Input.dt`, and the hover timer that a tooltip reads.
+- **`ui/popup.zig`:** `place` (below or to the right, flipped, clamped), `beginPopup` and
+  `endPopup`, `beginModal` and `endModal`, and `tooltip`.
+- **Style and skin:** `tooltip_delay`, `tooltip_width` and `scrim` on `Style`, defaulted until
+  theme v3 sets them at Step 4. The skin gains `popup` and `tooltip` parts now, because this
+  step draws them; part names were already additive.
+
+**Sharpened in the design:**
+- **A popup's size is the caller's,** passed to `beginPopup`. Immediate mode knows the size
+  before the contents only when the caller does, and a dropdown does (its rows times the line
+  height).
+- **The press that closes a popup is not eaten.** It reaches whatever it lands on, as every
+  press does, because hot was resolved last frame and the screen widget under it is hot. A
+  caller that must swallow it uses a modal.
+- **The anchor rectangle never closes its popup,** so the opener can toggle it (a dropdown's
+  second click closes its list) without the outside press reopening it.
+- **Nested popups:** a press inside a popup opened from within one counts as inside its parent.
+  This is found as the inner popups end first, before their parent's `endPopup` decides.
+- **Modals:** a modal blocks every rank below it, and sets both `wantsPointer` and
+  `wantsKeyboard`. Nothing under it can be pressed, because nothing under it is ever hot.
+- **`tooltip(ctx, text)` takes no id:** it attaches to the last widget `interact` answered,
+  which removes a way to name the wrong one.
+  - **When it shows:** only while that widget is hot and has been for `tooltip_delay` seconds
+    of `dt`.
+  - **Without time:** with `dt` zero it never shows, so scripted runs stay exact.
+  - **Focus:** showing a tooltip for the focused widget is Step 3's.
+- **Popup open state is touched** each time an open popup is described. That stops the sweep,
+  which ages entries untouched for ten seconds, from closing a popup that stays open longer.
+
+**Proved:** kernel tests with no device:
+- placement, flipping and clamping;
+- a later-described screen button under an open popup is neither hot nor pressed, and the popup
+  paints last;
+- a popup's empty space holds the pointer;
+- presses outside, on the anchor and inside;
+- a press in a nested popup keeps its parent open;
+- a modal holds everything below it, dims the screen, is centred, survives a press outside, and
+  lets go when closed;
+- a ninth nested popup is refused;
+- tooltip timing in eighth-second frames, none with time stopped, the wait reset by leaving, and
+  a tooltip near a corner kept on screen and wrapped to 272;
+- double-click by the platform's count on the same widget only;
+- the platform's clicks as a one-frame edge;
+- the draw list's scopes joining in layer order with their own clips.
+
+**Guards broken, each failing:**
+- the popup rank ignored;
+- the block rank ignored (two tests);
+- the anchor treated as outside;
+- no propagation to the parent;
+- double-click on any widget;
+- no tooltip delay;
+- clicks never cleared;
+- a press closing a modal.
+
+**Bar:**
+- **Tests:** null 3,334/3,344 (ten skips), Metal 3,349/3,370 (21 skips).
+- **Checks:** all four `check` variants, `fdt-check`, and `vulkan-check` for Windows and Linux.
+- **Runs:** the four samples' headless runs, `editor-workflow` and `editor-smoke`.
+- **Suites:** `sandbox3d-test` 83/84, `court-test` 99/101, `integration-test` 182/185.

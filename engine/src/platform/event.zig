@@ -83,6 +83,10 @@ pub const MouseButtonEvent = struct {
     modifiers: key.Modifiers = .{},
     /// Logical position (points) at the time of the press.
     position: Vec2 = .{},
+    /// The window system's count of quick presses in one place ending with this one: 1 for a
+    /// click, 2 for a double-click, and so on, by the user's own double-click speed and distance
+    /// (`game-ui.md` §4). Zero on a release, and from a backend that cannot say.
+    clicks: u8 = 0,
 };
 
 pub const MouseMotion = struct {

@@ -50,6 +50,26 @@ pub const Interaction = struct {
     /// The widget is inside a disabled scope. It is drawn, faded, and nothing else in this
     /// answer is ever true for it.
     disabled: bool = false,
+    /// This frame's press is the second (or later) of a quick run on this same widget, by the
+    /// window system's click count (`platform.MouseState.clicks`), so the user's own
+    /// double-click setting decides it and the kernel keeps no timer (ADR-0097).
+    double_clicked: bool = false,
+};
+
+/// How many popups may be open inside one another (`game-ui.md` §4). A ninth is refused with
+/// a warning: a caller nesting that deep has lost track, and from M48 the caller may be a mod.
+pub const max_popups = 8;
+
+/// One open popup or modal this frame, outermost first.
+pub const Popup = struct {
+    id: Id,
+    bounds: Rect,
+    /// The rectangle it was opened from. A press there is the opener's to answer (a dropdown
+    /// toggles), so it never closes the popup as a press outside.
+    anchor: Rect,
+    modal: bool,
+    /// The pointer is inside a popup opened from within this one, found as those end first.
+    pointer_inside: bool = false,
 };
 
 pub const Context = struct {
@@ -130,6 +150,29 @@ pub const Context = struct {
 
     in_frame: bool = false,
 
+    /// The viewport `begin` was given: what popups and tooltips are kept inside.
+    viewport: Rect = .{},
+
+    /// The popups open now, outermost first. A widget's **rank** is how many are open around
+    /// it: zero on the screen, one inside a popup, and so on.
+    popups: [max_popups]Popup = undefined,
+    popup_depth: u8 = 0,
+    /// The rank of `next_hot`, so a widget in a popup wins the pointer from one on the screen
+    /// whatever their description order (`game-ui.md` §4).
+    next_hot_rank: u8 = 0,
+    /// The highest rank of a popup whose rectangle holds the pointer (every rank, for a
+    /// modal): nothing ranked below it may be hot.
+    block_rank: u8 = 0,
+
+    /// The last widget `interact` answered, and where: what a `tooltip` attaches to.
+    last_widget: Id = .none,
+    last_bounds: Rect = .{},
+    /// The widget that has been `hot` since `hover_time` seconds of `Input.dt` ago.
+    hover: Id = .none,
+    hover_time: f32 = 0,
+    /// The widget the last press went down on, so a double-click is one on the same widget.
+    last_press: Id = .none,
+
     pub fn init(gpa: Allocator, style: Style) Context {
         return .{ .gpa = gpa, .style = style };
     }
@@ -155,6 +198,11 @@ pub const Context = struct {
         }
         self.in_frame = true;
         self.input = input;
+        self.viewport = layout.sanitize(viewport);
+        self.popup_depth = 0;
+        self.next_hot_rank = 0;
+        self.block_rank = 0;
+        self.last_widget = .none;
         self.list.reset();
         self.regions.reset(.init(viewport, .vertical, self.style.spacing, .root));
         self.seen.clearRetainingCapacity();
@@ -187,6 +235,16 @@ pub const Context = struct {
         if (self.disabled_depth != 0) {
             log.warn("frame ended with {d} disabled scope(s) open", .{self.disabled_depth});
         }
+        if (self.popup_depth != 0) {
+            log.warn("frame ended with {d} popup(s) unended", .{self.popup_depth});
+            self.popup_depth = 0;
+        }
+        // The popups' and the tooltip's commands, joined after the screen's in paint order.
+        // Allocation failure loses them for one frame rather than the frame itself.
+        self.list.finish(self.gpa) catch log.warn("out of memory joining the popup layers; they are not drawn this frame", .{});
+
+        // A widget under an open popup is not hot, however late it was described.
+        const candidate: Id = if (self.next_hot_rank < self.block_rank) .none else self.next_hot;
 
         // A release no widget consumed ends the drag anyway. This has to happen *after* the
         // widgets have run, not before: clearing `active` in `begin` would eat the release
@@ -199,11 +257,23 @@ pub const Context = struct {
         // Without this a text field goes on consuming typing after the user has clicked
         // somewhere else, which is the one focus rule a mouse-driven overlay needs — the
         // rest of focus handling is tab order, and `ui.md` §14 leaves that out of M6.
-        if (self.input.pointerPressed() and self.next_hot.isNone()) self.focus = .none;
+        if (self.input.pointerPressed() and candidate.isNone()) {
+            self.focus = .none;
+            self.last_press = .none;
+        }
 
         // An active widget keeps the pointer even when it wanders off — that is what makes
         // a slider drag. Otherwise the topmost widget the pointer reached becomes hot.
-        self.hot = if (self.active.isNone()) self.next_hot else self.active;
+        self.hot = if (self.active.isNone()) candidate else self.active;
+
+        // How long the hot widget has been hot, in the caller's seconds: a tooltip's delay.
+        const dt = if (std.math.isFinite(self.input.dt) and self.input.dt > 0) self.input.dt else 0;
+        if (!self.hot.isNone() and self.hot == self.hover) {
+            self.hover_time += dt;
+        } else {
+            self.hover = self.hot;
+            self.hover_time = 0;
+        }
     }
 
     /// The whole interaction model, in one call that every widget makes.
@@ -215,9 +285,14 @@ pub const Context = struct {
         if (id.isNone()) return .{};
         if (self.disabled_depth != 0) return self.inert(id, bounds);
         if (!self.claim(id)) return .{ .duplicate = true };
+        self.last_widget = id;
+        self.last_bounds = bounds;
 
         const inside = bounds.contains(self.input.pointer);
-        if (inside) self.next_hot = id;
+        if (inside and self.popup_depth >= self.next_hot_rank) {
+            self.next_hot = id;
+            self.next_hot_rank = self.popup_depth;
+        }
 
         var result: Interaction = .{ .hot = self.hot == id };
 
@@ -233,6 +308,8 @@ pub const Context = struct {
             self.focus = id;
             result.active = true;
             result.pressed = true;
+            result.double_clicked = self.input.keys.mouse.clicks >= 2 and self.last_press == id;
+            self.last_press = id;
         }
 
         return result;
@@ -393,7 +470,10 @@ pub const Context = struct {
     fn inert(self: *Context, id: Id, bounds: Rect) Interaction {
         const duplicate = !self.claim(id);
         if (bounds.contains(self.input.pointer)) {
-            self.next_hot = .none;
+            if (self.popup_depth >= self.next_hot_rank) {
+                self.next_hot = .none;
+                self.next_hot_rank = self.popup_depth;
+            }
             self.pointer_blocked = true;
         }
         if (self.active == id) self.active = .none;
@@ -417,6 +497,78 @@ pub const Context = struct {
     /// treats a keystroke as a character and which treats it as a shortcut.
     pub fn blockKeyboard(self: *Context) void {
         self.keyboard_blocked = true;
+    }
+
+    // -- popups ------------------------------------------------------------------------
+
+    /// Open the popup or modal `id` from the next frame it is described. Its open state is
+    /// the kernel's, like a header's (`state.zig`), so the caller says when, not whether.
+    pub fn openPopup(self: *Context, id: Id) void {
+        if (id.isNone()) return;
+        self.stateOf(id).open = true;
+    }
+
+    pub fn closePopup(self: *Context, id: Id) void {
+        if (id.isNone() or self.states.peek(id) == null) return;
+        self.stateOf(id).open = false;
+    }
+
+    pub fn isPopupOpen(self: *const Context, id: Id) bool {
+        const state = self.states.peek(id) orelse return false;
+        return state.open;
+    }
+
+    /// The rank of whatever is described now: how many popups are open around it.
+    pub fn rank(self: *const Context) u8 {
+        return self.popup_depth;
+    }
+
+    /// Enter the open popup `id` occupying `bounds`, opened from `anchor`: its commands go to
+    /// the popup layer, its widgets outrank the screen, and the pointer inside it is its own.
+    /// False, entering nothing, when the popup is closed or `max_popups` are already open.
+    /// `ui.beginPopup` and `ui.beginModal` are its callers; they draw the panel.
+    pub fn pushPopup(self: *Context, id: Id, bounds: Rect, anchor: Rect, modal: bool) Allocator.Error!bool {
+        // Asked through `stateOf`, which touches it: an open popup described every frame is
+        // never swept from under itself.
+        if (id.isNone() or !self.stateOf(id).open) return false;
+        if (self.popup_depth == max_popups) {
+            log.warn("popup 0x{x:0>16} refused: {d} are already open inside one another", .{ id.bits(), max_popups });
+            return false;
+        }
+        if (!try self.list.beginScope(self.gpa, .popup)) return false;
+        const clean = layout.sanitize(bounds);
+        self.popups[self.popup_depth] = .{ .id = id, .bounds = clean, .anchor = anchor, .modal = modal };
+        self.popup_depth += 1;
+        // A modal holds the pointer everywhere, and the keyboard with it: the game behind it
+        // is waiting for an answer (`game-ui.md` §4).
+        if (modal or clean.contains(self.input.pointer)) {
+            self.block_rank = @max(self.block_rank, self.popup_depth);
+            self.pointer_blocked = true;
+        }
+        if (modal) self.keyboard_blocked = true;
+        return true;
+    }
+
+    /// Leave the innermost popup. A press this frame outside it, outside every popup opened
+    /// from within it and outside its anchor closes it from the next frame; a modal closes only
+    /// when its caller closes it. The press that closes a popup is not eaten: it reaches
+    /// whatever it landed on, as every press does.
+    pub fn popPopup(self: *Context) Allocator.Error!void {
+        if (self.popup_depth == 0) {
+            log.warn("endPopup without a matching beginPopup", .{});
+            return;
+        }
+        _ = try self.list.endScope(self.gpa);
+        self.popup_depth -= 1;
+        const popup = self.popups[self.popup_depth];
+        const pointer = self.input.pointer;
+        const inside = popup.pointer_inside or popup.bounds.contains(pointer) or
+            (!popup.modal and popup.anchor.contains(pointer));
+        if (self.popup_depth > 0) {
+            const parent = &self.popups[self.popup_depth - 1];
+            parent.pointer_inside = parent.pointer_inside or inside;
+        }
+        if (!popup.modal and self.input.pointerPressed() and !inside) self.closePopup(popup.id);
     }
 
     /// False when this id has already been used this frame. Allocation failure is treated

@@ -92,6 +92,10 @@ pub const MouseState = struct {
     buttons_held: key.ButtonSet = key.empty_buttons,
     buttons_pressed: key.ButtonSet = key.empty_buttons,
     buttons_released: key.ButtonSet = key.empty_buttons,
+    /// The click count of this frame's last primary (left) press, from the window system:
+    /// 2 or more is a double-click by the user's own setting, which no timer of Foundry's would
+    /// match (`game-ui.md` §4). Zero when the primary button was not pressed this frame.
+    clicks: u8 = 0,
 
     pub fn isHeld(self: MouseState, b: MouseButton) bool {
         return key.buttonIsSet(self.buttons_held, b);
@@ -191,6 +195,8 @@ pub const Accumulator = struct {
     /// The unit `motion` is summed in.
     motion_unit: MotionUnit = .points,
     wheel: Vec2 = .{},
+    /// The last primary press's click count this frame (`MouseState.clicks`).
+    clicks: u8 = 0,
 
     /// Each slot's state, held and edges alike; the edges are cleared every `capture`.
     pads: [gamepad.max_gamepads]gamepad.GamepadState = @splat(.{}),
@@ -234,6 +240,8 @@ pub const Accumulator = struct {
                 if (!self.captured) self.position = e.position;
                 key.setButton(&self.buttons_pressed, e.button, true);
                 key.setButton(&self.buttons_held, e.button, true);
+                // A backend that cannot count still clicks once.
+                if (e.button == .left) self.clicks = @max(1, e.clicks);
             },
             .mouse_button_up => |e| {
                 self.modifiers = e.modifiers;
@@ -343,6 +351,7 @@ pub const Accumulator = struct {
                 .buttons_held = self.buttons_held,
                 .buttons_pressed = self.buttons_pressed,
                 .buttons_released = self.buttons_released,
+                .clicks = self.clicks,
             },
         };
 
@@ -353,6 +362,7 @@ pub const Accumulator = struct {
         self.motion = .{};
         self.motion_unit = self.currentUnit();
         self.wheel = .{};
+        self.clicks = 0;
         for (&self.pads) |*pad| {
             pad.buttons_pressed = gamepad.empty_buttons;
             pad.buttons_released = gamepad.empty_buttons;
@@ -704,4 +714,20 @@ test "the same pad events always produce the same snapshot" {
     for (script) |ev| a.apply(ev);
     for (script) |ev| b.apply(ev);
     try testing.expectEqualDeep(a.capture(), b.capture());
+}
+
+test "a primary press carries the window system's click count, for one frame" {
+    var acc: Accumulator = .init;
+    acc.apply(.{ .mouse_button_down = .{ .button = .left, .clicks = 1 } });
+    acc.apply(.{ .mouse_button_up = .{ .button = .left } });
+    acc.apply(.{ .mouse_button_down = .{ .button = .left, .clicks = 2 } });
+    // The frame's last primary press is the double-click.
+    try testing.expectEqual(@as(u8, 2), acc.capture().mouse.clicks);
+    // An edge: the next frame has no press, so no count.
+    try testing.expectEqual(@as(u8, 0), acc.capture().mouse.clicks);
+    // A backend that cannot count still clicks once, and another button never counts.
+    acc.apply(.{ .mouse_button_down = .{ .button = .right, .clicks = 2 } });
+    try testing.expectEqual(@as(u8, 0), acc.capture().mouse.clicks);
+    acc.apply(.{ .mouse_button_down = .{ .button = .left } });
+    try testing.expectEqual(@as(u8, 1), acc.capture().mouse.clicks);
 }

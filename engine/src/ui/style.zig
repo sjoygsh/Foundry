@@ -272,6 +272,12 @@ pub const Style = struct {
     /// (`Context.beginDisabled`). The one look every disabled widget shares, so a skin
     /// changes it in one place.
     disabled_alpha: f32 = 0.5,
+    /// How long a widget must be hovered before its tooltip shows, in `Input.dt` seconds, and
+    /// how wide a tooltip wraps (`game-ui.md` §4). A theme sets both from version 3.
+    tooltip_delay: f32 = 0.5,
+    tooltip_width: f32 = 280,
+    /// What a modal dims everything under it with.
+    scrim: Color = .{ .r = 0, .g = 0, .b = 0, .a = 0.5 },
 
     text: Color,
     text_dim: Color,

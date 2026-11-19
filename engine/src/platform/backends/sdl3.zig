@@ -660,6 +660,7 @@ pub const Platform = struct {
                     .button = button,
                     .modifiers = modifiersFromSdl(c.SDL_GetModState()),
                     .position = .init(raw.button.x, raw.button.y),
+                    .clicks = if (raw.button.down) raw.button.clicks else 0,
                 };
                 self.emit(if (raw.button.down)
                     .{ .mouse_button_down = payload }

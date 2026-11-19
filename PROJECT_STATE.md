@@ -1,7 +1,25 @@
 # Foundry Project State
 
 **Last updated:** 2026-11-19
-**Current handoff: M44 Step 1 of 13 is done (wrapping and alignment). Stop before Step 2**, `platform` and `ui`: layers, popups, modals, tooltips and double-click (`docs/design/game-ui.md` §4). No layers, focus, motion, layouts or distance glyphs exist yet. M42's and M43's tags are not pushed. After M44, M45 resumes at its Step 10.
+**Current handoff: M44 Step 2 of 13 is done (layers, popups, modals, tooltips, double-click). Stop before Step 3**, `ui` and `app`: focus and navigation (`docs/design/game-ui.md` §5). No `Nav`, focus order, motion, layouts or distance glyphs exist yet. M42's and M43's tags are not pushed. After M44, M45 resumes at its Step 10.
+
+**M44 Step 2 is done (2026-11-19): layers, popups, modals, tooltips and double-click** (ADR-0097).
+- **New:**
+  - `platform.MouseState.clicks`, SDL's count of the frame's last primary press;
+  - `ui.Layer` and the draw list's scopes, joined in `finish`, with the walker unchanged;
+  - ranks and `block_rank`, so hot is resolved top layer first;
+  - `beginPopup`, `beginModal` and `tooltip` (`ui/popup.zig`);
+  - `Interaction.double_clicked`;
+  - `Input.dt`;
+  - the style's tooltip settings and scrim, and the skin's `popup` and `tooltip` parts.
+- **Sharpened:**
+  - a popup's size is the caller's;
+  - the press that closes a popup is not eaten, and the anchor never closes its popup;
+  - a press in a nested popup keeps its parent;
+  - `tooltip` attaches to the last widget described;
+  - an open popup is touched so the sweep never closes it.
+- **Guards:** eight broken, each failing.
+- **Bar:** null 3,334/3,344, Metal 3,349/3,370, every check, the four samples, `fdt-check`, `sandbox3d-test` 83/84, `court-test` 99/101, `integration-test` 182/185, `editor-workflow`, `editor-smoke`, and `vulkan-check` for Windows and Linux.
 
 **M44 Step 1 is done (2026-11-19): wrapping and alignment** (ADR-0098). The design and ADR-0096–0098 were accepted when the owner asked for Step 1, and they are in CLAUDE.md §4.1.
 - **New:**
