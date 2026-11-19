@@ -431,6 +431,30 @@ pub const Platform = struct {
         self.accumulator.captured_unit = input.capturedUnit(self.motion_mode, self.raw_motion_available);
     }
 
+    /// SDL's clipboard text, copied into `buf` and freed; nothing when there is none, when it
+    /// is not UTF-8, or when it does not fit.
+    pub fn getClipboard(self: *Platform, buf: []u8) []const u8 {
+        _ = self;
+        if (!c.SDL_HasClipboardText()) return buf[0..0];
+        const raw = c.SDL_GetClipboardText() orelse return buf[0..0];
+        defer c.SDL_free(raw);
+        const text = std.mem.span(@as([*:0]const u8, @ptrCast(raw)));
+        if (text.len > buf.len or !std.unicode.utf8ValidateSlice(text)) return buf[0..0];
+        @memcpy(buf[0..text.len], text);
+        return buf[0..text.len];
+    }
+
+    /// Validated as every backend validates, then given to SDL as a NUL-terminated copy it keeps.
+    pub fn setClipboard(self: *Platform, text: []const u8) interface.ClipboardError!void {
+        if (!interface.validClipboardText(text)) return error.InvalidClipboardText;
+        const z = self.gpa.dupeZ(u8, text) catch return error.OutOfMemory;
+        defer self.gpa.free(z);
+        if (!c.SDL_SetClipboardText(z.ptr)) {
+            log.warn("SDL_SetClipboardText failed: {s}", .{sdlError()});
+            return error.Unavailable;
+        }
+    }
+
     /// The layout's own character for a physical key: the keycode the current layout puts on
     /// its scancode, with no modifiers held, then SDL's name for that keycode (an engraving such
     /// as `A` or `É`, or a word such as `Left Shift`). A key the layout gives no name falls

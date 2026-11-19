@@ -64,6 +64,9 @@ pub const TextAlignment = text.Alignment;
 pub const Face = text.Face;
 pub const FaceLayout = text.FaceLayout;
 pub const measureFace = text.measureFace;
+pub const LineBreak = text.LineBreak;
+pub const lineAt = text.lineAt;
+pub const faceLineAt = text.faceLineAt;
 pub const resolveFont = renderer.resolveFont;
 /// The bounding box a string would occupy. Runs the layout the drawing runs.
 pub const measureText = text.measure;

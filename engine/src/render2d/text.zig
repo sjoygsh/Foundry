@@ -633,6 +633,27 @@ pub const FaceLayout = struct {
     }
 };
 
+/// Where one line of a wrapped walk ends and where the next resumes, past a consumed run of
+/// spaces or a `\n` (`game-ui.md` §8): what a multi-line editor needs to put its caret on the
+/// lines that are drawn.
+pub const LineBreak = struct { end: usize, next: usize };
+
+/// The line of `text` starting at `start`, broken at `options.wrap_width` by the one rule both
+/// walks use (`scanLine`), for a bitmap font. A line drawn alone from `start` to `end` measures
+/// and draws exactly as it does inside the whole walk.
+pub fn lineAt(font: BitmapFont, text: []const u8, start: usize, options: TextOptions) LineBreak {
+    const layout: Layout = .init(font, text, options);
+    const line = scanLine(Layout.Probe, layout.probe(), text, @min(start, text.len), wrapOf(options));
+    return .{ .end = line.end, .next = line.next };
+}
+
+/// `lineAt` for a scalable face.
+pub fn faceLineAt(font: *const Font, face: Face, text: []const u8, start: usize, options: TextOptions) LineBreak {
+    const layout: FaceLayout = .init(font, face.pixel_size, text, options);
+    const line = scanLine(FaceLayout.Probe, layout.probe(), text, @min(start, text.len), wrapOf(options));
+    return .{ .end = line.end, .next = line.next };
+}
+
 /// The box scalable text occupies, in world units: the widest line's advance, and its lines'
 /// heights with `line_spacing` between them. Walks the same `FaceLayout` drawing does, so the
 /// two cannot disagree; empty text measures zero and a trailing newline counts as a line, as
@@ -1015,4 +1036,20 @@ test "wrapped scalable text breaks the same way, with no kerning across a break"
     const centred = facePlacements(&font, "A", .{ .position = .init(0, 0), .wrap_width = 40, .alignment = .center }, .down, &buf);
     try testing.expectEqual(Vec2.init(13, 1), centred[0].position);
     try testing.expectEqual(Vec2.init(40, 20), measureFace(&font, face, "A", .{ .position = .init(0, 0), .wrap_width = 40, .alignment = .center }));
+}
+
+test "a line found alone is the line the walk draws" {
+    const font = testFont();
+    const text = "aa bb   cc dd-ee\nff";
+    const options: TextOptions = .{ .position = .zero, .wrap_width = 40 };
+    // "aa bb" fills 40 and the spaces after it are consumed; "cc" breaks at its space because
+    // "dd-" would pass the width; "dd-ee" fits and ends at the newline.
+    try testing.expectEqual(LineBreak{ .end = 5, .next = 8 }, lineAt(font, text, 0, options));
+    try testing.expectEqual(LineBreak{ .end = 10, .next = 11 }, lineAt(font, text, 8, options));
+    try testing.expectEqual(LineBreak{ .end = 16, .next = 17 }, lineAt(font, text, 11, options));
+    try testing.expectEqual(LineBreak{ .end = text.len, .next = text.len }, lineAt(font, text, 17, options));
+    // Narrower, "dd-ee" breaks after its hyphen.
+    try testing.expectEqual(LineBreak{ .end = 14, .next = 14 }, lineAt(font, text, 11, .{ .position = .zero, .wrap_width = 32 }));
+    // Without a width, a line is up to its newline.
+    try testing.expectEqual(LineBreak{ .end = 16, .next = 17 }, lineAt(font, text, 0, .{ .position = .zero }));
 }

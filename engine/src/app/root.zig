@@ -39,6 +39,7 @@ pub const profiles = @import("profiles.zig");
 pub const settings = @import("settings.zig");
 pub const ui_draw = @import("ui_draw.zig");
 pub const ui_nav = @import("ui_nav.zig");
+pub const ui_clipboard = @import("ui_clipboard.zig");
 /// A `foundry:ui_theme` record resolved into a style, a skin, a font and the walker's image
 /// table, or one warning and the host's fallback (ADR-0041).
 pub const ui_theme = @import("ui_theme.zig");
@@ -77,6 +78,9 @@ pub const drawUi = ui_draw.draw;
 /// `ui.Nav` from the actions a game names (`game-ui.md` §5).
 pub const uiNav = ui_nav.uiNav;
 pub const UiNavActions = ui_nav.UiNavActions;
+/// The system clipboard for the UI's editors (`game-ui.md` §8).
+pub const uiPaste = ui_clipboard.uiPaste;
+pub const uiCopy = ui_clipboard.uiCopy;
 pub const UiFont = ui_draw.Font;
 pub const UiFace = ui_draw.Face;
 pub const UiDrawOptions = ui_draw.Options;
@@ -107,5 +111,6 @@ test {
     _ = settings;
     _ = ui_draw;
     _ = ui_nav;
+    _ = ui_clipboard;
     _ = ui_theme;
 }

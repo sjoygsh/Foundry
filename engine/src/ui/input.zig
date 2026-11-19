@@ -8,6 +8,7 @@
 //! Design: `docs/design/ui.md` §4.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const core = @import("core");
 const platform = @import("platform");
 
@@ -36,6 +37,38 @@ pub const Nav = struct {
     pub fn any(self: Nav) bool {
         return self.up or self.down or self.left or self.right or self.next or self.previous or
             self.accept or self.back;
+    }
+};
+
+/// Which keys an editor's shortcuts are on (`game-ui.md` §8): Cmd for commands and Alt for
+/// words on macOS, Ctrl for both elsewhere. A field of `Input` rather than read from the build,
+/// so a test drives either on any machine.
+pub const Shortcuts = enum {
+    mac,
+    pc,
+
+    pub const native: Shortcuts = if (builtin.os.tag == .macos) .mac else .pc;
+
+    /// The modifier commands use: copy, cut, paste, select all, undo.
+    pub fn command(self: Shortcuts, m: platform.Modifiers) bool {
+        return switch (self) {
+            .mac => m.super,
+            .pc => m.ctrl,
+        };
+    }
+
+    /// The modifier that moves the caret by word.
+    pub fn word(self: Shortcuts, m: platform.Modifiers) bool {
+        return switch (self) {
+            .mac => m.alt,
+            .pc => m.ctrl,
+        };
+    }
+
+    /// Whether `snapshot` holds the paste chord's press this frame: the command modifier and V.
+    /// What a host checks before reading the clipboard into `Input.paste`.
+    pub fn pastePressed(self: Shortcuts, snapshot: *const platform.InputSnapshot) bool {
+        return self.command(snapshot.modifiers) and snapshot.wasPressed(.v);
     }
 };
 
@@ -69,6 +102,12 @@ pub const Input = struct {
     dt: f32 = 0,
     /// This frame's navigation intents.
     nav: Nav = .{},
+    /// The clipboard's text, **filled by the host only on the frame the paste chord is pressed**
+    /// (`Shortcuts.pastePressed`), and empty otherwise. The kernel reads no device: the editor
+    /// being edited inserts this, validated as typed text is, and nothing else reads it.
+    paste: []const u8 = "",
+    /// Which keys the editors' shortcuts are on.
+    shortcuts: Shortcuts = .native,
 
     pub fn pointerHeld(self: *const Input) bool {
         return self.keys.mouse.isHeld(primary);

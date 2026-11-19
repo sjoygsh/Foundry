@@ -67,6 +67,25 @@ pub const WindowTitleError = error{
     InvalidWindowTitle,
 };
 
+/// The most text the clipboard carries either way, in bytes: a text area's limit
+/// (`game-ui.md` §8). Larger text is refused on the way in and read as nothing on the way out.
+pub const max_clipboard_bytes = 64 * 1024;
+
+pub const ClipboardError = error{
+    OutOfMemory,
+    /// Not UTF-8, holding a NUL, or longer than `max_clipboard_bytes`. Text to copy usually came
+    /// from a buffer a game or a mod filled, so it is reported rather than asserted.
+    InvalidClipboardText,
+    /// The OS refused it, or there is no clipboard here.
+    Unavailable,
+};
+
+/// Whether `text` may go to the clipboard: UTF-8, no NUL, within `max_clipboard_bytes`.
+pub fn validClipboardText(text: []const u8) bool {
+    return text.len <= max_clipboard_bytes and std.unicode.utf8ValidateSlice(text) and
+        std.mem.indexOfScalar(u8, text, 0) == null;
+}
+
 /// Whether `title` is one every backend can show: UTF-8, with no NUL for a C API to stop at.
 pub fn validWindowTitle(title: []const u8) bool {
     return std.unicode.utf8ValidateSlice(title) and std.mem.indexOfScalar(u8, title, 0) == null;
@@ -187,6 +206,13 @@ pub fn check(comptime Impl: type, comptime label: []const u8) void {
         // in the caller's buffer, and empty for `unknown`. Presentation only; a binding keeps the
         // key's physical name (`input.md` §3).
         expectFn(P, label, "keyLabel", &.{ *P, key.Key, *[key.label_capacity]u8 }, []const u8);
+
+        // The system clipboard's text, both ways (`game-ui.md` §8): read into the caller's buffer,
+        // empty when there is none or it is not UTF-8 or does not fit; written from a borrowed
+        // slice the backend copies. Host policy, read on a paste chord and written after a copy;
+        // the UI kernel never calls it, and nothing in the public C ABI reaches it.
+        expectFn(P, label, "getClipboard", &.{ *P, []u8 }, []const u8);
+        expectFn(P, label, "setClipboard", &.{ *P, []const u8 }, ClipboardError!void);
 
         // Rumble on a seated pad: two motor strengths in [0, 1] for up to ten seconds, zeros to
         // stop. Output and presentation: nothing in simulation reads it (`input.md` §4.3).
@@ -335,6 +361,15 @@ test "the check accepts a conforming implementation" {
                 _ = self;
                 _ = k;
                 return buf[0..0];
+            }
+            pub fn getClipboard(self: *@This(), buf: []u8) []const u8 {
+                _ = self;
+                return buf[0..0];
+            }
+            pub fn setClipboard(self: *@This(), text: []const u8) ClipboardError!void {
+                _ = self;
+                _ = text;
+                return error.Unavailable;
             }
             pub fn setGamepadRumble(self: *@This(), pad: gamepad.GamepadHandle, low: f32, high: f32, duration_ms: u32) GamepadRumbleError!void {
                 _ = self;

@@ -598,6 +598,21 @@ test "the kernel's widgets draw in a face, and the corpus measures as it draws" 
             }
         };
 
+        // A text area's lines in the face are the face's own walk's lines, from every start.
+        for (ui_text.corpus ++ ui_text.paragraphs) |text| for (ui_text.wrap_widths) |width| {
+            var start: usize = 0;
+            var placed = face.at(.zero, 1);
+            placed.options.wrap_width = width * 2;
+            while (true) {
+                const kernel = theme.style.font.lineAt(text, start, 1, width * 2);
+                const drawn = render2d.faceLineAt(font.font, placed.face, text, start, placed.options);
+                try testing.expectEqual(drawn.end, kernel.end);
+                try testing.expectEqual(drawn.next, kernel.next);
+                if (drawn.next >= text.len or drawn.next <= start) break;
+                start = drawn.next;
+            }
+        };
+
         // A label laid out by the kernel and drawn by the walker, in the face, at the
         // vertical centre the kernel's line height gives it.
         var ctx: ui.Context = .init(stack.gpa, theme.style);

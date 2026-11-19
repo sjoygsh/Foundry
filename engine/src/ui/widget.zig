@@ -24,7 +24,9 @@ const Rect = core.math.Rect;
 const Vec2 = core.math.Vec2;
 const Context = @import("context.zig").Context;
 const Interaction = @import("context.zig").Interaction;
+const Focus = @import("context.zig").Focus;
 const Id = @import("id.zig").Id;
+const edit = @import("edit.zig");
 const layout = @import("layout.zig");
 const SkinPart = @import("skin.zig").Part;
 const state_mod = @import("state.zig");
@@ -549,60 +551,224 @@ pub const PlotOptions = struct {
 pub fn textField(ctx: *Context, id: Id, buffer: []u8, len: *usize) Allocator.Error!bool {
     const style = ctx.style;
     const bounds = ctx.take(.init(style.line_height * 8, style.line_height));
+    return textFieldIn(ctx, id, buffer, len, bounds);
+}
 
+/// `textField` in a caller-provided rectangle (`game-ui.md` §10).
+///
+/// Being edited, it takes typing, the clipboard's paste, the arrows (by word with Alt on macOS
+/// or Ctrl elsewhere), Home and End, a selection by Shift, a drag or a double-click, select all,
+/// copy and cut into `Context.copied`, and undo and redo (`edit.zig`). A buffer larger than
+/// `edit.max_bytes` is shown and not edited.
+pub fn textFieldIn(ctx: *Context, id: Id, buffer: []u8, len: *usize, bounds_in: Rect) Allocator.Error!bool {
+    const style = ctx.style;
+    const bounds = layout.sanitize(bounds_in);
     const interaction = ctx.interact(id, bounds);
     const focus = try ctx.focusable(id, bounds, interaction);
-    // A press edits at once; navigation only arrives, and `accept` begins the edit, so a pad
-    // passing over a field does not start typing into it. `accept` again, or `back`, ends it
-    // (`game-ui.md` §5).
+    editFocus(ctx, id, interaction, focus);
+    const oversize = edit.refuseOversize(ctx, id, buffer.len);
+    const state = ctx.stateOf(id);
+    settle(state, buffer, len);
+
+    const inner = inset(bounds, .init(style.padding.x, 0));
+    var editor: edit.Editor = .{
+        .ctx = ctx,
+        .id = id,
+        .buffer = buffer,
+        .len = len,
+        .state = state,
+        .mode = .line,
+        .metrics = style.font,
+        .scale = style.text_scale,
+    };
+    var repaired = false;
+    if (ctx.isEditing(id) and !oversize) {
+        // **The editor being edited eats typing, and is the only thing that says so.** A game
+        // reads `wantsKeyboard` to decide whether "w" was a step or a letter, and the answer is
+        // this call rather than "something has focus" (`Context.blockKeyboard`).
+        ctx.blockKeyboard();
+        repaired = repairIn(ctx, state, buffer, len);
+        try pointerIn(ctx, &editor, interaction, ctx.input.pointer.x - inner.x, 0);
+        try editor.keys();
+    }
+
+    _ = try drawPart(ctx, bounds, .field, fillFor(ctx, id, interaction));
+    const text = buffer[0..len.*];
+    const lo, const hi = editor.selection();
+    const line_h = style.font.lineHeight() * style.text_scale;
+    const top = @round(bounds.y + (bounds.h - line_h) / 2);
+    if (ctx.isEditing(id) and lo != hi) {
+        const from = editor.xOf(lo);
+        try ctx.list.addRect(ctx.gpa, .init(@round(inner.x + from), top, @round(editor.xOf(hi) - from), line_h), selectionColor(ctx));
+    }
+    try drawText(ctx, text, inner, style.text, .left);
+    if (ctx.isEditing(id)) try drawCaret(ctx, inner.x + editor.xOf(state.caret), top, line_h);
+    return editor.changed or repaired;
+}
+
+/// Edit `buffer`, many lines of it, wrapped to its width and `rows` lines tall, in the current
+/// region and across its remaining width. True on a frame the text changed.
+///
+/// What `textField` takes, and besides: Enter for a newline, up and down by drawn line keeping
+/// the column, Page Up and Page Down, Home and End to the drawn line's ends (with Ctrl elsewhere
+/// than macOS, or Cmd and up or down on it, the whole text's), and the wheel. Only the lines in
+/// view are drawn, clipped to it, and the caret is kept in view as it moves.
+pub fn textArea(ctx: *Context, id: Id, buffer: []u8, len: *usize, rows: u32) Allocator.Error!bool {
+    const style = ctx.style;
+    const pitch = linePitch(style);
+    const height = pitch * @as(f32, @floatFromInt(@max(1, rows))) + style.padding.y * 2;
+    const bounds = ctx.take(.init(ctx.region().remaining().w, height));
+    return textAreaIn(ctx, id, buffer, len, bounds);
+}
+
+pub fn textAreaIn(ctx: *Context, id: Id, buffer: []u8, len: *usize, bounds_in: Rect) Allocator.Error!bool {
+    const style = ctx.style;
+    const bounds = layout.sanitize(bounds_in);
+    const interaction = ctx.interact(id, bounds);
+    const focus = try ctx.focusable(id, bounds, interaction);
+    editFocus(ctx, id, interaction, focus);
+    const oversize = edit.refuseOversize(ctx, id, buffer.len);
+    const state = ctx.stateOf(id);
+    settle(state, buffer, len);
+
+    const inner = inset(bounds, style.padding);
+    const pitch = linePitch(style);
+    const lines = &ctx.edit_lines;
+    var repaired = false;
+    var changed = false;
+    const caret_before = state.caret;
+    if (ctx.isEditing(id) and !oversize) {
+        ctx.blockKeyboard();
+        repaired = repairIn(ctx, state, buffer, len);
+        try edit.layoutLines(ctx.gpa, lines, style.font, buffer[0..len.*], style.text_scale, inner.w);
+        var editor: edit.Editor = .{
+            .ctx = ctx,
+            .id = id,
+            .buffer = buffer,
+            .len = len,
+            .state = state,
+            .mode = .area,
+            .lines = lines.items,
+            .metrics = style.font,
+            .scale = style.text_scale,
+            .page = @max(1, @as(u32, @intFromFloat(@max(0, @floor(inner.h / pitch))))),
+        };
+        const row = @floor((ctx.input.pointer.y - inner.y + state.scroll) / pitch);
+        try pointerIn(ctx, &editor, interaction, ctx.input.pointer.x - inner.x, row);
+        try editor.keys();
+        changed = editor.changed;
+    }
+    // Laid out again after the frame's edits, or for the first time when not being edited.
+    try edit.layoutLines(ctx.gpa, lines, style.font, buffer[0..len.*], style.text_scale, inner.w);
+    var view: edit.Editor = .{
+        .ctx = ctx,
+        .id = id,
+        .buffer = buffer,
+        .len = len,
+        .state = state,
+        .mode = .area,
+        .lines = lines.items,
+        .metrics = style.font,
+        .scale = style.text_scale,
+    };
+
+    // The wheel scrolls it; a caret that moved is brought into view.
+    const content = @as(f32, @floatFromInt(lines.items.len)) * pitch;
+    if (interaction.hot and ctx.input.wheel.y != 0 and std.math.isFinite(ctx.input.wheel.y)) {
+        state.scroll -= ctx.input.wheel.y * pitch;
+    }
+    if (ctx.isEditing(id) and (changed or state.caret != caret_before)) {
+        const y = @as(f32, @floatFromInt(view.lineOf(state.caret))) * pitch;
+        if (y < state.scroll) state.scroll = y;
+        if (y + pitch > state.scroll + inner.h) state.scroll = y + pitch - inner.h;
+    }
+    state.scroll = std.math.clamp(finiteOr(state.scroll, 0), 0, @max(0, content - inner.h));
+
+    _ = try drawPart(ctx, bounds, .field, fillFor(ctx, id, interaction));
+    try ctx.pushClip(inner);
+    const lo, const hi = view.selection();
+    const editing = ctx.isEditing(id);
+    const line_h = style.font.lineHeight() * style.text_scale;
+    const first: usize = @intFromFloat(@max(0, @floor(state.scroll / pitch)));
+    var i = first;
+    while (i < lines.items.len) : (i += 1) {
+        const y = @round(inner.y + @as(f32, @floatFromInt(i)) * pitch - state.scroll);
+        if (y >= inner.y + inner.h) break;
+        const l = lines.items[i];
+        if (editing and lo != hi and lo <= l.end and hi >= l.start and !(hi == l.start and i > 0 and lo < l.start)) {
+            const from = view.xOf(@max(lo, l.start));
+            // A selection running on past the line reaches the area's edge, so a selected
+            // newline or wrap is seen.
+            const to = if (hi > l.end) inner.w else view.xOf(hi);
+            if (to > from) try ctx.list.addRect(ctx.gpa, .init(@round(inner.x + from), y, @round(to - from), line_h), selectionColor(ctx));
+        }
+        if (l.end > l.start) try ctx.list.addText(ctx.gpa, .init(inner.x, y), buffer[l.start..l.end], style.text, style.text_scale);
+        if (editing and view.lineOf(state.caret) == i) try drawCaret(ctx, inner.x + view.xOf(state.caret), y, line_h);
+    }
+    try ctx.popClip();
+    return changed or repaired;
+}
+
+/// A press edits at once; navigation only arrives, and `accept` begins the edit, so a pad passing
+/// over an editor does not start typing into it. `accept` again, or `back`, ends it; while it
+/// lasts the arrows move the caret, not the focus (`game-ui.md` §5).
+fn editFocus(ctx: *Context, id: Id, interaction: Interaction, focus: Focus) void {
     if (interaction.pressed) {
         ctx.beginEditing(id);
     } else if (focus.accept) {
         if (ctx.isEditing(id)) ctx.endEditing() else ctx.beginEditing(id);
     }
     if (ctx.isEditing(id)) {
-        // The arrows move the caret, not the focus; `back` ends the edit and goes no further.
         for ([_]@import("context.zig").NavIntent{ .up, .down, .left, .right }) |intent| _ = ctx.takeNav(id, intent);
         if (ctx.takeNav(id, .back)) ctx.endEditing();
     }
-    const state = ctx.stateOf(id);
+}
 
-    // A caller may have rewritten the buffer since last frame, so nothing about the caret
-    // is trusted until it has been checked against what is actually there.
+/// A caller may have rewritten the buffer since last frame, so nothing about the caret or the
+/// selection is trusted until it has been checked against what is there.
+fn settle(state: *state_mod.State, buffer: []u8, len: *usize) void {
     len.* = @min(len.*, buffer.len);
-    state.caret = @min(state.caret, @as(u32, @intCast(len.*)));
-    state.caret = @intCast(alignBoundary(buffer[0..len.*], state.caret));
+    const t = buffer[0..len.*];
+    state.caret = @intCast(edit.alignBoundary(t, @min(state.caret, @as(u32, @intCast(len.*)))));
+    state.anchor = @intCast(edit.alignBoundary(t, @min(state.anchor, @as(u32, @intCast(len.*)))));
+}
 
-    var changed = false;
-    if (ctx.isEditing(id)) {
-        // **The one widget that eats typing, and the only thing that says so.** A game
-        // reads `wantsKeyboard` to decide whether "w" was a step or a letter, and the
-        // answer is this call rather than "something has focus" — a slider with focus is
-        // not eating anything (`Context.blockKeyboard`).
-        ctx.blockKeyboard();
-        changed = edit(ctx, buffer, len, state);
-    }
+/// Repair a buffer holding bytes that are not UTF-8, which the editor's history did not make
+/// and so cannot undo.
+fn repairIn(ctx: *Context, state: *state_mod.State, buffer: []u8, len: *usize) bool {
+    if (!edit.repair(buffer, len)) return false;
+    ctx.history.clear();
+    settle(state, buffer, len);
+    return true;
+}
 
-    _ = try drawPart(ctx, bounds, .field, fillFor(ctx, id, interaction));
-    const text = buffer[0..len.*];
-    const inner = inset(bounds, .init(style.padding.x, 0));
-    try drawText(ctx, text, inner, style.text, .left);
+/// The pointer's press, double-click and drag, at `x` points along drawn line `row`.
+fn pointerIn(ctx: *Context, editor: *edit.Editor, interaction: Interaction, x: f32, row: f32) Allocator.Error!void {
+    const dragging = interaction.active and !interaction.pressed and ctx.input.pointerHeld();
+    if (!interaction.pressed and !dragging) return;
+    const index: usize = if (std.math.isFinite(row) and row > 0) @intFromFloat(@min(row, @as(f32, @floatFromInt(editor.lineCount() - 1)))) else 0;
+    editor.pointer(interaction.pressed, interaction.double_clicked, dragging, editor.atX(index, finiteOr(x, 0)));
+}
 
-    // Frames, not milliseconds: the caret blinks the same way on every machine and in every
-    // test run, because the number driving it is the one the caller passed in (I9).
+/// How far apart two lines of text are: a line and the spacing below it, as the font measures.
+fn linePitch(style: Style) f32 {
+    const two = style.font.measure("\n", style.text_scale).y;
+    const one = style.font.measure(" ", style.text_scale).y;
+    const pitch = two - one;
+    return if (std.math.isFinite(pitch) and pitch > 0) pitch else @max(1, style.line_height);
+}
+
+fn selectionColor(ctx: *const Context) Color {
+    return if (ctx.skin) |skin| skin.selection else ctx.style.selection;
+}
+
+/// Frames, not milliseconds: the caret blinks the same way on every machine and in every test
+/// run, because the number driving it is the one the caller passed in (I9).
+fn drawCaret(ctx: *Context, x: f32, y: f32, h: f32) Allocator.Error!void {
+    const style = ctx.style;
     const period = @max(1, style.caret_blink_frames);
-    const lit = (ctx.input.frame / period) % 2 == 0;
-    if (ctx.isEditing(id) and lit) {
-        const before = style.font.measure(text[0..@min(state.caret, text.len)], style.text_scale);
-        const thickness = @max(0, style.separator_thickness);
-        try ctx.list.addRect(ctx.gpa, .init(
-            @round(inner.x + before.x),
-            @round(bounds.y + (bounds.h - style.font.lineHeight() * style.text_scale) / 2),
-            thickness,
-            style.font.lineHeight() * style.text_scale,
-        ), style.accent);
-    }
-    return changed;
+    if ((ctx.input.frame / period) % 2 != 0) return;
+    try ctx.list.addRect(ctx.gpa, .init(@round(x), y, @max(0, style.separator_thickness), h), style.accent);
 }
 
 // -- shared --------------------------------------------------------------------------
@@ -765,90 +931,6 @@ fn plotY(v: f32, low: f32, span: f32, bounds: Rect) f32 {
 /// The `i`th sample of a ring that starts at `first`. `samples.len` is never zero here.
 fn sampleAt(samples: []const f32, first: usize, i: usize) f32 {
     return samples[(first +% i) % samples.len];
-}
-
-fn isContinuation(b: u8) bool {
-    return b & 0xC0 == 0x80;
-}
-
-/// `at`, moved back to the start of the codepoint it lands inside. A caret is only ever
-/// between characters, so every operation below can assume it already is one.
-fn alignBoundary(text: []const u8, at: usize) usize {
-    var i = @min(at, text.len);
-    while (i > 0 and i < text.len and isContinuation(text[i])) i -= 1;
-    return i;
-}
-
-fn prevBoundary(text: []const u8, at: usize) usize {
-    if (at == 0) return 0;
-    var i = @min(at, text.len) - 1;
-    while (i > 0 and isContinuation(text[i])) i -= 1;
-    return i;
-}
-
-fn nextBoundary(text: []const u8, at: usize) usize {
-    if (at >= text.len) return text.len;
-    var i = at + 1;
-    while (i < text.len and isContinuation(text[i])) i += 1;
-    return i;
-}
-
-fn removeRange(buffer: []u8, len: *usize, from: usize, to: usize) void {
-    std.mem.copyForwards(u8, buffer[from..], buffer[to..len.*]);
-    len.* -= to - from;
-}
-
-/// One frame of typing applied to a focused field. True if the text changed.
-///
-/// Everything here is untrusted: the bytes come from a device today and from a mod at M7,
-/// so they are validated rather than asserted on, and a sequence that is not valid UTF-8 is
-/// dropped rather than stored — a buffer that a later `measure` walks as substitution
-/// glyphs would be a field the user cannot see the contents of.
-fn edit(ctx: *Context, buffer: []u8, len: *usize, state: *state_mod.State) bool {
-    var changed = false;
-
-    for (ctx.input.text) |typed| {
-        const bytes = typed.text();
-        if (!std.unicode.utf8ValidateSlice(bytes)) continue;
-
-        var it = std.unicode.Utf8View.initUnchecked(bytes).iterator();
-        while (it.nextCodepointSlice()) |slice| {
-            const codepoint = std.unicode.utf8Decode(slice) catch continue;
-            // Single-line: a newline or a tab in a filter box is a character the field
-            // cannot show and the caller did not ask for.
-            if (codepoint < 0x20 or codepoint == 0x7F) continue;
-            if (len.* + slice.len > buffer.len) break;
-
-            const at: usize = state.caret;
-            std.mem.copyBackwards(u8, buffer[at + slice.len .. len.* + slice.len], buffer[at..len.*]);
-            @memcpy(buffer[at..][0..slice.len], slice);
-            len.* += slice.len;
-            state.caret = @intCast(at + slice.len);
-            changed = true;
-        }
-    }
-
-    const keys = &ctx.input.keys;
-    const caret: usize = state.caret;
-
-    if (keys.wasPressed(.backspace) and caret > 0) {
-        const from = prevBoundary(buffer[0..len.*], caret);
-        removeRange(buffer, len, from, caret);
-        state.caret = @intCast(from);
-        changed = true;
-    } else if (keys.wasPressed(.delete) and caret < len.*) {
-        removeRange(buffer, len, caret, nextBoundary(buffer[0..len.*], caret));
-        changed = true;
-    }
-
-    // Read after the edits, so a caret moved by one of them is what these move from.
-    const now: usize = state.caret;
-    if (keys.wasPressed(.left)) state.caret = @intCast(prevBoundary(buffer[0..len.*], now));
-    if (keys.wasPressed(.right)) state.caret = @intCast(nextBoundary(buffer[0..len.*], now));
-    if (keys.wasPressed(.home)) state.caret = 0;
-    if (keys.wasPressed(.end)) state.caret = @intCast(len.*);
-
-    return changed;
 }
 
 pub fn inset(r: Rect, by: Vec2) Rect {

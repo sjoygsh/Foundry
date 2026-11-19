@@ -1354,3 +1354,102 @@ The last two first came out as compile errors and were redone.
 - **Checks:** all four `check` variants, `fdt-check`, and `vulkan-check` for Windows and Linux.
 - **Runs:** the four samples' headless runs, `editor-workflow` and `editor-smoke`.
 - **Suites:** `sandbox3d-test` 83/84, `court-test` 99/101, `integration-test` 183/186.
+
+## Resolution — Step 6: multi-line editing (2026-11-20)
+
+**What exists now:**
+- **`ui/edit.zig`, one editor core for both editors:**
+  - **Selection:** `State.anchor` joins `caret`, and `State.goal` keeps an area's column.
+  - **Moving:** by codepoint and by word; to the drawn line's ends; by drawn line up and down,
+    keeping the column through shorter lines; by page; to the whole text's ends.
+  - **Selecting:** Shift extends any move, an arrow without Shift collapses a selection,
+    typing replaces it, and there is select-all.
+  - **Pointer:** a press places the caret (Shift extends), a drag selects, and a double-click
+    selects the word or the run of spaces there.
+  - **Copy, cut and paste:** copy and cut fill `Context.copied()`. The paste from
+    `Input.paste` is cleaned.
+  - **Undo:** undo and redo with a 64-entry history.
+  - **Repairs:** invalid UTF-8 in a buffer being edited is repaired, and a buffer over 64 KiB is
+    refused.
+- **The keys by `ui.Shortcuts`:** an `Input` field defaulting to the build's platform.
+  - **macOS:** Cmd for commands; Alt for words; Cmd with left or right for the line's ends;
+    Cmd with up or down for the text's ends.
+  - **Elsewhere:** Ctrl for commands and words, and Ctrl with Home or End for the text's ends.
+  - **Everywhere:** Shift with Z redoes.
+- **`textFieldIn`** (a field in given bounds). `textField` keeps its signature and goes through
+  it, so no call site changed.
+- **`textArea(ctx, id, buffer, len, rows)` and `textAreaIn`:** it wraps to its width, inserts a
+  newline on Enter, scrolls by its own `scroll` and the wheel, keeps a moving caret in view,
+  clips, and draws only the lines in view.
+- **Line breaks for the caret:** `FontMetrics.lineAt` and `ui.LineBreak`.
+  - **A grid:** by the kernel's mirror of `render2d`'s rule.
+  - **A face:** by a new optional `Measurer.line`, which `app` fills with
+    `render2d.faceLineAt`.
+  - **`render2d`:** gains `lineAt` and `faceLineAt`, the one `scanLine` exposed.
+- **The platform clipboard:** `Platform.getClipboard(buf)` and `setClipboard(text)` on every
+  backend.
+  - **Limits:** `platform.max_clipboard_bytes` (64 KiB) and `validClipboardText`.
+  - **SDL:** through `SDL_GetClipboardText` and `SDL_SetClipboardText`.
+  - **The null backend:** keeps it in memory.
+- **`app.uiPaste(platform, snapshot, shortcuts, buf)` and `app.uiCopy(platform, ctx)`:** the
+  host's half, reading on the paste chord and writing after `end`.
+- **`Style.selection`:** the selection's colour without a skin. A skin's `selection` is used
+  when there is one.
+
+**Sharpened in the design:**
+- **An area draws each line as its own run.** It does not hand the renderer one wrapped run.
+  The lines come from `lineAt`, the walk's own break rule from each start, so the caret, a click
+  and up or down are on exactly the lines drawn. A line drawn alone draws as it does inside the
+  whole walk, because the walk starts each line's probe fresh too.
+  - **The breaks are proved equal:** for the grid over the corpus and paragraphs at four widths,
+    three scales and two letter spacings, and for the court's face in `ui_theme.zig`.
+  - **A measurer without `line`** breaks only at newlines. It still edits correctly; it just
+    does not wrap.
+- **The clipboard is two `Platform` functions, not a `Clipboard` type.** That is the interface's
+  shape for every other device call, and `interface.check` enforces it.
+- **A press now places a field's caret at the pointer.** It used to leave the caret where it was.
+  This is the intended improvement, and every existing field test passes unchanged.
+- **The C1 control codes (U+0080 to U+009F) are stripped too.** They are as invisible as C0
+  ones. A tab is stripped from pastes into an area as well, because Tab is navigation.
+- **Undo checks before it applies.** An entry applies only if the bytes it recorded are still at
+  its offset; otherwise the history is cleared and nothing changes. This covers a caller
+  rewriting the buffer while it keeps the focus. The history is still forgotten whenever the
+  focus leaves.
+- **Any caret move ends a typed run,** so the next typing undoes on its own.
+- **The history's memory is bounded:** 64 entries of at most the buffer's 64 KiB removed and
+  inserted, reused rather than freed.
+- **No host passes the clipboard yet.** The court is wired at Step 10 and the sandbox's notes
+  area at Step 11. Until then an editor's copy and paste go nowhere, and everything else works.
+
+**Exit, proved:** `ui/edit_tests.zig`, `edit.zig`'s own tests, the line drift tests in
+`engine/tests/ui_text.zig` and `ui_theme.zig`, the null backend's clipboard test and
+`app/ui_clipboard.zig`'s test cover all of §13.2's editing list:
+- the caret by codepoint, word, drawn line (keeping the column through a shorter line) and page,
+  and to the ends with both shortcut sets;
+- Shift selection and its collapse, a drag, a double-clicked word, and a shifted press;
+- a paste cleaned, with newlines kept in an area, dropped in a field, and cut to the buffer;
+- copy, cut and select-all, on Ctrl and on Cmd;
+- undo merging typing, redo, the history forgotten on focus loss and refused over a rewritten
+  buffer, and kept to 64 edits;
+- the 64 KiB refusal and a repaired buffer;
+- an area's scroll, wheel, caret kept in view, and visible-only drawing.
+
+Every earlier `textField` test, and the debug overlay's, pass with no call site changed.
+
+**Guards broken, each failing:**
+- controls kept, and a newline kept in a field (first a compile error, redone);
+- typing not merged;
+- the history outliving the focus, and undo into a rewritten buffer;
+- the column not kept;
+- a field not repaired, and an oversized buffer edited;
+- nothing copied (the copy test aborts on the empty `copied`);
+- a page of one line, and the caret leaving the view;
+- a paste without its chord;
+- the kernel's lines drifting from the renderer's;
+- a history shorter than 64.
+
+**Bar:**
+- **Tests:** null 3,388/3,398 (ten skips), Metal 3,403/3,424 (21 skips).
+- **Checks:** all four `check` variants, `fdt-check`, and `vulkan-check` for Windows and Linux.
+- **Runs:** the four samples' headless runs, `editor-workflow` and `editor-smoke`.
+- **Suites:** `sandbox3d-test` 83/84, `court-test` 99/101, `integration-test` 184/187.

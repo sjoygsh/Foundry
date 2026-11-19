@@ -58,7 +58,15 @@ pub const Measurer = struct {
     measure: *const fn (context: *const anyopaque, text: []const u8, scale: f32, wrap: Wrap) Vec2,
     /// One line's height before `scale`.
     line_height: f32,
+    /// Where the line of `text` from `start` ends at `scale` when wrapped at `width` (zero for
+    /// none), by the break rule the drawing walk uses: what a text area puts its caret on
+    /// (`game-ui.md` §8). Null measures lines to their newlines only.
+    line: ?*const fn (context: *const anyopaque, text: []const u8, start: usize, scale: f32, width: f32) LineBreak = null,
 };
+
+/// Where one line ends and where the next resumes (`render2d.LineBreak`, declared again because
+/// `ui` cannot see `render2d`).
+pub const LineBreak = struct { end: usize, next: usize };
 
 /// Where each line of a text sits (`game-ui.md` §3): `render2d.TextOptions.alignment`'s three
 /// cases, declared again because `ui` cannot see `render2d`.
@@ -170,6 +178,25 @@ pub const FontMetrics = struct {
             @as(f32, @floatFromInt(lines)) * size.y +
                 @as(f32, @floatFromInt(lines - 1)) * self.line_spacing,
         );
+    }
+
+    /// The line of `text` from `start` at `scale`, wrapped at `width` (zero for none): a
+    /// grid's by `render2d.text`'s rule restated below, a measurer's by its own `line`.
+    pub fn lineAt(self: FontMetrics, text: []const u8, start: usize, scale: f32, width: f32) LineBreak {
+        const from = @min(start, text.len);
+        const limit = (Wrap{ .width = width }).widthOf();
+        if (self.measurer) |m| {
+            if (m.line) |f| {
+                const got = f(m.context, text, from, scale, limit);
+                // A measurer is above the seam and trusted no further than a caller: a line
+                // that runs backwards or past the text is a line to the newline.
+                if (got.end >= from and got.next >= got.end and got.next <= text.len) return got;
+            }
+            const newline = std.mem.indexOfScalarPos(u8, text, from, '\n') orelse return .{ .end = text.len, .next = text.len };
+            return .{ .end = newline, .next = newline + 1 };
+        }
+        const line = self.scanLine(text, from, self.cell.scale(scale), limit);
+        return .{ .end = line.end, .next = line.next };
     }
 
     fn measureLines(self: FontMetrics, text: []const u8, scale: f32, wrap: Wrap) Vec2 {
@@ -286,6 +313,9 @@ pub const Style = struct {
     /// how wide a tooltip wraps (`game-ui.md` §4). A theme sets both from version 3.
     tooltip_delay: f32 = 0.5,
     tooltip_width: f32 = 280,
+    /// What a text editor's selection is drawn under, when there is no skin to say (a skin's
+    /// `selection` otherwise).
+    selection: Color = .{ .r = 0.25, .g = 0.45, .b = 0.9, .a = 0.45 },
     /// What a modal dims everything under it with.
     scrim: Color = .{ .r = 0, .g = 0, .b = 0, .a = 0.5 },
     /// The focus ring's colour when the skin has no `focus` part; the accent when null.

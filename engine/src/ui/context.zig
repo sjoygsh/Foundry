@@ -25,6 +25,7 @@ const Nav = @import("input.zig").Nav;
 const draw = @import("draw.zig");
 const layout = @import("layout.zig");
 const Skin = @import("skin.zig").Skin;
+const edit = @import("edit.zig");
 const motion = @import("motion.zig");
 const state_mod = @import("state.zig");
 const style_mod = @import("style.zig");
@@ -228,6 +229,15 @@ pub const Context = struct {
     /// Where the focus goes when the next popup takes the stage, if it is there: a dropdown's
     /// chosen row rather than its first (`focusWhenOpened`).
     open_focus: Id = .none,
+    /// The undo history of the editor being edited (`edit.zig`), forgotten when the focus leaves
+    /// it.
+    history: edit.History = .{},
+    /// What a copy or cut this frame left for the host to put on the clipboard (`copied`).
+    copy: std.ArrayList(u8) = .empty,
+    has_copy: bool = false,
+    /// An editor's scratch: cleaned text, and an area's drawn lines. Kept for their capacity.
+    edit_scratch: std.ArrayList(u8) = .empty,
+    edit_lines: std.ArrayList(edit.Line) = .empty,
     /// Values in motion (`motion.zig`, `game-ui.md` §6).
     motion: motion.Store = .{},
     /// Counts frames begun, so a value asked for twice in one frame steps once. Not
@@ -247,6 +257,10 @@ pub const Context = struct {
         self.seen.deinit(self.gpa);
         self.states.deinit(self.gpa);
         self.motion.deinit(self.gpa);
+        self.history.deinit(self.gpa);
+        self.copy.deinit(self.gpa);
+        self.edit_scratch.deinit(self.gpa);
+        self.edit_lines.deinit(self.gpa);
         self.focusables.deinit(self.gpa);
         self.* = undefined;
     }
@@ -288,6 +302,7 @@ pub const Context = struct {
         self.keyboard_blocked = false;
         self.disabled_depth = 0;
         self.fade = 1;
+        self.has_copy = false;
         self.serial +%= 1;
         self.states.sweep(input.frame);
         self.motion.sweep(input.frame);
@@ -348,6 +363,10 @@ pub const Context = struct {
 
         const focus_before = self.focus;
         self.navigate(candidate);
+        // An editor's history is its own while it has the focus, and forgotten when it leaves:
+        // the caller may rewrite an unfocused buffer, and a history that outlived it could undo
+        // into text it never recorded (`game-ui.md` §8).
+        if (!self.history.owner.isNone() and self.history.owner != self.focus) self.history.clear();
 
         // How long the hot widget has been hot, in the caller's seconds: a tooltip's delay.
         const dt = if (std.math.isFinite(self.input.dt) and self.input.dt > 0) self.input.dt else 0;
@@ -685,6 +704,19 @@ pub const Context = struct {
     }
 
     /// Put the focus on `id` now: a screen's first control, or a layout's named node.
+    /// The text a copy or cut left this frame, for the host to put on the clipboard after `end`
+    /// (`game-ui.md` §8); null when nothing was copied. Borrowed until the next `begin`.
+    pub fn copied(self: *const Context) ?[]const u8 {
+        return if (self.has_copy) self.copy.items else null;
+    }
+
+    /// Leave `text` for the host's clipboard. An editor's call.
+    pub fn setCopied(self: *Context, text: []const u8) Allocator.Error!void {
+        self.copy.clearRetainingCapacity();
+        try self.copy.appendSlice(self.gpa, text);
+        self.has_copy = true;
+    }
+
     /// When the popup about to open takes the focus, give it to `id` if `id` is in it, instead
     /// of its first widget. Forgotten once a popup has opened.
     pub fn focusWhenOpened(self: *Context, id: Id) void {

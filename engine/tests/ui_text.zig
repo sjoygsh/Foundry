@@ -194,6 +194,38 @@ test "the kernel and the renderer wrap and align every string identically" {
     try testing.expect(checked >= 1000);
 }
 
+test "the kernel's lines are the renderer's lines, for every string, width and scale" {
+    // What a text area puts its caret on (`game-ui.md` §8): each line found by the kernel's
+    // `lineAt` is the one `render2d.lineAt` finds, from every start the walk reaches.
+    var checked: usize = 0;
+    for (cells) |cell| {
+        for ([_]f32{ 0, 2.5 }) |letter| {
+            const font = fontWith(cell, letter, 1);
+            const metrics = font.metrics();
+            for ([_]f32{ 0.5, 1, 2 }) |scale| for (wrap_widths ++ [_]f32{0}) |width| {
+                for (corpus ++ paragraphs) |text| {
+                    const options: render2d.TextOptions = .{ .position = .zero, .scale = scale, .letter_spacing = letter, .wrap_width = width };
+                    var start: usize = 0;
+                    while (true) {
+                        const kernel = metrics.lineAt(text, start, scale, width);
+                        const drawn = render2d.lineAt(font.bitmap.font, text, start, options);
+                        testing.expect(kernel.end == drawn.end and kernel.next == drawn.next) catch |err| {
+                            std.debug.print("line drift: cell {d}x{d} scale {d} width {d} at {d} text \"{f}\"\n", .{
+                                cell.width, cell.height, scale, width, start, std.zig.fmtString(text),
+                            });
+                            return err;
+                        };
+                        checked += 1;
+                        if (drawn.next >= text.len or drawn.next <= start) break;
+                        start = drawn.next;
+                    }
+                }
+            };
+        }
+    }
+    try testing.expect(checked > 1000);
+}
+
 test "a font the kernel cannot see the glyphs of still measures the same" {
     // The kernel has no `glyph_count`, no `columns` and no substitute: it counts cells and
     // that is all. So the interesting case is a font whose *lookups* fail — every one of

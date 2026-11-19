@@ -32,6 +32,7 @@
 pub const context = @import("context.zig");
 pub const controls = @import("controls.zig");
 pub const draw = @import("draw.zig");
+pub const edit = @import("edit.zig");
 pub const game = @import("game.zig");
 pub const id = @import("id.zig");
 pub const input = @import("input.zig");
@@ -55,10 +56,14 @@ pub const FontMetrics = style.FontMetrics;
 /// How a text wraps and aligns, and where its lines sit (`game-ui.md` §3, ADR-0098).
 pub const Wrap = style.Wrap;
 pub const TextAlignment = style.Alignment;
+/// Where a line ends and the next resumes, by the drawing walk's break rule.
+pub const LineBreak = style.LineBreak;
 /// A widget's identity. **Not a `ContentId`** — see `id.zig` for why the resemblance is a
 /// trap and why this deliberately does not call `core.id.fnv1a64`.
 pub const Id = id.Id;
 pub const Input = input.Input;
+/// Which keys the editors' shortcuts are on (`game-ui.md` §8).
+pub const Shortcuts = input.Shortcuts;
 pub const Interaction = context.Interaction;
 /// One frame's navigation intents, filled by the host (`game-ui.md` §5, ADR-0097).
 pub const Nav = input.Nav;
@@ -109,6 +114,9 @@ pub const sliderInt = widget.sliderInt;
 pub const sliderIntIn = widget.sliderIntIn;
 pub const spacer = widget.spacer;
 pub const textField = widget.textField;
+pub const textFieldIn = widget.textFieldIn;
+pub const textArea = widget.textArea;
+pub const textAreaIn = widget.textAreaIn;
 
 // The additions the content-skinned game widget set needs (ADR-0041). Existing controls
 // above use the same functions and become skinned when `Context.skin` is non-null; these
@@ -166,6 +174,7 @@ test {
     _ = context;
     _ = controls;
     _ = draw;
+    _ = edit;
     _ = game;
     _ = id;
     _ = input;
@@ -179,4 +188,5 @@ test {
     _ = @import("nav_tests.zig");
     _ = @import("motion_tests.zig");
     _ = @import("controls_tests.zig");
+    _ = @import("edit_tests.zig");
 }

@@ -1,7 +1,23 @@
 # Foundry Project State
 
 **Last updated:** 2026-11-20
-**Current handoff: M44 Step 5 of 13 is done (the widget set). Stop before Step 6**, `platform`, `ui` and `app`: multi-line editing (`textArea`, selection, the clipboard through `platform.Clipboard`, `Input.paste` and `Context.copied`, and undo; `docs/design/game-ui.md` §8). There are no layouts, screen runner or distance glyphs yet. M42's and M43's tags are not pushed. After M44, M45 resumes at its Step 10.
+**Current handoff: M44 Step 6 of 13 is done (multi-line editing). Stop before Step 7**, `asset`, `author` and `app`: `foundry:ui_layout` (`docs/design/game-ui.md` §9). There are no layouts, screen runner or distance glyphs yet, and no host passes the clipboard yet (Steps 10 and 11). M42's and M43's tags are not pushed. After M44, M45 resumes at its Step 10.
+
+**M44 Step 6 is done (2026-11-20): multi-line editing.**
+- **`ui/edit.zig`, one editor core for both editors:**
+  - selection (`State.anchor`), by Shift, a drag, a double-clicked word, or select-all;
+  - moves by codepoint, word, drawn line (keeping the column), page and the ends;
+  - copy and cut into `Context.copied()`, and a cleaned `Input.paste`;
+  - undo and redo in a 64-entry history, merged while typing, forgotten when the focus leaves and checked before it applies;
+  - repair of invalid UTF-8;
+  - a 64 KiB refusal.
+- **`ui.Shortcuts`:** Cmd and Alt on macOS, Ctrl elsewhere.
+- **`textArea` and `textAreaIn`:** wrapped lines from `FontMetrics.lineAt`, each drawn as its own run; scrolling with the caret kept in view; only the visible lines drawn.
+- **`textFieldIn`:** `textField`'s signature is unchanged.
+- **Line breaks:** `render2d.lineAt` and `faceLineAt`, and `Measurer.line`, filled by `app` for a face. The lines are proved equal to the renderer's for the grid and the court's face.
+- **The clipboard:** `Platform.getClipboard` and `setClipboard` on SDL and null, and `app.uiPaste` and `uiCopy`.
+- **Bar:** null 3,388/3,398 (ten skips), Metal 3,403/3,424 (21 skips). All four `check` variants, `fdt-check`, the four samples' 30-frame headless runs, `sandbox3d-test` 83/84, `court-test` 99/101, `integration-test` 184/187, `editor-workflow`, `editor-smoke`, and `vulkan-check` for Windows and Linux all pass.
+- **Guards:** fourteen, each broken and failing. One first came out as a compile error and was redone.
 
 **M44 Step 5 is done (2026-11-20): the widget set** (`ui/controls.zig`).
 - **New:**

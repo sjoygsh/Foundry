@@ -119,7 +119,7 @@ pub const Face = struct {
             0;
         return .{
             .cell = .zero,
-            .measurer = .{ .context = self, .measure = measureThrough, .line_height = line_height },
+            .measurer = .{ .context = self, .measure = measureThrough, .line_height = line_height, .line = lineThrough },
         };
     }
 
@@ -150,6 +150,15 @@ pub const Face = struct {
         face: render2d.Face,
         options: render2d.TextOptions,
     };
+
+    fn lineThrough(context: *const anyopaque, text: []const u8, start: usize, scale: f32, width: f32) ui.LineBreak {
+        const self: *const Face = @ptrCast(@alignCast(context));
+        const font = render2d.resolveFont(self.assets, self.face.font) orelse return .{ .end = text.len, .next = text.len };
+        var placed = self.at(.zero, scale);
+        placed.options.wrap_width = width;
+        const line = render2d.faceLineAt(font.font, placed.face, text, start, placed.options);
+        return .{ .end = line.end, .next = line.next };
+    }
 
     fn measureThrough(context: *const anyopaque, text: []const u8, scale: f32, wrap: ui.Wrap) core.math.Vec2 {
         const self: *const Face = @ptrCast(@alignCast(context));

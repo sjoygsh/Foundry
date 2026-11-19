@@ -125,6 +125,11 @@ pub const Platform = struct {
     /// that cannot (`setRawMotionAvailable`); motion pushed while captured is then points.
     raw_motion_available: bool = true,
 
+    /// The clipboard, in memory: what `setClipboard` last accepted, which a test may also put
+    /// there itself with `setClipboard`.
+    clipboard: [interface.max_clipboard_bytes]u8 = undefined,
+    clipboard_len: usize = 0,
+
     clock_ns: i64 = 0,
     clock_step_ns: i64 = std.time.ns_per_ms,
 
@@ -273,6 +278,20 @@ pub const Platform = struct {
         _ = self;
         if (k == .unknown) return buf[0..0];
         return key.boundedLabel(k.name(), buf);
+    }
+
+    /// The text last set, when it fits `buf`; nothing otherwise, as a real backend reads a
+    /// clipboard too large for its caller.
+    pub fn getClipboard(self: *Platform, buf: []u8) []const u8 {
+        if (self.clipboard_len > buf.len) return buf[0..0];
+        @memcpy(buf[0..self.clipboard_len], self.clipboard[0..self.clipboard_len]);
+        return buf[0..self.clipboard_len];
+    }
+
+    pub fn setClipboard(self: *Platform, text: []const u8) interface.ClipboardError!void {
+        if (!interface.validClipboardText(text)) return error.InvalidClipboardText;
+        @memcpy(self.clipboard[0..text.len], text);
+        self.clipboard_len = text.len;
     }
 
     /// Validates exactly as a real backend does, then records what the pad would have been told.
@@ -1621,4 +1640,20 @@ test "the same pad script gives the same snapshots" {
         run[2] = p.captureInput();
     }
     try testing.expectEqualDeep(snaps[0], snaps[1]);
+}
+
+test "the clipboard keeps what was set, refuses what no backend could hold, and reads into a bound" {
+    const p = try Platform.init(testing.allocator, .{});
+    defer p.deinit();
+    var buf: [16]u8 = undefined;
+    try testing.expectEqualStrings("", p.getClipboard(&buf));
+    try p.setClipboard("copied");
+    try testing.expectEqualStrings("copied", p.getClipboard(&buf));
+    try testing.expectError(error.InvalidClipboardText, p.setClipboard("a\x00b"));
+    try testing.expectError(error.InvalidClipboardText, p.setClipboard("\xff"));
+    // Refused, it keeps what it had.
+    try testing.expectEqualStrings("copied", p.getClipboard(&buf));
+    // Too large for its reader, it reads as nothing rather than as half.
+    var small: [3]u8 = undefined;
+    try testing.expectEqualStrings("", p.getClipboard(&small));
 }
