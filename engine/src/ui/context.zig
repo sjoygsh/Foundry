@@ -225,6 +225,9 @@ pub const Context = struct {
     return_to: [max_popups + 1]Id = @splat(.none),
     /// The innermost popup described this frame: what `back` closes.
     top_popup: Id = .none,
+    /// Where the focus goes when the next popup takes the stage, if it is there: a dropdown's
+    /// chosen row rather than its first (`focusWhenOpened`).
+    open_focus: Id = .none,
     /// Values in motion (`motion.zig`, `game-ui.md` §6).
     motion: motion.Store = .{},
     /// Counts frames begun, so a value asked for twice in one frame steps once. Not
@@ -682,6 +685,12 @@ pub const Context = struct {
     }
 
     /// Put the focus on `id` now: a screen's first control, or a layout's named node.
+    /// When the popup about to open takes the focus, give it to `id` if `id` is in it, instead
+    /// of its first widget. Forgotten once a popup has opened.
+    pub fn focusWhenOpened(self: *Context, id: Id) void {
+        self.open_focus = id;
+    }
+
     pub fn setFocus(self: *Context, id: Id) void {
         self.focus = id;
         if (self.editing != id) self.editing = .none;
@@ -719,7 +728,8 @@ pub const Context = struct {
         // give the focus back to what opened it, if that is still here.
         if (top > self.last_top_rank) {
             self.return_to[top] = self.focus;
-            if (here == null) self.focus = self.firstAt(top);
+            if (here == null) self.focus = if (self.indexOf(self.open_focus, top) != null) self.open_focus else self.firstAt(top);
+            self.open_focus = .none;
         } else if (top < self.last_top_rank and here == null) {
             const back_to = self.return_to[self.last_top_rank];
             if (self.indexOf(back_to, top) != null) self.focus = back_to;

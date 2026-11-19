@@ -212,9 +212,41 @@ pub fn slider(
     min: f32,
     max: f32,
 ) Allocator.Error!bool {
+    return sliderStepped(ctx, id, text, value, min, max, 0);
+}
+
+/// `slider` moving by `step`: a drag lands on `min` plus a whole number of steps, and `left` and
+/// `right` move one step. A step that is not a positive number is a twentieth of the range and
+/// a drag that lands anywhere, as `slider` has always been.
+pub fn sliderStepped(
+    ctx: *Context,
+    id: Id,
+    text: []const u8,
+    value: *f32,
+    min: f32,
+    max: f32,
+    step: f32,
+) Allocator.Error!bool {
     const style = ctx.style;
     const size = style.font.measure(text, style.text_scale);
     const bounds = ctx.take(.init(size.x + style.padding.x * 4, style.line_height));
+    return sliderIn(ctx, id, text, value, min, max, step, bounds);
+}
+
+/// `sliderStepped` in a caller-provided rectangle, for a layout that places it (`game-ui.md` §10).
+pub fn sliderIn(
+    ctx: *Context,
+    id: Id,
+    text: []const u8,
+    value: *f32,
+    min: f32,
+    max: f32,
+    step: f32,
+    bounds_in: Rect,
+) Allocator.Error!bool {
+    const style = ctx.style;
+    const bounds = layout.sanitize(bounds_in);
+    const stepped = std.math.isFinite(step) and step > 0;
 
     const state = ctx.interact(id, bounds);
     _ = try ctx.focusable(id, bounds, state);
@@ -223,14 +255,14 @@ pub fn slider(
     // control draws and refuses to move rather than writing a NaN into the caller's value.
     const range_ok = std.math.isFinite(min) and std.math.isFinite(max);
     if (state.active and !bounds.isEmpty() and range_ok) {
-        const wanted = valueAt(ctx.input.pointer.x, bounds, min, max);
+        const raw = valueAt(ctx.input.pointer.x, bounds, min, max);
+        const wanted = if (stepped) snapped(raw, min, max, step) else raw;
         if (wanted != value.*) {
             value.* = wanted;
             changed = true;
         }
     }
-    // Focused, `left` and `right` step it a twentieth of its range and do not move the focus
-    // (`game-ui.md` §5). A finer step is the layout's (Step 5).
+    // Focused, `left` and `right` move it a step and do not move the focus (`game-ui.md` §5).
     if (range_ok) {
         const steps: f32 = @as(f32, @floatFromInt(@intFromBool(ctx.takeNav(id, .right)))) -
             @as(f32, @floatFromInt(@intFromBool(ctx.takeNav(id, .left))));
@@ -238,7 +270,9 @@ pub fn slider(
             const lo = @min(min, max);
             const hi = @max(min, max);
             const current = if (std.math.isFinite(value.*)) value.* else lo;
-            const wanted = std.math.clamp(current + steps * (max - min) / 20, lo, hi);
+            const by = if (stepped) step else (max - min) / 20;
+            const moved = current + steps * by;
+            const wanted = std.math.clamp(if (stepped) snapped(moved, min, max, step) else moved, lo, hi);
             if (wanted != value.*) {
                 value.* = wanted;
                 changed = true;
@@ -249,6 +283,15 @@ pub fn slider(
     try drawTrack(ctx, id, bounds, state, fractionOf(value.*, min, max));
     try drawText(ctx, text, bounds, style.text, .center);
     return changed;
+}
+
+/// `value` on the nearest of `min` plus whole steps, inside the range.
+fn snapped(value: f32, min: f32, max: f32, step: f32) f32 {
+    const lo = @min(min, max);
+    const hi = @max(min, max);
+    const n = @round((value - lo) / step);
+    if (!std.math.isFinite(n)) return std.math.clamp(value, lo, hi);
+    return std.math.clamp(lo + n * step, lo, hi);
 }
 
 /// `slider`, over whole numbers.
@@ -268,6 +311,24 @@ pub fn sliderInt(
     const style = ctx.style;
     const size = style.font.measure(text, style.text_scale);
     const bounds = ctx.take(.init(size.x + style.padding.x * 4, style.line_height));
+    return sliderIntIn(ctx, id, text, value, min, max, 1, bounds);
+}
+
+/// `sliderInt` in a caller-provided rectangle, moving by `step`: `left` and `right` move one
+/// step, and a drag lands on `min` plus whole steps. A step below one is one.
+pub fn sliderIntIn(
+    ctx: *Context,
+    id: Id,
+    text: []const u8,
+    value: *i32,
+    min: i32,
+    max: i32,
+    step_in: i32,
+    bounds_in: Rect,
+) Allocator.Error!bool {
+    const style = ctx.style;
+    const bounds = layout.sanitize(bounds_in);
+    const step: i64 = @max(1, step_in);
 
     // Keep the drawing path in f32, but do the value conversion in f64. `maxInt(i32)`
     // rounds to 2147483648 in f32; converting that rounded value back to i32 traps even
@@ -281,12 +342,12 @@ pub fn sliderInt(
     const state = ctx.interact(id, bounds);
     _ = try ctx.focusable(id, bounds, state);
     var changed = false;
-    // Focused, `left` and `right` step it by one.
+    // Focused, `left` and `right` move it a step.
     const delta = @as(i64, @intFromBool(ctx.takeNav(id, .right))) - @as(i64, @intFromBool(ctx.takeNav(id, .left)));
     if (delta != 0) {
         const lo = @min(min, max);
         const hi = @max(min, max);
-        const wanted: i32 = @intCast(std.math.clamp(@as(i64, value.*) + delta, lo, hi));
+        const wanted: i32 = @intCast(std.math.clamp(@as(i64, value.*) + delta * step, lo, hi));
         if (wanted != value.*) {
             value.* = wanted;
             changed = true;
@@ -295,10 +356,13 @@ pub fn sliderInt(
     if (state.active and !bounds.isEmpty()) {
         // Rounded rather than truncated, so the two halves of a step are the same width and
         // the ends of the range are reachable.
+        const at = valueAtWide(ctx.input.pointer.x, bounds, low_wide, high_wide);
+        const lo_wide = @min(low_wide, high_wide);
+        const step_wide: f64 = @floatFromInt(step);
         const wanted: i32 = @intFromFloat(std.math.clamp(
-            @round(valueAtWide(ctx.input.pointer.x, bounds, low_wide, high_wide)),
-            low_wide,
-            high_wide,
+            lo_wide + @round((at - lo_wide) / step_wide) * step_wide,
+            lo_wide,
+            @max(low_wide, high_wide),
         ));
         if (wanted != value.*) {
             value.* = wanted;
@@ -545,7 +609,7 @@ pub fn textField(ctx: *Context, id: Id, buffer: []u8, len: *usize) Allocator.Err
 
 /// A control's flat fill: the style's control colour, blending toward hot and pressed over the
 /// theme's transitions (`Context.blendFill`).
-fn fillFor(ctx: *Context, id: Id, state: Interaction) Color {
+pub fn fillFor(ctx: *Context, id: Id, state: Interaction) Color {
     const style = ctx.style;
     return ctx.blendFill(id, style.control, style.control_hot, style.control_active, state);
 }
@@ -560,7 +624,7 @@ fn buttonPart(state: Interaction) SkinPart {
 /// Draw a themed nine-slice when this skin supplies one, otherwise the exact flat fill the
 /// debug set has always used. The boolean lets a checkbox avoid painting its old inset mark
 /// over a themed `check_on` image.
-fn drawPart(ctx: *Context, bounds: Rect, part: SkinPart, fallback: Color) Allocator.Error!bool {
+pub fn drawPart(ctx: *Context, bounds: Rect, part: SkinPart, fallback: Color) Allocator.Error!bool {
     if (ctx.skin) |skin| {
         if (skin.patch(part)) |patch| {
             try ctx.list.addNineSlice(ctx.gpa, bounds, patch.source, patch.insets, skin.patch_scale, .white);
@@ -571,19 +635,26 @@ fn drawPart(ctx: *Context, bounds: Rect, part: SkinPart, fallback: Color) Alloca
     return false;
 }
 
+/// The first of `parts` the skin draws, or the last when it draws none, so `drawPart` falls
+/// back to its flat fill.
+pub fn firstPart(ctx: *const Context, parts: []const SkinPart) SkinPart {
+    if (ctx.skin) |skin| for (parts) |p| if (skin.patch(p) != null) return p;
+    return parts[parts.len - 1];
+}
+
 fn finiteOr(v: f32, fallback: f32) f32 {
     return if (std.math.isFinite(v)) v else fallback;
 }
 
 /// The side of the little square a checkbox and a collapsing header both draw: a row's
 /// height less its vertical padding, so the two line up in a column of controls.
-fn markerSide(style: Style) f32 {
+pub fn markerSide(style: Style) f32 {
     return @max(0, style.line_height - style.padding.y * 2);
 }
 
 /// That square, placed at the left of `bounds` and vertically centred. Rounded, because a
 /// half-point rectangle on a pixel grid is a blurry one.
-fn squareIn(bounds: Rect, style: Style, side: f32) Rect {
+pub fn squareIn(bounds: Rect, style: Style, side: f32) Rect {
     return .init(
         @round(bounds.x + style.padding.x),
         @round(bounds.y + (bounds.h - side) / 2),
@@ -620,9 +691,18 @@ fn valueAtWide(x: f32, bounds: Rect, min: f64, max: f64) f64 {
 }
 
 /// A slider's two rectangles: the whole row, and the part of it left of the value.
+///
+/// A theme's `slider_track` draws the row in place of `field`, and its `slider_thumb` is drawn at
+/// the value, as wide as its image at the skin's scale, in place of the filled part.
 fn drawTrack(ctx: *Context, id: Id, bounds: Rect, state: Interaction, t: f32) Allocator.Error!void {
     const style = ctx.style;
-    _ = try drawPart(ctx, bounds, .field, fillFor(ctx, id, state));
+    _ = try drawPart(ctx, bounds, firstPart(ctx, &.{ .slider_track, .field }), fillFor(ctx, id, state));
+    if (ctx.skin) |skin| if (skin.patch(.slider_thumb)) |thumb| {
+        const w = @min(bounds.w, @as(f32, @floatFromInt(thumb.source.w)) * skin.patch_scale);
+        const x = @round(bounds.x + (bounds.w - w) * t);
+        try ctx.list.addNineSlice(ctx.gpa, .init(x, bounds.y, w, bounds.h), thumb.source, thumb.insets, skin.patch_scale, .white);
+        return;
+    };
     try ctx.list.addRect(ctx.gpa, .init(bounds.x, bounds.y, bounds.w * t, bounds.h), style.accent);
 }
 
@@ -771,7 +851,7 @@ fn edit(ctx: *Context, buffer: []u8, len: *usize, state: *state_mod.State) bool 
     return changed;
 }
 
-fn inset(r: Rect, by: Vec2) Rect {
+pub fn inset(r: Rect, by: Vec2) Rect {
     return .init(
         r.x + by.x,
         r.y + by.y,
@@ -786,7 +866,7 @@ fn inset(r: Rect, by: Vec2) Rect {
 /// Rounded to whole units so a glyph grid stays on the pixel grid. A half-pixel label is
 /// the difference between a crisp bitmap font and a blurry one, and centring is exactly
 /// where the halves come from.
-fn drawText(
+pub fn drawText(
     ctx: *Context,
     text: []const u8,
     bounds: Rect,

@@ -30,6 +30,7 @@
 //! Design: `docs/design/ui.md`
 
 pub const context = @import("context.zig");
+pub const controls = @import("controls.zig");
 pub const draw = @import("draw.zig");
 pub const game = @import("game.zig");
 pub const id = @import("id.zig");
@@ -102,7 +103,10 @@ pub const plot = widget.plot;
 pub const PlotOptions = widget.PlotOptions;
 pub const separator = widget.separator;
 pub const slider = widget.slider;
+pub const sliderStepped = widget.sliderStepped;
+pub const sliderIn = widget.sliderIn;
 pub const sliderInt = widget.sliderInt;
+pub const sliderIntIn = widget.sliderIntIn;
 pub const spacer = widget.spacer;
 pub const textField = widget.textField;
 
@@ -120,6 +124,18 @@ pub const reorderList = game.reorderList;
 pub const reorderButton = game.reorderButton;
 pub const ReorderMove = game.ReorderMove;
 pub const ReorderDirection = game.ReorderDirection;
+
+// The game screens' remaining widgets (`game-ui.md` §7), each with its `In` form.
+pub const dropdown = controls.dropdown;
+pub const dropdownIn = controls.dropdownIn;
+pub const radioGroup = controls.radioGroup;
+pub const radioGroupIn = controls.radioGroupIn;
+pub const stepper = controls.stepper;
+pub const stepperIn = controls.stepperIn;
+pub const progress = controls.progress;
+pub const progressIn = controls.progressIn;
+pub const imageButton = controls.imageButton;
+pub const imageButtonIn = controls.imageButtonIn;
 
 // What floats over a screen (`game-ui.md` §4, ADR-0097): popups opened from a rectangle,
 // modals that hold everything under them, and tooltips attached to the widget before them.
@@ -148,6 +164,7 @@ pub fn animate(ctx: *Context, id_: Id, target: f32, seconds: f32, ease: Ease) f3
 
 test {
     _ = context;
+    _ = controls;
     _ = draw;
     _ = game;
     _ = id;
@@ -161,4 +178,5 @@ test {
     _ = widget;
     _ = @import("nav_tests.zig");
     _ = @import("motion_tests.zig");
+    _ = @import("controls_tests.zig");
 }

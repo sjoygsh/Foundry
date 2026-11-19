@@ -1260,3 +1260,97 @@ Each item names the milestone that owns it (rule 17).
 - **Checks:** all four `check` variants, `fdt-check`, and `vulkan-check` for Windows and Linux.
 - **Runs:** the four samples' headless runs, `editor-workflow` and `editor-smoke`.
 - **Suites:** `sandbox3d-test` 83/84, `court-test` 99/101, `integration-test` 183/186.
+
+## Resolution — Step 5: the widget set (2026-11-20)
+
+**What exists now** (`ui/controls.zig`, exported from `ui`):
+- **`dropdown(ctx, id, options, selected) usize` and `dropdownIn`:**
+  - A click or `accept` opens a popup list below it, and a second click closes it.
+  - The list is a column of `selectable` rows, sized to them.
+  - The focus starts on the chosen row; `up` and `down` move it, and `accept` or a click
+    chooses and closes.
+  - `back` or a press outside closes without choosing. The focus goes back to the dropdown.
+  - **Parts:** `dropdown` and `dropdown_open`. Flat, it is the control fill and a dim square
+    at the right.
+- **`radioGroup(ctx, id, options, selected, axis) usize` and `radioGroupIn`:**
+  - **One focus stop:** focused, `left` and `right` move along a row, or `up` and `down` along a
+    column, stopping at the ends.
+  - **The pointer:** each option takes it, and a press focuses the group.
+  - **Parts:** `radio_on` and `radio_off`. Flat, a square with an accent mark.
+- **`stepper(ctx, id, options, selected) usize` and `stepperIn`:**
+  - The value sits between two arrows, each one line high.
+  - A click on an arrow, or `left` and `right`, moves one option, wrapping at the ends.
+  - **Parts:** `stepper_left` and `stepper_right`, with the centre drawn as a `field`. Flat, each
+    arrow has a small mark at its outer edge.
+- **`progress(ctx, fraction)` and `progressIn`:**
+  - A track and a fill from the left. The fraction is clamped, and NaN is empty.
+  - Never focusable, never hot.
+  - **Parts:** `progress_track` and `progress_fill`, else the control colour and the accent.
+- **`imageButton(ctx, id, source, text) bool` and `imageButtonIn`:**
+  - A button showing an image, at its pixel size times the skin's `patch_scale` (one without a
+    skin), shrunk to fit inside the padding and never stretched.
+  - The image is centred alone, or at the left with the label after it.
+  - **Parts:** the button parts.
+- **Sliders:**
+  - `sliderStepped` and `sliderIn` take an explicit `step`. A drag lands on `min` plus whole
+    steps, and `left` and `right` move one step. A step that is not a positive number keeps
+    Step 3's twentieth of the range with a free drag, so `slider` is unchanged.
+  - `sliderIntIn` takes an integer step (below one is one).
+  - **Skinned:** `slider_track` draws the row in place of `field`, and `slider_thumb` is drawn at
+    the value, as wide as its image times the skin's scale, in place of the accent fill.
+- **`Context.focusWhenOpened(id)`:** which widget gets the focus when the next popup takes the
+  stage, if it is in it. It is forgotten once a popup has opened. This is how a dropdown starts
+  on its choice while the focus still goes back to the dropdown.
+- **Shared helpers:** `widget.zig`'s drawing helpers (`fillFor`, `drawPart`, `firstPart`,
+  `drawText`, `inset`, `markerSide`, `squareIn`) are now `pub` for `controls.zig`, so there is
+  one drawing path rather than a third copy.
+
+**Sharpened in the design:**
+- **A group is one focus stop.** A radio group and a stepper register their whole rectangle once
+  and take their arrows. Their options and arrows take only the pointer. A press on one focuses
+  the group, so a pad continues from where the mouse acted. In a disabled scope the group is not
+  focusable, as any widget is not.
+- **No glyph literals.** The kernel contains no strings (ADR-0024), so a flat stepper's arrows
+  and a flat dropdown's opener are small squares, not "‹" or "▾". A theme draws real ones with
+  its parts.
+- **The dropdown's list does not scroll.** It is as tall as its options, and the popup is kept
+  inside the viewport. The court's longest list is its audio outputs. A list taller than the
+  screen would need a scroll region inside the popup. That is ordinary composition, which a
+  caller can do with `beginPopup` and `beginScroll`. It is not built into the dropdown, because
+  no screen in §12 needs it.
+- **`imageButton`'s scale** is the skin's `patch_scale`, the theme's one statement of how big an
+  atlas pixel is. A game wanting another size passes bounds to `imageButtonIn`.
+
+**Exit, proved:** `ui/controls_tests.zig`, with no device, drives each widget by pointer and by
+`Nav`, flat and skinned, and reads the draw list back:
+- **Dropdown:** opened by a click, a row chosen by a click, and closed. Opened by accept with the
+  focus on the choice, down and accept choosing, the focus back on the dropdown, and back closing
+  without choosing or reaching the game. Its parts open and closed.
+- **Radio group:** a click choosing and focusing, left and right stopping at the ends, a column
+  by up and down ignoring right, flat marks and parts.
+- **Stepper:** both arrows, wrapping both ways by `Nav`, and its parts placed.
+- **Progress:** a quarter, clamped, negative and NaN, never focused, and its parts.
+- **Image button:** clicked and accepted, centred at its own size, and shrunk to fit beside its
+  label from the skin's parts.
+- **Sliders:** a stepped slider moving by its step, a drag snapping, and a skinned track and
+  thumb with no fill. An integer slider stepping by ten and snapping.
+- **Disabled and empty:** disabled groups and dropdowns are not focused, and empty options
+  return 0 and open nothing.
+
+**Guards broken, each failing:**
+- the dropdown not naming its focus, and `navigate` ignoring the named focus;
+- a radio group running past its end, and a radio click not focusing the group;
+- the stepper not wrapping;
+- progress not clamped;
+- a drag not snapped;
+- the thumb drawn with the fill;
+- the image not fitted;
+- a disabled group focusable.
+
+The last two first came out as compile errors and were redone.
+
+**Bar:**
+- **Tests:** null 3,370/3,380 (ten skips), Metal 3,385/3,406 (21 skips).
+- **Checks:** all four `check` variants, `fdt-check`, and `vulkan-check` for Windows and Linux.
+- **Runs:** the four samples' headless runs, `editor-workflow` and `editor-smoke`.
+- **Suites:** `sandbox3d-test` 83/84, `court-test` 99/101, `integration-test` 183/186.

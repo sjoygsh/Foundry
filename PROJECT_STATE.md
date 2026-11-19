@@ -1,7 +1,18 @@
 # Foundry Project State
 
 **Last updated:** 2026-11-20
-**Current handoff: M44 Step 4 of 13 is done (transitions and theme version 3). Stop before Step 5**, `ui`: the widget set (dropdown, radio group, stepper, progress bar, image button, a slider's explicit step, and `In` forms; `docs/design/game-ui.md` §7). There is no multi-line editing, layouts, screen runner or distance glyphs yet. M42's and M43's tags are not pushed. After M44, M45 resumes at its Step 10.
+**Current handoff: M44 Step 5 of 13 is done (the widget set). Stop before Step 6**, `platform`, `ui` and `app`: multi-line editing (`textArea`, selection, the clipboard through `platform.Clipboard`, `Input.paste` and `Context.copied`, and undo; `docs/design/game-ui.md` §8). There are no layouts, screen runner or distance glyphs yet. M42's and M43's tags are not pushed. After M44, M45 resumes at its Step 10.
+
+**M44 Step 5 is done (2026-11-20): the widget set** (`ui/controls.zig`).
+- **New:**
+  - `dropdown` with a popup list whose focus starts on the choice (`Context.focusWhenOpened`);
+  - `radioGroup` and `stepper`, each one focus stop that takes its axis or `left` and `right`, with the stepper wrapping;
+  - `progress`, never focusable;
+  - `imageButton`, its image fitted and never stretched;
+  - `sliderStepped`, `sliderIn` and `sliderIntIn` with an explicit step and snapping drag, and the skinned `slider_track` and `slider_thumb`.
+- **Every widget** has an `In` form, is drawn from its §6 parts or flat, and has no glyph literals.
+- **Bar:** null 3,370/3,380 (ten skips), Metal 3,385/3,406 (21 skips). All four `check` variants, `fdt-check`, the four samples' 30-frame headless runs, `sandbox3d-test` 83/84, `court-test` 99/101, `integration-test` 183/186, `editor-workflow`, `editor-smoke`, and `vulkan-check` for Windows and Linux all pass.
+- **Guards:** ten, each broken and failing. Two first came out as compile errors and were redone.
 
 **M44 Step 4 is done (2026-11-20): transitions and `foundry:ui_theme` version 3** (ADR-0097).
 - **New:**
