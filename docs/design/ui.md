@@ -313,6 +313,8 @@ Four numbers. `render2d.BitmapFont` has six fields and exactly one of them — `
 is a renderer thing; the rest is this arithmetic plus the glyph lookup that only drawing needs.
 The kernel measures; the walker draws.
 
+*(2026-11-19, M43 closed: the four numbers are no longer the only answer. `FontMetrics` gains an optional `Measurer`, a context, a measuring function and a line height, which a scalable face answers by `render2d.measureFace`, kerning included. With no measurer, the cell arithmetic above is unchanged. The kernel still sees no renderer, since `app` supplies the measurer, and measuring and drawing share one call, so they cannot disagree: [`text.md`](text.md) §8, ADR-0095.)*
+
 ## 8. The walker, and the one hazard the seam creates
 
 **M11 extension, implemented 2026-09-13 (Step 6):** [hardening.md](hardening.md) §8's optional

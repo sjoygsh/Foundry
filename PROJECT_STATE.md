@@ -1,7 +1,9 @@
 # Foundry Project State
 
 **Last updated:** 2026-11-19
-**Current handoff: M43 Step 7 is complete (2026-11-19). Stop before Step 8**, M43's close: the dated notes in `render2d.md`, `ui.md`, ADR-0024, ADR-0041, ADR-0084 and `environment.md`; ADR-0094/0095 into §4.1, §4.3 and §9; §14's owners into the roadmap; `AGENTS.md`'s runs; cleaning the PC (`%USERPROFILE%\src\Foundry-m43` and `%USERPROFILE%\m43`, the install's read-only ACL reset first); tag `m43`. M42 is complete (tag `m42`, not pushed). After M43 come M44, then M45 at its Step 10 (ADR-0091).
+**Current handoff: M43 is complete (2026-11-19, tag `m43`, not pushed). Stop before M44's design**, Game UI (ADR-0091: one milestone at a time). M42's tag `m42` is not pushed either. After M44, M45 resumes at its Step 10.
+
+**M43 is closed (2026-11-19): Text I.** Fonts are content: a `.ttf` compiles to `foundry:font` (`.ffnt`), Foundry parses and rasterizes it in its own Zig, `render2d` draws faces from glyph pages in one texture array, and `foundry:ui_theme` v2 names a face the kernel measures. The court's screens are drawn in Go Regular, `serif` swaps them to Roboto Slab with no code, and the sandbox shows a text panel. Proved on Metal and Windows/Vulkan; the owner played the court. Step 8 resolved `render2d.md` §10, `ui.md` §7, ADR-0024, ADR-0041, ADR-0084 and `environment.md` by dated notes, put ADR-0094/0095 in CLAUDE.md §4.1, §4.3 and §9, §14's owners in the roadmap (M44, M46, M48, M122, M145), M43's runs in `AGENTS.md`, and cleaned the PC and the Mac's scratch. No code changed, so the bar is Step 7's.
 
 **M43 Step 7 is done (2026-11-19): text on Windows/Vulkan.**
 - **New:** `scripts/m43/` (setup, `windows.ps1` build and desktop modes, launch), in M42's shape; the glyph frame test compares every backend with Metal's frame (`render2d/testdata/glyph_frame.gray`) within 3/255 a channel, and pins Vulkan's frame, `0xcb5c44c3f6fc4bf9`, beside Metal's.

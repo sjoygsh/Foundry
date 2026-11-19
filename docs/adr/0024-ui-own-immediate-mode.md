@@ -229,3 +229,14 @@ postponed:
 
 These additions are the additive kind this record allowed, so "one kernel, two widget sets"
 stands. They are implemented in M14.
+
+## Note — 2026-11-19, M43 closed: metrics beyond the fixed cell
+
+"A small metrics value" was a fixed cell, because the only font was a grid. M43
+([`text.md`](../design/text.md), ADR-0095) adds scalable faces, whose widths vary and kern.
+- **The change:** `ui.FontMetrics` gains an optional `Measurer`, a context, a function and a line
+  height, which `app` builds from a face. The cell arithmetic stays for bitmap fonts.
+- **What stands:** the kernel still never sees a renderer or a texture, measurement is still
+  injected rather than called back into `render2d`, and the walker is still the one place that
+  knows both vocabularies. This is the additive kind of change this record allows, not the
+  rewrite it names as its revisit.

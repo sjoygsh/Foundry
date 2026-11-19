@@ -1,6 +1,6 @@
 # ADR-0095: Glyphs are rasterized on demand into pages of one texture array
 
-**Status:** Accepted 2026-11-18, when the owner requested M43 Step 1
+**Status:** Accepted 2026-11-18, when the owner requested M43 Step 1; implemented in M43 (2026-11-19)
 **Date:** 2026-11-18
 **Informed by:** ADR-0024, ADR-0041, ADR-0063, ADR-0084, ADR-0094, `docs/design/text.md` §6–§8
 

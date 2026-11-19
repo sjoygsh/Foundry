@@ -52,3 +52,14 @@ type.
 - A pass needs one texture under two views (M87's probes are the likely first).
 - A device the engine targets lacks seamless cube filtering.
 - M43's glyph pages find the array's limits (256 layers, no per-layer format) wrong.
+
+## Note — 2026-11-19, M43 closed: the glyph pages, the first array consumer
+
+M43's glyph pages ([`text.md`](../design/text.md) §6, ADR-0095) are the renderer's first
+`d2_array`: one `r8_unorm` texture, 1024² a layer, four layers by default and at most 64. Each
+glyph is copied into a layer by its rectangle.
+- **What they found:** nothing wrong with the array's limits. 256 layers is far above what a page
+  set needs, and one format for every layer is what a coverage page wants.
+- **Proved:** on Metal and on Vulkan (Arc A750), a page read back is its CPU shadow byte for
+  byte. A drawn frame sampling the array is within 3/255 of Metal's on Vulkan.
+- This record's revisit trigger did not fire.

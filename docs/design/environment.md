@@ -1491,3 +1491,11 @@ bright skies. [`tone.md`](tone.md) did them:
   the court's night through one held within a stop of its EV.
 - **Measured on both machines:** Neutral rolls the sky off as this design expected, and the
   exposure settles within 0.1 EV of each other on the M5 and the Arc.
+
+## Note — 2026-11-19, M43 closed: the glyph pages
+
+§3.4 expected M43's glyph pages to be the first renderer consumer of `d2_array`, and to find it
+proven. They were, and they did ([`text.md`](text.md), ADR-0095):
+- one `r8_unorm` array of 1024² layers, copied into by rectangle;
+- read back byte for byte on Metal and Vulkan;
+- nothing in ADR-0084's kinds or layers needed to change.

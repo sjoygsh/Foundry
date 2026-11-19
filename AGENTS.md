@@ -589,6 +589,22 @@ Run them when `anim`, `scene.animation`, `asset.Rigs`, a machine or either sampl
   - `sandbox3d-test` loads the `dusk` mod's compiled package, its `.cube` table included, which
     `scripts/m42/make_dusk_lut.py` writes.
 
+- **M43's text.** Run them when the font compiler, `.ffnt`, the rasterizer, the glyph pages,
+  the `glyph` pipeline, `ui`'s `Measurer`, a theme's face or either sample's font changes.
+  - A page read back is its CPU shadow byte for byte on every device backend. The glyph frame
+    is within 3/255 a channel of Metal's (`render2d/testdata/glyph_frame.gray`), and pinned by
+    hash on Metal and Vulkan.
+  - stb_truetype is a reference built in scratch, never in the build: `scripts/m43/stb_dump.c`
+    and `compare.py` check a compiled `.ffnt`, and `raster_reference.c` writes the coverage
+    corpus that `asset/raster.zig`'s test compares against.
+  - The court prints `the screens are drawn from court:ui.theme, in court:fonts.body from …`
+    and, at exit, `text: N frames in the theme's face, … 0 dropped`. The sandbox prints
+    `text: N frames of the text panel, …`. A run that drops a glyph, or whose theme names a face
+    it never drew in, fails. `FOUNDRY_COURT_PACKAGES=serif:content` draws the same ID in Roboto
+    Slab.
+  - Frame work on the court's win: p95 1.99 ms on the M5 at 28 px, and 0.66 ms on the i3/Arc at
+    14 px, against 16.67 ms.
+
 On the Windows target, `scripts/m31/windows.ps1` runs M30's and M31's, with M31's court runs,
 `scripts/m32/windows.ps1` runs M32's, with both samples' navigation runs,
 `scripts/m33/windows.ps1` runs M33's, with the crowd, `marsh` and the warden's endings, and
@@ -603,7 +619,7 @@ runs M39's: the tour at four cascades and at one, the yard's five budget runs an
 room's six runs and the court's endings with every beacon casting, and
 `scripts/m41/windows.ps1` runs M41's: the tour with environments on and off, the room's, the
 orbit's and the yard's budget runs, and the court's endings under its night, and
-`scripts/m42/windows.ps1` runs M42's: the same with tones in place of environments. The Mac compares the install's
+`scripts/m42/windows.ps1` runs M42's: the same with tones in place of environments, and `scripts/m43/windows.ps1` runs M43's: the suites with the glyph readbacks, the court's endings in its font and with `serif`, and the sandbox's text panel. The Mac compares the install's
 content hashes with its own. Each milestone's `-setup.ps1` clones and checks out
 unpushed commits from a bundle, and its `-launch.ps1` runs the desktop half from the scheduled
 task.

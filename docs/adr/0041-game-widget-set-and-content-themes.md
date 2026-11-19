@@ -114,3 +114,13 @@ This keeps `ui.md` §13's promise that a mod's UI gets what the game's gets.
 - The game set needs a kernel change beyond additive commands and scopes. That would test
   ADR-0024's "one kernel" claim, and deserves a superseding record rather than a quiet change.
 - A theme needs a value the schema cannot carry, such as sounds, animation or per-state fonts.
+
+## Note — 2026-11-19, M43 closed: a theme names a face
+
+Decision 1's "a font, by content id" and "the font's grid" were `foundry:ui_theme` version 1's
+bitmap font. M43 ([`text.md`](../design/text.md) §8, ADR-0095) adds version 2:
+- **The field:** an optional `face`, a `foundry:font` and a size in points. `app` resolves it at
+  the window's pixel scale, through `app.UiFont`, which is now a union of the bitmap grid and a
+  face.
+- **What stands:** a version 1 theme still resolves as it did, and a theme that fails still
+  falls back to the debug style with one warning. The court's theme is version 2.

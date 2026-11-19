@@ -1,6 +1,6 @@
 # Design: M43 — Text I: scalable fonts as content, and glyph pages in a texture array
 
-**Status:** Accepted 2026-11-18, when the owner asked for Step 1, with §13 as written (row 12: the Go fonts, no OFL); Step 1 is done, its Resolution following §14.
+**Status:** Complete 2026-11-19, tag `m43`. Accepted 2026-11-18, when the owner asked for Step 1, with §13 as written (row 12: the Go fonts, no OFL; the kerned font Step 6 needed is Roboto Slab, Apache-2.0). Each step's Resolution follows §14.
 **Date:** 2026-11-18
 **Baseline:** `c6befde`, tag `m42`. M0–M42 are complete; M45 is parked after its Step 9
 (ADR-0091), resuming at its Step 10 after M44.
@@ -1012,3 +1012,22 @@ on Metal. Restored byte-identical.
 - A shader's test changed, so `vulkan-check` ran for Windows and Linux, and passed. No content
   changed, so there was no `dist`.
 
+## Resolution — Step 8: Close M43 (2026-11-19)
+
+- **Contract discrepancies resolved by dated notes:**
+  - `render2d.md` §10's variable-width fonts and kerning "in M3" arrived in M43;
+  - `ui.md` §7's and ADR-0024's fixed-cell metrics now have the `Measurer` beside them;
+  - ADR-0041's version 1 theme now has version 2's `face` beside it;
+  - ADR-0084's and `environment.md`'s "M43's glyph pages": the first array consumer, which needed
+    no change to the array.
+- **ADR-0094 and ADR-0095** are marked implemented, with CLAUDE.md §4.1's rows. §4.3 names M43's
+  additions to `ui`, `asset`, `render2d` and `author`, and §9 adds M43.
+- **`AGENTS.md`** gains M43's runs and `scripts/m43/windows.ps1`.
+- **§14's owners are in their roadmap rows:** M44 (wrapping, alignment, signed-distance
+  glyphs), M46 (fallback fonts), M48 (scalable text in the table), M122 (text gamma, stem
+  darkening, LCD antialiasing) and M145 (CFF/CFF2, variable and colour fonts, ligatures).
+  Hinting stays unplanned, and the page count stays at its default, each with its trigger in §14.
+- **Cleaned:** the PC holds no M43 clone, scratch, helper script or scheduled task. The install's
+  read-only ACL was removed first, and only exact Foundry paths were deleted. The Mac's session
+  scratch is clean too.
+- No code changed, so the bar is Step 7's.
