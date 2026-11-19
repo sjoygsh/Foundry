@@ -410,7 +410,7 @@ Once these are accepted nothing blocks Step 1.
   scripts need them.
 - **Fallback fonts** — M46, Localization: its trigger is a locale whose strings the base font
   cannot draw.
-- **Wrapping, alignment, multi-line editing and signed-distance glyphs** — M44, Game UI.
+- **Wrapping, alignment, multi-line editing and signed-distance glyphs** — M44, Game UI ([`game-ui.md`](game-ui.md), proposed 2026-11-19).
 - **Text gamma, stem darkening and LCD antialiasing** — M122.
 - **Scalable text in the table** — M48.
 - **Hinting** — not planned. Revisit if a shipped game's text at 9–12 pixels is judged

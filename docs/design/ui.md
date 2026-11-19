@@ -498,6 +498,8 @@ it corrected two Step 6 widgets.
 
 ## 14. Open questions
 
+> **2026-11-19:** M44's design, [`game-ui.md`](game-ui.md) (proposed), takes up keyboard navigation, multi-line editing and content-authored ids below.
+
 * **Input that arrives already inside a control.** The one frame `hot` costs is invisible to a
   physical pointer, which is over a button for many frames before a person presses it. It is not
   free for a touch that lands on a control, or for a synthesised or scripted click, both of
