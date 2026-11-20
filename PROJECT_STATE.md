@@ -1,7 +1,14 @@
 # Foundry Project State
 
-**Last updated:** 2026-11-20
-**Current handoff: M44 is complete (2026-11-20, tag `m44`, not pushed). Stop before M45 Step 10**, which resumes the parked input milestone (ADR-0091, `docs/design/input.md`): its Linux step. M42's, M43's and M44's tags are not pushed; `origin/main` is still at M41's close.
+**Last updated:** 2026-11-21
+**Current handoff: M45 Step 10's Mac part is done; its Linux runs are held by the owner (2026-11-21). Stop.** M45 cannot close (Step 11) while the Linux runs and the headphone unplug are held, unless the owner decides so then (`docs/design/input.md`, Step 10's Resolution). What comes next is the owner's call. M42's, M43's and M44's tags are not pushed.
+
+**M45 Step 10, the Mac part (2026-11-21): the span split.**
+- **The engine's `input` span** now holds `input.pump` (the OS's events) and `input.actions` (the snapshot, the evaluation and the tick view), exactly covering it.
+- **The court's timing lines:** `cost input.pump …; no budget` and `cost input.actions …; budget 0.05ms`, replacing the single `cost input` line. `scripts/m45/windows.ps1` matches the second.
+- **Held:** all of Step 10's Linux runs. They need the PC's Ubuntu (rebuilt from `scripts/m18/` if wiped), a login from the owner, a pad and the owner to play.
+- **Bar:** null 3,432/3,442 (ten skips), Metal 3,447/3,468 (21 skips), `app-test` 155/155. `zig fmt`, all four `check` variants, `fdt-check`, the four samples' headless runs, `court-test` 103/105, `sandbox3d-test` 83/84, `integration-test` 185/188, `editor-workflow` and `editor-smoke` all pass.
+- **Guards:** two, each broken and failing.
 
 **M44 Step 13 is done (2026-11-20): M44 closed.** Game screens are content (`foundry:ui_layout`, run by `ui.Screen`), with focus by `Nav` intents, layers, motion, multi-line editing, wrapping and distance glyphs (ADR-0096–0098, implemented), proved on macOS/Metal and Windows/Vulkan, the court played by its owner.
 - **Documents:** dated notes resolve `ui.md` §3/§5/§6/§14/§15, ADR-0024's revisit, ADR-0041's decision 5, `text.md` §14, `input.md` §15 and `render2d.md`'s text pipelines. `CLAUDE.md` §4.1, §4.3 and §9, the roadmap (M44 done; M46, M48, M104, M122, M139, M144, M145 and M146 gain M44's items), `AGENTS.md`'s runs and the design index are updated.

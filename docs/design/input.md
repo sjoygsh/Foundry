@@ -2189,3 +2189,46 @@ still without them, the owner decides then, and that decision is recorded there.
 
 **The one `NoFreeStream` music refusal** in the PC play (input.md's Step 9 Resolution) goes to
 Step 11. That step fixes it or names the milestone that owns it.
+
+## Resolution — Step 10: the span split; the Linux runs held (2026-11-21)
+
+**The span split** (the 2026-11-17 note's first item, done before Step 10's runs as it asked):
+- **The engine's spans:** `input` now holds two nested ones, `input.pump` and `input.actions`
+  (`app.span.input_pump`, `app.span.input_actions`).
+  - `input.pump` is the OS's event pump and the drain of its events.
+  - `input.actions` is the snapshot, the action evaluation and the tick view's feed.
+  - Together they cover `input` exactly, end to end, and `input` keeps its name.
+- **The court's timing lines:**
+  - `cost input.pump (the OS's events, measured and not budgeted; …): …; no budget`;
+  - `cost input.actions (the snapshot and the court's actions; …): …; budget 0.05ms`.
+
+  These replace the single `cost input` line. `scripts/m45/windows.ps1` matches the second.
+
+**Held by the owner (2026-11-21, "Keep the ubuntu part on hold and continue"):** every Linux
+run of this step. That covers:
+- the headless suite and the pin;
+- `gamepad-test` with hotplug;
+- §3's motion under Xorg and GNOME's Wayland;
+- `audio-output-test` under PipeWire;
+- the court played with a pad.
+
+They stay this step's exit, and M45's (rule 17): Step 11 does not close M45 while they and the
+headphone unplug are held, unless the owner decides otherwise then. What they need when they
+resume:
+- the PC booted into an Ubuntu 26.04, rebuilt from `scripts/m18/` if it was wiped;
+- a login the owner gives;
+- a pad, and the owner at the PC to play.
+
+**Guards broken, each failing:**
+- **Dropping `input.actions`,** by opening a second `input` in its place, fails the engine's
+  span-shape test.
+- **The court budgeting `input.pump`** in place of `input.actions` fails its timing test.
+
+The first attempt at the first guard came out as a compile error and was redone.
+
+**Bar:**
+- **Tests:** null 3,432/3,442 (ten skips), Metal 3,447/3,468 (21 skips), `app-test` 155/155.
+- **Checks:** `zig fmt` (after it reflowed the span lists), all four `check` variants and
+  `fdt-check`.
+- **Runs:** the four samples' headless runs, `editor-workflow` and `editor-smoke`.
+- **Suites:** `court-test` 103/105, `sandbox3d-test` 83/84, `integration-test` 185/188.

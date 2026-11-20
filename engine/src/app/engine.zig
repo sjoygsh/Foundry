@@ -221,6 +221,12 @@ pub const SaveBindingsError = Allocator.Error || error{
 pub const span = struct {
     /// Pumping the OS, draining events and freezing the frame's input.
     pub const input = "input";
+    /// Inside `input`: the OS's event pump and the drain of its events, the platform's time
+    /// (`input.md` §13's 2026-11-17 note: measured, not budgeted).
+    pub const input_pump = "input.pump";
+    /// Inside `input`, after `input.pump`: the snapshot, the actions evaluated from it and the
+    /// tick view fed, Foundry's own input work, which §13's 0.05 ms budgets.
+    pub const input_actions = "input.actions";
     /// The hot-reload watcher's pass. Only present on the frames it runs.
     pub const content = "content";
     /// After `input`, before any step: where the asset registry's main-thread work for the
@@ -1173,7 +1179,10 @@ pub fn EngineOf(comptime P: type, comptime G: type) type {
                 }
             }
 
-            if (profiling) self.profile.open(span.input, mark);
+            if (profiling) {
+                self.profile.open(span.input, mark);
+                self.profile.open(span.input_pump, mark);
+            }
             self.platform.pumpEvents();
 
             // Drained into our own list rather than read straight through, so that
@@ -1189,6 +1198,11 @@ pub fn EngineOf(comptime P: type, comptime G: type) type {
                 };
             }
 
+            if (profiling) {
+                const drained = self.platform.now();
+                self.profile.close(drained);
+                self.profile.open(span.input_actions, drained);
+            }
             // After every event has been applied by the backend, so the snapshot is the
             // whole frame's input and not a prefix of it.
             self.input = self.platform.captureInput();
@@ -1199,7 +1213,10 @@ pub fn EngineOf(comptime P: type, comptime G: type) type {
             self.tick_view.feed(frame, &self.input);
 
             const current = self.platform.now();
-            if (profiling) self.profile.close(current);
+            if (profiling) {
+                self.profile.close(current);
+                self.profile.close(current);
+            }
             // Once a frame, at this one point, before the caller takes a step: what background
             // work finishes on the main thread is presentation and never simulation, so it
             // happens before simulation reads anything (ADR-0061, decision 4).
@@ -2825,17 +2842,22 @@ test "the profiler records the frame's own spans, nested and in order" {
     try testing.expectEqual(@as(u16, 0), frame.dropped);
     try testing.expectEqual(@as(u16, 0), frame.unbalanced);
 
-    // `input` and `assets.pump` are the engine's; the other two are the game's, and they
-    // nest inside the frame without either side knowing about the other.
-    try testing.expectEqual(@as(usize, 4), frame.spans.len);
-    try testing.expectEqualStrings(span.input, recorder.nameOf(frame.spans[0].name));
-    try testing.expectEqual(@as(u16, 0), frame.spans[0].depth);
-    try testing.expectEqualStrings(span.assets_pump, recorder.nameOf(frame.spans[1].name));
-    try testing.expectEqual(@as(u16, 0), frame.spans[1].depth);
-    try testing.expectEqualStrings("simulate", recorder.nameOf(frame.spans[2].name));
-    try testing.expectEqual(@as(u16, 0), frame.spans[2].depth);
-    try testing.expectEqualStrings("physics", recorder.nameOf(frame.spans[3].name));
-    try testing.expectEqual(@as(u16, 1), frame.spans[3].depth);
+    // `input`, with its pump and its actions inside it, and `assets.pump` are the engine's;
+    // the other two are the game's, and they nest inside the frame without either side knowing
+    // about the other.
+    try testing.expectEqual(@as(usize, 6), frame.spans.len);
+    const expected = [_]struct { []const u8, u16 }{
+        .{ span.input, 0 },       .{ span.input_pump, 1 }, .{ span.input_actions, 1 },
+        .{ span.assets_pump, 0 }, .{ "simulate", 0 },      .{ "physics", 1 },
+    };
+    for (expected, frame.spans) |want, got| {
+        try testing.expectEqualStrings(want[0], recorder.nameOf(got.name));
+        try testing.expectEqual(want[1], got.depth);
+    }
+    // The pump and the actions are the whole of `input`, end to end.
+    try testing.expectEqual(frame.spans[0].begin_ns, frame.spans[1].begin_ns);
+    try testing.expectEqual(frame.spans[1].end_ns, frame.spans[2].begin_ns);
+    try testing.expectEqual(frame.spans[0].end_ns, frame.spans[2].end_ns);
 }
 
 test "the content watcher's pass is a span, and only on the frames it runs" {
@@ -3153,6 +3175,8 @@ test "a recorder that plans is timed as render.plan and render.write, inside ren
     const Expected = struct { name: []const u8, depth: u16 };
     const planning = [_]Expected{
         .{ .name = span.input, .depth = 0 },
+        .{ .name = span.input_pump, .depth = 1 },
+        .{ .name = span.input_actions, .depth = 1 },
         .{ .name = span.assets_pump, .depth = 0 },
         .{ .name = span.render_acquire, .depth = 0 },
         .{ .name = span.render_prepare, .depth = 0 },
@@ -3165,6 +3189,8 @@ test "a recorder that plans is timed as render.plan and render.write, inside ren
     // A recorder with no `plan` keeps the frame's shape from before M12.
     const plain = [_]Expected{
         .{ .name = span.input, .depth = 0 },
+        .{ .name = span.input_pump, .depth = 1 },
+        .{ .name = span.input_actions, .depth = 1 },
         .{ .name = span.assets_pump, .depth = 0 },
         .{ .name = span.render_acquire, .depth = 0 },
         .{ .name = span.render_prepare, .depth = 0 },
@@ -3309,9 +3335,8 @@ test "M24 the host times the optional skin seam before ordinary preparation" {
     try engine.renderScene(.{}, &world, null);
     engine.endFrame();
     try expectSpans(engine, &.{
-        .{ span.input, 0 },         .{ span.assets_pump, 0 },    .{ span.render_acquire, 0 }, .{ span.render_prepare, 0 },
-        .{ span.render_plan, 1 },   .{ span.render_write, 1 },   .{ span.render_skin, 2 },    .{ span.render_world, 0 },
-        .{ span.render_submit, 0 }, .{ span.render_present, 0 },
+        .{ span.input, 0 },       .{ span.input_pump, 1 },   .{ span.input_actions, 1 }, .{ span.assets_pump, 0 },  .{ span.render_acquire, 0 }, .{ span.render_prepare, 0 },
+        .{ span.render_plan, 1 }, .{ span.render_write, 1 }, .{ span.render_skin, 2 },   .{ span.render_world, 0 }, .{ span.render_submit, 0 },  .{ span.render_present, 0 },
     });
     try testing.expectEqual(@as(usize, 0), engine.gpu.violationCount());
 }
@@ -3325,9 +3350,8 @@ test "a scene frame is the world's pass, then the overlay's, and the surface end
     try engine.renderScene(.{}, &world, NothingRecorder{});
     engine.endFrame();
     try expectSpans(engine, &.{
-        .{ span.input, 0 },         .{ span.assets_pump, 0 },    .{ span.render_acquire, 0 }, .{ span.render_prepare, 0 },
-        .{ span.render_plan, 1 },   .{ span.render_write, 1 },   .{ span.render_world, 0 },   .{ span.render_overlay, 0 },
-        .{ span.render_submit, 0 }, .{ span.render_present, 0 },
+        .{ span.input, 0 },       .{ span.input_pump, 1 },   .{ span.input_actions, 1 }, .{ span.assets_pump, 0 },    .{ span.render_acquire, 0 }, .{ span.render_prepare, 0 },
+        .{ span.render_plan, 1 }, .{ span.render_write, 1 }, .{ span.render_world, 0 },  .{ span.render_overlay, 0 }, .{ span.render_submit, 0 },  .{ span.render_present, 0 },
     });
     try testing.expect(world.planned);
 
@@ -3336,9 +3360,8 @@ test "a scene frame is the world's pass, then the overlay's, and the surface end
     try engine.renderScene(.{}, &world, null);
     engine.endFrame();
     const without = [_]SpanAt{
-        .{ span.input, 0 },          .{ span.assets_pump, 0 },  .{ span.render_acquire, 0 }, .{ span.render_prepare, 0 },
-        .{ span.render_plan, 1 },    .{ span.render_write, 1 }, .{ span.render_world, 0 },   .{ span.render_submit, 0 },
-        .{ span.render_present, 0 },
+        .{ span.input, 0 },       .{ span.input_pump, 1 },   .{ span.input_actions, 1 }, .{ span.assets_pump, 0 },   .{ span.render_acquire, 0 }, .{ span.render_prepare, 0 },
+        .{ span.render_plan, 1 }, .{ span.render_write, 1 }, .{ span.render_world, 0 },  .{ span.render_submit, 0 }, .{ span.render_present, 0 },
     };
     try expectSpans(engine, &without);
     engine.beginFrame();

@@ -211,7 +211,8 @@ $quiet = @('navigation: no build', 'did not start', 'the build failed', 'navigat
     'pad: no virtual pad', 'SDL could not start gamepads', 'bindings: ', 'controls: the new bindings were refused',
     'controls: the bindings were not saved')
 # `§` may read back as two characters under Windows PowerShell's default encoding.
-$inputCost = 'cost input \(events, the snapshot and the court''s actions; input\.md .{1,2}13\): \d+ frames, median [\d.]+ms p95 [\d.]+ms; budget 0\.05ms'
+# Since M45 Step 10 the span is two lines: the OS's pump, unbudgeted, and Foundry's own work.
+$inputCost = 'cost input\.actions \(the snapshot and the court''s actions; input\.md .{1,2}13\): \d+ frames, median [\d.]+ms p95 [\d.]+ms; budget 0\.05ms'
 $frameCost = 'cost frame work \(no pacing sleep, image acquire or present; includes scripted replay\): \d+ frames, median [\d.]+ms p95 [\d.]+ms'
 
 if ($Mode -eq 'desktop') {

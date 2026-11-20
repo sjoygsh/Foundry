@@ -11,7 +11,10 @@ pub const Costs = struct {
     character: [capacity]i64 = undefined,
     skin: [capacity]i64 = undefined,
     audio: [capacity]i64 = undefined,
-    /// The engine's `input` span: events, the snapshot and the actions (M45, `input.md` §13).
+    /// Inside the engine's `input` span (M45, `input.md` §13's 2026-11-17 note): `input.pump`,
+    /// the OS's events, which is measured and not budgeted, and `input.actions`, the snapshot and
+    /// the actions, Foundry's own work, which is.
+    pump: [capacity]i64 = undefined,
     input: [capacity]i64 = undefined,
     /// The options screen's frames: measured, placed and run (`game-ui.md` §13.2's budget).
     options: [capacity]i64 = undefined,
@@ -32,6 +35,7 @@ pub const Costs = struct {
         var character: i64 = 0;
         var skin: i64 = 0;
         var audio: i64 = 0;
+        var pump: i64 = 0;
         var input: i64 = 0;
         var options: i64 = 0;
         var optioned = false;
@@ -54,7 +58,8 @@ pub const Costs = struct {
                 skin += span.durationNs();
                 skinned = true;
             }
-            if (std.mem.eql(u8, name, "input")) input += span.durationNs();
+            if (std.mem.eql(u8, name, "input.pump")) pump += span.durationNs();
+            if (std.mem.eql(u8, name, "input.actions")) input += span.durationNs();
             if (std.mem.eql(u8, name, "ui.options")) {
                 options += span.durationNs();
                 optioned = true;
@@ -65,6 +70,7 @@ pub const Costs = struct {
             }
         }
         self.frame[self.len] = frame.total_ns - presenting;
+        self.pump[self.len] = pump;
         self.input[self.len] = input;
         self.len += 1;
         if (optioned) {
@@ -86,17 +92,20 @@ pub const Costs = struct {
     }
 
     pub fn report(self: *Costs) void {
-        for ([_]struct { name: []const u8, values: []const i64, budget: f64 }{
+        for ([_]struct { name: []const u8, values: []const i64, budget: ?f64 }{
             .{ .name = "frame work (no pacing sleep, image acquire or present; includes scripted replay)", .values = self.frame[0..self.len], .budget = 16.67 },
             .{ .name = "character (whole game tick and sound dispatch upper bound)", .values = self.character[0..self.character_len], .budget = 0.25 },
             .{ .name = "render.skin (one warden)", .values = self.skin[0..self.skin_len], .budget = 0.25 },
             .{ .name = "audio (placing, Mixer.update and Music.update; music.md criterion 4, mixing.md criterion 6)", .values = self.audio[0..self.audio_len], .budget = 0.10 },
-            .{ .name = "input (events, the snapshot and the court's actions; input.md \u{a7}13)", .values = self.input[0..self.len], .budget = 0.05 },
+            .{ .name = "input.pump (the OS's events, measured and not budgeted; input.md \u{a7}13)", .values = self.pump[0..self.len], .budget = null },
+            .{ .name = "input.actions (the snapshot and the court's actions; input.md \u{a7}13)", .values = self.input[0..self.len], .budget = 0.05 },
             .{ .name = "ui.options (the options screen measured, placed and run; game-ui.md \u{a7}13.2)", .values = self.options[0..self.options_len], .budget = 0.25 },
         }) |metric| {
             const summary = core.profile.summarise(metric.values, &self.scratch);
-            log.info("cost {s}: {d} frames, median {d:.4}ms p95 {d:.4}ms; budget {d:.2}ms", .{
-                metric.name, summary.count, ms(summary.median_ns), ms(summary.p95_ns), metric.budget,
+            if (metric.budget) |budget| log.info("cost {s}: {d} frames, median {d:.4}ms p95 {d:.4}ms; budget {d:.2}ms", .{
+                metric.name, summary.count, ms(summary.median_ns), ms(summary.p95_ns), budget,
+            }) else log.info("cost {s}: {d} frames, median {d:.4}ms p95 {d:.4}ms; no budget", .{
+                metric.name, summary.count, ms(summary.median_ns), ms(summary.p95_ns),
             });
         }
         log.info("cost collection: {d} frames omitted at the {d}-frame bound", .{ self.omitted, capacity });
@@ -123,6 +132,10 @@ test "court: costs collect all frames and sum tick spans without exceeding their
     recorder.open("render.acquire", .{ .ns = 13 });
     recorder.close(.{ .ns = 16 });
     recorder.open("input", .{ .ns = 16 });
+    recorder.open("input.pump", .{ .ns = 16 });
+    recorder.close(.{ .ns = 16 });
+    recorder.open("input.actions", .{ .ns = 16 });
+    recorder.close(.{ .ns = 17 });
     recorder.close(.{ .ns = 17 });
     recorder.open("render.present", .{ .ns = 17 });
     recorder.close(.{ .ns = 19 });
@@ -138,5 +151,6 @@ test "court: costs collect all frames and sum tick spans without exceeding their
     try t.expectEqual(@as(i64, 7), costs.character[0]);
     try t.expectEqual(@as(i64, 2), costs.skin[0]);
     try t.expectEqual(@as(i64, 1), costs.audio[0]);
+    try t.expectEqual(@as(i64, 0), costs.pump[0]);
     try t.expectEqual(@as(i64, 1), costs.input[0]);
 }
