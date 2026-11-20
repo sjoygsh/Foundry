@@ -1,7 +1,13 @@
 # Foundry Project State
 
 **Last updated:** 2026-11-21
-**Current handoff: M45 Step 11's records are done; M45 is not closed (2026-11-21). Stop.** Its close waits on Step 10's Linux runs and the headphone unplug, both held by the owner, or on the owner deciding them otherwise (`docs/design/input.md`, Step 11's Resolution). What comes next is the owner's call. M42's, M43's and M44's tags are not pushed.
+**Current handoff: M46's design is proposed (`docs/design/localization.md`, ADR-0099–0101); awaiting acceptance of §13. Stop before Step 1.** M45 stays open for the items the owner holds (Step 10's Linux runs and the headphone unplug); its Step 11 records are done. M42's, M43's and M44's tags are not pushed.
+
+**M46 designed (2026-11-21), proposed:**
+- **Strings as content:** `foundry:string_table`, one domain's messages in one locale, and `foundry:locale`, a language's CLDR plural rules, number symbols and fallback fonts, read by a new L2 `locale` module, presentation only, chosen live (ADR-0099).
+- **Fonts and format:** fallback fonts per glyph through the face, then the locale's fonts (ADR-0100); `.fdt` text blocks (ADR-0101); `foundry:ui_layout` v2's `#key`.
+- **The court:** English and Polish, the pseudo-locale `qps-ploc`, and `kartuli`, a Georgian mod by content alone.
+- **Nine steps,** the PC at Step 8.
 
 **M45 Step 11, its records (2026-11-21).**
 - **`NoFreeStream`, fixed:** the court's mixer now opens `music.streams` (8). A catch's two fading tracks under a quick restart's two new ones are exactly the default four, and on a background pool a stream is held until its decode ends. A test replays that through the real tracks and asserts no refusal, a peak of four and twice that open; with four, it fails.

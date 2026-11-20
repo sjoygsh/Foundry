@@ -489,7 +489,8 @@ translation overrides. The court binds them, so a layout carries no language. A 
 mod's screen can still use literals.
 
 **M46's string tables add a third form,** a table key, to this field without changing the first
-two. That is why the field is a string with a prefix, not a fixed type.
+two. That is why the field is a string with a prefix, not a fixed type. *(2026-11-21: designed in
+[`localization.md`](localization.md) §8, proposed.)*
 
 ### 9.5 Ids, answering `ui.md` §14
 

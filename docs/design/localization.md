@@ -1,0 +1,580 @@
+# Design: M46 — Localization: string tables, plural rules, locale selection, fallback fonts and multi-line strings
+
+**Status:** Proposed 2026-11-21; awaiting the owner's acceptance of §13. No step has begun.
+**Date:** 2026-11-21
+**Baseline:** `6b845bc`. M0–M44 are complete (tag `m44`). M45 is open, but only for items the
+owner holds: its Step 10 Linux runs and its headphone unplug. Its Step 11 records are done, and
+nothing here depends on what is held. This milestone touches no module M45's held runs would change.
+**Decisions:**
+- **Constraining it:**
+  - ADR-0006, ADR-0020 and ADR-0021 (content and its format);
+  - ADR-0027 (mods are content packages) and ADR-0031 (preferences);
+  - ADR-0094 and ADR-0095 (fonts are Foundry's, glyphs in pages);
+  - ADR-0096 (layouts are content);
+  - ADR-0013 and I9 (determinism).
+- **Proposed:**
+  - [ADR-0099](../adr/0099-strings-are-content-tables-formatted-by-locale.md): a string is a
+    message in a `foundry:string_table`, found by a domain and a key, and formatted for a locale
+    whose plural rules and number symbols are a `foundry:locale` record. A new L2 module,
+    `locale`, does both. Strings are presentation, never simulation.
+  - [ADR-0100](../adr/0100-fallback-fonts-are-chosen-per-glyph.md): a glyph the face lacks is
+    drawn from the first font in an ordered chain that has it. The chain is the theme's face,
+    then the locale's fonts. Glyphs of every font share the pages, and nothing is kerned across
+    fonts.
+  - [ADR-0101](../adr/0101-fdt-text-blocks.md): `.fdt` gains text blocks, `"""` on lines of
+    their own, indentation stripped to the closing delimiter's.
+
+## 1. Purpose and boundary
+
+The roadmap's row is the contract:
+
+> M46 | Localization | String tables as content, plural rules and locale selection; also
+> multi-line strings in `.fdt`; also fallback fonts, for a locale the base font cannot draw
+> (M43); also string tables in layouts, a third form of a layout's `text` (M44)
+
+**What exists to localize.** The court already keeps every word it shows in content: two
+records, `court:text.main` and `court:text.controls`. Its screens bind them by name (`@play`),
+and "a translation overrides this one record". That was the right first step, and this
+milestone finishes it.
+- **One language at a time:** overriding the record *replaces* English. Two languages cannot be
+  installed at once, and a player cannot choose between them.
+- **No plurals or formatting:** the HUD's `"{d} / {d}  {s}"` is assembled in Zig, in English
+  order, so no translation can say "2 z 3 latarni" ("2 of 3 beacons").
+- **Partial translations break:** a translation that leaves a field out shows the field's name.
+- **Unreachable scripts:** a language whose script Go Regular cannot draw shows boxes.
+
+**The runnable result:**
+- **Three languages, chosen live:** the court plays in English, in Polish, and in Georgian. A
+  player picks among them from Options, and the change takes effect at once, with no restart.
+- **Every word is a message in a string table:** the screens name messages by key, and the HUD
+  formats its counts with each language's plural rules.
+- **A language with no code:** Georgian arrives as a content-only mod, `kartuli`. It adds a
+  `foundry:locale` record, a partial string table and a fallback font. Its missing strings fall
+  back to English, and they are counted.
+- **A test language:** a generated pseudo-locale draws every string accented and a third longer,
+  so a layout that cannot take a longer language shows it.
+- **Multi-line strings:** they are written in `.fdt` as text blocks, and round-trip through the
+  editor's source-preserving edits.
+
+**The exit:**
+- the court's scripted play passes in each of the four locales, with nothing missing in English
+  and Polish, and `kartuli`'s missing keys counted and drawn in English;
+- the Georgian frame is pinned on Metal and Vulkan;
+- plural selection matches CLDR's examples for every shipped locale;
+- the owner has played it in Polish.
+
+**In:**
+- the two records (`foundry:locale`, `foundry:string_table`);
+- the `locale` module: plural rules, messages, formatting, lookup chains and the pseudo-locale;
+- the OS's preferred locales, and a locale preference;
+- fallback fonts per glyph;
+- `foundry:ui_layout` v2's `#key` text and its table;
+- `.fdt` text blocks;
+- the court and `kartuli`.
+
+**Not in, each with its owner (rule 17):**
+- **Bidirectional text, shaping, and breaking lines without spaces (CJK, Thai):** M145. Georgian
+  is chosen *because* it needs none of them.
+- **`@patch` to change one string of someone else's table:** M103, which owns `@patch`. Until then
+  a table is replaced whole (§3.4).
+- **String tables through the public ABI, and in Lua:** M48 (v9) and M49.
+- **The editor's own words in tables:** M114, the UI editor, which rebuilds the editor's screens.
+  Its words stay in `foundry:editor` records until then, overridable as records are today.
+- **Date, time and currency formatting:** M147, beside storefront integration. It is the first
+  place a game shows a price or a timestamp to a player.
+- **Speech, subtitles timing and audio per language:** M146.
+
+## 2. What exists
+
+- **`data`**, the format, at L1:
+  - `lexer.zig`'s `string` ends a string at a newline and reports it unterminated;
+  - `parser.zig`'s `stringValue` decodes a closed escape set (`\" \\ \n \r \t \u{…}`);
+  - `emit.zig` writes strings back with exactly those escapes;
+  - `format.zig` formats a file, and `splice.zig` replaces one construct's bytes (ADR-0043);
+  - `fdt.tmLanguage.json` is the external editor's grammar.
+
+  A multi-line string today is `"a\nb"`, one line long.
+- **The court's words:**
+  - `samples/court/text.zig` reads `court:text.main`, and `text.zig`'s `Text` defaults each
+    field to its own name;
+  - `input.fdt`'s `court:text.controls` holds the controls' words;
+  - `hud.zig` formats `progress`, `volume_value` and the rest in Zig and binds them to the
+    screens (`hud.Words`);
+  - `layouts.fdt`'s five layouts bind words only by `@name`.
+- **Layouts:** `asset/ui_layout.zig` (v1) is the record, and `app/ui_layout.zig` resolves it
+  into `ui.Layout`, again per content generation (`UiLayoutHeld`). A node's `text` is a literal
+  or `@binding`, and `@@` escapes an `@`. `game-ui.md` §9.4 reserved a third form for this
+  milestone.
+- **Fonts:**
+  - `asset/font.zig`'s `Font.glyphFor` returns 0 (`.notdef`) for a codepoint the font lacks;
+  - `render2d/text.zig`'s `FaceLayout` walks one font;
+  - the glyph pages (`render2d/glyphs.zig`) key a glyph by `FontRef.id`, its pixel size and its
+    kind, so glyphs from two fonts already live side by side;
+  - `app/ui_draw.zig`'s `Face` measures and draws one font.
+- **Preferences:** `app.settings` (ADR-0031) holds bounded per-game preference files. The court's
+  `court:preferences` is v3.
+- **The platform:** `platform` has no locale query. SDL3 has `SDL_GetPreferredLocales`.
+- **Mods:** a content-only mod is a package (ADR-0027) whose records override by ID in load order.
+  The court mounts `FOUNDRY_COURT_PACKAGES` after its own.
+
+## 3. Strings as content (`locale`, ADR-0099)
+
+### 3.1 The module
+
+**`locale`, at L2, depends on `core` and `data`.** It reads records from the merged store, so it
+sits beside `input`, which does the same, and below `app`. It holds:
+- **the parsing:** plural rules (§4) and messages (§5);
+- **the arithmetic:** plural operands and number formatting;
+- **the lookup:** tables, chains and fallbacks (§3.3);
+- **the pseudo-locale** (§6.3).
+
+It draws nothing, reads no device and keeps no clock. `author` is granted it, to refuse a bad
+message or rule at its line, as it refuses a bad layout. `app` is granted it, to hold the
+resolved strings.
+
+**Presentation only (I9).** No simulation reads a string. A tick that branched on a translated
+string would make the game play differently in Polish. The court's game state never sees one, and
+the module's documentation says so. Changing language therefore never touches a replay.
+
+### 3.2 The records
+
+**`foundry:locale`** is one language as data:
+- **`tag`:** a BCP 47 tag, `en`, `pl`, `ka`, `pt-BR`. Its subtags are checked for shape, not
+  against a registry.
+- **`name`:** the language's name in itself, `Polski`, for a menu.
+- **`plural` and `ordinal`:** CLDR plural rules for cardinals and ordinals, as lists of
+  `{ category "one" rule "i = 1 and v = 0" }`. `other` is implicit and always last.
+- **`decimal`, `group` and `group_size`:** the number symbols, `","`, `" "` (U+00A0) and 3 for
+  Polish.
+- **`fonts`:** zero or more `foundry:font` IDs, appended to a theme's face as fallbacks (§7).
+- **`parent`:** optional, the tag this locale falls back to before the base (`pt-BR` → `pt`).
+
+`content/core` ships the locales the samples use, `en` and `pl`, written from CLDR's data. CLDR's
+data is under the Unicode License v3, which is permissive. Its entry in `THIRD_PARTY_LICENSES`
+lands with the first record copied from it (CLAUDE.md §7). A mod adds a language with a record
+of its own, as `kartuli` does.
+
+**`foundry:string_table`** is one domain's messages in one locale:
+- **`domain`:** a content ID naming the set of keys, `court:strings`. It is not a record: a domain
+  is just the name that tables of different languages share.
+- **`locale`:** the tag.
+- **`messages`:** a list of `{ key "menu.play" text "Graj" }`. Keys are dotted lowercase names
+  (`[a-z0-9_.]`), unique within the table.
+- **`base`:** true on the one table per domain that every other language falls back to. Its
+  locale is the domain's base.
+
+A table's own ID is ordinary (`court:strings.pl`). The ID is what a mod overrides (§3.4), and the
+`domain` and `locale` are what lookup uses. Two tables claiming the same domain and locale are
+refused by name at load, and the first in load order is kept, so a domain never silently has two
+Polish tables.
+
+### 3.3 Lookup and fallback
+
+The host chooses a locale, and `locale.Chain.negotiate` builds its fallback chain from the
+installed `foundry:locale` records:
+1. **the exact tag** (`pt-BR`), then each `parent`;
+2. **the language alone** (`pt`), when installed;
+3. **the domain's base table.**
+
+The chain is computed once per content generation and choice, not per lookup.
+
+**`Strings.find(domain, key)`** walks the chain's tables for that domain. A key the base lacks too
+is **missing**:
+- it is drawn as `⟦domain/key⟧`, legible and obviously not a string;
+- it is counted in `Strings.report()`, by domain;
+- a scripted run fails on any.
+
+A key found only further down the chain is **fallen back**. It is counted separately, so
+`kartuli`'s untranslated keys are visible but not an error.
+
+**The OS's preference.** `platform.preferredLocales(buf)` returns the user's languages in order
+(SDL3's `SDL_GetPreferredLocales`; the null backend's are scripted). A game's locale preference
+(§3.5) overrides them. With neither, the first installed match in the OS's list wins, and then
+the base.
+
+### 3.4 Mods, and the replace rule
+
+Records override whole, by ID (ADR-0006). A table is one record, so:
+- **A new language:** a mod adds `kartuli:strings.court_ka` with domain `court:strings` and locale
+  `ka`. Nothing is replaced, and English and Polish stay.
+- **A correction:** a mod that fixes one Polish string overrides `court:strings.pl`, and must
+  carry every other Polish string with it. That is the cost of having no `@patch` (M103). It is
+  recorded as M103's trigger, with this as its example.
+- **A domain of its own:** a mod's own screens use their own domain, `kartuli:strings`, with its
+  own base.
+
+### 3.5 Choosing a locale
+
+**The preference.** `app` holds a `locale` value, a tag or empty for "the system's".
+- **The court** keeps it in `court:preferences` v4, beside the audio output, validated as a tag
+  and bounded.
+- **A tag no longer installed** (its mod removed) is kept in the file, but not used: negotiation
+  skips it with one warning. Reinstalling the mod brings it back.
+
+**Live.** Choosing a language rebuilds the chain and bumps `app`'s string generation. Everything
+that resolved words resolves them again on the next frame: layouts (§8), and the court's HUD
+words. No restart, and no reload of content.
+
+## 4. Plural rules (`locale`)
+
+**CLDR's rules, parsed, not hand-coded.** A plural rule is CLDR's syntax: the operands `n i v w f t
+e`, `=` and `!=`, `mod` (`%`), ranges and lists (`2..4, 22..24`), `and` binding tighter than `or`.
+`locale.plural.parse` turns one into a small expression tree. It refuses, by name:
+- an unknown operand;
+- a malformed range;
+- `within`, which CLDR dropped;
+- a category not among `zero one two few many other`.
+
+`select(rules, operands)` evaluates the rules in order and returns the first category that holds,
+or `other`. `author` refuses a bad rule at its line.
+
+**Operands from a number and its formatting.** `i`, `v`, `f`, `t` and `w` depend on the visible
+fraction digits, as CLDR defines them, so "1" and "1.0" can select differently. Operands are
+computed from the number as formatted (§5.2), never from a float's binary value. `e` (the compact
+exponent) is always 0, because compact notation is not formatted here (M147).
+
+**Proof by CLDR's own examples.** CLDR publishes sample numbers for each category of each locale
+(`@integer 2~4, 22~24, …`). Each shipped locale record carries them as an optional `samples`
+field, and a test selects every sample and checks its category:
+- `en`: one, other;
+- `pl`: one, few, many, other;
+- `ka` (in `kartuli`): one, other.
+
+## 5. Messages (`locale`)
+
+### 5.1 The syntax: a subset of ICU MessageFormat
+
+A message is text with arguments. The syntax is ICU MessageFormat's, a subset, because
+translators and their tools already know it:
+- **an argument:** `{name}`;
+- **a number:** `{name, number}`, `{name, integer}` or `{name, percent}`;
+- **a plural:** `{name, plural, =0 {…} one {…} few {…} other {…}}`, where `#` inside is the
+  number, formatted;
+- **an ordinal:** `{name, selectordinal, …}`;
+- **a select:** `{name, select, a {…} b {…} other {…}}`;
+- **quoting:** `'{'` writes a literal brace, and `''` an apostrophe, as ICU has it.
+
+**What is refused, by name:**
+- an argument type outside the five above, including ICU's skeletons, dates, times and
+  `spellout`;
+- a plural without `other`;
+- a select without `other`;
+- unbalanced braces.
+
+`author` refuses each at its line, and `locale` refuses again at load, a table keeping its other
+messages.
+
+**Checked against the base.** A translation's message must use the same argument names as the
+base's. An argument the base does not have is refused at load, because the game would never
+supply it. An argument the translation omits is allowed, since a language may leave a number
+unsaid.
+
+### 5.2 Formatting
+
+`Strings.format(writer, domain, key, args)` looks the message up (§3.3) and writes it.
+- **The arguments** are `locale.Arg`s, a name and a value: an integer, a float, or a string.
+- **Numbers** use the locale's symbols:
+  - `number` writes up to three fraction digits, trimmed;
+  - `integer` rounds half to even;
+  - `percent` multiplies by 100.
+- **No allocation:** the writer is the caller's, so the HUD formats into a frame arena.
+- **A missing or mistyped argument** writes `⟦name⟧` and is counted, as a missing key is.
+
+**The budget.** The court's words are 60 messages, re-formatted when a value changes and at most
+once a frame. Formatting the HUD's three counted lines is at most **20 µs p95** on the M5, read
+paced, as every budget is.
+
+## 6. The court's languages
+
+### 6.1 Tables
+
+`court:text.main` and `court:text.controls` become two tables in domain `court:strings`:
+- `court:strings.en`, the base;
+- `court:strings.pl`.
+
+Keys group by screen: `title.play`, `pause.restart`, `hud.beacons`, `options.volume`. The old
+`court:text` and `court:controls_text` schemas go. A translation of them would have been an
+override, which nothing outside the repository has written.
+
+### 6.2 What the court formats
+
+- **`hud.beacons`:** in English, `{lit, plural, one {# of {total} beacon lit} other {# of {total}
+  beacons lit}}`. Polish selects `one`, `few` or `many` by `lit`.
+- **The volumes and the sensitivity** become `{value, percent}` and `{value, number}`. Polish
+  writes `1,5`.
+- **The controls' sequences, conflicts and the end screens' details** are messages with
+  arguments in place of Zig's `allocPrint`.
+
+**The Options screen gains a Language dropdown.** Its rows are the installed locales' `name`s
+plus "System", and choosing one applies at once (§3.5).
+
+### 6.3 The pseudo-locale
+
+`qps-ploc` is generated, never a table. Every message of the base passes through a fixed
+transform:
+- letters are accented (`a` → `å`, and so on through Latin-1 and Latin Extended-A, which Go draws);
+- each message is wrapped in `[` and `]`;
+- each word is padded about 30% longer;
+- arguments and plural syntax are kept untouched.
+
+The court offers it under `FOUNDRY_COURT_LOCALE=qps-ploc`, never in its menu. Its scripted play
+must pass with every layout's text inside its box. It is the cheapest proof that a longer language
+fits, and the brackets show where a string was cut.
+
+### 6.4 `kartuli`, a language by content alone
+
+`samples/court/testdata/mods/kartuli/` holds:
+- a `foundry:locale` for `ka`, with CLDR's Georgian rules (one and other);
+- a `foundry:string_table` translating the title screen, the pause screen and the HUD;
+- a `foundry:font`, DejaVu Sans, which draws Georgian, named in the locale's `fonts`.
+
+The rest falls back to English and is counted, not failed (§3.3). Georgian is written with spaces
+and needs no shaping and no right-to-left, so everything here holds without M145. DejaVu's
+licence (the Bitstream Vera licence and public-domain changes) is permissive, and its entry
+lands with the font.
+
+## 7. Fallback fonts (`render2d`, `app`, ADR-0100)
+
+**Per glyph, in a chain.** A face becomes an ordered list of fonts:
+- the theme's face first;
+- then the current locale's `fonts`, in order.
+
+`FaceLayout` asks each font in turn for a codepoint, and the first with a glyph other than
+`.notdef` draws it. When none has one, the first font's `.notdef` is drawn, as today.
+
+**What a glyph from a fallback font is:**
+- **scaled** to the same pixel size, and placed on the first font's baseline;
+- **not kerned** against its neighbours: kerning pairs are within one font, and a pair across two
+  fonts has no source;
+- **its own page entry,** keyed by its own font, as the pages already key one. Nothing in the page
+  cache changes.
+
+`FacePlacement` gains the font's index in the chain, and the walker and the pages use it. The line
+height and the ascent stay the first font's, so a line of mixed scripts does not jump. A tall
+fallback glyph may reach past the line, which is what every engine does without shaping.
+
+**Measuring is the same walk** (ADR-0095's rule): `measureFace` takes the chain, so the kernel and
+the walker still cannot disagree. `app.UiFace` gains `fallbacks`, a short slice, borrowed and
+rebuilt when the locale changes.
+
+**The budget.** A chain only costs when the first font misses. An all-Latin string in a two-font
+chain measures within 5% of one font.
+
+## 8. Layouts with string keys (`asset`, `app`)
+
+**`foundry:ui_layout` v2:**
+- **`strings`:** an optional field naming a domain;
+- **`text "#key"`:** the message `key` in that domain, for the current locale;
+- **`##`:** escapes a literal `#`, as `@@` escapes an `@`.
+
+A v1 layout is unchanged, and a `#` in its text is still literal. That is why this is a version,
+not an addition (I8).
+
+**Resolved by `app`, not `ui`.** `app.resolveUiLayout` replaces each `#key` with the formatted
+message when it builds the `ui.Layout`, so `ui.Screen` still sees literals and bindings and
+nothing else. `UiLayoutHeld` resolves again on a new content generation *or* a new string
+generation (§3.5). A key with arguments cannot be resolved without them, so a layout names only
+argument-free messages, and `author` refuses `#key` on a message with arguments. Words with
+values stay `@bindings` the game formats (§6.2).
+
+**Missing keys count in the layout's report** beside missing bindings, so the scripted play's
+existing check covers them.
+
+## 9. Multi-line strings in `.fdt` (`data`, ADR-0101)
+
+**A text block:**
+
+```
+foundry:string_table court:strings.en {
+    messages [
+        { key "title.goal_detail" text """
+            Walk through the gate to leave.
+            Keep clear of the warden, and of the gap.
+            """ }
+    ]
+}
+```
+
+**The rules** are Swift's and Java's, which are the most widely known:
+- the opening `"""` ends its line;
+- the closing `"""` stands on a line of its own, and its indentation is stripped from every
+  line;
+- the newline before the closing delimiter is not part of the value;
+- the escapes are the string's, plus `\` at a line's end, which joins it to the next.
+
+**What is refused:**
+- content on the opening line;
+- a line indented less than the closing delimiter;
+- an unterminated block, reported where it opened, as a string is.
+
+**Through every tool:**
+- **`lexer` and `parser`** read a block as a string, and nothing past them sees a difference.
+- **`emit`** writes a string containing a newline as a block, when it starts a line of its own,
+  and as an escaped string otherwise.
+- **`format`** keeps a block a block.
+- **`splice`** writes a string value back in the form it was written, so an editor edit of
+  one line of a block stays a block (ADR-0043).
+- **`fdt.tmLanguage.json`** colours it.
+
+`.fpk` is unchanged, because a string is bytes either way.
+
+## 10. The public ABI
+
+**Nothing in this milestone.** Looking up and formatting strings through the table, and a mod
+choosing its own locale chain, are M48's v9. Lua's bindings are M49's. A content-only mod already
+gets everything here through content: its tables, its locales and its fonts.
+
+## 11. Platforms and verification
+
+### 11.1 Platform assessment
+
+- **macOS/Metal:** everything first, including the court's three languages and the pseudo-locale.
+  `SDL_GetPreferredLocales` reads the system's language list.
+- **Windows/Vulkan (the PC):** the Georgian fallback frame pinned within 3/255 of Metal's, and the
+  court's scripted plays in each locale, windowed from a relocated read-only install under
+  validation. Windows' preferred-locale list is read and logged, never asserted, since it is the
+  owner's.
+- **Linux:** nothing here is Linux-specific. SDL reads `LANG`, and that path is exercised by the
+  null backend's scripted list. No Linux run (3d.md §10.2's trigger is not met), and M45's held
+  Linux runs are not taken here.
+
+### 11.2 Verification
+
+**Tests:**
+- **Plural rules:** CLDR's samples for `en`, `pl` and `ka` select their categories. Each refusal
+  of §4 is named.
+- **Messages:** each form of §5.1 formats; each refusal is named, with its line in `fpack`; and a
+  translation's foreign argument is refused at load.
+- **Lookup:** exact, parent, language and base fallbacks. Missing and fallen-back keys are counted
+  apart, and two tables for one domain and locale are refused.
+- **Numbers:** Polish `1,5` and `1 000`, English `1,000.5`, percent, and half-even rounding.
+- **Text blocks:** the rules and refusals of §9; a parse, emit and parse round trip; a splice of
+  one line keeping its block; and `fdt-check` over the samples.
+- **Fallback fonts:**
+  - a mixed Latin and Georgian line measures as it draws;
+  - the right glyphs come from the fallback;
+  - no pair is kerned across fonts;
+  - a frame is pinned on Metal and Vulkan, within 3/255 of Metal's on Vulkan.
+- **Layouts v2:** `#key`, `##`, v1's literal `#`, a missing key in the report, and the refusal of
+  a key with arguments.
+- **The court:** the `menus` script in `en`, `pl`, `ka` (with `kartuli`) and `qps-ploc`:
+  - every layout 0 missing;
+  - `ka` reports its fallen-back keys;
+  - the replay matches in each;
+  - a scripted language switch mid-run re-resolves every screen on the next frame.
+
+**Budgets (ReleaseSafe, paced):**
+- the HUD's formatted lines, 20 µs p95 on the M5;
+- an all-Latin measure through a two-font chain, within 5% of one font.
+
+**Guards:** each new refusal, and the fallback's per-glyph choice, broken once and seen to fail.
+
+## 12. Implementation order — nine steps
+
+Each step ends with a Resolution here, an updated `PROJECT_STATE.md`, the bar and a commit. There
+is no automatic chaining.
+
+### Step 1 — `data`: text blocks
+§9: the lexer, parser, emitter, formatter, splice and grammar, with their refusals and round
+trips.
+
+**Exit:** a text block parses, emits, formats and splices back as a block, and every refusal of §9
+is named at its line.
+
+### Step 2 — `locale`: the module, `foundry:locale` and plural rules
+§3.1, §3.2's locale record and §4: the module in the build graph, the rule parser and evaluator,
+operands, and `en` and `pl` in `content/core` with CLDR's samples and licence entry.
+
+**Exit:** every CLDR sample of `en` and `pl` selects its category, and each refusal of §4 is named.
+
+### Step 3 — `locale`: string tables, messages and formatting
+§3.2's table, §3.3, §5 and §6.3: tables, the chain, the ICU subset, numbers, the pseudo-locale,
+the report, and `author`'s refusals at their line.
+
+**Exit:** §11.2's message, lookup and number tests pass, and `fpack` refuses a malformed message at
+its line.
+
+### Step 4 — `platform`, `app`: the preferred locales and the live choice
+§3.3's OS list and §3.5: `platform.preferredLocales`, `app`'s locale value, negotiation, held
+strings per content and string generation.
+
+**Exit:** a chosen, removed or system locale resolves as §3.5 says, and a change takes effect on
+the next frame with no reload.
+
+### Step 5 — `render2d`, `app`: fallback fonts
+§7: the chain in `FaceLayout`, `measureFace` and the walker, `UiFace.fallbacks`, and the Metal
+frame.
+
+**Exit:** a mixed line measures as it draws, takes Georgian from the fallback, kerns nothing across
+fonts, and its frame is pinned on Metal.
+
+### Step 6 — `asset`, `app`: layouts v2
+§8: `strings`, `#key` and `##`, resolution in `app`, re-resolution on a string generation, and the
+report.
+
+**Exit:** a v2 layout draws its keys in the current locale, a v1 layout is unchanged, and a missing
+key fails a scripted run.
+
+### Step 7 — the court and `kartuli`, on Metal
+§6: the tables, the HUD's messages, the Language dropdown, preferences v4, the pseudo-locale run,
+`kartuli` with DejaVu, and the scripted plays in four locales. The owner plays it in Polish.
+
+**Exit:** §11.2's court runs pass on Metal within the budgets, and the owner has played it in
+Polish.
+
+### Step 8 — Windows/Vulkan
+On the PC: the Georgian frame within 3/255 of Metal's and pinned, the bar under validation, and
+the court's four locales windowed from a relocated read-only install, `scripts/m46/` in M44's
+shape.
+
+**Exit:** the Vulkan frame is within tolerance and pinned, and every windowed run is clean under
+validation.
+
+### Step 9 — Close M46
+Resolve every discrepancy in the documents this changes, each by a dated note:
+- **`content-schemas.md`:** the string's grammar and text blocks;
+- **ADR-0020:** text blocks;
+- **`game-ui.md` §9.4:** the third form, answered;
+- **`text.md` §14:** fallback fonts, answered;
+- **`playable3d.md` §5.5:** the court's words.
+
+Then:
+- **Records:** move ADR-0099 to ADR-0101 to Accepted and into `CLAUDE.md` §4.1. Add `locale` to
+  §4.3, with `author`'s and `app`'s grants, and §9's row.
+- **The roadmap:** M48, M49, M103, M114, M145, M146 and M147 gain their items from §1.
+- **Indexes and state:** `AGENTS.md`'s runs, the design index and `PROJECT_STATE.md`.
+- **Cleanup and tag:** clean the PC and the Mac's scratch, and tag `m46`. Push when asked.
+
+**Exit:** every document names M46 complete, and nothing names a contract the code does not have.
+
+## 13. Decisions acceptance fixes
+
+Each is recommended as written.
+
+| # | Choice | Where |
+| --- | --- | --- |
+| 1 | A new L2 module `locale` on `core` and `data`; `author` and `app` are granted it | §3.1 |
+| 2 | Strings are presentation only: no simulation reads one, so a language never changes a replay | §3.1 |
+| 3 | `foundry:locale` carries a language's tag, name, CLDR plural and ordinal rules, number symbols, fallback fonts and parent | §3.2 |
+| 4 | `foundry:string_table` is one domain's messages in one locale, the domain a content ID and keys dotted names; one base table per domain | §3.2 |
+| 5 | Two tables for one domain and locale are refused by name, the first kept | §3.2 |
+| 6 | Lookup falls back exact tag → parents → language → base; missing keys draw `⟦domain/key⟧` and fail a scripted run, fallen-back keys are counted only | §3.3 |
+| 7 | Until M103's `@patch`, a table is replaced whole; a new language is a new table and replaces nothing | §3.4 |
+| 8 | The locale is a preference (empty for the system's) applied live, a missing tag kept but skipped | §3.5 |
+| 9 | Plural rules are CLDR's syntax parsed at load, never hand-coded per language; CLDR data under the Unicode License v3 gets its `THIRD_PARTY_LICENSES` entry | §4, §3.2 |
+| 10 | Plural operands come from the number as formatted, so "1" and "1.0" may differ | §4 |
+| 11 | Messages are an ICU MessageFormat subset: arguments, number, integer, percent, plural, selectordinal, select and ICU quoting; everything else refused by name | §5.1 |
+| 12 | A translation may not use an argument its base lacks | §5.1 |
+| 13 | Formatting writes into the caller's writer and never allocates; the HUD's lines at most 20 µs p95 on the M5 | §5.2 |
+| 14 | The court's two text records become `court:strings` tables in `en` and `pl`, and their old schemas go | §6.1 |
+| 15 | A generated pseudo-locale, `qps-ploc`, accented, bracketed and 30% longer, by environment only | §6.3 |
+| 16 | `kartuli`, a content-only Georgian mod with a partial table and DejaVu Sans, chosen because Georgian needs no shaping, bidi or space-less breaking | §6.4 |
+| 17 | DejaVu Sans (the Bitstream Vera licence, public-domain changes) is admitted as permissive | §6.4 |
+| 18 | Fallback is per glyph through the face, then the locale's fonts; the first font's metrics; no kerning across fonts; the pages unchanged | §7 |
+| 19 | `foundry:ui_layout` v2 adds `strings` and `#key` (`##` escapes), resolved by `app` into literals; a v1 layout is unchanged; a layout names only argument-free messages | §8 |
+| 20 | `.fdt` text blocks with Swift's and Java's rules; the emitter writes a newline-bearing string as a block where it can; `.fpk` unchanged | §9 |
+| 21 | Nothing in the public ABI: strings through the table are M48's (v9), Lua's M49's | §10 |
+| 22 | The editor's words move to tables in M114, date, time and currency formatting are M147's, and speech is M146's | §1 |
+| 23 | Windows/Vulkan on the PC for the fallback frame and the court's locales; no Linux run | §11.1 |
+
+Nothing blocks Step 1 once these are accepted.
