@@ -1,0 +1,30 @@
+# The court's screens as layouts (`docs/design/game-ui.md` §9, ADR-0096): where each row goes,
+# how it lines up and which one has the focus when the screen opens. What a row means stays the
+# court's own code; a mod may override a layout record to rearrange a screen with no code.
+#
+# Every word is a binding (`@name`) the court fills from `court:text.main` and its controls text,
+# so a translation overrides those records and never a layout. The node names are the court's
+# contract with a mod's layout: a mod that renames one loses that row's binding.
+
+foundry:ui_layout court:layouts.options {
+    root  "screen"
+    focus "volume"
+    enter "fade"
+    nodes [
+        { name "screen"      kind "overlay"  fill "both" }
+        { name "panel"       parent "screen"  kind "stack"  axis "vertical"  anchor "center"  width 520  gap 5  align "stretch" }
+        { name "heading"     parent "panel"  kind "label"  text "@options"  scale 2 }
+        { name "audio"       parent "panel"  kind "label"  text "@audio" }
+        { name "volume"      parent "panel"  kind "slider"  text "@master_volume"  min 0 max 1 step 0.05 }
+        { name "music"       parent "panel"  kind "slider"  text "@music_volume"   min 0 max 1 step 0.05 }
+        { name "effects"     parent "panel"  kind "slider"  text "@effects_volume" min 0 max 1 step 0.05 }
+        { name "output"      parent "panel"  kind "dropdown"  text "@output" }
+        { name "look"        parent "panel"  kind "label"  text "@controls_section" }
+        { name "sensitivity" parent "panel"  kind "slider"  text "@look_sensitivity"  min 0.2 max 3 step 0.1 }
+        { name "invert"      parent "panel"  kind "checkbox"  text "@invert_look" }
+        { name "controls"    parent "panel"  kind "button"  text "@controls_screen" }
+        { name "note"        parent "panel"  kind "paragraph"  text "@applies_at_once" }
+        { name "back"        parent "panel"  kind "button"  text "@back"  width 160 }
+        { name "hints"       parent "screen"  kind "label"  text "@options_hints"  anchor "bottom"  offset_y -40 }
+    ]
+}

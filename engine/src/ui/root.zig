@@ -42,6 +42,7 @@ pub const popup = @import("popup.zig");
 pub const skin = @import("skin.zig");
 pub const state = @import("state.zig");
 pub const style = @import("style.zig");
+pub const tree = @import("tree.zig");
 pub const widget = @import("widget.zig");
 
 // The names reached for most often. These are seen by people we do not control — a game
@@ -72,6 +73,13 @@ pub const NavIntent = context.NavIntent;
 /// Where a command paints: the screen, its popups, or the tooltip over both (ADR-0097).
 pub const Layer = draw.Layer;
 pub const Region = layout.Region;
+/// A screen's layout as content describes it (ADR-0096): `app` resolves a `foundry:ui_layout`
+/// into one, and code may build one.
+pub const Layout = tree.Layout;
+pub const LayoutNode = tree.Node;
+pub const LayoutKind = tree.Kind;
+pub const LayoutSize = tree.Size;
+pub const LayoutText = tree.Text;
 pub const Style = style.Style;
 /// A theme's images and extra colours for the game widget set (ADR-0041).
 pub const Skin = skin.Skin;
@@ -184,6 +192,7 @@ test {
     _ = skin;
     _ = state;
     _ = style;
+    _ = tree;
     _ = widget;
     _ = @import("nav_tests.zig");
     _ = @import("motion_tests.zig");

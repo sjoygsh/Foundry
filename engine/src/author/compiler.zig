@@ -318,7 +318,7 @@ pub fn compile(
     return identity;
 }
 
-/// Whether every `foundry:light`, `foundry:environment`, `foundry:particle_emitter`, `foundry:music_playlist`, `foundry:music_stinger`,
+/// Whether every `foundry:light`, `foundry:environment`, `foundry:particle_emitter`, `foundry:ui_layout`, `foundry:music_playlist`, `foundry:music_stinger`,
 /// mixing record and `foundry:sound` in a written package decodes (ADR-0064, ADR-0066, ADR-0067,
 /// ADR-0068). A refusal names the record and its field, at the line that declared it when one
 /// did. IDs resolve across packages, so whether a playlist's tracks are sounds, or a bus's
@@ -345,6 +345,8 @@ fn checkMeanings(
         const fields = reader.fieldsOf(view, schema.*);
         var input_fault: input.schemas.Fault = .{};
         var input_why: [96]u8 = undefined;
+        var layout_fault: asset.ui_layout.Fault = .{};
+        var layout_why: [192]u8 = undefined;
         const what: []const u8, const why: []const u8 = if (view.schema_id.eql(asset.light.schema.id)) blk: {
             _ = asset.light.decode(fields) catch |err| break :blk .{ "light", asset.light.describe(err) };
             continue;
@@ -383,6 +385,9 @@ fn checkMeanings(
             continue;
         } else if (view.schema_id.eql(asset.animation_machine.schema.id)) blk: {
             asset.animation_machine.check(fields) catch |err| break :blk .{ "animation machine", asset.animation_machine.describe(err) };
+            continue;
+        } else if (view.schema_id.eql(asset.ui_layout.ui_layout.id)) blk: {
+            asset.ui_layout.check(fields, &layout_fault) catch |err| break :blk .{ "ui layout", asset.ui_layout.describeAt(err, layout_fault, &layout_why) };
             continue;
         } else if (input.schemas.check(view.schema_id, fields, &input_fault)) |result| blk: {
             result catch |err| break :blk .{ input.schemas.noun(view.schema_id).?, input.schemas.describeAt(err, input_fault, &input_why) };
@@ -458,6 +463,14 @@ pub fn registerAvailableSchemas(
         error.OutOfMemory => return error.OutOfMemory,
         else => {
             try diags.addFmt(gpa, .err, .whole("<engine>"), 1, "", "the engine's ui theme schema did not register: {s}", .{data.schema.describeRegisterError(err)});
+            return error.ContentInvalid;
+        },
+    };
+
+    asset.ui_layout.registerAll(gpa, registry) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => {
+            try diags.addFmt(gpa, .err, .whole("<engine>"), 1, "", "the engine's ui layout schema did not register: {s}", .{data.schema.describeRegisterError(err)});
             return error.ContentInvalid;
         },
     };
@@ -552,6 +565,7 @@ pub const engine_schema_names = [_][]const u8{
     asset.tilemap.layer_name,
     asset.tilemap.tilemap_name,
     asset.ui_theme.name,
+    asset.ui_layout.name,
     asset.particle_emitter.name,
     asset.music.playlist_name,
     asset.music.stinger_name,
@@ -3709,6 +3723,70 @@ test "a malformed .cube and a tone out of range are refused at their lines" {
         var buf: [1024]u8 = undefined;
         const text = try f.rendered(&buf);
         try testing.expect(std.mem.indexOf(u8, text, "tone 'demo:tones.bad' has a bloom strength") != null);
+    }
+}
+
+test "a malformed ui layout is refused at its line, naming the node and what is wrong" {
+    {
+        var f = try Fixture.init();
+        defer f.deinit();
+        try f.write("layouts.fdt",
+            \\# the options screen
+            \\foundry:ui_layout demo:layouts.options {
+            \\    root "panel"
+            \\    nodes [ { name "panel" kind "stack" } { name "back" parent "panel" kind "button" padding 4 } ]
+            \\}
+            \\
+        );
+        try testing.expectError(error.ContentInvalid, f.compileIt("demo:content"));
+        var buf: [1024]u8 = undefined;
+        const text = try f.rendered(&buf);
+        try testing.expect(std.mem.indexOf(u8, text, "layouts.fdt:2") != null);
+        try testing.expect(std.mem.indexOf(u8, text, "ui layout 'demo:layouts.options' has a field on a node whose kind takes none (node 'back', field 'padding')") != null);
+    }
+    {
+        // And a sound one compiles, beside nothing else the engine declares.
+        var f = try Fixture.init();
+        defer f.deinit();
+        try f.write("layouts.fdt",
+            \\foundry:ui_layout demo:layouts.options { root "panel" focus "back" nodes [ { name "panel" kind "stack" } { name "back" parent "panel" kind "button" text "@back" } ] }
+            \\
+        );
+        try f.compileIt("demo:content");
+    }
+}
+
+/// Each refusal of `game-ui.md` §9.2, as a mod could write it, and the phrase that names it.
+const layout_refusals = [_]struct { nodes: []const u8, head: []const u8 = "root \"panel\"", says: []const u8 }{
+    .{ .nodes = "{ name \"panel\" kind \"stack\" } { name \"panel\" parent \"panel\" kind \"label\" }", .says = "names two nodes alike (node 'panel')" },
+    .{ .nodes = "{ name \"panel\" kind \"stack\" } { name \"\" parent \"panel\" kind \"label\" }", .says = "has a node with an empty name" },
+    .{ .nodes = "{ name \"panel\" kind \"stack\" } { name \"a\" parent \"b\" kind \"label\" } { name \"b\" parent \"panel\" kind \"stack\" }", .says = "has a node whose parent is defined after it (node 'a', field 'parent')" },
+    .{ .nodes = "{ name \"panel\" kind \"stack\" } { name \"a\" parent \"gone\" kind \"label\" }", .says = "has a node whose parent is no node (node 'a', field 'parent')" },
+    .{ .nodes = "{ name \"panel\" kind \"stack\" } { name \"a\" parent \"panel\" kind \"window\" }", .says = "has a node whose kind is not one a layout knows (node 'a', field 'kind')" },
+    .{ .nodes = "{ name \"panel\" kind \"stack\" } { name \"a\" parent \"panel\" kind \"button\" gap 2 }", .says = "has a field on a node whose kind takes none (node 'a', field 'gap')" },
+    .{ .nodes = "{ name \"panel\" kind \"stack\" } { name \"a\" parent \"panel\" kind \"label\" } { name \"b\" parent \"a\" kind \"label\" }", .says = "has a child under a node that holds none (node 'b', field 'parent')" },
+    .{ .nodes = "{ name \"panel\" kind \"stack\" } { name \"s\" parent \"panel\" kind \"scroll\" }", .says = "has a scroll or repeat without exactly one child (node 's')" },
+    .{ .head = "root \"nothing\"", .nodes = "{ name \"panel\" kind \"stack\" }", .says = "has a root that names no node" },
+    .{ .head = "root \"panel\" focus \"nothing\"", .nodes = "{ name \"panel\" kind \"stack\" }", .says = "has a focus that names no node" },
+    .{ .nodes = "{ name \"panel\" kind \"stack\" } { name \"a\" parent \"panel\" kind \"spacer\" width -4 }", .says = "has a size, padding or gap that is negative or not finite (node 'a', field 'width')" },
+    .{ .nodes = "{ name \"panel\" kind \"stack\" } { name \"a\" parent \"panel\" kind \"spacer\" min_width 9 max_width 3 }", .says = "has a min_width above its max_width (node 'a', field 'min_width')" },
+};
+
+test "fpack names every refusal of §9.2 at the layout's line" {
+    for (layout_refusals) |case| {
+        var f = try Fixture.init();
+        defer f.deinit();
+        const source = try std.mem.concat(testing.allocator, u8, &.{ "\nfoundry:ui_layout demo:layout { ", case.head, " nodes [ ", case.nodes, " ] }\n" });
+        defer testing.allocator.free(source);
+        try f.write("layouts.fdt", source);
+        try testing.expectError(error.ContentInvalid, f.compileIt("demo:content"));
+        var buf: [2048]u8 = undefined;
+        const text = try f.rendered(&buf);
+        try testing.expect(std.mem.indexOf(u8, text, "layouts.fdt:2") != null);
+        testing.expect(std.mem.indexOf(u8, text, case.says) != null) catch |err| {
+            std.debug.print("wanted '{s}' in '{s}'\n", .{ case.says, text });
+            return err;
+        };
     }
 }
 

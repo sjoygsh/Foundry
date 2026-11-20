@@ -1453,3 +1453,94 @@ Every earlier `textField` test, and the debug overlay's, pass with no call site 
 - **Checks:** all four `check` variants, `fdt-check`, and `vulkan-check` for Windows and Linux.
 - **Runs:** the four samples' headless runs, `editor-workflow` and `editor-smoke`.
 - **Suites:** `sandbox3d-test` 83/84, `court-test` 99/101, `integration-test` 184/187.
+
+## Resolution — Step 7: `foundry:ui_layout` (2026-11-20)
+
+**What exists now:**
+- **`asset/ui_layout.zig`, the record:** `foundry:ui_layout` v1, with `root`, an optional
+  `focus` and `enter`, and `nodes`, a list of nested structs. It is registered beside the theme
+  in `author` (and listed in `engine_schema_names`) and in `app`'s content load.
+  - **`check(fields, fault)`** is the whole of §9.2. It allocates nothing: fixed arrays of
+    `max_nodes` hold names, kinds, parents, depths and child counts, so `fpack` and a load run
+    it alike.
+  - **`Fault`** says where: the node's index and name, and the field when one is at fault.
+    `describeAt` turns that into "has a field on a node whose kind takes none (node 'back',
+    field 'padding')".
+  - **`header` and `node`** read the record for the resolver, `node` checking what one node
+    shows alone.
+- **`ui/tree.zig`, the kernel's value:** `ui.Layout`, a node array in description order with
+  its root, focus and `popup.Enter`. Each `ui.LayoutNode` knows its parent, first child, next
+  sibling and child count, so Step 8's passes walk it without allocating. `tree.link` fills those
+  links from parents alone, for a layout code builds too. No `asset` or `data` type is in it.
+- **`app/ui_layout.zig`, the resolver:** `app.resolveUiLayout(gpa, store, id, diags)` checks
+  the merged record again and reads it into one arena. A layout that is missing, of another
+  schema or refused is one warning, "ui layout '<id>' <why>; its screen draws nothing", and null.
+  `app.UiLayoutHeld` keeps one per content generation and resolves it again when the
+  generation moves, which is how a reload re-lays a screen.
+- **The court's options screen as content:** `samples/court/content/layouts.fdt` holds
+  `court:layouts.options`, fifteen nodes, every word a binding. The court does not draw from it
+  yet; Step 10 does.
+
+**Sharpened in the design:**
+- **A size is points or a fill, spelled as two fields.** `data` has no field that is either a
+  number or a word, so §9.1's "`fit`, a number, or `fill` with a `weight`" became `width` and
+  `height` in points (absent is `fit`), and `fill "width" | "height" | "both"` with `weight`
+  (1 by default). A size and a fill on one axis is refused (`SizeAndFill`).
+- **"A box field on a kind that has none" became a per-kind table.** `fieldsOf(kind)` lists
+  every field each kind takes, on top of the identity, size and place every node has. So
+  `padding` on a button and `text` on a stack are both refused, at their field. A field a later
+  schema version adds and this one does not know is not this check's.
+- **`align` has two meanings, one word.** On a container it is the cross axis; on a label,
+  paragraph or button it places the text, where `stretch` means nothing and is refused.
+- **`@@` begins a literal that starts with `@`.** Otherwise no literal could.
+- **The resolver takes the store, not `assets`.** §9.3 wrote `resolveUiLayout(assets, id)`. A
+  layout is a record and names no texture, so unlike the theme it needs only the merged
+  `data.Store`.
+- **More is refused than §9.2 lists,** each named, because each would otherwise reach Step 8's
+  passes as something they would have to guess about:
+  - a name over 64 bytes, and a text, tooltip or image over 4096;
+  - a word a field does not take (`UnknownValue`);
+  - a root that names a parent, and a second parentless node;
+  - a focus on a node the focus cannot rest on;
+  - an anchor on a node that is neither the root nor a child of an overlay;
+  - a weight or scale not above zero, a non-finite offset, a negative step, a column count
+    outside 1–64, a row count outside 1–256;
+  - a slider whose min is not below its max, judged against the kernel's defaults when only
+    one end is written;
+  - a binding with no name.
+- **A parent named later is its own refusal** (`ParentNotEarlier`), distinct from one named
+  nowhere, because it says how to fix it.
+- **The bounds:** 513 nodes are refused; a chain 32 deep checks and one 33 deep is refused at
+  its 33rd node.
+
+**Exit, proved:**
+- `asset/ui_layout.zig`'s tables refuse every §9.2 case and the additions above, naming the node.
+- In `fpack`: "a malformed ui layout is refused at its line" and "fpack names every refusal of
+  §9.2 at the layout's line" compile each case through the real compiler and find
+  `layouts.fdt:2` and the full message.
+- At load: "at load, every refusal of §9.2 is one warning that names it" resolves each case,
+  and both bounds, from a store, and finds exactly one warning saying so.
+- `app/ui_layout.zig` maps every field into the kernel's value, and `Held` resolves once a
+  generation, again on a new one, and warns once when the record is gone.
+- `samples/court/layout_tests.zig` loads the core and court packages into a real registry and
+  store, resolves `court:layouts.options` and checks all fifteen nodes: names, kinds, parents,
+  bindings, sizes, anchors, the sliders' numbers, child counts, root, focus and enter, with no
+  diagnostic.
+
+**Guards broken, each failing:**
+Twenty, each run against the step's own suites:
+- duplicate names allowed; a later parent reported as unknown; any field on any kind; children
+  under a leaf; an empty scroll; depth 33;
+- 513 nodes; a negative size; min above max; a size with a fill; an anchor anywhere; a second
+  root; the focus on a label (first a compile error, redone); no `@@` escape;
+- `fpack` not checking layouts, and a load not checking them;
+- a reload not resolved again; every parent index 0 (caught by the court's test alone); siblings
+  linked in reverse;
+- the court's volume step changed, which at first passed: the court's test did not check the
+  three volume sliders, and now does.
+
+**Bar:**
+- **Tests:** null 3,402/3,412 (ten skips), Metal 3,417/3,438 (21 skips).
+- **Checks:** `zig fmt`, all four `check` variants and `fdt-check`.
+- **Runs:** the four samples' headless runs, `editor-workflow` and `editor-smoke`.
+- **Suites:** `sandbox3d-test` 83/84, `court-test` 100/102, `integration-test` 184/187.

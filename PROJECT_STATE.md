@@ -1,7 +1,17 @@
 # Foundry Project State
 
 **Last updated:** 2026-11-20
-**Current handoff: M44 Step 6 of 13 is done (multi-line editing). Stop before Step 7**, `asset`, `author` and `app`: `foundry:ui_layout` (`docs/design/game-ui.md` §9). There are no layouts, screen runner or distance glyphs yet, and no host passes the clipboard yet (Steps 10 and 11). M42's and M43's tags are not pushed. After M44, M45 resumes at its Step 10.
+**Current handoff: M44 Step 7 of 13 is done (`foundry:ui_layout`). Stop before Step 8**, `ui`: `Id.ofContent`, the box layout (`ui/box.zig`) and the screen runner (`ui.Screen`) (`docs/design/game-ui.md` §9.5, §9.6, §10). No layout is laid out or drawn yet; the court's options layout exists as content and is drawn from at Step 10. No distance glyphs yet, and no host passes the clipboard yet (Steps 10 and 11). M42's and M43's tags are not pushed. After M44, M45 resumes at its Step 10.
+
+**M44 Step 7 is done (2026-11-20): `foundry:ui_layout`** (ADR-0096).
+- **`asset/ui_layout.zig`:** the record, v1, a flat list of named nodes each naming an earlier parent. `check` refuses every §9.2 case and more, each named with its node and field (`Fault`, `describeAt`), allocating nothing. Registered in `author` and `app`'s content load.
+- **`fpack`** refuses a malformed layout at its line through `checkMeanings`.
+- **`ui/tree.zig`:** `ui.Layout`, the kernel's plain value, with parent, child and sibling links (`tree.link`).
+- **`app.resolveUiLayout(gpa, store, id, diags)`:** a refused or missing layout is one warning and null; `app.UiLayoutHeld` resolves it again on each new content generation.
+- **Design calls:** sizes are points, and `fill "width|height|both"` with `weight` shares what is left (`data` has no number-or-word field); each kind takes only its own fields; `@@` escapes a literal `@`; the resolver takes the store, since a layout names no texture.
+- **The court:** `court:layouts.options` in `samples/court/content/layouts.fdt`, checked node by node from a real registry in `samples/court/layout_tests.zig`.
+- **Bar:** null 3,402/3,412 (ten skips), Metal 3,417/3,438 (21 skips). `zig fmt`, all four `check` variants, `fdt-check`, the four samples' 30-frame headless runs, `sandbox3d-test` 83/84, `court-test` 100/102, `integration-test` 184/187, `editor-workflow` and `editor-smoke` all pass.
+- **Guards:** twenty, each broken and failing. One first came out as a compile error and was redone; one first passed, which showed the court's test missed the volume sliders, and it now checks them.
 
 **M44 Step 6 is done (2026-11-20): multi-line editing.**
 - **`ui/edit.zig`, one editor core for both editors:**

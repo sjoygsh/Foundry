@@ -46,6 +46,12 @@ pub const ui_theme = @import("ui_theme.zig");
 pub const UiTheme = ui_theme.Theme;
 pub const resolveUiTheme = ui_theme.resolve;
 pub const resolveUiThemeAt = ui_theme.resolveAt;
+/// A `foundry:ui_layout` record resolved into a `ui.Layout`, or one warning and nothing to draw
+/// (ADR-0096); `UiLayoutHeld` resolves it again when content changes.
+pub const ui_layout = @import("ui_layout.zig");
+pub const UiLayout = ui_layout.Layout;
+pub const UiLayoutHeld = ui_layout.Held;
+pub const resolveUiLayout = ui_layout.resolve;
 
 pub const ModSet = mods.ModSet;
 pub const Engine = engine.Engine;
@@ -113,4 +119,5 @@ test {
     _ = ui_nav;
     _ = ui_clipboard;
     _ = ui_theme;
+    _ = ui_layout;
 }

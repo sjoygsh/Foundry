@@ -61,6 +61,9 @@ pub const tilemap = @import("tilemap.zig");
 /// `foundry:ui_theme`, the record type a game's look is (ADR-0041). Here for `tilemap`'s
 /// reason: `fpack` checks it without a renderer.
 pub const ui_theme = @import("ui_theme.zig");
+/// `foundry:ui_layout`, where a game screen's widgets go (ADR-0096). Here for `ui_theme`'s
+/// reason: `fpack` checks a layout, and `ui` has no `data`.
+pub const ui_layout = @import("ui_layout.zig");
 /// `foundry:particle_emitter`, an effect as content (ADR-0064). Here for `ui_theme`'s reason:
 /// `fpack` checks it with no renderer, and `particles` at L1 holds no schema.
 pub const light = @import("light.zig");
@@ -195,6 +198,7 @@ test {
     _ = texture_decode;
     _ = tilemap;
     _ = ui_theme;
+    _ = ui_layout;
     _ = particle_emitter;
     _ = light;
     _ = environment;

@@ -781,6 +781,14 @@ pub fn EngineOf(comptime P: type, comptime G: type) type {
                     return error.ContentUnavailable;
                 },
             };
+            // `foundry:ui_layout` (ADR-0096): where a screen's widgets go is content too.
+            asset.ui_layout.registerAll(gpa, &out.schemas) catch |err| switch (err) {
+                error.OutOfMemory => return error.OutOfMemory,
+                else => {
+                    log.warn("the engine's own ui layout schema was refused: {t}", .{err});
+                    return error.ContentUnavailable;
+                },
+            };
             // `foundry:particle_emitter` (ADR-0064): an effect is content, so its record type
             // is the engine's to declare.
             asset.particle_emitter.registerAll(gpa, &out.schemas) catch |err| switch (err) {

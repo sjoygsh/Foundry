@@ -1014,4 +1014,5 @@ test {
     _ = @import("nav_tests.zig");
     _ = @import("controls_tests.zig");
     _ = @import("font_tests.zig");
+    _ = @import("layout_tests.zig");
 }
