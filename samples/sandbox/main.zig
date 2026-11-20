@@ -63,6 +63,7 @@ const bindings = [_][]const u8{
     "wheel - zoom about the cursor",
     "left click - pick a sprite",
     "c - follow the player again",
+    "[ and ] - narrow or widen the text panel's paragraphs",
     "r - resize the window",
     "f5 - save the world",
     "f9 - load the world",
@@ -755,6 +756,7 @@ fn run(
             var s = engine.beginScope("describe ui");
             defer s.end();
             try field.describeUi(engine);
+            try field.describeTextPanel(engine);
         }
         if (connected) |cn| {
             cn.frame();
@@ -771,7 +773,7 @@ fn run(
             // several of these and the sum is visibly the parent's.
             var stepped = engine.beginScope("step");
             field.step(step);
-            if (connected) |cn| cn.step(&step.input, !field.ui.wantsKeyboard());
+            if (connected) |cn| cn.step(&step.input, !field.wantsKeyboard());
             stepped.end();
 
             // Once per second of *simulation* time, not wall-clock time.
@@ -796,7 +798,7 @@ fn run(
         if (!headless) {
             // `r` is a letter before it is a binding: while the overlay's filter box has
             // the keyboard, typing one must not resize the window.
-            const advance = (engine.input.wasPressed(.r) and !field.ui.wantsKeyboard()) or blk: {
+            const advance = (engine.input.wasPressed(.r) and !field.wantsKeyboard()) or blk: {
                 const every = auto_resize_every orelse break :blk false;
                 break :blk engine.frame_index > 0 and engine.frame_index % every == 0;
             };
@@ -940,7 +942,13 @@ fn run(
 
     if (skipped_frames > 0) log.info("{d} frame(s) skipped: no presentation image", .{skipped_frames});
     const t = field.text;
-    if (t.frames == 0) log.info("text: no panel drawn", .{}) else log.info("text: {d} frames of the text panel, {d} glyphs drawn in all, {d} rasterized, at most {d} page(s), {d} dropped", .{ t.frames, t.glyphs, t.rasterized, t.pages, t.dropped });
+    if (t.frames == 0) log.info("text: no panel drawn", .{}) else log.info("text: {d} frames of the text panel, {d} glyphs drawn in all, {d} rasterized, {d} of them after the first {d} frames, at most {d} page(s), {d} dropped", .{ t.frames, t.glyphs, t.rasterized, t.late_rasterized, TextPanel.warm_frames, t.pages, t.dropped });
+    // `game-ui.md` §12: the swept title is one raster at every scale, so a run nobody typed
+    // into, at one window scale, rasterizes nothing once warm.
+    if (budgeted and t.late_rasterized != 0 and !field.panel.disturbed) {
+        log.err("text: {d} glyph(s) rasterized after warm-up; the swept title should need none", .{t.late_rasterized});
+        return error.TextNotFlat;
+    }
     // `text.md` §10: a dropped glyph is a page count too small for the panel's text.
     if (t.frames != 0 and (t.glyphs == 0 or t.dropped != 0)) {
         log.err("text: the panel drew {d} glyphs and dropped {d}", .{ t.glyphs, t.dropped });
@@ -1239,6 +1247,44 @@ const TextTally = struct {
     rasterized: u64 = 0,
     dropped: u64 = 0,
     pages: u32 = 0,
+    /// Rasterized after the first `TextPanel.warm_frames` frames.
+    late_rasterized: u64 = 0,
+};
+
+/// The text panel's UI (`game-ui.md` §12): a Latin-1 paragraph in three alignments at a width
+/// `[` and `]` change, six rows of notes, and a title drawn from distance glyphs whose scale
+/// `ui.animate` sweeps every frame, so one raster serves every scale.
+const TextPanel = struct {
+    ui: ui.Context = undefined,
+    /// The face the kernel measures with and the walker draws with, rebuilt each frame from
+    /// the window's scale. Held here because the style's measurer points at it.
+    face: app.UiFace = undefined,
+    has_face: bool = false,
+    /// The clipboard's text on the frame the paste chord is pressed.
+    paste: []u8 = &.{},
+    notes: [512]u8 = undefined,
+    notes_len: usize = 0,
+    /// The paragraphs' wrap width, in points.
+    wrap: f32 = 300,
+    /// Which way the title's scale is going.
+    growing: bool = true,
+    /// Something a person did that rasterizes glyphs after warm-up legitimately: text typed
+    /// or pasted, or the window's scale changed.
+    disturbed: bool = false,
+    scale: f32 = 0,
+    timed: bool = false,
+
+    /// The frames the panel may rasterize in: the first second at 60 Hz.
+    const warm_frames: u64 = 60;
+    const min_wrap: f32 = 120;
+    const max_wrap: f32 = 520;
+    /// The title's scale sweeps between these, over `sweep_seconds` each way.
+    const title_small: f32 = 1;
+    const title_large: f32 = 4.5;
+    const sweep_seconds: f32 = 1.5;
+    const paragraph =
+        "Voix ambigu\u{eb} d'un coeur qui, au z\u{e9}phyr, pr\u{e9}f\u{e8}re les jattes de kiwis. " ++
+        "The quick brown fox jumps over the lazy dog, and \u{c5}ngstr\u{f6}m measures the gap.";
 };
 
 /// The map the sample draws beneath its sprites.
@@ -1929,6 +1975,11 @@ const SpriteField = struct {
     /// Characters the OS committed this frame, drained from the frame's events.
     typed: [8]platform.event.TextInput = undefined,
     typed_len: usize = 0,
+    /// The text panel's kernel (`game-ui.md` §12): its paragraphs, notes and magnified title,
+    /// measured and drawn in the panel's scalable face. A second context beside the overlay's,
+    /// so the overlay keeps its bitmap font; it takes the keyboard only while the overlay does
+    /// not want it.
+    panel: TextPanel = .{},
 
     /// Screen points. The HUD is placed in the same units the mouse is reported in, which
     /// is what the screen view buys.
@@ -1980,6 +2031,7 @@ const SpriteField = struct {
             .sheet = .{ .texture = .none, .uv = .{}, .size_px = .{} },
             .font = font,
             .ui = .init(gpa, hudStyle(uiFontOf(font))),
+            .panel = .{ .ui = .init(gpa, hudStyle(uiFontOf(font))), .paste = try gpa.alloc(u8, platform.max_clipboard_bytes) },
             .overlay = try .init(gpa, .{}),
             // Both are placeholders: `World.init` needs the registry's final address, and
             // this struct is returned by value, so the world is built in `load`.
@@ -2354,7 +2406,7 @@ const SpriteField = struct {
                 2 => .init(-1, 0),
                 else => .init(0, -1),
             };
-        } else if (!self.ui.wantsKeyboard()) {
+        } else if (!self.wantsKeyboard()) {
             // Held back while the overlay's filter box is taking typing: "w" is a letter
             // in a text field, and a sample that walked on it anyway would be the bug
             // `ui.Context.wantsKeyboard` exists to prevent. Answerable here because the
@@ -2781,6 +2833,8 @@ const SpriteField = struct {
         self.world.deinit();
         self.schemas.deinit(self.gpa);
         self.ui.deinit();
+        self.panel.ui.deinit();
+        self.gpa.free(self.panel.paste);
         self.overlay.deinit();
         self.renderer.deinit();
     }
@@ -2883,7 +2937,7 @@ const SpriteField = struct {
         // consumes characters and the keys that edit them — letters and the arrows — and
         // consumes neither escape nor a function key, so the save and load bindings below
         // stay live while the filter box has focus and the recentre and the pan do not.
-        const ui_wants_keyboard = self.ui.wantsKeyboard();
+        const ui_wants_keyboard = self.wantsKeyboard();
 
         if (in.wasPressed(.c) and !ui_wants_keyboard) {
             self.follow = true;
@@ -2942,7 +2996,7 @@ const SpriteField = struct {
         // to be behind it. Capture is advisory by design (`ui.Context.wantsPointer`): the
         // kernel does not sit between the game and `platform`, so it is the game that
         // decides which of its own inputs to hold back.
-        const ui_wants_pointer = self.ui.wantsPointer();
+        const ui_wants_pointer = self.ui.wantsPointer() or self.panel.ui.wantsPointer();
 
         // A drag already in progress is deliberately **not** gated. It began outside the
         // panel, and a pan that stopped halfway across the screen because the cursor passed
@@ -3066,6 +3120,7 @@ const SpriteField = struct {
         try self.textPanel(engine, scale);
         if (self.connected) |cn| try cn.draw(engine, &self.renderer, self.uiFont(), self.ui_solid);
         try self.hud();
+        try self.drawPanel(engine);
     }
 
     /// Collects what the OS committed as text this frame.
@@ -3186,8 +3241,136 @@ const SpriteField = struct {
         self.text.frames += 1;
         self.text.glyphs += stats.glyphs;
         self.text.rasterized += stats.glyphs_rasterized;
+        // After warm-up, a raster is a size or a glyph the run had not drawn before: the
+        // swept title must not make one (`game-ui.md` §12).
+        if (self.text.frames > TextPanel.warm_frames) self.text.late_rasterized += stats.glyphs_rasterized;
         self.text.dropped += stats.glyphs_dropped;
         self.text.pages = @max(self.text.pages, stats.glyph_pages_used);
+    }
+
+    /// Whether either kernel holds the keyboard: the overlay's filter box or the panel's notes.
+    /// A key a field types is not a binding (`ui.Context.wantsKeyboard`).
+    fn wantsKeyboard(self: *const SpriteField) bool {
+        return self.ui.wantsKeyboard() or self.panel.ui.wantsKeyboard();
+    }
+
+    /// The text panel's UI (`game-ui.md` §12), described after the overlay's, so a key the
+    /// overlay's filter box holds is not also typed into the notes. Its face is the panel's
+    /// font at 16 points, so it measures and draws as the panel's own lines do.
+    fn describeTextPanel(self: *SpriteField, engine: *app.Engine) !void {
+        const p = &self.panel;
+        p.has_face = false;
+        if (self.text_font_asset.isNone()) return;
+        if (render2d.resolveFont(&engine.assets, self.text_font_asset) == null) return;
+        const info = engine.windowInfo();
+        const width: f32 = if (info) |i| @floatFromInt(i.logical_size.width) else 1280;
+        const height: f32 = if (info) |i| @floatFromInt(i.logical_size.height) else 720;
+        const scale: f32 = if (info) |i| i.scale else 1;
+        if (p.scale != 0 and p.scale != scale) p.disturbed = true;
+        p.scale = scale;
+        if (!self.ui.wantsKeyboard() and (self.typed_len != 0 or engine.input.wasPressed(.v))) p.disturbed = true;
+        p.face = .{
+            .assets = &engine.assets,
+            .face = .{ .font = self.text_font_asset, .pixel_size = @intFromFloat(std.math.clamp(@round(16 * scale), 4, 256)) },
+            .pixel_scale = scale,
+        };
+        p.has_face = true;
+        // Timed when the panel first draws, which is when `render2d` makes the title's fields.
+        if (!p.timed) {
+            p.timed = true;
+            self.timeDistanceGlyphs(engine);
+        }
+        var style = hudStyle(uiFontOf(self.font));
+        style.font = (app.UiFont{ .face = &p.face }).metrics();
+        style.text_scale = 1;
+        style.line_height = 24;
+        p.ui.style = style;
+
+        // Motion by the frame's own time; a headless run's frames are a 60 Hz second each, so
+        // the sweep is the same whatever the machine.
+        const dt: f32 = if (platform.backend == .null) 1.0 / 60.0 else @min(0.1, engine.frameDelta().toSecondsF32());
+        const overlay_keys = self.ui.wantsKeyboard();
+        const keys: platform.InputSnapshot = if (overlay_keys) .{} else engine.input;
+        p.ui.begin(.{
+            .keys = keys,
+            .pointer = engine.input.mouse.position,
+            .wheel = engine.input.mouse.wheel,
+            .text = if (overlay_keys) &.{} else self.typed[0..self.typed_len],
+            .frame = engine.frame_index,
+            .dt = dt,
+            .paste = if (overlay_keys) "" else app.uiPaste(engine.platform, &keys, .native, p.paste),
+        }, .init(0, 0, width, height));
+        defer {
+            p.ui.end();
+            app.uiCopy(engine.platform, &p.ui);
+        }
+
+        // `[` and `]` narrow and widen the paragraphs; the arrows already pan the camera.
+        if (!self.wantsKeyboard()) {
+            if (engine.input.wasPressed(.left_bracket)) p.wrap = @max(TextPanel.min_wrap, p.wrap - 20);
+            if (engine.input.wasPressed(.right_bracket)) p.wrap = @min(TextPanel.max_wrap, p.wrap + 20);
+        }
+
+        const root = ui.Id.root.child("text panel");
+        const column: core.math.Rect = .init(width - TextPanel.max_wrap - 40, 16, TextPanel.max_wrap + 24, height - 32);
+        try p.ui.beginRegion(column, .vertical, 6, root);
+        defer _ = p.ui.endRegion();
+
+        // The title: its scale swept every frame, drawn from distance glyphs at one raster.
+        const sweep = root.child("title");
+        const target = if (p.growing) TextPanel.title_large else TextPanel.title_small;
+        const at = p.ui.animateFrom(sweep, TextPanel.title_small, target, TextPanel.sweep_seconds, .in_out_cubic);
+        if (at == target) p.growing = !p.growing;
+        const plain = p.ui.list.distance;
+        p.ui.list.distance = true;
+        p.ui.style.text_scale = at;
+        p.ui.style.line_height = 24 * TextPanel.title_large;
+        try ui.label(&p.ui, "Foundry");
+        p.ui.style = style;
+        p.ui.list.distance = plain;
+
+        // The paragraph, in each alignment, at the width the brackets set.
+        for ([_]ui.TextAlignment{ .left, .center, .right }) |alignment| {
+            const size = style.font.measureIn(TextPanel.paragraph, style.text_scale, .{ .width = p.wrap, .alignment = alignment });
+            const row = p.ui.region().take(size.y);
+            try ui.paragraphIn(&p.ui, TextPanel.paragraph, .init(row.x, row.y, p.wrap, size.y), alignment);
+        }
+
+        // Notes: six rows with selection, the clipboard and undo.
+        _ = try ui.textArea(&p.ui, root.child("notes"), &p.notes, &p.notes_len, 6);
+    }
+
+    /// One 48-px distance glyph's generation, timed for each of the title's letters
+    /// (`game-ui.md` §13.2: at most 0.5 ms on the M5), as `render2d` makes one on a miss, on
+    /// the panel's first frame, when it does.
+    fn timeDistanceGlyphs(self: *SpriteField, engine: *app.Engine) void {
+        if (self.text_font_asset.isNone()) return;
+        const font = (render2d.resolveFont(&engine.assets, self.text_font_asset) orelse return).font;
+        const scale = render2d.text.FaceMetrics.of(font, asset.raster.distance_size).scale;
+        const rounds = 8;
+        var times: [rounds * 7]i64 = undefined;
+        var scratch: [rounds * 7]i64 = undefined;
+        var count: usize = 0;
+        var out: [256 * 256]u8 = undefined;
+        for (0..rounds) |_| for ("Foundry") |c| {
+            const glyph = font.glyphFor(c);
+            const placement = asset.raster.placeDistance(font.glyph(glyph), scale);
+            if (placement.texels() == 0 or placement.texels() > out.len) continue;
+            const start = engine.os.monotonicNanos();
+            asset.raster.distanceField(self.gpa, font.outline(glyph), scale, placement, out[0..placement.texels()]) catch return;
+            times[count] = @intCast(engine.os.monotonicNanos() - start);
+            count += 1;
+        };
+        if (count == 0) return;
+        const summary = core.profile.summarise(times[0..count], &scratch);
+        log.info("cost distance glyph (one {d}-px field generated, game-ui.md \u{a7}13.2): {d} fields, median {d:.4}ms p95 {d:.4}ms; budget 0.50ms", .{ asset.raster.distance_size, summary.count, millis(summary.median_ns), millis(summary.p95_ns) });
+    }
+
+    /// The panel's draw list, walked in its face.
+    fn drawPanel(self: *SpriteField, engine: *app.Engine) !void {
+        _ = engine;
+        if (!self.panel.has_face) return;
+        try app.drawUi(&self.panel.ui.list, &self.renderer, .{ .face = &self.panel.face }, .screen, .{ .solid = self.ui_solid, .layer = std.math.maxInt(i16) - 1 });
     }
 
     /// Scalable text, in screen space (`text.md` §10): one font at five sizes, pairs its

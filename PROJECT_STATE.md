@@ -1,7 +1,15 @@
 # Foundry Project State
 
 **Last updated:** 2026-11-20
-**Current handoff: M44 Step 10 of 13 is done (the court, on Metal). Stop before Step 11**, the sandbox on Metal (`docs/design/game-ui.md` §12), with the 0.5 ms distance-glyph budget. `glyph_sdf` on Vulkan is run on the PC at Step 12. M42's and M43's tags are not pushed. After M44, M45 resumes at its Step 10.
+**Current handoff: M44 Step 11 of 13 is done (the sandbox, on Metal). Stop before Step 12**, Windows/Vulkan on the PC (`docs/design/game-ui.md` §15): `glyph_sdf` run and compared to Metal, the paragraph pin on Vulkan, both samples there. M42's and M43's tags are not pushed. After M44, M45 resumes at its Step 10.
+
+**M44 Step 11 is done (2026-11-20): the sandbox, on Metal** (ADR-0098).
+- **The text panel** gains a second kernel in the panel's face (`TextPanel`): a Latin-1 paragraph in three alignments at a width `[` and `]` change, six rows of notes with the clipboard (`app.uiPaste`/`uiCopy`, its first host), and "Foundry" swept 1–4.5x by `animateFrom` in distance glyphs. Either kernel's keyboard holds the bindings back.
+- **Checks:** a budgeted run fails (`TextNotFlat`) on any glyph rasterized after 60 frames, unless something was typed or the scale changed. `cost distance glyph` times one 48-px field per title letter on the panel's first frame.
+- **`asset/raster.zig`:** the distance generator is capped a pixel past the spread, works out each row's crossings once, bands each row's segments, and searches a window sorted by left edge, every byte unchanged. One field went from median 0.39 ms / p95 0.95 ms to median 0.08 ms / p95 0.18 ms (budget 0.5 ms). Read at exit after 900 paced frames it still spreads to 0.78 ms, from clock-down.
+- **Metal:** `dist` stages the sandbox and the court; relocated, the sandbox's 900 frames drop nothing and rasterize nothing after warm-up, and the court's `menus` script passes.
+- **Bar:** null 3,432/3,442 (ten skips), Metal 3,447/3,468 (21 skips), `ui-test` 183/183, `render2d-test` 171/171 (165/171 on Metal). `zig fmt`, all four `check` variants, `fdt-check`, the four samples' headless runs, `sandbox3d-test` 83/84, `court-test` 103/105, `integration-test` 185/188, `editor-workflow`, `editor-smoke` and both `dist`s all pass.
+- **Guards:** six, each broken and failing.
 
 **M44 Step 10 is done (2026-11-20): the court, on Metal** (ADR-0096, ADR-0097).
 - **Screens as content:** five layouts in `samples/court/content/layouts.fdt` (title, pause, ended, options, controls), run by `ui.Screen` and held per generation. Each layout's missing and unused bindings are logged, and a script with any missing fails.

@@ -1863,3 +1863,84 @@ The scripted run's failure on a missing binding was also checked, by renaming `@
 - **Checks:** `zig fmt`, all four `check` variants and `fdt-check`.
 - **Runs:** the four samples' headless runs, `editor-workflow` and `editor-smoke`.
 - **Suites:** `sandbox3d-test` 83/84, `court-test` 103/105, `integration-test` 185/188.
+
+## Resolution — Step 11: the sandbox, on Metal (2026-11-20)
+
+**What exists now:**
+- **The sandbox's text panel** (`samples/sandbox/main.zig`, `TextPanel`) has a second UI
+  kernel beside the overlay's. It measures and draws in the panel's scalable face at 16 points
+  (`app.UiFace`, rebuilt each frame from the window's scale). The overlay keeps its bitmap
+  font. It holds:
+  - **A paragraph:** one Latin-1 paragraph in all three alignments, wrapped at a width `[` and
+    `]` change between 120 and 520 points.
+  - **Notes:** a six-row `textArea` with selection, undo and the clipboard. The clipboard is
+    wired through `app.uiPaste` and `app.uiCopy`; the sandbox is the first host to do so.
+  - **A magnified title:** "Foundry", its scale swept between 1 and 4.5 by
+    `Context.animateFrom` every frame, drawn with `DrawList.distance` set.
+- **Keys:**
+  - The panel takes the keyboard only while the overlay does not want it.
+  - `SpriteField.wantsKeyboard` is either kernel's answer, so a key typed into the notes is
+    not a binding.
+  - Pointer capture is either kernel's too.
+- **The exit line** counts glyphs rasterized after the first 60 frames, and a frame-budgeted
+  run fails (`TextNotFlat`) on any. Two things exempt it, since each rasterizes legitimately:
+  text typed or pasted, and a change of window scale.
+- **The timing line** `cost distance glyph` times one 48-px field for each of the title's
+  letters, eight rounds, as `render2d` makes one on a miss. It runs on the panel's first
+  frame, when the title's fields are really made.
+- **A faster distance generator,** `asset/raster.zig`, every byte unchanged. The pins hold, and
+  so does the Metal "AV" frame.
+  - **The search is capped** a pixel past the spread, since anything farther clamps to the
+    same byte.
+  - **Each row** works out its edge crossings once, and keeps only the segments within that
+    reach of it.
+  - **Segments are sorted by left edge,** so each texel searches only the window that can
+    reach it, bounded by the row's widest segment.
+
+**Design sharpened:**
+- **`[` and `]`, not the arrows,** change the paragraph's width: the arrows already pan the
+  camera.
+- **Motion's `dt`:** a headless run steps the sweep by a fixed 1/60 s, so its frames are the
+  same on any machine. A windowed run uses the frame's own time.
+- **"Flat after the first second"** is read as after the first 60 frames.
+
+**The budget, one 48-px distance glyph (ReleaseSafe, Metal, the M5):**
+- **As Step 9 left it:** median 0.39 ms, p95 0.95 ms, against 0.5 ms. `o` and `d` took up
+  to 1 ms, because a curve is flattened into many short segments and every texel looked at
+  every segment.
+- **After, timed at exit as before:** p95 0.33 to 0.78 ms over eight runs, the medians moving
+  with it. After 900 paced frames the processor has clocked down, as Step 10 found for the
+  options screen.
+- **After, timed on the panel's first frame:** median 0.083 to 0.090 ms, p95 0.17 to 0.18 ms
+  over seven runs. The budget stands.
+
+Sorting each row's segments separately made it slower (median 0.65 ms). They are sorted once,
+before the rows.
+
+**Runs on Metal (ReleaseSafe):**
+- **`dist`** stages both `-Dapp=sandbox` and `-Dapp=court`, and each runs from its unzipped
+  bundle in the scratchpad.
+- **The sandbox:** 900 frames, 0 glyphs dropped, 109 rasterized and none of them after the
+  first 60 frames, at most two pages.
+- **The court:** the `menus` script passes, its replay matching, every layout with 0 missing
+  and 0 unused, and nothing dropped.
+- **Restaged after the generator change,** the sandbox's 900 frames again drop nothing and
+  rasterize nothing after warm-up.
+
+**Guards broken, each failing:** six.
+- **The generator:** the right-hand break too early; the window without the widest segment;
+  the row band too narrow; the cap too small; a crossing counted at the wrong place. Each
+  fails the square's field or the Go Regular pins.
+- **The panel:** the title without distance glyphs fails a 200-frame headless run, which
+  rasterizes 56 glyphs after warm-up.
+
+Disabling the late count itself fails nothing: no test reads the counter, and the run's check
+is its only reader.
+
+**Bar:**
+- **Tests:** null 3,432/3,442 (ten skips), Metal 3,447/3,468 (21 skips), `ui-test` 183/183,
+  `render2d-test` 171/171 on null and 165/171 on Metal (six skips).
+- **Checks:** `zig fmt`, all four `check` variants and `fdt-check`.
+- **Runs:** the four samples' headless runs, `editor-workflow` and `editor-smoke`.
+- **Suites:** `sandbox3d-test` 83/84, `court-test` 103/105, `integration-test` 185/188.
+- **`dist`:** `-Dapp=sandbox` and `-Dapp=court`.

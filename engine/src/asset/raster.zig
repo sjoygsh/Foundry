@@ -125,19 +125,48 @@ pub fn distanceField(
     if (segments.failed) return error.OutOfMemory;
 
     const spread: f32 = @floatFromInt(distance_spread);
+    // Anything farther than the spread clamps to the same byte, so the search starts capped a
+    // pixel past it, and a row looks only at the segments within that reach of it: every
+    // segment crossing the row is among them, so the winding is the whole outline's.
+    const reach = spread + 1;
+    var near: std.ArrayList(Segment) = .empty;
+    defer near.deinit(scratch);
+    var crossings: std.ArrayList(Crossing) = .empty;
+    defer crossings.deinit(scratch);
+    // By left edge, so each row's segments are too and a texel stops at the first one out of
+    // reach to its right. The nearest distance is a minimum, so the order it is found in
+    // changes nothing.
+    std.mem.sort(Segment, segments.list.items, {}, leftOf);
+    try near.ensureTotalCapacity(scratch, segments.list.items.len);
+    try crossings.ensureTotalCapacity(scratch, segments.list.items.len);
     for (0..placement.height) |row| {
         const cy = @as(f32, @floatFromInt(row)) + 0.5;
+        near.clearRetainingCapacity();
+        crossings.clearRetainingCapacity();
+        for (segments.list.items) |s| {
+            // Non-zero winding at the centre: edges crossing the row, each counted once by a
+            // half-open rule so a vertex on it counts once, where they cross it.
+            if ((s.a.y <= cy) != (s.b.y <= cy)) crossings.appendAssumeCapacity(.{
+                .x = s.a.x + (cy - s.a.y) * (s.b.x - s.a.x) / (s.b.y - s.a.y),
+                .dir = if (s.b.y > s.a.y) 1 else -1,
+            });
+            if (s.max.y >= cy - reach and s.min.y <= cy + reach) near.appendAssumeCapacity(s);
+        }
+        // The widest of them: a segment starting further left than that past a texel's reach
+        // ends out of it too, so each texel's search starts at the first that may not.
+        var widest: f32 = 0;
+        for (near.items) |s| widest = @max(widest, s.max.x - s.min.x);
+        var first: usize = 0;
         for (0..placement.width) |column| {
             const cx = @as(f32, @floatFromInt(column)) + 0.5;
-            var best: f32 = std.math.inf(f32);
             var winding: i32 = 0;
-            for (segments.list.items) |s| {
-                // Non-zero winding at the centre: edges crossing the ray to its right, each
-                // counted once by a half-open rule so a vertex on the ray counts once.
-                if ((s.a.y <= cy) != (s.b.y <= cy)) {
-                    const x = s.a.x + (cy - s.a.y) * (s.b.x - s.a.x) / (s.b.y - s.a.y);
-                    if (x > cx) winding += if (s.b.y > s.a.y) 1 else -1;
-                }
+            for (crossings.items) |c| {
+                if (c.x > cx) winding += c.dir;
+            }
+            var best: f32 = reach * reach;
+            while (first < near.items.len and near.items[first].min.x < cx - reach - widest) first += 1;
+            for (near.items[first..]) |s| {
+                if (s.min.x > cx + reach) break;
                 const box_dx = @max(@max(s.min.x - cx, cx - s.max.x), 0);
                 const box_dy = @max(@max(s.min.y - cy, cy - s.max.y), 0);
                 if (box_dx * box_dx + box_dy * box_dy >= best) continue;
@@ -174,6 +203,13 @@ const Segments = struct {
         flatten(self, p0, c, p2);
     }
 };
+
+/// Where an edge crosses a distance field's row, and which way it winds.
+const Crossing = struct { x: f32, dir: i32 };
+
+fn leftOf(_: void, a: Segment, b: Segment) bool {
+    return a.min.x < b.min.x;
+}
 
 /// The squared distance from (`x`, `y`) to segment `s`.
 fn toSegment(x: f32, y: f32, s: Segment) f32 {
