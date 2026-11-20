@@ -623,6 +623,18 @@ Run them when `anim`, `scene.animation`, `asset.Rigs`, a machine or either sampl
     first 60 frames. `cost distance glyph`, timed on the panel's first frame, has a budget of
     0.5 ms on the M5.
 
+- **M45's input.** Run them when `input`, the snapshot, gamepads, captured motion, rebinding,
+  audio outputs or v8's input calls change.
+  - `zig build input-test` pins the input sequence at `0x003888cb676c2786`, and `app-test` the
+    bindings file.
+  - `gamepad-test` and `audio-output-test` are desktop tests (above). `native-window-test` sweeps
+    §3's motion only when `FOUNDRY_MOTION_MINUTES` is set.
+  - **The court's timing lines** split the engine's `input` span in two:
+    `cost input.pump …; no budget`, the OS's events, and `cost input.actions …; budget 0.05ms`,
+    Foundry's own work.
+  - `FOUNDRY_COURT_PAD` seats a virtual pad, and a catch rumbles it. `southpaw` is the
+    content-only rebinding mod.
+
 On the Windows target, `scripts/m31/windows.ps1` runs M30's and M31's, with M31's court runs,
 `scripts/m32/windows.ps1` runs M32's, with both samples' navigation runs,
 `scripts/m33/windows.ps1` runs M33's, with the crowd, `marsh` and the warden's endings, and
@@ -637,7 +649,7 @@ runs M39's: the tour at four cascades and at one, the yard's five budget runs an
 room's six runs and the court's endings with every beacon casting, and
 `scripts/m41/windows.ps1` runs M41's: the tour with environments on and off, the room's, the
 orbit's and the yard's budget runs, and the court's endings under its night, and
-`scripts/m42/windows.ps1` runs M42's: the same with tones in place of environments, and `scripts/m43/windows.ps1` runs M43's: the suites with the glyph readbacks, the court's endings in its font and with `serif`, and the sandbox's text panel, and `scripts/m44/windows.ps1` runs M44's: the suites with the distance and paragraph readbacks, the court's `menus` with and without `compact`, the sandbox's 900 frames, and its notes driven by real keys and clicks through the Windows clipboard. M44's `-setup.ps1` also lays a tar of uncommitted files over the checkout and prints each file's hash. The Mac compares the install's
+`scripts/m42/windows.ps1` runs M42's: the same with tones in place of environments, and `scripts/m43/windows.ps1` runs M43's: the suites with the glyph readbacks, the court's endings in its font and with `serif`, and the sandbox's text panel, and `scripts/m44/windows.ps1` runs M44's: the suites with the distance and paragraph readbacks, the court's `menus` with and without `compact`, the sandbox's 900 frames, and its notes driven by real keys and clicks through the Windows clipboard. M44's `-setup.ps1` also lays a tar of uncommitted files over the checkout and prints each file's hash. `scripts/m45/windows.ps1` runs M45's: the suites with the input pins, the desktop tests, the court with a virtual pad and without, and a `person` mode for a played run with a real pad and a second output. The Mac compares the install's
 content hashes with its own. Each milestone's `-setup.ps1` clones and checks out
 unpushed commits from a bundle, and its `-launch.ps1` runs the desktop half from the scheduled
 task.

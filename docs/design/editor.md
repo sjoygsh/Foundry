@@ -472,7 +472,9 @@ Unchanged open questions: native unloading/hot reload, mod-private storage and p
 network/remote tooling; GPU/per-system profiling; pause/single-step and its audio/timestep policy;
 keyboard/gamepad navigation, docking, popups, multiline widgets and content-authored layout;
 **publishing keyboard state** — the table reports `ui_wants_keyboard` and nothing else, so a
-client cannot bind a shortcut for itself and the editor's host supplies the intent (Step 7);
+client cannot bind a shortcut for itself and the editor's host supplies the intent (Step 7)
+*(2026-11-21: published read-only in `FoundryApi_v8` by M45, ADR-0090; the editor's client does
+not use it yet)*;
 `.fdt` multiline syntax, external-editor grammar and whole-file formatter; patch/remove
 semantics and per-save package lists. M15 does not need these to meet its exit.
 

@@ -425,7 +425,7 @@ of the snapshot design in §4.
 1. **Gamepad support timing.** SDL3 provides it well and it is tempting to expose early. Not
    needed before M5, and exposing it early risks shaping the input snapshot around SDL's
    gamepad model. Deferred, but the snapshot is designed to accept additional device state.
-   *(2026-11-15: M45's design, [`input.md`](input.md) §4, proposes the answer.)*
+   *(2026-11-15: M45's design, [`input.md`](input.md) §4, proposes the answer.)* *(2026-11-21, M45: answered. Gamepads are positional devices in four fixed slots, unfiltered, +y up, in the snapshot beside the keyboard and mouse, and nothing that read the snapshot before changed (ADR-0089).)*
 2. **File watching granularity.** Hot reload (M2+) needs change notification; whether that is
    per-file, per-directory or a polling fallback depends on what the OS APIs make cheap.
    Deferred until hot reload is actually built.
@@ -532,12 +532,15 @@ things and confirming the build noticed:
 
 * **Gamepads.** Not needed before M5, and exposing them early risks shaping the input
   snapshot around SDL's gamepad model. The snapshot is designed to accept more device
-  state without changing what already reads it.
+  state without changing what already reads it. *(2026-11-21: built in M45, as four
+  positional slots in the snapshot; [`input.md`](input.md) §4, ADR-0089.)*
 * **File watching.** Hot reload needs it from M2+; what the OS makes cheap should decide
   its granularity, so it is not guessed at now.
 * **IME preedit.** Committed text arrives as `text_input`; in-progress composition does
   not. Nothing needs it until there is a text field to show it in.
 * **Double-click detection.** A UI concern, and the events carry enough to derive it.
+  *(2026-11-20: built in M44 from the OS's own click count, which a mouse event now carries;
+  [`game-ui.md`](game-ui.md) §4, ADR-0097.)*
 
 ---
 

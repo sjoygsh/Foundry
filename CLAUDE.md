@@ -409,6 +409,12 @@ L2  mod         -> core, data, platform.  Mod discovery, manifests, dependency
                                 resolution, deterministic load order. Produces the
                                 order `data` consumes; opens no library and loads no
                                 code, so a content-only host needs nothing above it.
+L2  input       -> core, data, platform.  Actions and contexts as content
+                                (`foundry:input_action`, `foundry:input_context`),
+                                evaluated as a pure function of the frame's snapshot,
+                                with a tick view that hands each edge to one step;
+                                a player's rebinding as a preference keyed by action
+                                (ADR-0087, ADR-0088, M45).
 L2  net         -> core, platform.  M16's runtime channels, FNET wire codec and
                                 sessions — grants, admission, negotiation, allowlist,
                                 limits, deadlines, baselines, tick-admitted command
@@ -458,7 +464,7 @@ L3  audio       -> core, platform, asset. Mixer, voices, playback by content ID;
                                           ADR-0068, M31).
 
 L4  app         -> all of the above.      Engine loop, subsystem lifecycle, config.
-L4  author      -> core, data, platform, asset, mod, scene, physics3d.
+L4  author      -> core, data, platform, asset, mod, scene, physics3d, input.
                 The one content-package compiler, the dependency packages a host grants,
                 and bounded source workspaces (ADR-0042). Since M37 it derives surfaces and
                 one-sided faces from glTF materials and compiles collision proxies (ADR-0076). Since M38
@@ -482,7 +488,7 @@ L5  debug       -> core, data, ui, asset, anim, render2d, render3d, nav, physics
                 animation panel's (animation-logic.md §8), `physics3d` at M38 for the
                 physics panel's `Report` alone (collision-scale.md §10).
 L5  abi         -> core, data, physics2d, physics3d, platform, ui, asset, render2d,
-                render3d, scene, audio, app, author, mod, net.  The public C ABI, and
+                render3d, scene, audio, app, author, mod, net, input.  The public C ABI, and
                 the native mod loader. A peer of `debug`, not a layer over `app` (ADR-0026). No `rhi`,
                 ever; `platform` for `Library` alone. Holds no engine state.
                 `author` joined at M15 for ADR-0042's reason: authoring is published
@@ -495,15 +501,15 @@ L5  abi         -> core, data, physics2d, physics3d, platform, ui, asset, render
 
 Games, samples and tools depend on `app`. A host that loads mods also imports `abi`; a
 native mod itself depends on the C header and never on a Zig module. `samples/sandbox3d` is
-granted `abi`, `anim`, `app`, `asset`, `core`, `data`, `debug`, `mod`, `nav`, `physics3d`,
+granted `abi`, `anim`, `app`, `asset`, `core`, `data`, `debug`, `input`, `mod`, `nav`, `physics3d`,
 `platform`, `render2d`, `render3d`, `scene` and `ui` (`render2d`, `scene`, `ui` and `debug` since
 M21, `physics3d` since M23, `anim` since M24, `abi` and `mod` since M25, when it became the first
-sample to load consented native code, `nav` since M32), and never `rhi`, so a 3D game touching the RHI is a
+sample to load consented native code, `nav` since M32, `input` since M45), and never `rhi`, so a 3D game touching the RHI is a
 build error there.
 
 `samples/court`, M26's playable consumer, is granted `app`, `asset`, `audio`, `anim`,
-`core`, `data`, `debug`, `mod`, `nav` (since M32), `physics3d`, `platform`, `render2d`,
-`render3d`, `scene` and `ui`, never `rhi` or `abi`. Its state and gameplay policy belong to the sample.
+`core`, `data`, `debug`, `input` (since M45), `mod`, `nav` (since M32), `physics3d`, `platform`,
+`render2d`, `render3d`, `scene` and `ui`, never `rhi` or `abi`. Its state and gameplay policy belong to the sample.
 
 **`script` sits at L6, as a consumer of the public API rather than a layer of the engine.**
 It depends on `core`, the pinned Lua library, and declarations from `foundry.h` — never an

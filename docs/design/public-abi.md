@@ -746,6 +746,10 @@ must not settle them opportunistically. Question 1 was resolved by the M7 exit p
 > later milestone finds them rather than rediscovering them — publishing keyboard state
 > (step 7's note above), and a mod's scratch file (§18, open question 1). Neither is blocking
 > anything today, and neither should be resolved opportunistically by whatever next needs it.
+>
+> *2026-11-21, M45:* keyboard state is published, read-only, in `FoundryApi_v8`, with the
+> mouse, gamepads and actions, as the tick sees it ([`input.md`](input.md) §10, ADR-0090).
+> Writing to it waits for M48's grants.
 
 > **M16 step 5, 2026-09-22:** `FoundryApi_v5` is v4 unchanged plus 22 networking calls, 233
 > in all, offered by `get_api(5)` and by the native loader beside v1–v4, whose declarations are
@@ -1090,7 +1094,10 @@ kills a described component leaves a package view untouched.
 `scene.System` and drops the world pointer `scene` passes, handing over only a `FoundryStep` of
 tick and fixed delta. A system reaches the world through the table it kept from init. No clock,
 no input snapshot, no interpolation alpha — all three would make a mod's simulation depend on
-its host's frame rate, which is I9's whole argument.
+its host's frame rate, which is I9's whole argument. *(2026-11-21, M45: a system still gets no
+snapshot in `FoundryStep`, but from `FoundryApi_v8` it reads input through the table, and inside
+its callback every input call answers that step's view, so input reaches a mod's simulation
+exactly once a step whatever the frame rate (ADR-0090).)*
 
 The id and the name must agree, and the boundary is stricter than the engine here on purpose: a
 `ContentId` has no spelling at runtime, so the name is the only thing that can ever say what the

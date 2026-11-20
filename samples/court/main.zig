@@ -414,7 +414,7 @@ fn run(gpa: std.mem.Allocator, env: []const platform.os.EnvVar, options: Options
 
     // The mixer is the game's (audio.md §7). No device is a configuration, not a fault.
     // Its streams decode on the engine's background pool, beside the frame (music.md §6.2).
-    const mixer: ?*audio.Mixer = audio.Mixer.init(gpa, engine.platform, &engine.assets, .{ .tasks = engine.tasks() }) catch |err| blk: {
+    const mixer: ?*audio.Mixer = audio.Mixer.init(gpa, engine.platform, &engine.assets, .{ .tasks = engine.tasks(), .streams = music_mod.streams }) catch |err| blk: {
         log.warn("no audio device ({t}); the court is silent", .{err});
         break :blk null;
     };

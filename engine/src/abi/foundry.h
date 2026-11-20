@@ -470,7 +470,9 @@ typedef struct FoundryMemoryStats {
 } FoundryMemoryStats;
 
 /* One deterministic simulation update. A native system gets no clock, input snapshot or
- * interpolation alpha: all three would make the simulation depend on its host. */
+ * interpolation alpha: all three would make the simulation depend on its host. It reads
+ * input through FoundryApi_v8's calls instead, which inside its callback answer this step's
+ * view (input.md §10). */
 typedef struct FoundryStep {
     uint64_t tick;
     uint64_t delta_ns;

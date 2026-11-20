@@ -1,7 +1,14 @@
 # Foundry Project State
 
 **Last updated:** 2026-11-21
-**Current handoff: M45 Step 10's Mac part is done; its Linux runs are held by the owner (2026-11-21). Stop.** M45 cannot close (Step 11) while the Linux runs and the headphone unplug are held, unless the owner decides so then (`docs/design/input.md`, Step 10's Resolution). What comes next is the owner's call. M42's, M43's and M44's tags are not pushed.
+**Current handoff: M45 Step 11's records are done; M45 is not closed (2026-11-21). Stop.** Its close waits on Step 10's Linux runs and the headphone unplug, both held by the owner, or on the owner deciding them otherwise (`docs/design/input.md`, Step 11's Resolution). What comes next is the owner's call. M42's, M43's and M44's tags are not pushed.
+
+**M45 Step 11, its records (2026-11-21).**
+- **`NoFreeStream`, fixed:** the court's mixer now opens `music.streams` (8). A catch's two fading tracks under a quick restart's two new ones are exactly the default four, and on a background pool a stream is held until its decode ends. A test replays that through the real tracks and asserts no refusal, a peak of four and twice that open; with four, it fails.
+- **Documents:** dated notes in `platform-interface.md`, `audio.md`, `playable3d.md`, `public-abi.md` and `editor.md`, and `FoundryStep`'s comment in `foundry.h`.
+- **Records:** `CLAUDE.md` §4.3 gains `input` and its grants. The roadmap makes M48 "Public API v9" with M45's writes, makes M49's binding v6 to v9, and adds the event pump to M99 and §15's items to M146. `AGENTS.md` gains M45's runs.
+- **Left for the close:** the held items, then the ADRs marked implemented, §9, the roadmap's "done", the index, the README, cleanup and the tag.
+- **Bar:** null 3,433/3,443 (ten skips), Metal 3,448/3,469 (21 skips), `abi-test` 146/146. `zig fmt`, all four `check` variants, `fdt-check`, the four samples' headless runs, `court-test` 104/106, `sandbox3d-test` 83/84, `integration-test` 185/188, `editor-workflow` and `editor-smoke` all pass.
 
 **M45 Step 10, the Mac part (2026-11-21): the span split.**
 - **The engine's `input` span** now holds `input.pump` (the OS's events) and `input.actions` (the snapshot, the evaluation and the tick view), exactly covering it.

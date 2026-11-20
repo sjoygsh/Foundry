@@ -2232,3 +2232,64 @@ The first attempt at the first guard came out as a compile error and was redone.
   `fdt-check`.
 - **Runs:** the four samples' headless runs, `editor-workflow` and `editor-smoke`.
 - **Suites:** `court-test` 103/105, `sandbox3d-test` 83/84, `integration-test` 185/188.
+
+## Resolution — Step 11, its records; the close waits (2026-11-21)
+
+The owner asked for Step 11 with Step 10's Linux runs held. So this is Step 11's work that no held
+item touches. **M45 is not closed:**
+- its ADRs are not marked implemented;
+- the roadmap and §9 do not call it done;
+- there is no tag `m45`.
+
+Those wait for Step 10's Linux runs and the headphone unplug, or for the owner to decide them
+otherwise (rule 17).
+
+**The `NoFreeStream` refusal, fixed in the court:**
+- **The cause:** the court's mixer opened the default four streams, and only its music tracks
+  stream. A catch stops two crossfading tracks, which keep their streams while they fade for a
+  second, and a quick restart starts two more. That makes four, exactly the limit. On the PC's
+  background pool a stream stays held until its decode task ends, so the PC's play found none
+  free (Step 9).
+- **No leak:** with no restart, every stopped track gives its stream back.
+- **The fix:** `music.streams` is 8, and the court's mixer opens that many.
+- **The guard:** a test replays calm, the chase crossing in, a catch and an immediate restart,
+  three times through the real tracks. It asserts no refusal, a peak of four, and at least twice
+  that open. With four streams the test fails.
+
+**The documents, each by a dated note:**
+- **`platform-interface.md`:** §11 question 1 and the deferred gamepads are answered, and the
+  deferred double-click is noted as built in M44.
+- **`audio.md`:** §11 question 4 is answered, with the unplug still held.
+- **`playable3d.md`:** §4.2's motion unit, and §13's two rows. The gamepads row says its Linux run
+  is held.
+- **`public-abi.md`:** the keyboard-state question, and "no input snapshot", which stays true of
+  `FoundryStep` while v8's calls answer the step's view.
+- **`editor.md`:** §13's keyboard state.
+- **`foundry.h`:** `FoundryStep`'s comment now says input comes through v8.
+
+**Records:**
+- **`CLAUDE.md` §4.3:**
+  - `input` at L2, on `core`, `data` and `platform`;
+  - `author`'s and `abi`'s grants of it;
+  - `sandbox3d`'s and the court's grants (`app`'s is "all of the above").
+- **The roadmap:**
+  - M48 is "Public API v9" and gains M45's writes by grant, with a dated note at Phase 6's head
+    for older documents that say v8;
+  - M49's binding is v6 to v9;
+  - M99 gains the OS's event pump;
+  - M146 gains §15's items;
+  - M45's row says what is held.
+- **`AGENTS.md`:** M45's runs and `scripts/m45/windows.ps1`. `gamepad-test` and
+  `audio-output-test` were already there.
+
+**What remains for M45's close:**
+- Step 10's Linux runs and the headphone unplug;
+- then ADR-0087 to ADR-0090 marked implemented in `CLAUDE.md` §4.1 and their status lines;
+- §9's row, the roadmap's "done", the design index, the README and the cleanup;
+- the tag.
+
+**Bar:**
+- **Tests:** null 3,433/3,443 (ten skips), Metal 3,448/3,469 (21 skips), `abi-test` 146/146.
+- **Checks:** `zig fmt`, all four `check` variants and `fdt-check`.
+- **Runs:** the four samples' headless runs, `editor-workflow` and `editor-smoke`.
+- **Suites:** `court-test` 104/106, `sandbox3d-test` 83/84, `integration-test` 185/188.

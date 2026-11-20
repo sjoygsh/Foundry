@@ -33,6 +33,10 @@ const Rig = struct {
     bytes: [3]?[]u8 = @splat(null),
 
     fn init(gpa: std.mem.Allocator, nocturne: bool) !*Rig {
+        return initWith(gpa, nocturne, music_mod.streams);
+    }
+
+    fn initWith(gpa: std.mem.Allocator, nocturne: bool, streams: u32) !*Rig {
         const self = try gpa.create(Rig);
         errdefer gpa.destroy(self);
         const os = try platform.os.Os.init(gpa, .{});
@@ -54,7 +58,7 @@ const Rig = struct {
         try asset.music.registerAll(gpa, &self.schemas);
         try asset.mix.registerAll(gpa, &self.schemas);
         self.assets = .init(gpa, os, &self.store, .{});
-        self.mixer = try Mixer.init(gpa, plat, &self.assets, .{ .sample_rate = rate, .buffer_frames = buffer });
+        self.mixer = try Mixer.init(gpa, plat, &self.assets, .{ .sample_rate = rate, .buffer_frames = buffer, .streams = streams });
         try self.assets.registerLoader(gpa, self.mixer.soundLoader());
 
         _ = try self.add(0, "foundry:core", options.core_package);
@@ -375,4 +379,57 @@ test "court: nocturne lengthens the courtyard and echoes the music, with no code
         try rig.mixer.useMix(id("court:bus.master"));
         try t.expectEqual(@as(u32, 96), rig.mixer.mixerLatency());
     }
+}
+
+/// The court's busiest music, as the PC's play met it (`input.md`, Step 9's Resolution): calm,
+/// then the chase crossing in, caught, its ending stopping the music, and a restart straight
+/// back into calm and the chase while the old tracks still fade. The most streams held at once,
+/// and whether any start was refused for want of one.
+fn restarts(streams: u32) !struct { most: u32, refused: u32 } {
+    const gpa = t.allocator;
+    const rig = try Rig.initWith(gpa, false, streams);
+    defer rig.deinit();
+    const set = music_mod.MusicSet.find(&rig.store).?;
+    var music = Music.init(gpa, rig.mixer, &rig.assets, .{ .seed = 1 });
+    defer music.deinit();
+    var most: u32 = 0;
+    var refused: u32 = 0;
+    const frames = struct {
+        fn run(r: *Rig, m: *Music, n: usize, high: *u32) !void {
+            for (0..n) |_| {
+                try r.frame(m);
+                high.* = @max(high.*, r.mixer.streamsInUse());
+            }
+        }
+    }.run;
+    // A second of calm, the chase crossing in, caught a quarter second later, and the restart a
+    // tenth of a second into the ending: quicker than a person plays it, three times over.
+    for (0..3) |_| {
+        music.play(set.calm) catch {
+            refused += 1;
+        };
+        try frames(rig, &music, rate / buffer, &most);
+        music.play(set.chase) catch {
+            refused += 1;
+        };
+        try frames(rig, &music, rate / buffer / 4, &most);
+        // Caught: the ending's stinger, and the music stopped over its fade.
+        music.stinger(set.ending) catch {
+            refused += 1;
+        };
+        music.stop(1);
+        try frames(rig, &music, rate / buffer / 10, &most);
+    }
+    return .{ .most = most, .refused = refused };
+}
+
+test "court: fast restarts find a stream for every track, with room for decodes that finish late" {
+    if (comptime !options.available) return error.SkipZigTest;
+    const held = try restarts(music_mod.streams);
+    try t.expectEqual(@as(u32, 0), held.refused);
+    // Four at once: two fading under two starting. The mixer's default of four is exactly that,
+    // and on a background pool a stream is held until its decode task ends, so the PC's play
+    // found none free (input.md, Step 9). The court opens twice what it needs.
+    try t.expectEqual(@as(u32, 4), held.most);
+    try t.expect(held.most * 2 <= music_mod.streams);
 }

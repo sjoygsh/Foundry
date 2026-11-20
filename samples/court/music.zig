@@ -87,6 +87,10 @@ fn bounded(fields: Fields, name: []const u8, min: f32, max: f32) error{InvalidMu
     return value;
 }
 
+/// The streams the court's mixer opens. Its music is the only thing it streams, and fast
+/// restarts hold the old tracks while they fade under the new ones (`music_tests.zig`).
+pub const streams: u32 = 8;
+
 /// The playlist a phase asks for, or null for silence: the endings have stopped the music,
 /// and a pause keeps whatever was playing, ducked.
 pub fn wanted(set: MusicSet, phase: game_mod.Phase, chasing: bool) ?core.ContentId {

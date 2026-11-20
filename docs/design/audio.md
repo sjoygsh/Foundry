@@ -597,6 +597,9 @@ opportunistically.
 4. **Device change and enumeration.** Today an unplugged headphone is whatever SDL3 does about
    it. Owed when someone unplugs something and the answer is unsatisfying; `platform`'s
    interface has room for a device-changed event beside the window events.
+   *(2026-11-21, M45: answered. Outputs are listed, chosen and moved behind one device handle,
+   and a lost output is an event the mixer follows to the default ([`input.md`](input.md) §6).
+   An unplug mid-music is still held for headphones to test it with.)*
 5. **Whether `foundry:sound` grows fields.** Loop points are the interesting candidate and
    would be additive (I8). Not invented before something asks.
 
