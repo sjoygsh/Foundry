@@ -1544,3 +1544,122 @@ Twenty, each run against the step's own suites:
 - **Checks:** `zig fmt`, all four `check` variants and `fdt-check`.
 - **Runs:** the four samples' headless runs, `editor-workflow` and `editor-smoke`.
 - **Suites:** `sandbox3d-test` 83/84, `court-test` 100/102, `integration-test` 184/187.
+
+## Resolution — Step 8: the box layout and the screen runner (2026-11-20)
+
+**What exists now:**
+- **`Id.ofContent(content_id)`:** a content screen's seed, the ID's eight bytes mixed through
+  `ui`'s hash from a seed of its own. `ui.Layout.seed` carries it, and `app` fills it in when it
+  resolves a record. A content widget's id is `seed.child(node_name)`; below a repeat it is
+  `seed.child(repeat).childIndex(i).child(node_name)`.
+- **`ui/box.zig`, `box.place(layout, leaves, style, viewport, out)`:** a pure function from
+  nodes, what each leaf measures (`box.Leaf`) and a viewport to a rectangle per node
+  (`box.Placed`), with a repeat's stride and each node's effective visibility.
+- **`ui/screen.zig`, `ui.Screen`:**
+  - **Words** bind by their binding's name (`text`, `textAt` for one item of a repeat).
+  - **Values** bind by node name: `slider`, `checkbox`, `choices`, `field`, `progress`, and
+    `valueAt` for one item. `count` sets a repeat's items, and `visible` and `enable`
+    override the layout's own flags.
+  - **`run`** measures every leaf as its cursor form would, places the tree, and describes each
+    widget's `In` form in its rectangle, in description order, inside `beginEnter`. A node's
+    tooltip follows its widget.
+  - **Results:** `clicked`, `changed`, and `item`, which item of a repeat it was. `rectOf` and
+    `idOf` give a node's rectangle and id.
+  - **`report`** counts what was missing and what went unused.
+- **Widget pieces the runner needed:** `checkboxIn` (with `checkboxSize`), `textAreaHeight`,
+  and `controls.radioSize` made public. No existing call site changed.
+- **`zig build ui-test`:** the kernel's unit tests on their own, which no step had before.
+
+**Sharpened in the design:**
+- **Two passes per axis, widths first.** §9.6 wrote "measure, then place". Each axis takes
+  both passes, widths before heights, so a paragraph's height is measured at the width it was
+  actually placed at. That is what keeps wrapped text deterministic without a solver.
+- **What absent means:** a container's `padding` is the style's (`padding.x` across,
+  `padding.y` down), and its `gap` is the style's spacing. A `repeat` has no padding: its own
+  box is its items'.
+- **Sizes:**
+  - An axis's `points` are kept.
+  - `fit` is what the content measures.
+  - `fill` shares what is left along a stack by weight. Across its container, `fill` takes the
+    whole extent.
+  - `align "stretch"` makes a `fit` child take the whole cross extent too.
+  - With no fill, `justify` places the run; `between` spreads the leftover across the gaps.
+  - `min_width` and `max_width` bound every width, a fill's share included; a share cut by
+    `max_width` is not handed to the others.
+- **Leaves that span:** a separator, a progress bar and a text area take their container's
+  cross extent when `fit`, as their cursor forms take the region's width (`Leaf.across`).
+- **Grids:** each column is as wide as its widest child, and each row as tall as its tallest.
+  A grid that stretches gets equal columns instead, and each child is placed in its cell by
+  `align`.
+- **Overlays and the root:** an overlay's children sit at their anchors, then move by their
+  offsets. The root sits in the viewport the same way; with no anchor, that is the top left.
+- **Scrolls:** a scroll's child is as tall as it measures, under the scroll's top. Its width
+  always leaves room for the bar, so it never depends on its own height.
+- **Hidden nodes:** a node hidden by the layout or by `visible` takes no room and no gap, and
+  neither do its children.
+- **Repeats:** every item of a repeat is measured, and the template takes the largest, so the
+  rows line up. Items are `stride` apart.
+- **Opening the screen:** the layout's `focus` takes the focus on the frame the screen opens:
+  the first time it is described, or the first time after a frame it was not, judged by
+  `Input.frame`. A screen described every frame keeps its focus through a reload, by name.
+- **Values that don't fit:** a binding whose kind does not fit its node counts as unused,
+  because it names a node of another kind.
+- **Missing values:** a widget with no value draws with a neutral one (the slider's `min`,
+  unticked, the first option, an empty buffer) and reports no change.
+- **Images:** an image, icon or image button draws its theme's icon by name. A name the skin
+  lacks is counted missing; an image button then draws as a plain button.
+- **Editors:** a field's or area's `text` is a hint, drawn while it is empty and not being
+  edited.
+- **Separators** follow their parent's axis: in a row, they stand up.
+- **Containers draw nothing.** A panel's backdrop is the court's choice at Step 10, from what
+  its options screen needs.
+- **"Never equal to a content ID":** the two are different functions of the record's name
+  (§9.5). The test pins that they differ; the 64-bit hash cannot rule out every coincidence,
+  and nothing persists the result.
+
+**Exit, proved:**
+- `box.zig`'s ten tests check hand-computed rectangles for:
+  - `fit` with padding and gaps;
+  - `fill` by weight;
+  - the three aligns, `stretch` included;
+  - `justify` center, end and between;
+  - a grid, fit and stretched;
+  - an overlay's anchors with offsets, and a child that fills it;
+  - an anchored root with `min_width` and `max_width`;
+  - a paragraph measured at its placed width;
+  - a repeat's stride, and a hidden node;
+  - a spanning leaf, and a scroll's child.
+- `screen_tests.zig` proves the rest:
+  - **Placing and binding:** a screen places, fills words and values, clicks and drags by
+    name, and reports two missing and two unused bindings.
+  - **Ids:** they survive a reorder, change on a rename, keep the focus through a reload, and
+    give the layout's focus again on reopening.
+  - **Repeats:** items line up and click by item, each its own focus stop; a hidden node is not
+    drawn. A repeat with no count is counted missing.
+- `id.zig` pins `ofContent`, and `app/ui_layout.zig`'s test pins the resolved seed.
+
+**Guards broken, each failing:**
+Nineteen, each run against `ui-test` or `app-test`:
+- **In the box:** fill ignoring weight; no `justify between`; no stretch; offsets ignored;
+  grids without equal columns; a paragraph not measured again at its width; hidden nodes
+  taking room; a repeat's stride without its gap; no room for a scroll's bar; `max_width`
+  ignored.
+- **Ids:** `ofContent` returning the content ID itself; ids by position. That one at first
+  failed only the repeat test, so the reorder test now checks the focus is on the widget's new
+  rectangle.
+- **In the screen:**
+  - the layout's focus given every frame;
+  - an unbound value not counted missing, and unused words not counted;
+  - a repeat's items sharing one id, and `textAt` ignored;
+  - an unbound checkbox reporting a change. This one at first passed, because the test's
+    click never reached the box: the slider drag before it was never released. The test now
+    releases it.
+- **In `app`:** the seed unset.
+
+Two first came out as compile errors and were redone.
+
+**Bar:**
+- **Tests:** null 3,417/3,427 (ten skips), Metal 3,432/3,453 (21 skips), `ui-test` 179/179.
+- **Checks:** `zig fmt`, all four `check` variants and `fdt-check`.
+- **Runs:** the four samples' headless runs, `editor-workflow` and `editor-smoke`.
+- **Suites:** `sandbox3d-test` 83/84, `court-test` 100/102, `integration-test` 184/187.

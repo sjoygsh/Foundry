@@ -29,6 +29,7 @@
 //!
 //! Design: `docs/design/ui.md`
 
+pub const box = @import("box.zig");
 pub const context = @import("context.zig");
 pub const controls = @import("controls.zig");
 pub const draw = @import("draw.zig");
@@ -39,6 +40,7 @@ pub const input = @import("input.zig");
 pub const layout = @import("layout.zig");
 pub const motion = @import("motion.zig");
 pub const popup = @import("popup.zig");
+pub const screen = @import("screen.zig");
 pub const skin = @import("skin.zig");
 pub const state = @import("state.zig");
 pub const style = @import("style.zig");
@@ -80,6 +82,10 @@ pub const LayoutNode = tree.Node;
 pub const LayoutKind = tree.Kind;
 pub const LayoutSize = tree.Size;
 pub const LayoutText = tree.Text;
+/// A layout run one frame at a time, bound by node name (ADR-0096, `game-ui.md` §10).
+pub const Screen = screen.Screen;
+pub const ScreenValue = screen.Value;
+pub const ScreenReport = screen.Report;
 pub const Style = style.Style;
 /// A theme's images and extra colours for the game widget set (ADR-0041).
 pub const Skin = skin.Skin;
@@ -108,6 +114,7 @@ pub const endScroll = widget.endScroll;
 pub const button = widget.button;
 pub const buttonIn = widget.buttonIn;
 pub const checkbox = widget.checkbox;
+pub const checkboxIn = widget.checkboxIn;
 pub const collapsingHeader = widget.collapsingHeader;
 pub const label = widget.label;
 pub const paragraph = widget.paragraph;
@@ -179,6 +186,7 @@ pub fn animate(ctx: *Context, id_: Id, target: f32, seconds: f32, ease: Ease) f3
 }
 
 test {
+    _ = box;
     _ = context;
     _ = controls;
     _ = draw;
@@ -189,6 +197,8 @@ test {
     _ = layout;
     _ = motion;
     _ = popup;
+    _ = screen;
+    _ = @import("screen_tests.zig");
     _ = skin;
     _ = state;
     _ = style;

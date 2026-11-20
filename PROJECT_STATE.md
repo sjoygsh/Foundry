@@ -1,7 +1,20 @@
 # Foundry Project State
 
 **Last updated:** 2026-11-20
-**Current handoff: M44 Step 7 of 13 is done (`foundry:ui_layout`). Stop before Step 8**, `ui`: `Id.ofContent`, the box layout (`ui/box.zig`) and the screen runner (`ui.Screen`) (`docs/design/game-ui.md` §9.5, §9.6, §10). No layout is laid out or drawn yet; the court's options layout exists as content and is drawn from at Step 10. No distance glyphs yet, and no host passes the clipboard yet (Steps 10 and 11). M42's and M43's tags are not pushed. After M44, M45 resumes at its Step 10.
+**Current handoff: M44 Step 8 of 13 is done (the box layout and the screen runner). Stop before Step 9**, `asset` and `render2d`: distance glyphs and anchored widgets, on Metal (`docs/design/game-ui.md` §11). No host runs a `Screen` yet (the court at Step 10, the sandbox at Step 11), no distance glyphs exist yet, and no host passes the clipboard yet. M42's and M43's tags are not pushed. After M44, M45 resumes at its Step 10.
+
+**M44 Step 8 is done (2026-11-20): the box layout and the screen runner** (ADR-0096).
+- **`Id.ofContent`** seeds a content screen from its layout's ID. `ui.Layout.seed` carries it, filled in by `app`. Widget ids are `seed.child(node_name)`, and under a repeat `childIndex(i)`.
+- **`ui/box.zig`:** `box.place`, a pure function from nodes, leaf sizes and a viewport to rectangles. Each axis takes two passes, measuring bottom up and placing top down, widths before heights, so a paragraph measures at its placed width. It covers fit, fill by weight, align and stretch, justify, grids, overlays and anchors, scrolls, repeats and hidden nodes.
+- **`ui/screen.zig`:** `ui.Screen`.
+  - **Bindings:** words bind by binding name, and values, counts, visibility and enablement by node name, per item under a repeat.
+  - **`run`** calls each widget's `In` form in its rectangle.
+  - **Results** come back by name: `clicked`, `changed` and `item`.
+  - **`report`** counts missing and unused bindings.
+  - **Focus:** the layout's focus is given when the screen opens, and a reload keeps it by name.
+- **Widget pieces:** `checkboxIn`, `checkboxSize`, `textAreaHeight` and `controls.radioSize`. `zig build ui-test` is new.
+- **Bar:** null 3,417/3,427 (ten skips), Metal 3,432/3,453 (21 skips), `ui-test` 179/179. `zig fmt`, all four `check` variants, `fdt-check`, the four samples' 30-frame headless runs, `sandbox3d-test` 83/84, `court-test` 100/102, `integration-test` 184/187, `editor-workflow` and `editor-smoke` all pass.
+- **Guards:** nineteen, each broken and failing. Two first came out as compile errors and were redone, and two first passed and led to stronger tests: the reorder test now checks the focus is on the widget's new rectangle, and a click test now releases a drag.
 
 **M44 Step 7 is done (2026-11-20): `foundry:ui_layout`** (ADR-0096).
 - **`asset/ui_layout.zig`:** the record, v1, a flat list of named nodes each naming an earlier parent. `check` refuses every §9.2 case and more, each named with its node and field (`Fault`, `describeAt`), allocating nothing. Registered in `author` and `app`'s content load.

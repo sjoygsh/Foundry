@@ -19,6 +19,7 @@
 //! Design: `docs/design/ui.md` §3.
 
 const std = @import("std");
+const core = @import("core");
 
 /// FNV-1a's constants. Deliberately **not** `core.id.fnv1a64`: see `Id`.
 const offset_basis: u64 = 0xcbf29ce484222325;
@@ -65,6 +66,28 @@ pub const Id = enum(u64) {
         }
         return fromHash(hash);
     }
+
+    /// The seed of a content-authored screen: its layout's content ID, mixed through this
+    /// hash from a seed of its own (`game-ui.md` §9.5). A widget below it is
+    /// `ofContent(layout).child(node_name)`, so a mod that reorders or re-parents a layout's
+    /// nodes keeps each one's focus, scroll and open state, and renaming one resets only its
+    /// own. Two layouts with the same node names differ by their seeds.
+    ///
+    /// **Not the content ID**, and never meant to equal one: the ID is mixed in as eight bytes
+    /// after a seed no content ID starts from, so the two are different functions of the name,
+    /// and nothing persists the result (`ui.md` §3).
+    pub fn ofContent(layout: core.ContentId) Id {
+        const bytes = std.mem.toBytes(std.mem.nativeToLittle(u64, layout.hash));
+        var hash: u64 = @intFromEnum(content_seed);
+        for (bytes) |b| {
+            hash ^= b;
+            hash = hash *% prime;
+        }
+        return fromHash(hash);
+    }
+
+    /// Where every content-authored screen's seed starts, apart from `root`'s children.
+    const content_seed: Id = root.child("foundry:ui_layout");
 
     pub fn isNone(self: Id) bool {
         return self == .none;
@@ -125,4 +148,15 @@ test "an empty name is still a step" {
     // not be none even when the parent seed is.
     try testing.expectEqual(@as(u64, offset_basis), Id.root.child("").bits());
     try testing.expectEqual(@as(u64, 1), Id.none.child("").bits());
+}
+
+test "a content seed is its layout's, derived and not the content ID" {
+    const options: core.ContentId = .fromString("court:layouts.options");
+    const controls: core.ContentId = .fromString("court:layouts.controls");
+    try testing.expectEqual(Id.ofContent(options), Id.ofContent(options));
+    try testing.expect(Id.ofContent(options) != Id.ofContent(controls));
+    try testing.expect(Id.ofContent(options).bits() != options.hash);
+    // The same node name under two layouts is two widgets.
+    try testing.expect(Id.ofContent(options).child("back") != Id.ofContent(controls).child("back"));
+    try testing.expect(!Id.ofContent(.none).isNone());
 }

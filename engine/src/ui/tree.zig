@@ -20,6 +20,7 @@ const Vec2 = core.math.Vec2;
 const popup = @import("popup.zig");
 const layout = @import("layout.zig");
 const style = @import("style.zig");
+const Id = @import("id.zig").Id;
 
 /// A node's index in `Layout.nodes`.
 pub const Index = u16;
@@ -115,6 +116,9 @@ pub const Node = struct {
 pub const Layout = struct {
     nodes: []const Node,
     root: Index,
+    /// What the screen's widget ids descend from: `Id.ofContent` of the record's content ID
+    /// for a resolved layout, any seed for one code builds.
+    seed: Id = .root,
     /// The node focused when the screen opens.
     focus: ?Index = null,
     enter: popup.Enter = .none,

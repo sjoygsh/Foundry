@@ -160,11 +160,20 @@ pub fn buttonIn(ctx: *Context, id: Id, text: []const u8, bounds: Rect) Allocator
 /// The value lives with the caller, not in the kernel. That is the immediate-mode bargain:
 /// there is no second copy of the flag inside the UI that can drift from the real one.
 pub fn checkbox(ctx: *Context, id: Id, text: []const u8, value: *bool) Allocator.Error!bool {
+    return checkboxIn(ctx, id, text, value, ctx.take(checkboxSize(ctx.style, text)));
+}
+
+/// The size `checkbox` asks its region for: its box, a gap and its label, padded.
+pub fn checkboxSize(style: Style, text: []const u8) Vec2 {
+    const text_size = style.font.measure(text, style.text_scale);
+    return .init(style.padding.x * 2 + markerSide(style) + style.spacing + text_size.x, style.line_height);
+}
+
+/// `checkbox` in a caller-provided rectangle (`game-ui.md` §10).
+pub fn checkboxIn(ctx: *Context, id: Id, text: []const u8, value: *bool, bounds_in: Rect) Allocator.Error!bool {
     const style = ctx.style;
     const side = markerSide(style);
-    const text_size = style.font.measure(text, style.text_scale);
-    const width = style.padding.x * 2 + side + style.spacing + text_size.x;
-    const bounds = ctx.take(.init(width, style.line_height));
+    const bounds = layout.sanitize(bounds_in);
 
     const state = ctx.interact(id, bounds);
     const focus = try ctx.focusable(id, bounds, state);
@@ -615,10 +624,13 @@ pub fn textFieldIn(ctx: *Context, id: Id, buffer: []u8, len: *usize, bounds_in: 
 /// view are drawn, clipped to it, and the caret is kept in view as it moves.
 pub fn textArea(ctx: *Context, id: Id, buffer: []u8, len: *usize, rows: u32) Allocator.Error!bool {
     const style = ctx.style;
-    const pitch = linePitch(style);
-    const height = pitch * @as(f32, @floatFromInt(@max(1, rows))) + style.padding.y * 2;
-    const bounds = ctx.take(.init(ctx.region().remaining().w, height));
+    const bounds = ctx.take(.init(ctx.region().remaining().w, textAreaHeight(style, rows)));
     return textAreaIn(ctx, id, buffer, len, bounds);
+}
+
+/// How tall `textArea` is for `rows` lines: that many line pitches, padded.
+pub fn textAreaHeight(style: Style, rows: u32) f32 {
+    return linePitch(style) * @as(f32, @floatFromInt(@max(1, rows))) + style.padding.y * 2;
 }
 
 pub fn textAreaIn(ctx: *Context, id: Id, buffer: []u8, len: *usize, bounds_in: Rect) Allocator.Error!bool {

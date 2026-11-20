@@ -173,7 +173,8 @@ fn optionWidth(ctx: *const Context, text: []const u8) f32 {
     return style.padding.x * 3 + widget.markerSide(style) + style.font.measure(text, style.text_scale).x;
 }
 
-fn radioSize(ctx: *const Context, options: []const []const u8, axis: Axis) Vec2 {
+/// The size `radioGroup` asks its region for.
+pub fn radioSize(ctx: *const Context, options: []const []const u8, axis: Axis) Vec2 {
     const style = ctx.style;
     var w: f32 = 0;
     for (options) |o| {

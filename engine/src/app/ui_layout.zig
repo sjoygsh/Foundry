@@ -99,6 +99,8 @@ fn build(
         .layout = .{
             .nodes = nodes,
             .root = indexIn(nodes, head.root).?,
+            // Its widgets' ids descend from the record's ID and their names (§9.5).
+            .seed = ui.Id.ofContent(id),
             .focus = if (head.focus) |f| indexIn(nodes, f) else null,
             .enter = switch (head.enter) {
                 .none => .none,
@@ -276,6 +278,7 @@ test "a layout resolves into the kernel's value, every field mapped" {
     try testing.expectEqual(@as(ui.tree.Index, 0), layout.root);
     try testing.expectEqual(@as(?ui.tree.Index, 2), layout.focus);
     try testing.expectEqual(ui.popup.Enter.fade, layout.enter);
+    try testing.expectEqual(ui.Id.ofContent(.fromString("t:options")), layout.seed);
 
     const panel = layout.nodes[0];
     try testing.expectEqual(ui.LayoutKind.stack, panel.kind);
