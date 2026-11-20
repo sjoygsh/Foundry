@@ -1,7 +1,7 @@
 # Foundry Project State
 
 **Last updated:** 2026-11-21
-**Current handoff: M46's design is proposed (`docs/design/localization.md`, ADR-0099–0101); awaiting acceptance of §13. Stop before Step 1.** M45 stays open for the items the owner holds (Step 10's Linux runs and the headphone unplug); its Step 11 records are done. M42's, M43's and M44's tags are not pushed.
+**Current handoff: M46's design is proposed (`docs/design/localization.md`, ADR-0099–0101); awaiting acceptance of §13. Stop before Step 1.** M45 stays open for the items the owner holds (Step 10's Linux runs and the headphone unplug); its Step 11 records are done. M42's, M43's and M44's tags are not pushed. **Next session (the owner, 2026-11-21): start with M45 Step 10's Ubuntu runs on the PC's throwaway Ubuntu**, which the owner boots; M46's acceptance waits behind it.
 
 **M46 designed (2026-11-21), proposed:**
 - **Strings as content:** `foundry:string_table`, one domain's messages in one locale, and `foundry:locale`, a language's CLDR plural rules, number symbols and fallback fonts, read by a new L2 `locale` module, presentation only, chosen live (ADR-0099).
