@@ -170,6 +170,8 @@ pub const Context = struct {
     /// How many disabled scopes are open (`beginDisabled`). Nested scopes are one scope: a
     /// widget is disabled when any scope around it is.
     disabled_depth: u32 = 0,
+    /// Anchored regions open (`ui.beginAnchored`): what is in them takes no input or focus.
+    anchored_depth: u32 = 0,
 
     in_frame: bool = false,
 
@@ -301,6 +303,7 @@ pub const Context = struct {
         self.pointer_blocked = false;
         self.keyboard_blocked = false;
         self.disabled_depth = 0;
+        self.anchored_depth = 0;
         self.fade = 1;
         self.has_copy = false;
         self.serial +%= 1;
@@ -386,7 +389,8 @@ pub const Context = struct {
     /// choose its appearance from the answer.
     pub fn interact(self: *Context, id: Id, bounds: Rect) Interaction {
         if (id.isNone()) return .{};
-        if (self.disabled_depth != 0) return self.inert(id, bounds);
+        // An anchored region is a label over the world, never a control (`game-ui.md` §11.3).
+        if (self.disabled_depth != 0 or self.anchored_depth != 0) return self.inert(id, bounds);
         if (!self.claim(id)) return .{ .duplicate = true };
         self.last_widget = id;
         self.last_bounds = bounds;

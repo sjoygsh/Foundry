@@ -71,6 +71,8 @@ pub const Profile = enum {
     array_fragment,
     // M43's glyph pipeline (`text.md` §7); its vertex stage is `sprite_vertex`.
     glyph_fragment,
+    // M44's distance glyphs (`game-ui.md` §11.2), the same bindings as `glyph_fragment`.
+    glyph_sdf_fragment,
 };
 
 const magic: u32 = 0x0723_0203;
@@ -414,7 +416,7 @@ pub fn validateProfile(bytes: []const u8, profile: Profile) Error!void {
         .shadow_vertex_0, .shadow_vertex_1, .shadow_vertex_2, .shadow_vertex_3 => .vertex,
         .shadow_fragment_0, .shadow_fragment_1, .shadow_fragment_2 => .fragment,
         .sprite_vertex, .quad_vertex, .unlit_vertex, .unlit_color_vertex, .unlit_uv_vertex, .unlit_uv_color_vertex, .lit_vertex_0, .lit_vertex_1, .lit_vertex_2, .lit_vertex_3, .lit_vertex_4, .lit_vertex_5, .lit_vertex_6, .lit_vertex_7, .tone_vertex, .sky_vertex, .layered_vertex => .vertex,
-        .sprite_fragment, .quad_fragment, .unlit_fragment, .unlit_mask_fragment, .lit_fragment_0, .lit_fragment_1, .lit_fragment_2, .lit_fragment_3, .tone_fragment, .particle_fragment, .particle_mask_fragment, .sky_fragment, .cube_fragment, .array_fragment, .glyph_fragment, .bloom_down, .bloom_up => .fragment,
+        .sprite_fragment, .quad_fragment, .unlit_fragment, .unlit_mask_fragment, .lit_fragment_0, .lit_fragment_1, .lit_fragment_2, .lit_fragment_3, .tone_fragment, .particle_fragment, .particle_mask_fragment, .sky_fragment, .cube_fragment, .array_fragment, .glyph_fragment, .glyph_sdf_fragment, .bloom_down, .bloom_up => .fragment,
     };
     try require(try hasEntry(bytes, stage, "main"));
 
@@ -448,7 +450,7 @@ pub fn validateProfile(bytes: []const u8, profile: Profile) Error!void {
             try require(try variablePointsTo(bytes, frame_variable, Storage.uniform, frame));
         },
         .layered_vertex => {},
-        .glyph_fragment => {
+        .glyph_fragment, .glyph_sdf_fragment => {
             inline for (0..2) |location| try require(try hasLocatedVariable(bytes, location, Storage.input));
             try require(try hasLocatedVariable(bytes, 0, Storage.output));
             // The pages are one 2D array, and nothing else would sample a layer.

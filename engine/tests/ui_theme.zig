@@ -521,6 +521,31 @@ test "a theme with both a font and a face, neither, or a face that cannot be one
     });
 }
 
+test "text the kernel marks as distance draws from distance glyphs in a face, and other text does not" {
+    const stack = try Stack.init();
+    defer stack.deinit();
+    const theme_source = try faceTheme(stack.gpa, "t:ui.face", "face { font t:fonts.body  size 12 }");
+    defer stack.gpa.free(theme_source);
+    try stack.loadPackage("t:content", textures);
+    try stack.loadPackage("t:faces", theme_source);
+    var theme = (try stack.resolveAt("t:ui.face", 1)).?;
+    defer theme.deinit(&stack.assets);
+
+    var list: ui.DrawList = .{};
+    defer list.deinit(stack.gpa);
+    try list.addText(stack.gpa, .init(30, 40), "Knight", .white, 1);
+    // What `ui.beginAnchored` sets for its labels.
+    list.distance = true;
+    try list.addText(stack.gpa, .init(30, 80), "Knight", .white, 1);
+    list.distance = false;
+    try stack.renderer.begin(.{ .camera = .{ .viewport = .init(0, 0, 1280, 720) } });
+    try app.drawUi(&list, &stack.renderer, theme.font, .screen, theme.drawOptions(0));
+    const items = stack.renderer.batcher.items.items;
+    try testing.expectEqual(@as(usize, 12), items.len);
+    for (items[0..6]) |item| try testing.expectEqual(render2d.batch.Pipeline.glyph, item.pipeline);
+    for (items[6..]) |item| try testing.expectEqual(render2d.batch.Pipeline.glyph_sdf, item.pipeline);
+}
+
 test "the kernel's widgets draw in a face, and the corpus measures as it draws" {
     const stack = try Stack.init();
     defer stack.deinit();

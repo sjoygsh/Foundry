@@ -81,6 +81,10 @@ pub const sfnt = @import("sfnt.zig");
 pub const raster = @import("raster.zig");
 /// Small TrueType files written in memory, for tests here and in `author`.
 pub const sfnt_fixture = @import("sfnt_fixture.zig");
+/// Real fonts for other modules' tests: embedded only where a test names one.
+pub const test_fonts = struct {
+    pub const go_regular = @embedFile("testdata/fonts/Go-Regular.ttf");
+};
 pub const particle_emitter = @import("particle_emitter.zig");
 pub const ParticleEmitter = particle_emitter.ParticleEmitter;
 /// Ogg, the container a Vorbis file is (ADR-0065).

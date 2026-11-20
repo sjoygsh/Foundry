@@ -92,6 +92,29 @@ const glyph_stages: ShaderStages = switch (rhi.backend) {
     },
 };
 
+/// The `glyph_sdf` pipeline's stages (`game-ui.md` §11.2): the sprite vertex again, and a
+/// fragment that turns a sampled distance into coverage.
+const glyph_sdf_stages: ShaderStages = switch (rhi.backend) {
+    .metal => .{
+        .vertex = @embedFile("glyph_sdf_metallib"),
+        .vertex_entry = "vertexMain",
+        .fragment = @embedFile("glyph_sdf_metallib"),
+        .fragment_entry = "fragmentMain",
+    },
+    .null => .{
+        .vertex = "null-backend-glyph-sdf-shader",
+        .vertex_entry = "vertexMain",
+        .fragment = "null-backend-glyph-sdf-shader",
+        .fragment_entry = "fragmentMain",
+    },
+    .vulkan => .{
+        .vertex = @embedFile("sprite_vertex_spirv"),
+        .vertex_entry = "main",
+        .fragment = @embedFile("glyph_sdf_fragment_spirv"),
+        .fragment_entry = "main",
+    },
+};
+
 /// The blank patch is larger than the region taken out of it so that filtering at the
 /// edge of a drawn rectangle samples white on both sides. Both samples had independently
 /// picked the same two numbers, which is the strongest argument that they belong here.
@@ -127,6 +150,10 @@ pub const Config = struct {
     /// Layers of the glyph array, 1024 by 1024 each, made the first time a glyph is drawn
     /// (`text.md` §6, ADR-0095). 1 to `glyphs.max_pages`.
     glyph_pages: u32 = glyphs_mod.default_pages,
+    /// Face text larger than this many pixels is drawn from distance fields rather than
+    /// rasterized at its size (`game-ui.md` §11.2, ADR-0098). Below it, coverage is sharper,
+    /// so small text never changes.
+    distance_above: u16 = 72,
 };
 
 /// What the camera contributes to a frame.
@@ -252,12 +279,18 @@ const GlyphDraw = struct {
     group_layout: rhi.BindGroupLayoutHandle,
     pipeline_layout: rhi.PipelineLayoutHandle,
     pipelines: [BlendMode.count]rhi.RenderPipelineHandle,
+    /// `glyph_sdf`: the same layout and group, a fragment that reads distance.
+    sdf_vertex_shader: rhi.ShaderModuleHandle,
+    sdf_fragment_shader: rhi.ShaderModuleHandle,
+    sdf_pipelines: [BlendMode.count]rhi.RenderPipelineHandle,
     sampler: rhi.SamplerHandle,
     group: rhi.BindGroupHandle,
 
     fn init(device: *rhi.Device, texture: rhi.TextureHandle) Error!GlyphDraw {
         const shaders = try ShaderPair.init(device, glyph_stages, "render2d glyph");
         errdefer shaders.deinit(device);
+        const sdf_shaders = try ShaderPair.init(device, glyph_sdf_stages, "render2d glyph_sdf");
+        errdefer sdf_shaders.deinit(device);
         const group_layout = try device.createBindGroupLayout(.{
             .label = "render2d glyph pages",
             .entries = &.{
@@ -274,6 +307,8 @@ const GlyphDraw = struct {
         errdefer device.destroyPipelineLayout(pipeline_layout);
         const pipelines = try createQuadPipelines(device, pipeline_layout, shaders, glyph_stages, "render2d glyph ");
         errdefer for (pipelines) |pl| device.destroyRenderPipeline(pl);
+        const sdf_pipelines = try createQuadPipelines(device, pipeline_layout, sdf_shaders, glyph_sdf_stages, "render2d glyph_sdf ");
+        errdefer for (sdf_pipelines) |pl| device.destroyRenderPipeline(pl);
         // Linear, so text drawn at a scale other than one face pixel a pixel stays smooth;
         // at one to one, sampling at texel centres is exact either way.
         const sampler = try device.createSampler(.{ .label = "render2d glyph pages", .min_filter = .linear, .mag_filter = .linear });
@@ -292,6 +327,9 @@ const GlyphDraw = struct {
             .group_layout = group_layout,
             .pipeline_layout = pipeline_layout,
             .pipelines = pipelines,
+            .sdf_vertex_shader = sdf_shaders.vertex,
+            .sdf_fragment_shader = sdf_shaders.fragment,
+            .sdf_pipelines = sdf_pipelines,
             .sampler = sampler,
             .group = group,
         };
@@ -300,6 +338,8 @@ const GlyphDraw = struct {
     fn deinit(self: GlyphDraw, device: *rhi.Device) void {
         device.destroyBindGroup(self.group);
         device.destroySampler(self.sampler);
+        for (self.sdf_pipelines) |pl| device.destroyRenderPipeline(pl);
+        (ShaderPair{ .vertex = self.sdf_vertex_shader, .fragment = self.sdf_fragment_shader }).deinit(device);
         for (self.pipelines) |pl| device.destroyRenderPipeline(pl);
         device.destroyPipelineLayout(self.pipeline_layout);
         device.destroyBindGroupLayout(self.group_layout);
@@ -996,6 +1036,14 @@ pub const Renderer = struct {
         return pages.cache.lookup(font, glyph_index, pixel_size);
     }
 
+    /// Where `glyph_index`'s distance field is in the glyph array, generated at
+    /// `raster.distance_size` on a miss (`game-ui.md` §11.2). Null and empty as for `glyph`.
+    pub fn glyphDistance(self: *Self, font: glyphs_mod.FontRef, glyph_index: u16) Error!?glyphs_mod.Entry {
+        if (!self.recording) return error.NotRecording;
+        const pages = try self.glyphPages();
+        return pages.cache.lookupDistance(font, glyph_index);
+    }
+
     /// Made on first need, so a game that never draws a scalable glyph holds no array.
     fn glyphPages(self: *Self) Error!*GlyphPages {
         if (self.glyph_pages) |*g| return g;
@@ -1254,16 +1302,38 @@ pub const Renderer = struct {
 
         const y_axis = self.viewAxis(self.current_view);
         const page: f32 = @floatFromInt(glyphs_mod.page_size);
+        const distance = options.distance or pixel_size > self.config.distance_above;
+        // A field's texel, in face pixels at this size.
+        const magnify = @as(f32, @floatFromInt(pixel_size)) / @as(f32, @floatFromInt(asset.raster.distance_size));
+        const down: f32 = switch (y_axis) {
+            .up => -1,
+            .down => 1,
+        };
         var layout: text_mod.FaceLayout = .initIn(font.font, pixel_size, string, options, y_axis);
         while (layout.next()) |placed| {
             if (placed.placement.texels() == 0) continue;
-            const entry = (try self.glyph(font, placed.glyph, pixel_size)) orelse continue;
-            std.debug.assert(std.meta.eql(entry.placement, placed.placement));
+            const entry = (if (distance)
+                try self.glyphDistance(font, placed.glyph)
+            else
+                try self.glyph(font, placed.glyph, pixel_size)) orelse continue;
+            if (!distance) std.debug.assert(std.meta.eql(entry.placement, placed.placement));
+            // The coverage box the walk placed is at this size; a field is at its base size, so
+            // its quad is its own box magnified about the same pen and baseline.
+            const position: core.math.Vec2, const size: core.math.Vec2 = if (distance) blk: {
+                const s = options.scale;
+                const pen_x = placed.position.x - @as(f32, @floatFromInt(placed.placement.left)) * s;
+                const baseline = placed.position.y - down * @as(f32, @floatFromInt(placed.placement.top)) * s;
+                const field = entry.placement;
+                break :blk .{
+                    .init(pen_x + @as(f32, @floatFromInt(field.left)) * magnify * s, baseline + down * @as(f32, @floatFromInt(field.top)) * magnify * s),
+                    .init(@as(f32, @floatFromInt(field.width)) * magnify * s, @as(f32, @floatFromInt(field.height)) * magnify * s),
+                };
+            } else .{ placed.position, placed.size };
             try self.batcher.addItem(self.gpa, .{
                 .sprite = .{
                     .texture = .none,
-                    .position = placed.position,
-                    .size = placed.size,
+                    .position = position,
+                    .size = size,
                     // The page is the whole-number part of `u`; a cell's padding keeps its
                     // coverage strictly inside the page, so `u` never reaches the next one.
                     .uv = .{
@@ -1282,7 +1352,7 @@ pub const Renderer = struct {
                 },
                 .view = self.current_view,
                 .clip = self.current_clip,
-                .pipeline = .glyph,
+                .pipeline = if (distance) .glyph_sdf else .glyph,
             });
             self.stats.glyphs += 1;
         }
@@ -1434,6 +1504,7 @@ pub const Renderer = struct {
                 },
                 // A glyph batch exists only once `glyph` has made the pages.
                 .glyph => if (self.glyph_pages) |*g| .{ g.draw.group, g.draw.pipelines[@intFromEnum(item.blend)] } else continue,
+                .glyph_sdf => if (self.glyph_pages) |*g| .{ g.draw.group, g.draw.sdf_pipelines[@intFromEnum(item.blend)] } else continue,
             };
             // Batches are grouped by view (`batch.zig`), so this changes a handful of
             // times a frame at most. A view whose id the frame no longer has cannot occur
@@ -2799,6 +2870,12 @@ const GlyphTestFont = struct {
         const gpa = testing.allocator;
         const ttf = try asset.sfnt_fixture.build(gpa, spec);
         defer gpa.free(ttf);
+        return initTtf(ttf);
+    }
+
+    /// A real font, compiled as `fpack` would.
+    fn initTtf(ttf: []const u8) !GlyphTestFont {
+        const gpa = testing.allocator;
         var failure: asset.sfnt.ParseFailure = undefined;
         var compiled = try asset.sfnt.compile(gpa, ttf, &failure);
         defer compiled.deinit(gpa);
@@ -3048,6 +3125,122 @@ test "a wrapped, centred paragraph reads back its pinned frame, inside its measu
         else => null,
     };
     if (pin) |hash| try testing.expectEqual(hash, std.hash.Wyhash.hash(0, bytes[0 .. size * size * 4]));
+}
+
+/// `text` in Go Regular at `pixel_size`, drawn at (8, 8) into a `size`-square frame by a
+/// renderer whose distance threshold is `distance_above`, and read back. Null on the null
+/// backend, after checking it recorded cleanly and drew `glyphs` glyphs by `pipeline`.
+fn goFrame(gpa: Allocator, comptime size: u32, text: []const u8, pixel_size: u16, distance_above: u16, glyphs: u32, pipeline: batch_mod.Pipeline) !?[]u8 {
+    var go = try GlyphTestFont.initTtf(asset.test_fonts.go_regular);
+    defer go.deinit();
+    const device = try rhi.Device.init(gpa, .{ .surface_size = .{ .width = size, .height = size } });
+    defer device.deinit();
+    var renderer = try Renderer.init(gpa, device, .{ .distance_above = distance_above });
+    defer renderer.deinit();
+    const readback = try device.createBuffer(.{ .size = size * size * 4, .usage = .{ .copy_dst = true }, .memory = .readback });
+    defer device.destroyBuffer(readback);
+
+    try renderer.begin(.{ .camera = .{ .viewport = .init(0, 0, size, size) } });
+    try renderer.setView(.screen);
+    try renderer.drawGlyphs(go.ref(), pixel_size, text, .{ .position = .init(8, 8), .tint = .white });
+    try renderer.plan();
+    const batches = renderer.batcher.batches.items;
+    try testing.expectEqual(@as(usize, 1), batches.len);
+    try testing.expectEqual(pipeline, batches[0].pipeline);
+
+    const ctx = try device.beginFrame();
+    const cmd = try device.beginCommandBuffer();
+    try renderer.prepare(cmd, ctx);
+    const pass = try cmd.beginRenderPass(.{
+        .label = "go frame",
+        .color = &.{.{
+            .texture = ctx.surface_texture,
+            .load = .{ .clear = .{ .color = .{ 0, 0, 0, 1 } } },
+            .store = .store,
+            .initial_state = .undefined,
+            .final_state = .present,
+        }},
+    });
+    try renderer.record(pass);
+    pass.end();
+    try cmd.textureBarrier(&.{.{ .texture = ctx.surface_texture, .from = .present, .to = .copy_src }});
+    try cmd.copyTextureToBuffer(.{ .src = ctx.surface_texture, .size = .{ .width = size, .height = size }, .dst = readback });
+    try cmd.textureBarrier(&.{.{ .texture = ctx.surface_texture, .from = .copy_src, .to = .present }});
+    try cmd.submit();
+    try device.endFrame();
+    try testing.expectEqual(glyphs, renderer.frameStats().glyphs);
+    if (rhi.backend == .null) {
+        try testing.expectEqual(@as(usize, 0), device.violationCount());
+        return null;
+    }
+    device.waitIdle();
+    const bytes = try device.mapBuffer(readback);
+    defer device.unmapBuffer(readback);
+    return try gpa.dupe(u8, bytes[0 .. size * size * 4]);
+}
+
+test "large text is magnified from distance fields: one raster for every size, placed as coverage is" {
+    const gpa = testing.allocator;
+    var go = try GlyphTestFont.initTtf(asset.test_fonts.go_regular);
+    defer go.deinit();
+    const device = try rhi.Device.init(gpa, .{});
+    defer device.deinit();
+    var renderer = try Renderer.init(gpa, device, .{});
+    defer renderer.deinit();
+    try renderer.begin(.{ .camera = .{ .viewport = .init(0, 0, 640, 480) } });
+    try renderer.setView(.screen);
+    // 72 pixels and below is coverage at its size; above it, and at any size when asked, the
+    // one field at the base size.
+    try renderer.drawGlyphs(go.ref(), 72, "AV", .{ .position = .init(0, 0) });
+    try renderer.drawGlyphs(go.ref(), 96, "AV", .{ .position = .init(0, 100) });
+    try renderer.drawGlyphs(go.ref(), 200, "AV", .{ .position = .init(0, 200) });
+    try renderer.drawGlyphs(go.ref(), 24, "AV", .{ .position = .init(300, 0), .distance = true });
+    const cache = &renderer.glyph_pages.?.cache;
+    // "A" and "V" at 72 by coverage, and once each as fields for the three other sizes.
+    try testing.expectEqual(@as(u32, 4), cache.counters.rasterized);
+    try renderer.plan();
+    const batches = renderer.batcher.batches.items;
+    try testing.expectEqual(batch_mod.Pipeline.glyph, batches[0].pipeline);
+    try testing.expectEqual(batch_mod.Pipeline.glyph_sdf, batches[1].pipeline);
+    try testing.expectEqual(@as(usize, 2), batches.len);
+    try testing.expectEqual(@as(u32, 6), batches[1].quad_count);
+}
+
+test "a magnified \"AV\" reads back its pinned frame, and matches the same text rasterized at its size" {
+    const gpa = testing.allocator;
+    const size = 160;
+    // 120 pixels: above the threshold by default, so magnified from 48; and the same text
+    // with the threshold raised past it, so rasterized at 120 by coverage.
+    const field = try goFrame(gpa, size, "AV", 120, 72, 2, .glyph_sdf) orelse {
+        _ = try goFrame(gpa, size, "AV", 120, 256, 2, .glyph);
+        return;
+    };
+    defer gpa.free(field);
+    const coverage = (try goFrame(gpa, size, "AV", 120, 256, 2, .glyph)).?;
+    defer gpa.free(coverage);
+
+    // The two agree but at corners, which one channel of distance rounds when magnified (here
+    // 2.5 times): the apex of the A, where its bar meets its legs, the V's top corners. Measured
+    // on Metal: 16 pixels of 25,600 differ by more than half the range, and the mean is 0.4/255.
+    var far: usize = 0;
+    var total: u64 = 0;
+    var lit: usize = 0;
+    for (0..size * size) |i| {
+        const a = field[i * 4];
+        const b = coverage[i * 4];
+        const d = if (a > b) a - b else b - a;
+        total += d;
+        if (d > 128) far += 1;
+        if (b > 128) lit += 1;
+    }
+    try testing.expect(lit > 2000);
+    try testing.expect(far * 100 < lit);
+    try testing.expect(total <= size * size);
+    const pin: ?u64 = switch (rhi.backend) {
+        .metal => 0x4e295b6a2c104668,
+        else => null,
+    };
+    if (pin) |hash| try testing.expectEqual(hash, std.hash.Wyhash.hash(0, field));
 }
 
 test "a kerned two-line string reads back its pinned frame, inside its measured box" {

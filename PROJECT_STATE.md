@@ -1,7 +1,19 @@
 # Foundry Project State
 
 **Last updated:** 2026-11-20
-**Current handoff: M44 Step 8 of 13 is done (the box layout and the screen runner). Stop before Step 9**, `asset` and `render2d`: distance glyphs and anchored widgets, on Metal (`docs/design/game-ui.md` §11). No host runs a `Screen` yet (the court at Step 10, the sandbox at Step 11), no distance glyphs exist yet, and no host passes the clipboard yet. M42's and M43's tags are not pushed. After M44, M45 resumes at its Step 10.
+**Current handoff: M44 Step 9 of 13 is done (distance glyphs and anchored widgets, on Metal). Stop before Step 10**, the court on Metal (`docs/design/game-ui.md` §12), which needs the owner's play. No host runs a `Screen` or an anchored label yet, and no host passes the clipboard yet. `glyph_sdf` on Vulkan is compiled and validated, and is run on the PC at Step 12. M42's and M43's tags are not pushed. After M44, M45 resumes at its Step 10.
+
+**M44 Step 9 is done (2026-11-20): distance glyphs and anchored widgets, on Metal** (ADR-0098).
+- **`asset/raster.zig`:** `distanceField` and `placeDistance`, 48 px with a spread of 8, signed by non-zero winding at each texel centre. The contour walk is now shared with coverage, and coverage's pin did not move.
+  - **The threshold proof:** for Go Regular and Roboto Slab, every disagreement with coverage is within a texel of the edge. "A", "V", "g" and each corpus are pinned.
+- **`render2d`:**
+  - **Pages:** each page holds one kind (`glyphs.Kind`), and `lookupDistance` keys at the base size alone.
+  - **The pipeline:** `glyph_sdf`, as `glyph_sdf.metal` and `glyph_sdf.frag.glsl` with the profile `glyph_sdf_fragment`.
+  - **The switch:** `Config.distance_above` (72 px) and `TextOptions.distance`.
+  - **The pin:** a magnified "AV" frame, pinned on Metal at `0x4e295b6a2c104668`.
+- **`ui`:** `beginAnchored` and `endAnchored` place labels over a projected point, scaled, marked `distance`, in the base layer, inert. `TextCommand.distance` carries the mark, and `app`'s walker passes it on. `zig build render2d-test` is new.
+- **Bar:** null 3,426/3,436 (ten skips), Metal 3,441/3,462 (21 skips). `zig fmt`, all four `check` variants, `fdt-check`, both `vulkan-check`s and the three Vulkan `check`s, the four samples' 30-frame headless runs, `sandbox3d-test` 83/84, `court-test` 100/102, `integration-test` 185/188, `editor-workflow` and `editor-smoke` all pass.
+- **Guards:** twenty, each broken and failing. One first came out as a compile error and was redone. Three first passed and led to stronger tests: a coverage lookup at the base size, and a popup the anchored test actually opens.
 
 **M44 Step 8 is done (2026-11-20): the box layout and the screen runner** (ADR-0096).
 - **`Id.ofContent`** seeds a content screen from its layout's ID. `ui.Layout.seed` carries it, filled in by `app`. Widget ids are `seed.child(node_name)`, and under a repeat `childIndex(i)`.

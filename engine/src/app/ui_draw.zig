@@ -366,6 +366,8 @@ pub fn draw(
                 wrapInto(&text_options, c.wrap);
                 text_options.tint = tintOf(c.color);
                 text_options.layer = options.layer;
+                // Text whose scale changes every frame draws from distance glyphs (ADR-0098).
+                text_options.distance = c.distance;
                 // A font that no longer resolves draws nothing, without a word, because this
                 // runs every frame: whoever resolved the face reports it when content changes.
                 r.drawFaceText(f.assets, placed.face, list.textOf(c.text), text_options) catch |err| switch (err) {

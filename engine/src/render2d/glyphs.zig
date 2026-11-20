@@ -18,6 +18,9 @@
 //! - **When every page has been drawn from this frame and none has room,** the glyph is dropped
 //!   for this frame: `lookup` answers null and counts it.
 //! - **A glyph with no outline** (a space) is remembered as empty and takes no room.
+//! - **A page holds one kind,** coverage or distance (`game-ui.md` §11.2): it takes its kind
+//!   from its first glyph and loses it when cleared, so reuse by recency is the same for both.
+//!   A distance glyph is keyed at `raster.distance_size` alone, so every scale shares it.
 
 const std = @import("std");
 const asset = @import("asset");
@@ -52,11 +55,16 @@ pub const FontRef = struct {
     font: *const Font,
 };
 
+/// What a page's texels are: coverage at a pixel size, or a signed distance field at
+/// `raster.distance_size` that any size draws from (ADR-0098).
+pub const Kind = enum(u1) { coverage, distance };
+
 pub const Key = struct {
     id: u64,
     revision: u32,
     glyph: u16,
     size: u16,
+    kind: Kind = .coverage,
 };
 
 /// Where a cached glyph is: its page, the texel its coverage starts at, and how its coverage
@@ -99,6 +107,8 @@ const Shelf = struct { y: u32, height: u32, used: u32 };
 
 const Page = struct {
     shelves: std.ArrayList(Shelf) = .empty,
+    /// What its glyphs are; null while it holds none.
+    kind: ?Kind = null,
     /// The first row no shelf occupies.
     bottom: u32 = 0,
     glyphs: u32 = 0,
@@ -127,6 +137,7 @@ const Page = struct {
 
     fn clear(self: *Page) void {
         self.shelves.clearRetainingCapacity();
+        self.kind = null;
         self.bottom = 0;
         self.glyphs = 0;
         self.dirty = null;
@@ -197,7 +208,18 @@ pub const Cache = struct {
     /// dropped for this frame (counted); an entry with an empty placement draws nothing.
     pub fn lookup(self: *Cache, font: FontRef, glyph: u16, size: u16) Error!?Entry {
         if (size < min_pixel_size or size > max_pixel_size) return error.InvalidPixelSize;
-        const key: Key = .{ .id = font.id, .revision = font.revision, .glyph = glyph, .size = size };
+        return self.lookupKind(font, glyph, size, .coverage);
+    }
+
+    /// Where `glyph`'s distance field is, generated at `raster.distance_size` on a miss: one
+    /// raster for every size it is drawn at. Its placement is the field's box at that size,
+    /// spread included. Null and empty as for `lookup`.
+    pub fn lookupDistance(self: *Cache, font: FontRef, glyph: u16) Error!?Entry {
+        return self.lookupKind(font, glyph, asset.raster.distance_size, .distance);
+    }
+
+    fn lookupKind(self: *Cache, font: FontRef, glyph: u16, size: u16, kind: Kind) Error!?Entry {
+        const key: Key = .{ .id = font.id, .revision = font.revision, .glyph = glyph, .size = size, .kind = kind };
         if (self.map.get(key)) |entry| {
             if (!entry.isEmpty()) self.pages[entry.layer].last_frame = self.frame;
             return entry;
@@ -205,7 +227,10 @@ pub const Cache = struct {
 
         const metrics = font.font.glyph(glyph);
         const scale = @as(f32, @floatFromInt(size)) / @as(f32, @floatFromInt(font.font.metrics.units_per_em));
-        const placement = asset.raster.place(metrics, scale, 0, 0);
+        const placement = switch (kind) {
+            .coverage => asset.raster.place(metrics, scale, 0, 0),
+            .distance => asset.raster.placeDistance(metrics, scale),
+        };
         if (placement.texels() == 0) {
             try self.map.put(self.gpa, key, .{});
             return .{};
@@ -218,14 +243,18 @@ pub const Cache = struct {
         }
         try self.map.ensureUnusedCapacity(self.gpa, 1);
 
-        const found = try self.place(cell_w, cell_h) orelse {
+        const found = try self.place(kind, cell_w, cell_h) orelse {
             self.counters.dropped += 1;
             return null;
         };
         const page = &self.pages[found.layer];
 
         try self.scratch.resize(self.gpa, placement.texels());
-        asset.raster.rasterize(self.gpa, font.font.outline(glyph), scale, 0, 0, placement, self.scratch.items) catch |err| switch (err) {
+        const made = switch (kind) {
+            .coverage => asset.raster.rasterize(self.gpa, font.font.outline(glyph), scale, 0, 0, placement, self.scratch.items),
+            .distance => asset.raster.distanceField(self.gpa, font.font.outline(glyph), scale, placement, self.scratch.items),
+        };
+        made catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
             // `scratch` was just sized to the placement.
             error.WrongSize => unreachable,
@@ -238,6 +267,7 @@ pub const Cache = struct {
         const cell: Rect = .{ .x = found.x, .y = found.y, .width = cell_w, .height = cell_h };
         page.dirty = if (page.dirty) |d| d.merge(cell) else cell;
         page.glyphs += 1;
+        page.kind = kind;
         page.last_frame = self.frame;
         self.counters.rasterized += 1;
 
@@ -253,10 +283,11 @@ pub const Cache = struct {
 
     const Spot = struct { layer: u16, x: u32, y: u32 };
 
-    /// A cell's place: the first page with room, else the least recently drawn page not drawn
-    /// this frame, cleared. Null when neither exists.
-    fn place(self: *Cache, width: u32, height: u32) Allocator.Error!?Spot {
+    /// A cell's place: the first page of `kind`, or holding nothing, with room; else the least
+    /// recently drawn page not drawn this frame, cleared. Null when neither exists.
+    fn place(self: *Cache, kind: Kind, width: u32, height: u32) Allocator.Error!?Spot {
         for (self.pages, 0..) |*p, i| {
+            if (p.kind != null and p.kind.? != kind) continue;
             if (try p.fit(self.gpa, width, height)) |at| return .{ .layer = @intCast(i), .x = at[0], .y = at[1] };
         }
         var victim: ?usize = null;
@@ -453,4 +484,45 @@ test "the page drawn from least recently is the one cleared" {
     try testing.expectEqual(@as(u32, 1), cache.counters.rasterized);
     _ = (try cache.lookup(f.ref(3), 0, 256)).?;
     try testing.expectEqual(@as(u32, 2), cache.counters.rasterized);
+}
+
+test "a distance glyph is generated once at its base size, on a page of its own kind" {
+    var f = try TestFont.init();
+    defer f.deinit();
+    var cache = try Cache.init(testing.allocator, 2);
+    defer cache.deinit();
+    cache.beginFrame();
+
+    // Coverage at the base size itself: the one size where only the kind tells the two apart.
+    const coverage = (try cache.lookup(f.ref(0), 2, asset.raster.distance_size)).?;
+    const field = (try cache.lookupDistance(f.ref(0), 2)).?;
+    try testing.expectEqual(@as(u32, 2), cache.counters.rasterized);
+    // A page holds one kind: the field goes on the second page, not beside the coverage.
+    try testing.expectEqual(@as(u16, 0), coverage.layer);
+    try testing.expectEqual(@as(u16, 1), field.layer);
+    // Drawn at any size, it is the one field: no second raster.
+    _ = (try cache.lookupDistance(f.ref(0), 2)).?;
+    try testing.expectEqual(@as(u32, 2), cache.counters.rasterized);
+
+    // It is `raster.distanceField`'s, at the base size with the spread around it.
+    const scale = @as(f32, asset.raster.distance_size) / 1000.0;
+    const p = asset.raster.placeDistance(f.font.glyph(2), scale);
+    try testing.expectEqual(p, field.placement);
+    const out = try testing.allocator.alloc(u8, p.texels());
+    defer testing.allocator.free(out);
+    try asset.raster.distanceField(testing.allocator, f.font.outline(2), scale, p, out);
+    const page = cache.layer(1);
+    for (0..p.height) |row| try testing.expectEqualSlices(u8, out[row * p.width ..][0..p.width], page[(row + field.y) * page_size + field.x ..][0..p.width]);
+
+    // With both pages of their kinds, a third kind of need has nowhere this frame: a page is
+    // never mixed. The next frame clears the older to make room.
+    var one = try Cache.init(testing.allocator, 1);
+    defer one.deinit();
+    one.beginFrame();
+    _ = (try one.lookup(f.ref(0), 2, 32)).?;
+    try testing.expectEqual(@as(?Entry, null), try one.lookupDistance(f.ref(0), 2));
+    try testing.expectEqual(@as(u32, 1), one.counters.dropped);
+    one.beginFrame();
+    try testing.expectEqual(@as(u16, 0), (try one.lookupDistance(f.ref(0), 2)).?.layer);
+    try testing.expectEqual(@as(u32, 1), one.counters.evictions);
 }

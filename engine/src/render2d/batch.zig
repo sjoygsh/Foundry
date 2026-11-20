@@ -18,10 +18,12 @@ const ViewId = view_mod.ViewId;
 /// Which pipeline draws a quad. A glyph from the glyph pages is a quad like a sprite, with the
 /// same vertex, but it samples a texture array's coverage (`text.md` §7), so it is drawn by a
 /// pipeline of its own and a batch breaks between the two, as it does on a texture change.
-pub const Pipeline = enum(u1) {
+pub const Pipeline = enum(u2) {
     sprite,
     /// `sprite.texture` is unused (`.none`): every glyph samples the renderer's one array.
     glyph,
+    /// A distance glyph from the same array, drawn by `glyph_sdf` (ADR-0098).
+    glyph_sdf,
 };
 
 /// One sprite as submitted: what to draw, and which space to draw it in.

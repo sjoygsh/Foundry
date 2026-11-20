@@ -52,6 +52,9 @@ pub const State = struct {
     reorder_from: ?u32 = null,
     /// The insertion slot currently under that drag, in `0..count`.
     reorder_slot: u32 = 0,
+    /// What an anchored region's contents measured last frame (`ui.beginAnchored`), so this
+    /// frame's can be centred above its point before they are described.
+    extent: core.math.Vec2 = .zero,
     /// The frame this entry was last asked for.
     ///
     /// **`Input.frame`, which the caller supplies** — the kernel reads no clock (I9), so

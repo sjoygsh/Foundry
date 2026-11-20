@@ -82,6 +82,109 @@ pub fn rasterize(
     return rasterizeWith(.exact, scratch, outline, scale, shift_x, shift_y, placement, out);
 }
 
+// -- distance glyphs ---------------------------------------------------------------
+
+/// The one pixel size every distance glyph is made at (`game-ui.md` §11.1, ADR-0098): drawn
+/// larger or smaller, it is the same field magnified, so every scale shares one raster.
+pub const distance_size: u16 = 48;
+/// How far the field reaches past the outline on either side, in pixels at `distance_size`:
+/// a texel `distance_spread` inside the edge is 255, and one as far outside is 0.
+pub const distance_spread: u32 = 8;
+/// The value of a texel on the edge.
+pub const distance_edge: u8 = 128;
+
+/// A distance field's box: the coverage box at no shift, grown by the spread on every side.
+pub fn placeDistance(glyph: font.Glyph, scale: f32) Placement {
+    const p = place(glyph, scale, 0, 0);
+    if (p.texels() == 0) return .{};
+    const s: i32 = @intCast(distance_spread);
+    return .{ .left = p.left - s, .top = p.top - s, .width = p.width + 2 * distance_spread, .height = p.height + 2 * distance_spread };
+}
+
+/// Writes `outline`'s signed distance field at `scale` into `out`, row by row, top first: each
+/// texel the distance from its centre to the nearest edge of the flattened outline, positive
+/// inside by the non-zero winding the coverage rasterizer fills by, as
+/// `128 + distance · 128 / spread` clamped to a byte. `placement` is normally
+/// `placeDistance`'s answer. `scratch` lends the segment list for the call.
+///
+/// **Exact to its lines:** curves are flattened as coverage flattens them, to 1/64 px, and the
+/// distance is to those segments, exactly. Every texel looks at every segment, its bounding box
+/// first: a glyph is a few hundred segments over a few thousand texels.
+pub fn distanceField(
+    scratch: Allocator,
+    outline: font.Outline,
+    scale: f32,
+    placement: Placement,
+    out: []u8,
+) Error!void {
+    if (out.len != placement.texels()) return error.WrongSize;
+    if (out.len == 0) return;
+    var segments: Segments = .{ .gpa = scratch };
+    defer segments.list.deinit(scratch);
+    walk(.exact, &segments, outline, scale, -@as(f32, @floatFromInt(placement.left)), -@as(f32, @floatFromInt(placement.top)));
+    if (segments.failed) return error.OutOfMemory;
+
+    const spread: f32 = @floatFromInt(distance_spread);
+    for (0..placement.height) |row| {
+        const cy = @as(f32, @floatFromInt(row)) + 0.5;
+        for (0..placement.width) |column| {
+            const cx = @as(f32, @floatFromInt(column)) + 0.5;
+            var best: f32 = std.math.inf(f32);
+            var winding: i32 = 0;
+            for (segments.list.items) |s| {
+                // Non-zero winding at the centre: edges crossing the ray to its right, each
+                // counted once by a half-open rule so a vertex on the ray counts once.
+                if ((s.a.y <= cy) != (s.b.y <= cy)) {
+                    const x = s.a.x + (cy - s.a.y) * (s.b.x - s.a.x) / (s.b.y - s.a.y);
+                    if (x > cx) winding += if (s.b.y > s.a.y) 1 else -1;
+                }
+                const box_dx = @max(@max(s.min.x - cx, cx - s.max.x), 0);
+                const box_dy = @max(@max(s.min.y - cy, cy - s.max.y), 0);
+                if (box_dx * box_dx + box_dy * box_dy >= best) continue;
+                best = @min(best, toSegment(cx, cy, s));
+            }
+            const d = if (winding != 0) @sqrt(best) else -@sqrt(best);
+            const v = @round(@as(f32, @floatFromInt(distance_edge)) + d * 128 / spread);
+            out[row * placement.width + column] = @intFromFloat(std.math.clamp(v, 0, 255));
+        }
+    }
+}
+
+const Segment = struct { a: Vec, b: Vec, min: Vec, max: Vec };
+
+/// The flattened outline as segments, for `distanceField`.
+const Segments = struct {
+    gpa: Allocator,
+    list: std.ArrayList(Segment) = .empty,
+    failed: bool = false,
+
+    fn line(self: *Segments, a: Vec, b: Vec) void {
+        if (a.x == b.x and a.y == b.y) return;
+        self.list.append(self.gpa, .{
+            .a = a,
+            .b = b,
+            .min = .{ .x = @min(a.x, b.x), .y = @min(a.y, b.y) },
+            .max = .{ .x = @max(a.x, b.x), .y = @max(a.y, b.y) },
+        }) catch {
+            self.failed = true;
+        };
+    }
+
+    fn quad(self: *Segments, p0: Vec, c: Vec, p2: Vec) void {
+        flatten(self, p0, c, p2);
+    }
+};
+
+/// The squared distance from (`x`, `y`) to segment `s`.
+fn toSegment(x: f32, y: f32, s: Segment) f32 {
+    const ex = s.b.x - s.a.x;
+    const ey = s.b.y - s.a.y;
+    const t = std.math.clamp(((x - s.a.x) * ex + (y - s.a.y) * ey) / (ex * ex + ey * ey), 0, 1);
+    const dx = s.a.x + t * ex - x;
+    const dy = s.a.y + t * ey - y;
+    return dx * dx + dy * dy;
+}
+
 /// Where TrueType's implied on-curve point between two off-curve points goes. Foundry puts it
 /// exactly halfway. stb_truetype rounds it down to a whole font unit (`(a + b) >> 1`), which
 /// moves a curve by up to half a unit — 16/255 of a texel at 128 pixels on a 2,048-unit em.
@@ -111,9 +214,24 @@ fn rasterizeWith(
         .width = @floatFromInt(placement.width),
         .height = placement.height,
     };
-    const ox = shift_x - @as(f32, @floatFromInt(placement.left));
-    const oy = shift_y - @as(f32, @floatFromInt(placement.top));
+    walk(midpoints, &r, outline, scale, shift_x - @as(f32, @floatFromInt(placement.left)), shift_y - @as(f32, @floatFromInt(placement.top)));
 
+    for (0..placement.height) |row| {
+        var sum: f32 = 0;
+        const sums = acc[row * stride ..];
+        const dst = out[row * placement.width ..][0..placement.width];
+        for (dst, 0..) |*texel, column| {
+            sum += sums[column];
+            const v = @min(@abs(sum), 1.0);
+            texel.* = @intFromFloat(@floor(v * 255.0 + 0.5));
+        }
+    }
+}
+
+/// Walks `outline`'s contours at `scale` and offset (`ox`, `oy`, y down), handing `sink` each
+/// edge as a `line` or a `quad`: the one reading of TrueType's points that both coverage and
+/// distance glyphs are made from.
+fn walk(comptime midpoints: Midpoints, sink: anytype, outline: font.Outline, scale: f32, ox: f32, oy: f32) void {
     for (outline.contours) |contour| {
         const pts = outline.points[contour.first_point..][0..contour.points];
         const at = struct {
@@ -138,30 +256,40 @@ fn rasterizeWith(
             const p = pts[(first + k) % pts.len];
             const q = at(p, scale, ox, oy);
             if (p.on_curve) {
-                if (control) |c| r.quad(current, c, q) else r.line(current, q);
+                if (control) |c| sink.quad(current, c, q) else sink.line(current, q);
                 current = q;
                 control = null;
             } else {
                 if (control) |c| {
                     const m = implied(midpoints, pts[(first + k + pts.len - 1) % pts.len], p, scale, ox, oy);
-                    r.quad(current, c, m);
+                    sink.quad(current, c, m);
                     current = m;
                 }
                 control = q;
             }
         }
-        if (control) |c| r.quad(current, c, start) else r.line(current, start);
+        if (control) |c| sink.quad(current, c, start) else sink.line(current, start);
     }
+}
 
-    for (0..placement.height) |row| {
-        var sum: f32 = 0;
-        const sums = acc[row * stride ..];
-        const dst = out[row * placement.width ..][0..placement.width];
-        for (dst, 0..) |*texel, column| {
-            sum += sums[column];
-            const v = @min(@abs(sum), 1.0);
-            texel.* = @intFromFloat(@floor(v * 255.0 + 0.5));
-        }
+/// A quadratic as straight lines, its chord error within `tolerance`, each handed to `sink.line`.
+fn flatten(sink: anytype, p0: Vec, c: Vec, p2: Vec) void {
+    // A quadratic's chord error with n even steps is at most |p0 - 2c + p2| / (4n²).
+    const dx = p0.x - 2 * c.x + p2.x;
+    const dy = p0.y - 2 * c.y + p2.y;
+    const dd = @sqrt(dx * dx + dy * dy);
+    const wanted = @ceil(@sqrt(dd / (4 * tolerance)));
+    const n: u32 = if (!(wanted >= 1)) 1 else if (wanted > max_segments) max_segments else @intFromFloat(wanted);
+    var previous = p0;
+    for (1..n + 1) |i| {
+        const t = @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(n));
+        const u = 1 - t;
+        const next: Vec = if (i == n) p2 else .{
+            .x = u * u * p0.x + 2 * u * t * c.x + t * t * p2.x,
+            .y = u * u * p0.y + 2 * u * t * c.y + t * t * p2.y,
+        };
+        sink.line(previous, next);
+        previous = next;
     }
 }
 
@@ -181,23 +309,7 @@ const Accumulator = struct {
     height: u32,
 
     fn quad(self: *Accumulator, p0: Vec, c: Vec, p2: Vec) void {
-        // A quadratic's chord error with n even steps is at most |p0 - 2c + p2| / (4n²).
-        const dx = p0.x - 2 * c.x + p2.x;
-        const dy = p0.y - 2 * c.y + p2.y;
-        const dd = @sqrt(dx * dx + dy * dy);
-        const wanted = @ceil(@sqrt(dd / (4 * tolerance)));
-        const n: u32 = if (!(wanted >= 1)) 1 else if (wanted > max_segments) max_segments else @intFromFloat(wanted);
-        var previous = p0;
-        for (1..n + 1) |i| {
-            const t = @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(n));
-            const u = 1 - t;
-            const next: Vec = if (i == n) p2 else .{
-                .x = u * u * p0.x + 2 * u * t * c.x + t * t * p2.x,
-                .y = u * u * p0.y + 2 * u * t * c.y + t * t * p2.y,
-            };
-            self.line(previous, next);
-            previous = next;
-        }
+        flatten(self, p0, c, p2);
     }
 
     /// Adds one edge, split at every row it crosses.
@@ -513,3 +625,117 @@ const Difference = struct {
         self.texels += a.len;
     }
 };
+
+test "a distance field is the signed distance to a square, 128 on its edge" {
+    const gpa = testing.allocator;
+    // A 20-pixel square at scale 1: its field is 36 wide with the spread.
+    const square = [_]font.Point{ .{ .x = 0, .y = 0, .on_curve = true }, .{ .x = 20, .y = 0, .on_curve = true }, .{ .x = 20, .y = 20, .on_curve = true }, .{ .x = 0, .y = 20, .on_curve = true } };
+    const contours = [_]font.Contour{.{ .first_point = 0, .points = 4 }};
+    const glyph: font.Glyph = .{ .advance = 0, .lsb = 0, .x_min = 0, .y_min = 0, .x_max = 20, .y_max = 20, .contours = 1 };
+    const p = placeDistance(glyph, 1);
+    try testing.expectEqual(Placement{ .left = -8, .top = -28, .width = 36, .height = 36 }, p);
+    var out: [36 * 36]u8 = undefined;
+    try distanceField(gpa, .{ .contours = &contours, .points = &square }, 1, p, &out);
+    // Row 18 crosses the square's middle. Column 8 is the first inside: its centre is half a
+    // pixel in, so 128 + 0.5 · 16 = 136; the column before is half a pixel out, 120.
+    const row = out[18 * 36 ..][0..36];
+    try testing.expectEqual(@as(u8, 120), row[7]);
+    try testing.expectEqual(@as(u8, 136), row[8]);
+    // Column 0 is seven and a half pixels out, near the bottom of the range; ten in is past the
+    // top, and clamps.
+    try testing.expectEqual(@as(u8, 8), row[0]);
+    try testing.expectEqual(@as(u8, 255), row[18]);
+    // The opposite winding is the same shape to non-zero: a reversed square is still inside.
+    const rev = [_]font.Point{ square[3], square[2], square[1], square[0] };
+    var again: [36 * 36]u8 = undefined;
+    try distanceField(gpa, .{ .contours = &contours, .points = &rev }, 1, p, &again);
+    try testing.expectEqualSlices(u8, &out, &again);
+    try testing.expectError(error.WrongSize, distanceField(gpa, .{ .contours = &contours, .points = &square }, 1, p, out[0..10]));
+    try testing.expectEqual(Placement{}, placeDistance(.{ .advance = 300, .lsb = 0 }, 1));
+}
+
+/// The two corpora's text: printable ASCII and Latin-1's letters, composites included.
+const distance_corpus = blk: {
+    var cps: [94 + 12]u21 = undefined;
+    for (0..94) |i| cps[i] = @intCast(33 + i);
+    const extra = [_]u21{ 0xC0, 0xC9, 0xCE, 0xD5, 0xDC, 0xDF, 0xE6, 0xF8, 0xF1, 0xE7, 0xFF, 0x20AC };
+    for (extra, 0..) |c, i| cps[94 + i] = c;
+    break :blk cps;
+};
+
+/// Thresholds every corpus glyph's field at its base size against the coverage rasterizer's
+/// glyph at the same size, and returns the corpus's hash. Every texel the two disagree on is
+/// within a pixel of the outline; the hashes of "A", "V" and "g" are written to `pins`.
+fn thresholdCorpus(ttf: []const u8, pins: *[3]u64) !u64 {
+    const gpa = testing.allocator;
+    const sfnt = @import("sfnt.zig");
+    var failure: sfnt.ParseFailure = undefined;
+    var compiled = try sfnt.compile(gpa, ttf, &failure);
+    defer compiled.deinit(gpa);
+    const ffnt = try font.write(gpa, compiled.description());
+    defer gpa.free(ffnt);
+    var f = try font.read(gpa, ffnt);
+    defer f.deinit(gpa);
+
+    const scale = @as(f32, @floatFromInt(distance_size)) / @as(f32, @floatFromInt(f.metrics.units_per_em));
+    const s: usize = distance_spread;
+    var hash: std.hash.Wyhash = .init(0);
+    var coverage: std.ArrayList(u8) = .empty;
+    defer coverage.deinit(gpa);
+    var field: std.ArrayList(u8) = .empty;
+    defer field.deinit(gpa);
+    var disagreeing: usize = 0;
+    var edge: usize = 0;
+    for (distance_corpus) |cp| {
+        const glyph = f.glyphFor(cp);
+        const cover_at = place(f.glyph(glyph), scale, 0, 0);
+        const field_at = placeDistance(f.glyph(glyph), scale);
+        try coverage.resize(gpa, cover_at.texels());
+        try field.resize(gpa, field_at.texels());
+        try rasterize(gpa, f.outline(glyph), scale, 0, 0, cover_at, coverage.items);
+        try distanceField(gpa, f.outline(glyph), scale, field_at, field.items);
+        for (0..field_at.height) |row| for (0..field_at.width) |column| {
+            const v = field.items[row * field_at.width + column];
+            const inside_box = row >= s and column >= s and row < s + cover_at.height and column < s + cover_at.width;
+            const covered = inside_box and coverage.items[(row - s) * cover_at.width + (column - s)] >= distance_edge;
+            const thresholded = v >= distance_edge;
+            // Within one pixel of the edge is 16 levels of the field either side of 128.
+            const near = @abs(@as(i32, v) - distance_edge) <= 16;
+            if (near) edge += 1;
+            if (covered != thresholded) {
+                disagreeing += 1;
+                if (!near) {
+                    std.debug.print("U+{X:0>4} texel {d},{d}: field {d}, coverage says {}\n", .{ cp, column, row, v, covered });
+                    return error.TestUnexpectedResult;
+                }
+            }
+        };
+        const one = std.hash.Wyhash.hash(0, field.items);
+        switch (cp) {
+            'A' => pins[0] = one,
+            'V' => pins[1] = one,
+            'g' => pins[2] = one,
+            else => {},
+        }
+        hash.update(std.mem.asBytes(&field_at));
+        hash.update(field.items);
+    }
+    // A disagreement is the coverage's half-covered texel against the field's centre sample,
+    // and those are few among the texels along the edge.
+    try testing.expect(disagreeing * 10 < edge);
+    return hash.final();
+}
+
+test "Go Regular's distance glyphs threshold to its coverage within a texel, and are pinned" {
+    var pins: [3]u64 = undefined;
+    const corpus = try thresholdCorpus(@embedFile("testdata/fonts/Go-Regular.ttf"), &pins);
+    try testing.expectEqual([3]u64{ 11065619004914086733, 15631844270378018949, 9489723310887605127 }, pins);
+    try testing.expectEqual(@as(u64, 16766655072268912446), corpus);
+}
+
+test "Roboto Slab's distance glyphs threshold to its coverage within a texel, and are pinned" {
+    var pins: [3]u64 = undefined;
+    const corpus = try thresholdCorpus(@embedFile("roboto_slab_ttf"), &pins);
+    try testing.expectEqual([3]u64{ 4756795899893061709, 4041573636240515646, 12232230731847282584 }, pins);
+    try testing.expectEqual(@as(u64, 9762471764949897964), corpus);
+}

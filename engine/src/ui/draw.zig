@@ -55,6 +55,9 @@ pub const TextCommand = struct {
     /// How the walker wraps and aligns it, exactly as the kernel measured it (`game-ui.md` §3):
     /// passed through to `render2d.TextOptions`, never recomputed.
     wrap: Wrap = .{},
+    /// Drawn from distance glyphs whatever its size (`game-ui.md` §11.2): text whose scale
+    /// changes every frame, such as an anchored label's, set while `DrawList.distance` is.
+    distance: bool = false,
 };
 
 /// An image, as the caller numbers them. Opaque to the kernel: what number means which
@@ -160,6 +163,8 @@ pub const DrawList = struct {
     /// scope looks (`Context.beginDisabled`): the kernel fades what it is told to draw, and
     /// the style says how far.
     fade: f32 = 1,
+    /// Marks every text recorded while it is set as `distance` (`ui.beginAnchored`).
+    distance: bool = false,
     /// Every popup and tooltip scope begun this frame, in the order begun, which is their
     /// paint order within a layer. Kept between frames for their capacity.
     scopes: std.ArrayList(Scope) = .empty,
@@ -185,6 +190,7 @@ pub const DrawList = struct {
         self.text_bytes.clearRetainingCapacity();
         self.clip_stack.clearRetainingCapacity();
         self.fade = 1;
+        self.distance = false;
         self.used_scopes = 0;
         self.open_len = 0;
     }
@@ -215,6 +221,18 @@ pub const DrawList = struct {
         scope.clips.clearRetainingCapacity();
         self.open_len -= 1;
         return true;
+    }
+
+    /// Records into the base from now until `resumeScopes`, whatever popups are open, and
+    /// returns what `resumeScopes` needs: how an anchored label stays under every popup.
+    pub fn suspendScopes(self: *DrawList) u32 {
+        const open = self.open_len;
+        self.open_len = 0;
+        return open;
+    }
+
+    pub fn resumeScopes(self: *DrawList, open: u32) void {
+        self.open_len = open;
     }
 
     /// How many scopes are open: zero while recording into the base.
@@ -320,7 +338,7 @@ pub const DrawList = struct {
         if (text.len == 0) return;
         const ref = try self.intern(gpa, text);
         try self.out().append(gpa, .{
-            .text = .{ .at = at, .text = ref, .color = self.faded(color), .scale = scale, .wrap = wrap },
+            .text = .{ .at = at, .text = ref, .color = self.faded(color), .scale = scale, .wrap = wrap, .distance = self.distance },
         });
     }
 

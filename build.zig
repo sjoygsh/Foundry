@@ -439,12 +439,19 @@ pub fn build(b: *std.Build) void {
     //
     // Metal only, for the same reason as the sandbox's: `xcrun` is a macOS toolchain and a
     // null build must not require Xcode to exist.
+    // The second distance-glyph corpus (`game-ui.md` §11.1): the sandbox's Roboto Slab, its one
+    // copy in the tree, read by `asset`'s tests and embedded in nothing else.
+    modules.get("asset").?.addAnonymousImport("roboto_slab_ttf", .{ .root_source_file = b.path("samples/sandbox/content/fonts/slab.ttf") });
+
     if (rhi_backend == .metal) {
         modules.get("render2d").?.addAnonymousImport("sprite_metallib", .{
             .root_source_file = metalLibrary(b, "sprite", &.{"engine/src/render2d/shaders/sprite.metal"}),
         });
         modules.get("render2d").?.addAnonymousImport("glyph_metallib", .{
             .root_source_file = metalLibrary(b, "glyph", &.{"engine/src/render2d/shaders/glyph.metal"}),
+        });
+        modules.get("render2d").?.addAnonymousImport("glyph_sdf_metallib", .{
+            .root_source_file = metalLibrary(b, "glyph_sdf", &.{"engine/src/render2d/shaders/glyph_sdf.metal"}),
         });
         modules.get("render3d").?.addAnonymousImport("unlit_metallib", .{
             .root_source_file = metalLibrary(b, "unlit", &.{"engine/src/render3d/shaders/unlit.metal"}),
@@ -1645,7 +1652,7 @@ pub fn build(b: *std.Build) void {
         if (std.mem.eql(u8, spec.name, "abi")) {
             b.step("abi-test", "Run the public ABI agreement, refusal and caller-context tests").dependOn(&run.step);
         }
-        if (std.mem.eql(u8, spec.name, "asset") or std.mem.eql(u8, spec.name, "author") or std.mem.eql(u8, spec.name, "physics3d") or std.mem.eql(u8, spec.name, "anim") or std.mem.eql(u8, spec.name, "particles") or std.mem.eql(u8, spec.name, "nav") or std.mem.eql(u8, spec.name, "scene") or std.mem.eql(u8, spec.name, "debug") or std.mem.eql(u8, spec.name, "ui")) {
+        if (std.mem.eql(u8, spec.name, "asset") or std.mem.eql(u8, spec.name, "author") or std.mem.eql(u8, spec.name, "physics3d") or std.mem.eql(u8, spec.name, "anim") or std.mem.eql(u8, spec.name, "particles") or std.mem.eql(u8, spec.name, "nav") or std.mem.eql(u8, spec.name, "scene") or std.mem.eql(u8, spec.name, "debug") or std.mem.eql(u8, spec.name, "ui") or std.mem.eql(u8, spec.name, "render2d")) {
             b.step(b.fmt("{s}-test", .{spec.name}), b.fmt("Run the {s} unit tests", .{spec.name})).dependOn(&run.step);
         }
         if (std.mem.eql(u8, spec.name, "input")) {
@@ -1961,6 +1968,7 @@ fn vulkanGraph(
     const sprite_vertex = vulkanShaderStage(b, checker, "sprite-vertex", "engine/src/render2d/shaders/sprite.vert.glsl", "vert", "sprite_vertex");
     const sprite_fragment = vulkanShaderStage(b, checker, "sprite-fragment", "engine/src/render2d/shaders/sprite.frag.glsl", "frag", "sprite_fragment");
     const glyph_fragment = vulkanShaderStage(b, checker, "glyph-fragment", "engine/src/render2d/shaders/glyph.frag.glsl", "frag", "glyph_fragment");
+    const glyph_sdf_fragment = vulkanShaderStage(b, checker, "glyph-sdf-fragment", "engine/src/render2d/shaders/glyph_sdf.frag.glsl", "frag", "glyph_sdf_fragment");
     const quad_vertex = vulkanShaderStage(b, checker, "quad-vertex", "samples/sandbox/shaders/quad.vert.glsl", "vert", "quad_vertex");
     const quad_fragment = vulkanShaderStage(b, checker, "quad-fragment", "samples/sandbox/shaders/quad.frag.glsl", "frag", "quad_fragment");
     const unlit_vertex = vulkanShaderStage(b, checker, "unlit-vertex", "engine/src/render3d/shaders/unlit.vert.glsl", "vert", "unlit_vertex");
@@ -1991,6 +1999,7 @@ fn vulkanGraph(
     render2d_module.addAnonymousImport("sprite_vertex_spirv", .{ .root_source_file = sprite_vertex });
     render2d_module.addAnonymousImport("sprite_fragment_spirv", .{ .root_source_file = sprite_fragment });
     render2d_module.addAnonymousImport("glyph_fragment_spirv", .{ .root_source_file = glyph_fragment });
+    render2d_module.addAnonymousImport("glyph_sdf_fragment_spirv", .{ .root_source_file = glyph_sdf_fragment });
     render3d_module.addAnonymousImport("unlit_vertex_spirv", .{ .root_source_file = unlit_vertex });
     render3d_module.addAnonymousImport("unlit_color_vertex_spirv", .{ .root_source_file = unlit_color_vertex });
     render3d_module.addAnonymousImport("unlit_uv_vertex_spirv", .{ .root_source_file = unlit_uv_vertex });

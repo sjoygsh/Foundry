@@ -1663,3 +1663,117 @@ Two first came out as compile errors and were redone.
 - **Checks:** `zig fmt`, all four `check` variants and `fdt-check`.
 - **Runs:** the four samples' headless runs, `editor-workflow` and `editor-smoke`.
 - **Suites:** `sandbox3d-test` 83/84, `court-test` 100/102, `integration-test` 184/187.
+
+## Resolution — Step 9: distance glyphs and anchored widgets, on Metal (2026-11-20)
+
+**What exists now:**
+- **The generator, in `asset/raster.zig`:**
+  - `distanceField(scratch, outline, scale, placement, out)` and `placeDistance(glyph, scale)`,
+    with the constants `distance_size` (48), `distance_spread` (8) and `distance_edge` (128).
+  - Each texel is the distance from its centre to the flattened outline, positive inside by
+    non-zero winding at the centre, stored as `128 + d · 128 / 8` clamped to a byte.
+  - The contour walk is now one function, `walk`, shared with the coverage rasterizer, which
+    hands either one lines and quadratics. So both read TrueType's points one way. Go
+    Regular's coverage pin did not move.
+- **Distance pages, in `render2d/glyphs.zig`:** `glyphs.Kind` (`coverage`, `distance`) is in
+  the cache key.
+  - A page takes its kind from its first glyph and loses it when cleared; a page is never
+    mixed.
+  - `Cache.lookupDistance(font, glyph)` keys at `distance_size` alone, so every size shares one
+    field.
+- **The pipeline:** `glyph_sdf`, as `glyph_sdf.metal` and `glyph_sdf.frag.glsl`, with the SPIR-V
+  profile `glyph_sdf_fragment`. It uses the sprite vertex and the glyph pipeline's layout and
+  group, and `batch.Pipeline` gains `glyph_sdf`. The shader turns distance into coverage with a
+  smoothstep half a screen pixel either side of 128/255, its width from `fwidth`, and needs no
+  new uniform.
+- **When text takes it:** above `Config.distance_above` (72 px by default), or whenever
+  `TextOptions.distance` is set.
+  - **Placement:** a field's quad is its base-size box magnified to the drawn size, about the
+    same pen and baseline the coverage walk places.
+  - **Measuring is unchanged:** `measureFace` walks the same advances either way.
+- **The flag through the UI:** `ui.TextCommand.distance` is set while `DrawList.distance` is,
+  and `app`'s walker passes it to `TextOptions.distance`.
+- **`ui.beginAnchored(ctx, id, point, scale)` and `endAnchored`:**
+  - **Position:** a vertical region whose contents are centred on `point`, their bottom on it.
+  - **Scale:** the style's text scale, line height, padding, spacing and separator are
+    multiplied by `scale`, and its text carries `distance`.
+  - **Layer:** it records into the base layer even when described inside a popup
+    (`DrawList.suspendScopes`).
+  - **No input:** what it holds takes no input and no focus (`Context.anchored_depth`).
+- **Test plumbing:** `asset.test_fonts.go_regular` exposes the font for other modules' tests.
+  Roboto Slab reaches `asset`'s tests as the anonymous import `roboto_slab_ttf`, its one copy
+  in the tree. `zig build render2d-test` is new.
+
+**Sharpened in the design:**
+- **The sign is winding at the centre.** §11.1 said "the coverage rasterizer's own non-zero
+  winding". The field counts edge crossings to the right of each texel centre, by the
+  half-open rule, which is the non-zero rule the rasterizer's signed areas fill by, applied at a
+  point. An outline and its reverse give the same field.
+- **An anchored region is centred by what it drew last frame.** A cursor region grows down from
+  its top and gives each row its whole width, so neither its size nor its placed extent says
+  where its ink is.
+  - **What it keeps:** the box of the commands it recorded, its text measured as the kernel
+    measured it to draw it, stored in its widget state (`State.extent`).
+  - **The first frame:** with no box yet, it is described invisible, rather than in the wrong
+    place for a frame.
+- **"Never focusable" is "never interactive":** a control described inside an anchored region
+  is inert, as in a disabled scope, but not faded. An anchored region is for labels.
+- **What the threshold proof holds:** a texel where the thresholded field and the coverage
+  glyph disagree is within one pixel of the outline (16 levels of 128). Disagreements are under
+  a tenth of the texels along the edge, over printable ASCII and twelve Latin-1 letters,
+  composites included, in both fonts.
+- **A magnified frame differs from a rasterized one at corners.** One channel of distance
+  rounds a corner when magnified. "AV" at 120 px, magnified 2.5 times, against the same text
+  rasterized at 120: on Metal, 16 pixels of 25,600 differ by more than half the range (the A's
+  apex, where its bar meets its legs, the V's top corners), and the mean is 0.4/255. That is
+  the trade ADR-0098 accepted; small text never takes this path.
+
+**Exit, proved:**
+- **The threshold proof:** for Go Regular and Roboto Slab, every disagreement is within a texel
+  of the edge, and the per-glyph hashes of "A", "V" and "g" and each corpus's hash are pinned.
+  A square's field is checked to the level, its reverse winding is the same field, and a wrong
+  size is refused.
+- **The pages:** a field is generated once at the base size, on a page of its own kind, equal to
+  `distanceField`'s output. A full array of one kind drops the other and clears for it the next
+  frame.
+- **The renderer:** at 72 px text is coverage; at 96 and 200 px, and at 24 px with the flag, it
+  is the one field per glyph in one `glyph_sdf` batch.
+- **The pinned frame:** a magnified "AV" reads back its frame on Metal, pinned
+  `0x4e295b6a2c104668`, and matches coverage at its size within the bounds above.
+- **The walker:** a text command marked `distance` draws by `glyph_sdf` in a real face, and an
+  unmarked one by `glyph` (`engine/tests/ui_theme.zig`).
+- **Anchored:** a label is centred above its point, scaled, carries `distance`, follows its
+  point, is invisible on its first frame, takes no input or focus, and stays in the base layer
+  from inside a popup.
+
+**Not yet:** `glyph_sdf.frag.glsl` compiles and validates under its profile, and is run on
+Windows/Vulkan at Step 12 with its frame compared to Metal's. The 0.5 ms generation budget is
+measured by the sandbox's timing line at Step 11. No host draws an anchored label until the
+court (Step 10) and the sandbox (Step 11).
+
+**Guards broken, each failing:**
+Twenty, run against `asset-test`, `render2d-test` on null and on Metal, `integration-test`
+and `ui-test`:
+- **The generator:** the sign ignoring winding; the distance to segments' ends only; the
+  wrong spread scale; a vertex on the ray counted twice; no spread margin; a box cull too
+  eager.
+- **The pages:** pages of mixed kinds, and a key without its kind. That one at first passed,
+  because the test looked coverage up at 32 px; it now does so at the base size, the one size
+  where only the kind separates the two.
+- **The renderer:** no size threshold; the flag ignored; a field not magnified (Metal); fields
+  drawn by the coverage pipeline; the shader's edge moved (Metal).
+- **The walker:** the flag dropped.
+- **Anchored:** not centred; its bottom not on the point; its first frame shown; its text not
+  marked distance; it interacting; it recording into the popup. The last two at first passed,
+  because the test never opened its popup, so its block never ran; it now opens it and checks
+  it ran.
+
+One first came out as a compile error and was redone.
+
+**Bar:**
+- **Tests:** null 3,426/3,436 (ten skips), Metal 3,441/3,462 (21 skips), `ui-test` 181/181,
+  `render2d-test` 171/171.
+- **Checks:** `zig fmt`, all four `check` variants and `fdt-check`; for the new shader, both
+  `vulkan-check`s and the three Vulkan `check`s (Windows, Linux, Windows ReleaseSafe).
+- **Runs:** the four samples' headless runs, `editor-workflow` and `editor-smoke`.
+- **Suites:** `sandbox3d-test` 83/84, `court-test` 100/102, `integration-test` 185/188.

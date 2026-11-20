@@ -127,6 +127,11 @@ pub const TextOptions = struct {
     /// Offsets are whole font pixels, rounded down, so every glyph stays on the pixel grid it
     /// was rasterized for and no line leaves its box.
     alignment: Alignment = .left,
+    /// Draws a face's glyphs from distance fields whatever the size (`game-ui.md` §11.2), for
+    /// text whose scale changes every frame and would otherwise rasterize a size a frame.
+    /// Above `Config.distance_above` pixels a face takes that path anyway. Bitmap text has no
+    /// distance path and ignores it.
+    distance: bool = false,
 };
 
 pub const Alignment = enum { left, center, right };

@@ -29,6 +29,7 @@
 //!
 //! Design: `docs/design/ui.md`
 
+pub const anchored = @import("anchored.zig");
 pub const box = @import("box.zig");
 pub const context = @import("context.zig");
 pub const controls = @import("controls.zig");
@@ -179,6 +180,11 @@ pub const Entering = popup.Entering;
 pub const beginEnter = popup.beginEnter;
 pub const endEnter = popup.endEnter;
 
+// Labels over the world at a point the game projects (`game-ui.md` §11.3, ADR-0098).
+pub const beginAnchored = anchored.beginAnchored;
+pub const endAnchored = anchored.endAnchored;
+pub const Anchored = anchored.Anchored;
+
 /// Step a game's own value toward `target` over `seconds` by this frame's `Input.dt`, a HUD
 /// counter's pulse for example. `Context.animateFrom` names a start.
 pub fn animate(ctx: *Context, id_: Id, target: f32, seconds: f32, ease: Ease) f32 {
@@ -186,6 +192,7 @@ pub fn animate(ctx: *Context, id_: Id, target: f32, seconds: f32, ease: Ease) f3
 }
 
 test {
+    _ = anchored;
     _ = box;
     _ = context;
     _ = controls;
