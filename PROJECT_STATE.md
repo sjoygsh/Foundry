@@ -1,7 +1,12 @@
 # Foundry Project State
 
 **Last updated:** 2026-11-20
-**Current handoff: M44 Step 12 of 13 is done (Windows/Vulkan). Stop before Step 13**, M44's close (`docs/design/game-ui.md` §15): ADRs 0096–0098 to Accepted, CLAUDE.md, the roadmap, the tag, and the PC's M44 clone and scratch deleted. M42's and M43's tags are not pushed. After M44, M45 resumes at its Step 10.
+**Current handoff: M44 is complete (2026-11-20, tag `m44`, not pushed). Stop before M45 Step 10**, which resumes the parked input milestone (ADR-0091, `docs/design/input.md`): its Linux step. M42's, M43's and M44's tags are not pushed; `origin/main` is still at M41's close.
+
+**M44 Step 13 is done (2026-11-20): M44 closed.** Game screens are content (`foundry:ui_layout`, run by `ui.Screen`), with focus by `Nav` intents, layers, motion, multi-line editing, wrapping and distance glyphs (ADR-0096–0098, implemented), proved on macOS/Metal and Windows/Vulkan, the court played by its owner.
+- **Documents:** dated notes resolve `ui.md` §3/§5/§6/§14/§15, ADR-0024's revisit, ADR-0041's decision 5, `text.md` §14, `input.md` §15 and `render2d.md`'s text pipelines. `CLAUDE.md` §4.1, §4.3 and §9, the roadmap (M44 done; M46, M48, M104, M122, M139, M144, M145 and M146 gain M44's items), `AGENTS.md`'s runs and the design index are updated.
+- **Cleanup:** the PC's `Foundry-m44` clone and `m44` scratch are deleted by exact path; the Mac's scratch is cleared.
+- **Bar:** no code changed; Step 12's stands.
 
 **M44 Step 12 is done (2026-11-20): Windows/Vulkan** (ADR-0098).
 - **The distance shader's width** now comes from the geometry (16/255 a texel times the texels a pixel spans), not from `fwidth` of the filtered sample, which the A750 rounds. Vulkan had differed from Metal by up to 99/255 on 42 pixels; now within 3/255 everywhere. Metal is re-pinned at `0xc1314e1926f786c4`, and matches coverage more closely (6 far pixels, from 16).

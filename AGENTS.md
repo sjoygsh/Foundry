@@ -605,6 +605,24 @@ Run them when `anim`, `scene.animation`, `asset.Rigs`, a machine or either sampl
   - Frame work on the court's win: p95 1.99 ms on the M5 at 28 px, and 0.66 ms on the i3/Arc at
     14 px, against 16.67 ms.
 
+- **M44's game UI.** Run them when `ui`'s focus, layers, motion, editing, box layout or `Screen`,
+  `foundry:ui_layout`, the text walk's wrapping, the distance generator, `glyph_sdf`, or either
+  sample's screens change.
+  - `zig build ui-test` and `zig build render2d-test` run those modules alone.
+  - **The distance frame,** a magnified "AV", is within 3/255 a channel of Metal's
+    (`render2d/testdata/distance_frame.gray`) and pinned on Metal and Vulkan. So is the
+    wrapped paragraph's frame.
+  - **The court's `menus` script** (`FOUNDRY_COURT_PLAY=menus`) goes through every screen and
+    both questions by presses. It prints `layout court:layouts.<name>: N missing, N unused` for
+    each, and fails on any missing binding. `FOUNDRY_COURT_PACKAGES=compact:content` lays the
+    options out in two columns with no code change.
+  - **The options screen's timing line,** `cost ui.options`, is read paced. Its budget is
+    0.25 ms on the M5 and 0.5 ms on the A750, revised in Step 10 because the paced loop's
+    clock-down reads 11 µs of work as 0.10 to 0.15 ms.
+  - **The sandbox's text panel** fails a frame-budgeted run that rasterizes a glyph after its
+    first 60 frames. `cost distance glyph`, timed on the panel's first frame, has a budget of
+    0.5 ms on the M5.
+
 On the Windows target, `scripts/m31/windows.ps1` runs M30's and M31's, with M31's court runs,
 `scripts/m32/windows.ps1` runs M32's, with both samples' navigation runs,
 `scripts/m33/windows.ps1` runs M33's, with the crowd, `marsh` and the warden's endings, and
@@ -619,7 +637,7 @@ runs M39's: the tour at four cascades and at one, the yard's five budget runs an
 room's six runs and the court's endings with every beacon casting, and
 `scripts/m41/windows.ps1` runs M41's: the tour with environments on and off, the room's, the
 orbit's and the yard's budget runs, and the court's endings under its night, and
-`scripts/m42/windows.ps1` runs M42's: the same with tones in place of environments, and `scripts/m43/windows.ps1` runs M43's: the suites with the glyph readbacks, the court's endings in its font and with `serif`, and the sandbox's text panel. The Mac compares the install's
+`scripts/m42/windows.ps1` runs M42's: the same with tones in place of environments, and `scripts/m43/windows.ps1` runs M43's: the suites with the glyph readbacks, the court's endings in its font and with `serif`, and the sandbox's text panel, and `scripts/m44/windows.ps1` runs M44's: the suites with the distance and paragraph readbacks, the court's `menus` with and without `compact`, the sandbox's 900 frames, and its notes driven by real keys and clicks through the Windows clipboard. M44's `-setup.ps1` also lays a tar of uncommitted files over the checkout and prints each file's hash. The Mac compares the install's
 content hashes with its own. Each milestone's `-setup.ps1` clones and checks out
 unpushed commits from a bundle, and its `-launch.ps1` runs the desktop half from the scheduled
 task.

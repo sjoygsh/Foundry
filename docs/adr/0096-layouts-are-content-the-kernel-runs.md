@@ -1,6 +1,6 @@
 # ADR-0096: A screen's layout is content, and the kernel runs it
 
-**Status:** Accepted 2026-11-19, when the owner asked for M44 Step 1
+**Status:** Accepted 2026-11-19, when the owner asked for M44 Step 1; implemented in M44 (2026-11-20, tag `m44`)
 **Date:** 2026-11-19
 **Informed by:** ADR-0024, ADR-0041, ADR-0020, ADR-0021, `docs/design/game-ui.md` §9–§10,
 `docs/design/ui.md` §3 and §14

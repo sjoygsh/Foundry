@@ -1,6 +1,6 @@
 # ADR-0097: Focus, layers and motion are kernel state, fed by intents and a given time
 
-**Status:** Accepted 2026-11-19, when the owner asked for M44 Step 1
+**Status:** Accepted 2026-11-19, when the owner asked for M44 Step 1; implemented in M44 (2026-11-20, tag `m44`)
 **Date:** 2026-11-19
 **Informed by:** ADR-0024, ADR-0041, ADR-0087, ADR-0092, ADR-0013, `docs/design/game-ui.md` §4–§6,
 `docs/design/ui.md` §4 and §14, `docs/design/input.md` §15

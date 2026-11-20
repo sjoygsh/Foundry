@@ -240,3 +240,15 @@ stands. They are implemented in M14.
   injected rather than called back into `render2d`, and the walker is still the one place that
   knows both vocabularies. This is the additive kind of change this record allows, not the
   rewrite it names as its revisit.
+
+## Note — 2026-11-20, M44 closed: the game widget layer used the kernel
+
+This record's third revisit asked whether the game widget layer could use this kernel without
+changing it. M44 ([`game-ui.md`](../design/game-ui.md), ADR-0096 to ADR-0098) is that layer, and
+it could. Everything it added is additive:
+- focus, `Nav` intents, layers, motion stepped by a given `dt`, and editing are kernel state;
+- the box layout and `ui.Screen` run a plain `ui.Layout` value;
+- text commands gain a wrap and a distance mark.
+
+The kernel still sees no renderer, no content and no device, and the walker is still the one
+place that knows both vocabularies. "One kernel, two widget sets" stands.

@@ -511,7 +511,7 @@ once it exists — so a failed read, decode, allocation or upload leaves the old
 
 Text is not a separate pipeline. A glyph is a sprite from the font's texture, so text goes
 through the same batcher, the same sort key and the same draw call as everything else. Text
-and sprites in the same layer with the same atlas are one draw call.
+and sprites in the same layer with the same atlas are one draw call. *(2026-11-20, M44 closed: a scalable face has two pipelines of its own. `glyph` draws coverage at the size drawn. `glyph_sdf` draws single-channel distance glyphs, one 48-pixel field per glyph in the same page array, magnified, for text above `Config.distance_above` (72 px) or marked `TextOptions.distance`. Its smoothing width is a screen pixel taken from the geometry, so Metal and Vulkan agree within 3/255 ([`game-ui.md`](game-ui.md) §11, ADR-0098). Bitmap text still goes through the sprite path.)*
 
 **M2 supports fixed-grid bitmap fonts only**:
 

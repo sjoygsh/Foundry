@@ -1,6 +1,6 @@
 # Design: M44 — Game UI: layouts as content, focus and layers, and text that wraps
 
-**Status:** Accepted 2026-11-19, when the owner asked for Step 1, with §14 as written. Each step's Resolution follows §16.
+**Status:** Complete 2026-11-20, tag `m44`. Accepted 2026-11-19, when the owner asked for Step 1, with §14 as written. Each step's Resolution follows §16.
 **Date:** 2026-11-19
 **Baseline:** `52263cd`, tag `m43`. M0–M43 are complete; M45 is parked after its Step 9
 (ADR-0091), resuming at its Step 10 after M44 closes.
@@ -9,16 +9,16 @@
   kernel stays at L1, layout stays code, until now), ADR-0087 (actions are content, evaluated
   from the snapshot), ADR-0094 and ADR-0095 (fonts are Foundry's, glyphs on demand in pages),
   ADR-0006, ADR-0020, ADR-0021 (content and its format) and ADR-0013 constrain it.
-- [ADR-0096](../adr/0096-layouts-are-content-the-kernel-runs.md) (proposed): a screen's layout
+- [ADR-0096](../adr/0096-layouts-are-content-the-kernel-runs.md) (accepted, implemented): a screen's layout
   is a content record, `foundry:ui_layout`. It is a flat list of named nodes that `app` resolves
   into a plain `ui.Layout` value, and the kernel lays it out and runs it every frame. Its widget
   ids are derived from the layout's content ID and a node's name. A game binds values and reads
   results by node name. Code layouts stay as they are.
-- [ADR-0097](../adr/0097-focus-layers-and-motion-are-kernel-state.md) (proposed): the kernel
+- [ADR-0097](../adr/0097-focus-layers-and-motion-are-kernel-state.md) (accepted, implemented): the kernel
   owns focus order, directional navigation from intents the host gives it (never keys or
   actions), three draw and input layers with popups, modals and tooltips, double-click from the
   platform's click count, and transitions stepped by a time the caller supplies.
-- [ADR-0098](../adr/0098-text-wraps-in-one-walk-and-distance-glyphs-magnify-it.md) (proposed):
+- [ADR-0098](../adr/0098-text-wraps-in-one-walk-and-distance-glyphs-magnify-it.md) (accepted, implemented):
   wrapping and alignment belong to the one text walk that both measures and draws. Text drawn
   far larger than its raster, or at a scale that changes every frame, uses signed-distance
   glyphs. Foundry generates them from the same outlines, into pages of the same array.
@@ -2020,3 +2020,58 @@ The two failed runs were rerun alone into a fresh evidence folder, and passed.
 **Left on the PC for Step 13 to delete, by exact path:** `%USERPROFILE%\src\Foundry-m44` and
 `%USERPROFILE%\m44`, the latter with a read-only ACL on `out\relocated` (reset with icacls
 first).
+
+## Resolution — Step 13: Close M44 (2026-11-20)
+
+**M44 is complete, tag `m44`.** Game screens are content:
+- `foundry:ui_layout` describes them, and `ui.Screen` runs them by node name through a two-pass
+  box layout.
+- Focus moves by `Nav` intents a host fills from actions, and popups, modals and tooltips sit in
+  layers above the base.
+- Motion steps by a given `dt`, and text fields and areas edit many lines with selection, undo
+  and the clipboard.
+- Text wraps and aligns in the one walk that measures and draws, and magnifies from distance
+  glyphs.
+
+The court's five screens run from layouts, and `compact` rearranges its options with no code.
+The sandbox wraps, edits and magnifies text in its panel. Both run on macOS/Metal and
+Windows/Vulkan, and the owner played the court.
+
+**The documents, each by a dated note:**
+- **`ui.md`:**
+  - §3: content ids are derived from a layout's ID, never equal to one;
+  - §5: the box layout beside the regions;
+  - §6: layers, and the wrap and distance marks;
+  - §14: keyboard navigation, multi-line editing and content ids, each answered, and the press
+    already inside a control given to M139;
+  - §15: what is built, and every other item's owner.
+- **ADR-0024:** its third revisit tested, and "one kernel, two widget sets" stands.
+- **ADR-0041:** decision 5's three open items answered, and its revisit's "animation" answered
+  by theme v3.
+- **`text.md` §14, `input.md` §15 and `render2d.md`'s text section:** done, and the distance
+  pipeline described.
+
+**Records:**
+- ADR-0096 to ADR-0098 are marked implemented, in their status lines and in `CLAUDE.md` §4.1.
+- `CLAUDE.md` §4.3 gains `platform`'s clipboard and click count, `ui`'s focus, layers, motion,
+  editing, box layout and `Screen`, `asset`'s `foundry:ui_layout` and distance fields, and
+  `render2d`'s wrapping and `glyph_sdf`. §9's row names M44 done.
+- **The roadmap:** M44 is done. §16's items are in their owners' rows:
+  - M46: string tables in layouts;
+  - M48: the table;
+  - M104: editor-wide undo;
+  - M122: multi-channel distance fields;
+  - M139: the press already inside a control;
+  - M144: UI depth-tested in the 3D world;
+  - M145: justified and bidirectional text, hyphenation and breaking without spaces;
+  - M146: the focus list read aloud.
+  - M114 already named the visual layout editor.
+- **`AGENTS.md`** gains M44's runs and `scripts/m44/windows.ps1`, and the design index names M44
+  complete.
+
+**Cleanup:**
+- **The PC:** `%USERPROFILE%\src\Foundry-m44` and `%USERPROFILE%\m44` are deleted, by exact
+  path, the install's read-only ACL reset first; the scheduled task is gone.
+- **The Mac:** the session's scratch is cleared.
+
+**Bar:** no code changed, so the bar is Step 12's.

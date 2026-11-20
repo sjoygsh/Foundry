@@ -1,6 +1,6 @@
 # ADR-0098: Text wraps in the one walk, and distance glyphs magnify it
 
-**Status:** Accepted 2026-11-19, when the owner asked for M44 Step 1
+**Status:** Accepted 2026-11-19, when the owner asked for M44 Step 1; implemented in M44 (2026-11-20, tag `m44`)
 **Date:** 2026-11-19
 **Informed by:** ADR-0094, ADR-0095, ADR-0024, `docs/design/text.md` §14, `docs/design/game-ui.md`
 §3 and §11

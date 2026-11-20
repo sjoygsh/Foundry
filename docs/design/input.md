@@ -940,7 +940,9 @@ Each item names the milestone that owns it (CLAUDE.md §2, rule 17).
   flight sticks, gyro aiming, touchpads and light bars:** M146, beside "full remapping". The
   trigger that shapes them is a player who cannot use the defaults.
 - **Keyboard navigation and tab order in the widget set:** M44, which will read `menu.*`-style
-  actions rather than keys.
+  actions rather than keys. *Done 2026-11-20 (`game-ui.md` §5, ADR-0097): `app.uiNav`
+  builds the kernel's `Nav` intents from the actions a game names, and the court names its
+  `court:action.menu.*`.*
 - **Touch:** M139. **IME preedit:** M145. **Audio capture devices:** M132.
 - **A per-window motion mode:** not built, because one game window is all the engine has. If the
   editor's multi-window work (M104) needs it, it is a field change inside that milestone.

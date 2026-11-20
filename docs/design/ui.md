@@ -142,6 +142,12 @@ names the id in a log line, counts the collisions, and lets the second widget be
 still drawn** — rather than silently giving one widget's clicks to another. Drawn, because an
 inert control is easier to find than a missing one.
 
+> **2026-11-20, M44 closed ([`game-ui.md`](game-ui.md) §9, ADR-0096):** a widget a content
+> layout describes takes its id from that layout, never its words. `Id.ofContent(layout)` seeds
+> it from the layout's content ID, and each node's id is `seed.child(node_name)`, or
+> `childIndex(i)` under a repeat. The id is *derived from* a content ID and never *equal to* one,
+> so this section's rule stands: a UI id is still runtime-only and never saved.
+
 ## 4. Input, and who took it
 
 The kernel is *given* input; it never reads a device. `ui -> platform`, so it takes platform's
@@ -220,6 +226,13 @@ expressing.
 a panel's padding is `style.padding` (§7). A widget that hardcodes `20` has broken the one rule
 ADR-0024 asked the kernel to keep.
 
+> **2026-11-20, M44 closed ([`game-ui.md`](game-ui.md) §10, ADR-0096):** a second layout sits
+> beside the regions, for screens described as content. `ui.box.place` is a pure two-pass box
+> layout: each axis is measured bottom up and placed top down, widths before heights. It does
+> fit and fill by weight, align and stretch, grids, overlays, anchors, scrolls, repeats and
+> hidden nodes, and `ui.Screen` runs it each frame. The regions are unchanged, and code layouts
+> stay. The constraint solver this section refuses is still refused: the box layout is not one.
+
 ## 6. The draw list
 
 The kernel's output. A flat, ordered array of commands, in submission order, which is also
@@ -264,6 +277,15 @@ That is what makes §11's tests possible.
 > arithmetic: corners keep their size, and borders shrink in proportion when the bounds are too
 > small for them. A disabled scope, `Context.beginDisabled`, fades everything recorded inside it
 > through `DrawList.fade` (`mod-management.md`, Step 4).
+
+> **2026-11-20, M44 closed ([`game-ui.md`](game-ui.md) §4, §8, §11, ADR-0097, ADR-0098):** the
+> list is still one array in paint order. What the kernel adds, it adds in that order:
+> - **Layers:** the base, then popups, then a modal with its scrim, then tooltips. Each is
+>   recorded into a scope of its own and joined in that order at `end`, so a popup opened
+>   mid-frame still paints above the rest.
+> - **Text commands** carry an optional `Wrap` (a width and an alignment), which the walker
+>   passes to the one text walk that measures and draws, and a `distance` mark, for text drawn
+>   from distance glyphs at any size.
 
 ## 7. Style is a value
 
@@ -498,7 +520,7 @@ it corrected two Step 6 widgets.
 
 ## 14. Open questions
 
-> **2026-11-19:** M44's design, [`game-ui.md`](game-ui.md) (proposed), takes up keyboard navigation, multi-line editing and content-authored ids below.
+> **2026-11-20, M44 closed:** [`game-ui.md`](game-ui.md) answered three items below: keyboard navigation, multi-line editing and content-authored ids. Input that arrives already inside a control remains open, and it is M139's, with touch.
 
 * **Input that arrives already inside a control.** The one frame `hot` costs is invisible to a
   physical pointer, which is over a button for many frames before a person presses it. It is not
@@ -520,6 +542,10 @@ it corrected two Step 6 widgets.
 * **Keyboard navigation and tab order.** Deliberately absent from M6. It needs a notion of
   focus order that the flat id model does not have, and a debug overlay driven by a mouse does
   not need it. It is the first thing a game UI will.
+  **Answered 2026-11-20 by M44 (ADR-0097):** focus is kernel state. Focus order is the order
+  widgets are described in. Geometric navigation chooses the nearest focusable widget in the
+  pressed direction, measured from the gap between their spans. Both are driven by `Nav`
+  intents, which the host fills from actions (`app.uiNav`), never from keys.
 * **Whether the game widget layer needs commands this vocabulary does not have.** Almost
   certainly: a nine-slice for a skinned panel, an image by content ID, and a rotated or clipped
   glyph run for a stylised HUD. `Command` is a tagged union and adding a case is additive, but
@@ -529,10 +555,15 @@ it corrected two Step 6 widgets.
   implemented in M14 Step 4. A rotated glyph run is not needed yet and stays open.
 * **Multi-line text editing with selection.** Out at M6 (§15). When a game needs a dialogue
   editor or a chat box, it is a substantial subsystem, not a widget.
+  **Answered 2026-11-20 by M44 (`game-ui.md` §8):** `ui/edit.zig` is that subsystem, under
+  `textField` and `textArea`: selection by keys, pointer and double-click, undo that groups a
+  typed word, and the clipboard crossing the seam as data (`app.uiPaste` and `app.uiCopy`).
 * **Whether a game UI defined in content addresses widgets by `ContentId`.** §3 forbids a UI id
   from *being* a content id; it does not settle whether a content-authored widget's id is
   *derived* from one. That is the game widget layer's question and it should be answered there,
   with the authoring format in front of it.
+  **Answered 2026-11-20 by M44 (ADR-0096):** it is derived from one, and never equal to one (§3's
+  note).
 
 ## 15. Deliberately not here
 
@@ -542,6 +573,14 @@ it corrected two Step 6 widgets.
 > milestone in [`docs/ROADMAP.md`](../ROADMAP.md)'s intent column (its 2026-10-17 note). A
 > trigger written here still shapes that milestone's design; it no longer decides whether the
 > item is built.
+
+> **2026-11-20, M44 closed:** multi-line text editing, keyboard navigation, and animation and
+> transitions are built ([`game-ui.md`](game-ui.md)). Nine-slice and skinning were built in M14.
+> The rest have owners:
+> - docking, tables, a colour picker, drag-and-drop between widgets, and undo: M104;
+> - localisation: M46;
+> - bidirectional text: M145;
+> - accessibility: M146.
 
 Docking and floating windows. Tables with sortable, resizable columns. A colour picker. Plots
 beyond a single line. Multi-line text editing. Keyboard navigation. Animation and transitions.

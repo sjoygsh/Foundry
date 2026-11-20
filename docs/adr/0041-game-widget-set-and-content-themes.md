@@ -124,3 +124,18 @@ bitmap font. M43 ([`text.md`](../design/text.md) §8, ADR-0095) adds version 2:
   face.
 - **What stands:** a version 1 theme still resolves as it did, and a theme that fails still
   falls back to the debug style with one warning. The court's theme is version 2.
+
+## Note — 2026-11-20, M44 closed: decision 5 answered
+
+Decision 5 left three things open, and M44 ([`game-ui.md`](../design/game-ui.md)) answered each:
+- **Layouts as content, and their ids:** `foundry:ui_layout` (ADR-0096). A content widget's id is
+  derived from its layout's ID and its node's name, never equal to a content ID. Code layouts
+  stay, so "layout stays code" is now one of two ways, not the only one.
+- **Keyboard and gamepad navigation:** kernel focus driven by `Nav` intents a host fills from
+  actions (ADR-0097).
+- **Popups, tooltips and an overlay layer:** three layers, with popups, modals and tooltips
+  (ADR-0097).
+
+The revisit's "animation" is answered too: theme version 3 carries the transitions' durations,
+and the focus ring and scrim colours. Its "sounds" and "per-state fonts" are still not in the
+schema.
