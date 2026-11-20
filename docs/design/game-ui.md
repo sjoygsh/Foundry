@@ -728,8 +728,11 @@ and M45's Step 10, the next Linux session, will meet M44's code as part of its o
 - Each under validation on the PC.
 
 **Budgets (ReleaseSafe):**
-- **The options screen** (about 40 nodes, measured, placed and run): at most **60 µs** p95 a
-  frame on the M5 and **120 µs** on the A750's host.
+- **The options screen** (about 40 nodes, measured, placed and run): at most **0.25 ms** p95
+  a frame on the M5 and **0.5 ms** on the A750's host. *Revised 2026-11-20 at Step 10, by the
+  owner's decision, from 60 µs and 120 µs: the screen's work is 11 µs p95 hot, but read paced,
+  as every budget is, the processor idles between frames and the same work measures 0.14 to
+  0.15 ms (the Step 10 Resolution).*
 - **One 48-px distance glyph:** generated in at most **0.5 ms** on the M5.
 
 Both are measured by the court's and the sandbox's own timing lines.
@@ -766,7 +769,7 @@ Each is recommended as written.
 | 21 | The court's five screens become layouts with a dropdown, two modals, tooltips, transitions and beacon labels; `compact` re-lays options; the sandbox gains a paragraph, notes and a magnified title | §12 |
 | 22 | No Linux run: nothing Linux-specific is written. The PC is needed for Vulkan | §13.1 |
 | 23 | Nothing new in the table; M48 publishes layouts, navigation, layers, the new widgets, editing, wrapping, distance text and motion, and its row gains them at the close | §1, §16 |
-| 24 | Budgets: the options screen at most 60 µs p95 on the M5 and 120 µs on the A750 host; a distance glyph at most 0.5 ms | §13.2 |
+| 24 | Budgets: the options screen at most 0.25 ms p95 on the M5 and 0.5 ms on the A750 host (revised at Step 10 from 60 µs and 120 µs); a distance glyph at most 0.5 ms | §13.2 |
 | 25 | The court's `menus.zig` focus and `hud.zig`'s menu drawing are replaced, not kept beside the layouts | §12 |
 
 Once these are accepted, nothing blocks Step 1.
@@ -1777,3 +1780,86 @@ One first came out as a compile error and was redone.
   `vulkan-check`s and the three Vulkan `check`s (Windows, Linux, Windows ReleaseSafe).
 - **Runs:** the four samples' headless runs, `editor-workflow` and `editor-smoke`.
 - **Suites:** `sandbox3d-test` 83/84, `court-test` 100/102, `integration-test` 185/188.
+
+## Resolution — Step 10: the court, on Metal (2026-11-20)
+
+**What exists now:**
+- **The court's screens are content.** `samples/court/content/layouts.fdt` holds five layouts,
+  `court:layouts.title`, `.pause`, `.ended`, `.options` and `.controls`, each run by `ui.Screen`
+  every frame and held by `app.UiLayoutHeld`, so a new content generation resolves it again.
+  - **Words:** every one is a binding filled from `court:text.main`, the controls text or a
+    value the court formats (`@volume_value`, `@progress`).
+  - **The report:** each layout's missing and unused bindings are kept per run and logged at
+    exit, and a scripted run with any missing fails.
+- **`menus.zig` and `hud.zig` are reduced.**
+  - **`menus.zig`:** picks a row by its node name, holds the question being asked (`Confirm`)
+    and which row takes the focus when a screen comes back.
+  - **`hud.zig`:** runs the screen and its veil, the Yes/No modal, and the beacons' anchored
+    "Light" labels, drawn from distance glyphs.
+- **The host (`main.zig`):**
+  - **Intents:** a person's are `controls.menuNav`, `app.uiNav` behind the guard that keeps a
+    held jump from choosing a row. A script's are `controls.keysNav`, Tab included.
+  - **Motion:** `dt` is the frame's own time, or zero under a script so its replay stays exact.
+  - **Outputs:** the audio output is a dropdown (`outputs.names`, `position`, `choose`).
+- **Both questions:** Quit, and Restart from the pause, ask first. The modal opens on No, with
+  Yes to its left.
+- **The `menus` script** (`testdata/play.zig`) passes through every screen and both questions
+  by presses alone: Options' rows stepped by Tab, the dropdown opened and chosen from, Controls
+  opened and closed.
+- **`compact`** (`testdata/mods/compact`) overrides `court:layouts.options` alone, placing its
+  rows in two columns. It is built and installed beside the court.
+- **`menu_driver.zig`** drives the real layouts through a kernel in tests, as the host does,
+  with no window or device.
+- **Engine changes:**
+  - `foundry:ui_layout` v1 gains `tone` (`plain`, `dim`, `accent`, `negative`) on a label or a
+    paragraph, revised in place before any release.
+  - Directional navigation measures `across` as the gap between the two rectangles' spans,
+    not their centres (`spanGap`).
+  - **Faster measuring:** `Font` derives two lookups at `read`, never encoded: the glyph for
+    each ASCII codepoint, and where each left glyph's kerning pairs begin.
+    `FaceLayout.measuring` walks advances, kerning and spacing exactly as drawing does, and
+    skips each glyph's coverage box. The `.ffnt` format and every pin are unchanged.
+
+**The budget, revised by the owner's decision.** The options screen was measured paced, as
+every budget is, on Metal in ReleaseSafe:
+- **Before the faster measuring:** p95 0.17 ms plain and 0.19 ms with `compact`. The owner's
+  own play, with the window in front, read 0.24 ms.
+- **Its work, timed hot** (run 3,000 times a frame): about 40 µs before and 11 µs p95 after.
+  Most of it was text measurement, about 43 measures and 450 glyphs a frame.
+- **Paced, after:** p95 0.10 to 0.15 ms over five runs. The processor idles between frames,
+  so the same work is three to ten times slower.
+
+60 µs could not be met paced, so §13.2 and decision 24 now read **0.25 ms** on the M5 and
+**0.5 ms** on the A750's host.
+
+**Runs on Metal (ReleaseSafe, relocated install):**
+- The `menus` script passes plain and with `compact`.
+  - Replay: 128 tick hashes matched a fresh simulation.
+  - Every layout reports 0 missing and 0 unused.
+  - Nothing was dropped.
+- **The owner played it** (2026-11-20). It was all good: the screens and fades, both
+  questions, the dropdown and tooltips, and the beacon labels.
+- The input line's p95 is over its budget, as it was before. That is M45's span split.
+
+**Guards broken, each failing:** eleven.
+- **The kernel:** the span gap; the accent tone.
+- **The court:** Quit asks; Restart asks from the pause; the ended screen's hidden heading;
+  refocus on Options and on Controls; the menu guard.
+- **Measuring:** a wrong ASCII glyph; kerning ranges off by one; measuring stopping before its
+  advance.
+
+Three first passed and led to new tests:
+- the tone colours, read back from a drawn label and paragraph;
+- each ending's screen reporting nothing missing;
+- the guarded menu keys under a held jump.
+
+Two came out as compile errors and were redone.
+
+The scripted run's failure on a missing binding was also checked, by renaming `@goal_detail`.
+
+**Bar:**
+- **Tests:** null 3,432/3,442 (ten skips), Metal 3,447/3,468 (21 skips), `ui-test` 183/183,
+  `render2d-test` 171/171 on null and 165/171 on Metal (six skips).
+- **Checks:** `zig fmt`, all four `check` variants and `fdt-check`.
+- **Runs:** the four samples' headless runs, `editor-workflow` and `editor-smoke`.
+- **Suites:** `sandbox3d-test` 83/84, `court-test` 103/105, `integration-test` 185/188.

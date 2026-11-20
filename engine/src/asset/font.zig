@@ -117,6 +117,12 @@ pub const Font = struct {
     contours: []Contour,
     points: []Point,
     pairs: []Pair,
+    /// Derived at `read`, never encoded: the glyph each ASCII codepoint draws, so the common
+    /// case of `glyphFor` is one load (`game-ui.md` §13.2).
+    ascii: [128]u16 = @splat(0),
+    /// Derived at `read`: where each left glyph's pairs begin in `pairs`, one past the last
+    /// glyph holding the end, so `kerning` searches one glyph's pairs and not the font's.
+    pairs_from: []u32 = &.{},
 
     pub fn deinit(self: *Font, gpa: Allocator) void {
         gpa.free(self.map);
@@ -124,7 +130,21 @@ pub const Font = struct {
         gpa.free(self.contours);
         gpa.free(self.points);
         gpa.free(self.pairs);
+        gpa.free(self.pairs_from);
         self.* = undefined;
+    }
+
+    /// Fills the derived lookups from `map`, `glyphs` and `pairs`, which must be valid
+    /// (`check`): pairs sorted by left then right, every glyph in range.
+    fn buildLookups(self: *Font, gpa: Allocator) Allocator.Error!void {
+        for (&self.ascii, 0..) |*g, c| g.* = self.glyphForSearched(@intCast(c));
+        const from = try gpa.alloc(u32, self.glyphs.len + 1);
+        var at: u32 = 0;
+        for (from, 0..) |*f, g| {
+            while (at < self.pairs.len and self.pairs[at].left < g) at += 1;
+            f.* = at;
+        }
+        self.pairs_from = from;
     }
 
     pub fn description(self: *const Font) Description {
@@ -134,6 +154,11 @@ pub const Font = struct {
     /// The glyph a codepoint draws, or 0, `.notdef`, when the font has none: the font's own
     /// answer to "missing" (§4).
     pub fn glyphFor(self: *const Font, codepoint: u32) u16 {
+        if (codepoint < self.ascii.len and self.pairs_from.len != 0) return self.ascii[codepoint];
+        return self.glyphForSearched(codepoint);
+    }
+
+    fn glyphForSearched(self: *const Font, codepoint: u32) u16 {
         var lo: usize = 0;
         var hi: usize = self.map.len;
         while (lo < hi) {
@@ -156,6 +181,10 @@ pub const Font = struct {
         const key = pairKey(left, right);
         var lo: usize = 0;
         var hi: usize = self.pairs.len;
+        if (@as(usize, left) + 1 < self.pairs_from.len) {
+            lo = self.pairs_from[left];
+            hi = self.pairs_from[left + 1];
+        }
         while (lo < hi) {
             const mid = lo + (hi - lo) / 2;
             const at = pairKey(self.pairs[mid].left, self.pairs[mid].right);
@@ -404,8 +433,9 @@ pub fn read(gpa: Allocator, bytes: []const u8) (ReadError || Allocator.Error)!Fo
         try r.zero(u16);
     }
 
-    const font: Font = .{ .metrics = m, .map = map, .glyphs = glyphs, .contours = contours, .points = points, .pairs = pairs };
+    var font: Font = .{ .metrics = m, .map = map, .glyphs = glyphs, .contours = contours, .points = points, .pairs = pairs };
     if (check(font.description()) != null) return error.MalformedFont;
+    try font.buildLookups(gpa);
     return font;
 }
 
@@ -505,6 +535,21 @@ test "a font round-trips, answers its lookups, and pins its bytes" {
     try testing.expect(tri.points[tri.contours[0].first_point + 1].on_curve);
     try testing.expectEqual(@as(usize, 0), font.outline(1).contours.len);
     try testing.expectEqual(@as(u64, 0x4806b2d32bf5e75c), std.hash.Wyhash.hash(0, bytes));
+}
+
+test "the lookups derived at read answer as the searches do, for every codepoint and pair" {
+    const gpa = testing.allocator;
+    const bytes = try write(gpa, sample());
+    defer gpa.free(bytes);
+    var font = try read(gpa, bytes);
+    defer font.deinit(gpa);
+    for (0..0x110) |c| try testing.expectEqual(font.glyphForSearched(@intCast(c)), font.glyphFor(@intCast(c)));
+    var searched = font;
+    searched.pairs_from = &.{};
+    for (0..5) |left| for (0..5) |right| {
+        try testing.expectEqual(searched.kerning(@intCast(left), @intCast(right)), font.kerning(@intCast(left), @intCast(right)));
+    };
+    try testing.expectEqual(@as(usize, sample_glyphs.len + 1), font.pairs_from.len);
 }
 
 test "a writer refuses every description its reader would" {

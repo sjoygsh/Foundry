@@ -516,6 +516,9 @@ pub const FaceLayout = struct {
     offset: f32 = 0,
     open: bool = false,
     box: f32 = 0,
+    /// Only the extent is wanted (`measureFace`): each glyph's pen advance, kerning and
+    /// spacing are walked exactly as drawing walks them, and its coverage box is not found.
+    measuring: bool = false,
 
     /// A line's state, for `scanLine`: the pen, the glyph before it and the column, advanced
     /// exactly as `place` advances them.
@@ -606,7 +609,6 @@ pub const FaceLayout = struct {
             if (self.previous) |left| self.pen += @as(f32, @floatFromInt(self.font.kerning(left, glyph))) * m.scale;
             const origin = @round(self.pen);
             const metrics = self.font.glyph(glyph);
-            const placement = asset.raster.place(metrics, m.scale, 0, 0);
             self.pen += @as(f32, @floatFromInt(metrics.advance)) * m.scale;
 
             const spacing = @as(f32, @floatFromInt(self.column)) * self.options.letter_spacing;
@@ -614,6 +616,8 @@ pub const FaceLayout = struct {
             self.previous = glyph;
             if (self.lines == 0) self.lines = 1;
             self.max_right = @max(self.max_right, @round(self.pen) * scale + spacing + self.offset);
+            if (self.measuring) return .{ .codepoint = codepoint, .glyph = glyph, .position = .zero, .size = .zero, .placement = .{} };
+            const placement = asset.raster.place(metrics, m.scale, 0, 0);
 
             const x = (origin + @as(f32, @floatFromInt(placement.left))) * scale + spacing + self.offset;
             // Down from the first line's top, in world units: whole lines, then the baseline,
@@ -665,6 +669,7 @@ pub fn faceLineAt(font: *const Font, face: Face, text: []const u8, start: usize,
 /// `measure` has it.
 pub fn measureFace(font: *const Font, face: Face, text: []const u8, options: TextOptions) Vec2 {
     var layout: FaceLayout = .init(font, face.pixel_size, text, options);
+    layout.measuring = true;
     while (layout.next()) |_| {}
     if (layout.lines == 0) return .zero;
     const lines = @as(f32, @floatFromInt(layout.lines));

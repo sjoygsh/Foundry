@@ -64,6 +64,35 @@ pub const Outputs = struct {
         return self.list[i].name();
     }
 
+    /// The dropdown's options: "System default", then each output by name, into `out`.
+    pub fn names(self: *const Outputs, system_default: []const u8, out: *[platform.audio.max_outputs + 1][]const u8) []const []const u8 {
+        out[0] = system_default;
+        for (self.list[0..self.len], 1..) |*o, i| out[i] = o.name();
+        return out[0 .. self.len + 1];
+    }
+
+    /// Where what plays now is among `names`: 0 for the system default.
+    pub fn position(self: *const Outputs, mixer: ?*const audio.Mixer) usize {
+        const m = mixer orelse return 0;
+        const id = m.output() orelse return 0;
+        return (self.indexOf(id) orelse return 0) + 1;
+    }
+
+    /// Plays to position `at` of `names`. Answers whether the choice changed; the caller keeps
+    /// `wantedName` in the preferences.
+    pub fn choose(self: *Outputs, mixer: ?*audio.Mixer, at: usize) bool {
+        const m = mixer orelse return false;
+        if (at > self.len or at == self.position(m)) return false;
+        const choice: ?platform.OutputId = if (at == 0) null else self.list[at - 1].id;
+        m.selectOutput(choice) catch |err| {
+            log.info("that output could not be opened ({t})", .{err});
+            return false;
+        };
+        if (choice) |_| self.setWanted(self.list[at - 1].name()) else self.wanted_len = 0;
+        log.info("audio: output {d} of {d} chosen (0 follows the system default)", .{ at, self.len });
+        return true;
+    }
+
     /// One step left or right through "System default" and the list, from what plays now.
     /// Answers whether the choice changed; the caller keeps `wantedName` in the preferences.
     pub fn step(self: *Outputs, mixer: ?*audio.Mixer, sign: i2) bool {

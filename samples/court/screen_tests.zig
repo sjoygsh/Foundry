@@ -282,30 +282,16 @@ fn fieldOffset(fields: []const data.schema.Field, index: usize) usize {
 
 // -- the screens -----------------------------------------------------------------------
 
-/// A kernel with the fallback look: enough to lay a screen out and hit-test it.
-fn testContext(gpa: std.mem.Allocator) ui.Context {
-    return .init(gpa, .{
-        .font = .{ .cell = .init(8, 8) },
-        .text_scale = 2,
-        .line_height = 34,
-        .padding = .init(14, 8),
-        .spacing = 6,
-        .text = .white,
-        .text_dim = .linear(0.6, 0.6, 0.6, 1),
-        .surface = .linear(0, 0, 0, 0.85),
-        .control = .linear(0.1, 0.1, 0.1, 1),
-        .control_hot = .linear(0.2, 0.2, 0.2, 1),
-        .control_active = .linear(0.8, 0.8, 0.8, 1),
-        .accent = .linear(0.5, 0.9, 0.7, 1),
-    });
-}
+const Driver = @import("menu_driver.zig").Driver;
+const size = @import("menu_driver.zig").size;
 
-const size: Vec2 = .init(1280, 720);
-
-fn describeAt(ctx: *ui.Context, view: hud.View, chosen: *menus_mod.Options, input: ui.Input) !hud.Result {
-    ctx.begin(input, .init(0, 0, size.x, size.y));
+/// The HUD's frame, which is code and needs no layout.
+fn describeHud(ctx: *ui.Context, view: hud.View, chosen: *menus_mod.Options) !hud.Result {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    ctx.begin(.{}, .init(0, 0, size.x, size.y));
     defer ctx.end();
-    return hud.describe(ctx, view, chosen);
+    return hud.describe(ctx, view, chosen, arena.allocator(), null);
 }
 
 fn shows(ctx: *const ui.Context, wanted: []const u8) bool {
@@ -316,7 +302,7 @@ fn shows(ctx: *const ui.Context, wanted: []const u8) bool {
     return false;
 }
 
-/// The rectangle of the first nine-slice or rect drawn right before `label`'s text: the row.
+/// The centre of the first nine-slice or rect drawn right before `label`'s text: its control.
 fn rowCentre(ctx: *const ui.Context, label: []const u8) ?Vec2 {
     var last: ?core.math.Rect = null;
     for (ctx.list.items()) |command| switch (command) {
@@ -331,172 +317,124 @@ fn rowCentre(ctx: *const ui.Context, label: []const u8) ?Vec2 {
     return null;
 }
 
-test "court: each screen shows its own words, and the HUD shows the count, the goal and the prompt" {
+test "court: the HUD shows the count, the goal and the prompt, and each screen its own words" {
+    if (comptime !options.available) return error.SkipZigTest;
     const gpa = testing.allocator;
-    var ctx = testContext(gpa);
+    var ctx: ui.Context = .init(gpa, @import("menu_driver.zig").testStyle());
     defer ctx.deinit();
     const text: Text = .{};
     var menus: menus_mod.Menus = .{};
     var chosen: menus_mod.Options = .{};
 
-    // The HUD while playing.
-    _ = try describeAt(&ctx, .{ .phase = .playing, .menus = &menus, .text = &text, .lit = 1, .beacons = 3, .size = size }, &chosen, .{});
+    // The HUD while playing: code, beside the layouts.
+    _ = try describeHud(&ctx, .{ .phase = .playing, .menus = &menus, .text = &text, .lit = 1, .beacons = 3, .size = size }, &chosen);
     try testing.expect(shows(&ctx, "1 / 3"));
     try testing.expect(shows(&ctx, text.beacons_lit) and shows(&ctx, text.objective) and shows(&ctx, text.pause_hint));
     try testing.expect(!shows(&ctx, text.use_prompt) and !shows(&ctx, text.goal) and !shows(&ctx, text.objective_gate));
     try testing.expect(!ctx.wantsPointer());
     // The goal line in a game's first seconds; the prompt when a beacon is in reach; the
     // gate's line once it opens; and a court with no gate says so.
-    _ = try describeAt(&ctx, .{ .phase = .playing, .menus = &menus, .text = &text, .lit = 3, .beacons = 3, .aimed = true, .show_goal = true, .gate_open = true, .size = size, .use_label = "Square" }, &chosen, .{});
+    _ = try describeHud(&ctx, .{ .phase = .playing, .menus = &menus, .text = &text, .lit = 3, .beacons = 3, .aimed = true, .show_goal = true, .gate_open = true, .size = size, .use_label = "Square" }, &chosen);
     try testing.expect(shows(&ctx, "3 / 3") and shows(&ctx, text.use_prompt) and shows(&ctx, "Square"));
     try testing.expect(shows(&ctx, text.goal) and shows(&ctx, text.goal_detail) and shows(&ctx, text.objective_gate));
-    _ = try describeAt(&ctx, .{ .phase = .playing, .menus = &menus, .text = &text, .beacons = 3, .has_gate = false, .show_goal = true, .size = size }, &chosen, .{});
+    _ = try describeHud(&ctx, .{ .phase = .playing, .menus = &menus, .text = &text, .beacons = 3, .has_gate = false, .show_goal = true, .size = size }, &chosen);
     try testing.expect(shows(&ctx, text.no_gate) and !shows(&ctx, text.goal));
-
-    // The title: the name, the goal in two sentences, the controls, and three rows.
-    _ = menus.update(.title, .{}, null, null, &chosen);
-    _ = try describeAt(&ctx, .{ .phase = .title, .menus = &menus, .text = &text, .size = size }, &chosen, .{});
-    for ([_][]const u8{ text.title, text.goal, text.goal_detail, text.controls, text.play, text.options, text.quit, text.menu_hints }) |words| try testing.expect(shows(&ctx, words));
-    try testing.expect(!shows(&ctx, text.@"resume"));
-
-    // Pause.
-    _ = menus.update(.paused, .{}, null, null, &chosen);
-    _ = try describeAt(&ctx, .{ .phase = .paused, .menus = &menus, .text = &text, .lit = 2, .beacons = 3, .size = size }, &chosen, .{});
-    for ([_][]const u8{ text.paused, text.@"resume", text.restart, text.options, text.to_title, text.pointer_released }) |words| try testing.expect(shows(&ctx, words));
-    try testing.expect(!shows(&ctx, text.play));
-
-    // The three end screens, each with its own line.
-    const endings = [_]struct { phase: game_mod.Phase, heading: []const u8, detail: []const u8 }{
-        .{ .phase = .won, .heading = text.won, .detail = text.won_detail },
-        .{ .phase = .caught, .heading = text.caught, .detail = text.caught_detail },
-        .{ .phase = .fell, .heading = text.fell, .detail = text.fell_detail },
-    };
-    for (endings) |ending| {
-        _ = menus.update(ending.phase, .{}, null, null, &chosen);
-        _ = try describeAt(&ctx, .{ .phase = ending.phase, .menus = &menus, .text = &text, .size = size }, &chosen, .{});
-        try testing.expect(shows(&ctx, ending.heading) and shows(&ctx, ending.detail));
-        try testing.expect(shows(&ctx, text.restart) and shows(&ctx, text.to_title));
-        for (endings) |other| if (other.phase != ending.phase) try testing.expect(!shows(&ctx, other.heading));
-    }
-
-    // Options, opened from the title.
-    _ = menus.update(.title, .{}, null, null, &chosen);
-    _ = menus.update(.title, .{ .down = true }, null, null, &chosen);
-    _ = menus.update(.title, .{ .accept = true }, null, null, &chosen);
-    chosen = .{ .volume = 0.8, .sensitivity = 1.5, .invert = true };
-    _ = try describeAt(&ctx, .{ .phase = .title, .menus = &menus, .text = &text, .size = size }, &chosen, .{});
-    for ([_][]const u8{ text.audio, text.master_volume, text.controls_section, text.look_sensitivity, text.invert_look, text.applies_at_once, text.back, text.options_hints, "80%", "1.5x", text.on }) |words| try testing.expect(shows(&ctx, words));
-    try testing.expect(!shows(&ctx, text.off) and !shows(&ctx, text.play));
-}
-
-test "court: the pointer reaches every menu row, and a dragged slider changes its option within bounds" {
-    const gpa = testing.allocator;
-    var ctx = testContext(gpa);
-    defer ctx.deinit();
-    const text: Text = .{};
-    var menus: menus_mod.Menus = .{};
-    var chosen: menus_mod.Options = .{ .volume = 0.5 };
-    _ = menus.update(.title, .{}, null, null, &chosen);
-    const view: hud.View = .{ .phase = .title, .menus = &menus, .text = &text, .pointer_moved = true, .size = size };
-
-    // Lay the screen out once to find Quit's row, as a person finds it by looking.
-    _ = try describeAt(&ctx, view, &chosen, .{});
-    const quit = rowCentre(&ctx, text.quit).?;
-    // The pointer arrives, and a frame later the row is hot: hovered, and so focused.
-    _ = try describeAt(&ctx, view, &chosen, ui.Input.at(quit, .up));
-    const hover = try describeAt(&ctx, view, &chosen, ui.Input.at(quit, .up));
-    try testing.expectEqual(@as(?menus_mod.Item, .quit), hover.hovered);
-    try testing.expectEqual(@as(?menus_mod.Item, null), hover.clicked);
-    try testing.expectEqual(menus_mod.Command.none, menus.update(.title, .{}, hover.hovered, hover.clicked, &chosen));
-    try testing.expectEqual(menus_mod.Item.quit, menus.focused(.title).?);
-    // A menu owns the pointer, on a row or beside one, so a click on its empty part is
-    // never the game's.
-    try testing.expect(ctx.wantsPointer());
-    _ = try describeAt(&ctx, view, &chosen, ui.Input.at(.init(size.x - 5, 5), .up));
-    _ = try describeAt(&ctx, view, &chosen, ui.Input.at(.init(size.x - 5, 5), .up));
-    try testing.expect(ctx.wantsPointer());
-    _ = try describeAt(&ctx, view, &chosen, ui.Input.at(quit, .up));
-    _ = try describeAt(&ctx, view, &chosen, ui.Input.at(quit, .up));
-    // Down and up on it is a click, and the click is Quit.
-    _ = try describeAt(&ctx, view, &chosen, ui.Input.at(quit, .pressed));
-    const click = try describeAt(&ctx, view, &chosen, ui.Input.at(quit, .released));
-    try testing.expectEqual(@as(?menus_mod.Item, .quit), click.clicked);
-    try testing.expectEqual(menus_mod.Command.quit, menus.update(.title, .{}, click.hovered, click.clicked, &chosen));
-    // A pointer that did not move does not take the focus back from the keyboard.
-    var still = view;
-    still.pointer_moved = false;
-    _ = try describeAt(&ctx, still, &chosen, ui.Input.at(quit, .up));
-    const resting = try describeAt(&ctx, still, &chosen, ui.Input.at(quit, .up));
-    try testing.expectEqual(@as(?menus_mod.Item, null), resting.hovered);
-    // A press that slides off the row before letting go is not a click.
-    const play = rowCentre(&ctx, text.play).?;
-    _ = try describeAt(&ctx, view, &chosen, ui.Input.at(play, .up));
-    _ = try describeAt(&ctx, view, &chosen, ui.Input.at(play, .pressed));
-    const slid = try describeAt(&ctx, view, &chosen, ui.Input.at(.init(size.x - 5, 5), .released));
-    try testing.expectEqual(@as(?menus_mod.Item, null), slid.clicked);
-
-    // Options: drag the volume's track to its right end, then far past its left.
-    _ = menus.update(.title, .{}, .options, .options, &chosen);
-    try testing.expectEqual(menus_mod.Screen.options, menus.screen(.title));
-    _ = try describeAt(&ctx, view, &chosen, .{});
-    const row = rowCentre(&ctx, text.master_volume).?;
-    // The track sits in the row's right half; its exact ends are the layout's business.
-    const on_track: Vec2 = .init(row.x + 110, row.y);
-    _ = try describeAt(&ctx, view, &chosen, ui.Input.at(on_track, .up));
-    _ = try describeAt(&ctx, view, &chosen, ui.Input.at(on_track, .pressed));
-    const dragged = try describeAt(&ctx, view, &chosen, ui.Input.at(.init(size.x, row.y), .held));
-    try testing.expect(dragged.options_changed);
-    try testing.expectEqual(menus_mod.Options.volume_max, chosen.volume);
-    const back = try describeAt(&ctx, view, &chosen, ui.Input.at(.init(0, row.y), .held));
-    try testing.expect(back.options_changed);
-    try testing.expectEqual(menus_mod.Options.volume_min, chosen.volume);
-    // Holding still changes nothing more, and the value stayed on a whole step.
-    const held = try describeAt(&ctx, view, &chosen, ui.Input.at(.init(0, row.y), .held));
-    try testing.expect(!held.options_changed);
-    _ = try describeAt(&ctx, view, &chosen, ui.Input.at(.init(0, row.y), .released));
-}
-
-test "court: the row under the pointer is hovered and drawn focused in the frame it arrives" {
-    const gpa = testing.allocator;
-    var ctx = testContext(gpa);
-    defer ctx.deinit();
-    const text: Text = .{};
-    var menus: menus_mod.Menus = .{};
-    var chosen: menus_mod.Options = .{};
-    _ = menus.update(.title, .{}, null, null, &chosen);
-    const view: hud.View = .{ .phase = .title, .menus = &menus, .text = &text, .pointer_moved = true, .size = size };
-
-    // Play has the keyboard's focus; its label's colour is what a focused row looks like.
-    var still = view;
-    still.pointer_moved = false;
-    _ = try describeAt(&ctx, still, &chosen, .{});
-    const focused = labelColor(&ctx, text.play).?;
-    const quit = rowCentre(&ctx, text.quit).?;
-    try testing.expect(!std.meta.eql(focused, labelColor(&ctx, text.quit).?));
-
-    // One frame: the pointer arrives on Quit, which is hovered and drawn focused at once, and
-    // Play no longer is. It used to take two frames (M26 Step 12, a person's report).
-    const arrived = try describeAt(&ctx, view, &chosen, ui.Input.at(quit, .up));
-    try testing.expectEqual(@as(?menus_mod.Item, .quit), arrived.hovered);
-    try testing.expect(std.meta.eql(focused, labelColor(&ctx, text.quit).?));
-    try testing.expect(!std.meta.eql(focused, labelColor(&ctx, text.play).?));
-
-    // The options screen lays its rows out the same way.
-    _ = menus.update(.title, .{}, .options, .options, &chosen);
-    _ = try describeAt(&ctx, still, &chosen, .{});
-    const back = rowCentre(&ctx, text.back).?;
-    const on_back = try describeAt(&ctx, view, &chosen, ui.Input.at(back, .up));
-    try testing.expectEqual(@as(?menus_mod.Item, .back), on_back.hovered);
-    try testing.expect(std.meta.eql(focused, labelColor(&ctx, text.back).?));
-    try testing.expect(!std.meta.eql(focused, labelColor(&ctx, text.master_volume).?));
-}
-
-fn labelColor(ctx: *const ui.Context, label: []const u8) ?ui.Color {
+    // An unlit beacon's label, over its point; none past its fade.
+    _ = try describeHud(&ctx, .{ .phase = .playing, .menus = &menus, .text = &text, .size = size, .labels = &.{ .{ .point = .init(400, 300), .distance = 5 }, .{ .point = .init(600, 300), .distance = 40 } } }, &chosen);
+    var labels: usize = 0;
     for (ctx.list.items()) |command| switch (command) {
-        .text => |t| if (std.mem.eql(u8, ctx.list.textOf(t.text), label)) return t.color,
+        .text => |t| if (std.mem.eql(u8, ctx.list.textOf(t.text), text.beacon_label)) {
+            labels += 1;
+            try testing.expect(t.distance);
+        },
         else => {},
     };
-    return null;
+    try testing.expectEqual(@as(usize, 1), labels);
+
+    // The menu screens, from their layouts, in the court's own words.
+    const d = try Driver.init(gpa);
+    defer d.deinit();
+    const w = &d.text;
+    _ = try d.step(.title, .{}, null);
+    for ([_][]const u8{ w.title, w.goal, w.goal_detail, w.controls, w.play, w.options, w.quit, w.menu_hints }) |words| try testing.expect(shows(&d.ctx, words));
+    try testing.expect(!shows(&d.ctx, w.@"resume"));
+    _ = try d.step(.paused, .{}, null);
+    for ([_][]const u8{ w.paused, w.@"resume", w.restart, w.options, w.to_title, w.pointer_released }) |words| try testing.expect(shows(&d.ctx, words));
+    try testing.expect(!shows(&d.ctx, w.play));
+    const endings = [_]struct { phase: game_mod.Phase, heading: []const u8, detail: []const u8 }{
+        .{ .phase = .won, .heading = w.won, .detail = w.won_detail },
+        .{ .phase = .caught, .heading = w.caught, .detail = w.caught_detail },
+        .{ .phase = .fell, .heading = w.fell, .detail = w.fell_detail },
+    };
+    for (endings) |ending| {
+        const shown = try d.step(ending.phase, .{}, null);
+        try testing.expect(shows(&d.ctx, ending.heading) and shows(&d.ctx, ending.detail));
+        // The heading not shown is not bound, so nothing is left over either way.
+        try testing.expectEqual(ui.ScreenReport{}, shown.result.report);
+        try testing.expect(shows(&d.ctx, w.restart) and shows(&d.ctx, w.to_title));
+        for (endings) |other| if (other.phase != ending.phase) try testing.expect(!shows(&d.ctx, other.heading));
+    }
+    // Options, opened from the title, showing the values the player chose.
+    _ = try d.step(.title, .{}, null);
+    _ = d.menus.update(.title, .options, false);
+    d.chosen = .{ .volume = 0.8, .sensitivity = 1.5, .invert = true };
+    _ = try d.step(.title, .{}, null);
+    for ([_][]const u8{ w.audio, w.master_volume, w.controls_section, w.look_sensitivity, w.invert_look, w.applies_at_once, w.back, w.options_hints, "80%", "1.5x", w.on }) |words| try testing.expect(shows(&d.ctx, words));
+    try testing.expect(!shows(&d.ctx, w.off) and !shows(&d.ctx, w.play));
+    try testing.expectEqual(@as(u32, 0), d.missing);
+}
+
+test "court: the pointer picks a row and answers a question, a menu owns the pointer, and a dragged slider changes its option within bounds" {
+    if (comptime !options.available) return error.SkipZigTest;
+    const gpa = testing.allocator;
+    const d = try Driver.init(gpa);
+    defer d.deinit();
+    _ = try d.step(.title, .{}, null);
+    const quit = rowCentre(&d.ctx, d.text.quit).?;
+    // Down and up on Quit is a pick, and Quit asks first.
+    _ = try d.step(.title, .{}, ui.Input.at(quit, .up));
+    _ = try d.step(.title, .{}, ui.Input.at(quit, .pressed));
+    const click = try d.step(.title, .{}, ui.Input.at(quit, .released));
+    try testing.expectEqual(@as(?menus_mod.Item, .quit), click.result.picked);
+    try testing.expectEqual(menus_mod.Command.moved, click.command);
+    try testing.expectEqual(menus_mod.Confirm.quit, d.menus.confirm.?);
+    // The modal asks, over a scrim, with Yes and No.
+    _ = try d.step(.title, .{}, ui.Input.at(.init(5, 5), .up));
+    try testing.expect(shows(&d.ctx, d.text.confirm_quit) and shows(&d.ctx, d.text.yes) and shows(&d.ctx, d.text.no));
+    const no = rowCentre(&d.ctx, d.text.no).?;
+    _ = try d.step(.title, .{}, ui.Input.at(no, .up));
+    _ = try d.step(.title, .{}, ui.Input.at(no, .pressed));
+    const refused = try d.step(.title, .{}, ui.Input.at(no, .released));
+    try testing.expectEqual(@as(?bool, false), refused.result.answer);
+    try testing.expectEqual(@as(?menus_mod.Confirm, null), d.menus.confirm);
+    // A menu owns the pointer, on a row or beside one, so a click on its empty part is never
+    // the game's.
+    _ = try d.step(.title, .{}, ui.Input.at(.init(size.x - 5, 5), .up));
+    try testing.expect(d.ctx.wantsPointer());
+    // A press that slides off a row before letting go is not a pick.
+    const play = rowCentre(&d.ctx, d.text.play).?;
+    _ = try d.step(.title, .{}, ui.Input.at(play, .up));
+    _ = try d.step(.title, .{}, ui.Input.at(play, .pressed));
+    const slid = try d.step(.title, .{}, ui.Input.at(.init(size.x - 5, 5), .released));
+    try testing.expectEqual(@as(?menus_mod.Item, null), slid.result.picked);
+
+    // Options: drag the volume's slider to its right end, then far past its left.
+    _ = d.menus.update(.title, .options, false);
+    d.chosen.volume = 0.5;
+    _ = try d.step(.title, .{}, null);
+    const slider = rowCentre(&d.ctx, "50%").?;
+    _ = try d.step(.title, .{}, ui.Input.at(slider, .up));
+    _ = try d.step(.title, .{}, ui.Input.at(slider, .pressed));
+    const dragged = try d.step(.title, .{}, ui.Input.at(.init(size.x, slider.y), .held));
+    try testing.expect(dragged.result.options_changed);
+    try testing.expectEqual(menus_mod.Options.volume_max, d.chosen.volume);
+    const back = try d.step(.title, .{}, ui.Input.at(.init(0, slider.y), .held));
+    try testing.expect(back.result.options_changed);
+    try testing.expectEqual(menus_mod.Options.volume_min, d.chosen.volume);
+    // Holding still changes nothing more.
+    const held = try d.step(.title, .{}, ui.Input.at(.init(0, slider.y), .held));
+    try testing.expect(!held.result.options_changed);
+    _ = try d.step(.title, .{}, ui.Input.at(.init(0, slider.y), .released));
 }
 
 // -- preferences -----------------------------------------------------------------------

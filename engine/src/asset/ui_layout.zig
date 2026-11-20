@@ -32,6 +32,9 @@
 //! **It lives here, not beside the kernel,** for `ui_theme`'s reason: `ui` sits at L1 with no
 //! `data`. `app` reads the record into a plain `ui.Layout`, which is all the kernel ever sees.
 //!
+//! **`tone` joined v1 before any release** (M44 Step 10): a label's colour by the theme's role,
+//! which the court's screens needed for their dim and accented lines.
+//!
 //! **Every name here is on authors' disks** (`CLAUDE.md` §7): the record's fields, the node
 //! fields, the kinds and every word a field takes.
 
@@ -120,6 +123,8 @@ pub const Anchor = enum { top_left, top, top_right, left, center, right, bottom_
 pub const Fill = enum { none, width, height, both };
 /// How the screen arrives (`ui.popup.Enter`).
 pub const Enter = enum { none, fade, slide_up };
+/// Which of the theme's colours a label or paragraph is written in, by role.
+pub const Tone = enum { text, dim, accent, positive, negative, warning };
 
 /// Every field a node may carry, in the schema's order. The kind table below says which kinds
 /// take which.
@@ -153,6 +158,7 @@ pub const NodeField = enum {
     step,
     rows,
     enabled,
+    tone,
 };
 
 const FieldSet = std.EnumSet(NodeField);
@@ -173,8 +179,8 @@ pub fn fieldsOf(kind: Kind) FieldSet {
         .overlay => set(&.{.padding}),
         .scroll => set(&.{.padding}),
         .repeat => set(&.{ .axis, .gap, .@"align", .justify }),
-        .label => set(&.{ .text, .tooltip, .scale, .@"align" }),
-        .paragraph => set(&.{ .text, .scale, .@"align" }),
+        .label => set(&.{ .text, .tooltip, .scale, .@"align", .tone }),
+        .paragraph => set(&.{ .text, .scale, .@"align", .tone }),
         .image => set(&.{ .image, .tooltip }),
         .icon => set(&.{ .icon, .tooltip }),
         .spacer, .separator => set(&.{}),
@@ -193,7 +199,7 @@ pub const node_fields: [std.enums.values(NodeField).len]Field = blk: {
     var fields: [std.enums.values(NodeField).len]Field = undefined;
     for (&fields, std.enums.values(NodeField)) |*f, which| {
         f.* = .{ .name = @tagName(which), .type = switch (which) {
-            .name, .parent, .kind, .axis, .fill, .@"align", .justify, .anchor, .text, .tooltip, .image, .icon => .string,
+            .name, .parent, .kind, .axis, .fill, .@"align", .justify, .anchor, .text, .tooltip, .image, .icon, .tone => .string,
             .columns, .rows => .u32,
             .visible, .enabled => .bool,
             else => .f32,
@@ -268,6 +274,7 @@ pub const Node = struct {
     step: ?f32 = null,
     rows: ?u32 = null,
     enabled: bool = true,
+    tone: Tone = .text,
 };
 
 /// The record's own fields, with its node list still to read.
@@ -413,6 +420,8 @@ pub fn node(list: List, i: u32, fault: *Fault) DecodeError!Node {
     if (out.kind.alignsText() and out.@"align" == .stretch) return error.UnknownValue;
     fault.field = .justify;
     out.justify = try wordOf(Justify, fields, "justify");
+    fault.field = .tone;
+    out.tone = try wordOf(Tone, fields, "tone") orelse .text;
     fault.field = .anchor;
     out.anchor = try wordOf(Anchor, fields, "anchor");
 
@@ -737,6 +746,8 @@ test "what one node shows alone: words, numbers, fills, anchors, bindings and th
     const Case = struct { head: []const u8 = "root \"panel\"", nodes: []const u8, err: DecodeError };
     const cases = [_]Case{
         .{ .nodes = panel ++ " { name \"a\" parent \"panel\" kind \"stack\" axis \"diagonal\" }", .err = error.UnknownValue },
+        .{ .nodes = panel ++ " { name \"a\" parent \"panel\" kind \"label\" tone \"loud\" }", .err = error.UnknownValue },
+        .{ .nodes = panel ++ " { name \"a\" parent \"panel\" kind \"button\" tone \"dim\" }", .err = error.FieldNotForKind },
         .{ .nodes = panel ++ " { name \"a\" parent \"panel\" kind \"label\" align \"stretch\" }", .err = error.UnknownValue },
         .{ .head = "root \"panel\" enter \"spin\"", .nodes = panel, .err = error.UnknownValue },
         .{ .nodes = panel ++ " { name \"a\" parent \"panel\" kind \"spacer\" width 10 fill \"both\" }", .err = error.SizeAndFill },

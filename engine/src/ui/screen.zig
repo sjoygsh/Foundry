@@ -499,8 +499,13 @@ pub const Screen = struct {
         const value = self.valueOf(i, at_item, true);
         var result: Result = .{};
         switch (n.kind) {
-            .label => try labelIn(ctx, shown, rect, n.text_align),
-            .paragraph => try widget.paragraphIn(ctx, shown, widget.inset(rect, ctx.style.padding), n.text_align),
+            .label => try labelIn(ctx, shown, rect, n.text_align, toneOf(ctx, n.tone)),
+            .paragraph => {
+                const saved_text = ctx.style.text;
+                ctx.style.text = toneOf(ctx, n.tone);
+                defer ctx.style.text = saved_text;
+                try widget.paragraphIn(ctx, shown, widget.inset(rect, ctx.style.padding), n.text_align);
+            },
             .image, .icon => if (self.sourceOf(n)) |source| {
                 try game.imageIn(ctx, source, rect, .white);
             } else {
@@ -557,7 +562,7 @@ pub const Screen = struct {
                     try widget.textAreaIn(ctx, id, buffer, len, rect)) and value != null;
                 // Its words are a hint, shown while it is empty and not being edited.
                 if (len.* == 0 and shown.len != 0 and !ctx.isEditing(id)) {
-                    try labelIn(ctx, shown, rect, .left);
+                    try labelIn(ctx, shown, rect, .left, ctx.style.text_dim);
                 }
             },
             .stack, .grid, .overlay, .scroll, .repeat => unreachable,
@@ -597,7 +602,20 @@ fn scaleOf(scale: f32) f32 {
 
 /// One line of words in `rect`, inset by the padding and placed by `alignment`, centred
 /// vertically: what a layout's `label` draws.
-fn labelIn(ctx: *Context, words: []const u8, rect: Rect, alignment: style_mod.Alignment) Allocator.Error!void {
+/// The colour a tone names: the style's text, dim text or accent, or the skin's for the rest,
+/// which a style alone writes in its text.
+fn toneOf(ctx: *const Context, tone: tree.Tone) style_mod.Color {
+    return switch (tone) {
+        .text => ctx.style.text,
+        .dim => ctx.style.text_dim,
+        .accent => ctx.style.accent,
+        .positive => if (ctx.skin) |s| s.positive else ctx.style.text,
+        .negative => if (ctx.skin) |s| s.negative else ctx.style.text,
+        .warning => if (ctx.skin) |s| s.warning else ctx.style.text,
+    };
+}
+
+fn labelIn(ctx: *Context, words: []const u8, rect: Rect, alignment: style_mod.Alignment, color: style_mod.Color) Allocator.Error!void {
     if (words.len == 0) return;
     const s = ctx.style;
     const size = s.font.measure(words, s.text_scale);
@@ -606,5 +624,5 @@ fn labelIn(ctx: *Context, words: []const u8, rect: Rect, alignment: style_mod.Al
         .center => rect.x + (rect.w - size.x) / 2,
         .right => rect.x + rect.w - s.padding.x - size.x,
     };
-    try ctx.list.addText(ctx.gpa, .init(@round(x), @round(rect.y + (rect.h - size.y) / 2)), words, s.text, s.text_scale);
+    try ctx.list.addText(ctx.gpa, .init(@round(x), @round(rect.y + (rect.h - size.y) / 2)), words, color, s.text_scale);
 }

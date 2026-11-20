@@ -5,7 +5,7 @@
 //! fixed ticks from one `Intent`. A menu's choice reaches the game as that intent's action.
 //!
 //! Host bootstrap: `--msaa=1|4`, `--shadows=on|off`, and for scripted runs
-//! `FOUNDRY_COURT_FRAMES`, `FOUNDRY_COURT_PLAY=win|caught|fell|soundtrack`, `FOUNDRY_COURT_WORKERS`,
+//! `FOUNDRY_COURT_FRAMES`, `FOUNDRY_COURT_PLAY=win|caught|fell|soundtrack|menus`, `FOUNDRY_COURT_WORKERS`,
 //! `FOUNDRY_COURT_SAVE_DIR` (a disposable preferences root), `FOUNDRY_COURT_OVERLAY=1`
 //! (the debug overlay, also F1), `FOUNDRY_COURT_NAV=show|off` (M32's warden navigation mesh drawn, or
 //! not built at all as a measured baseline; `nav.zig`) and `FOUNDRY_COURT_MUSIC_LOG=on|off` (`music.zig`'s
@@ -217,20 +217,28 @@ const Screens = struct {
         try self.panels.describe(&self.panels_ctx, engine, .{ .renderer = &self.overlay, .world3d = renderer, .mixer = mixer, .navigation = navigation, .animation = animation, .physics = collision });
     }
 
-    /// Describes the HUD or the menu for this frame and reports what the pointer did.
-    fn describe(self: *Screens, engine: *app.Engine, view: hud.View, options: *menus_mod.Options) !hud.Result {
+    /// Describes the HUD or the menu for this frame and reports what was picked. `nav` is the
+    /// frame's menu intents, `dt` the seconds its motion steps by, and `pointer` false for a
+    /// script, whose run the mouse resting on the window must not steer.
+    fn describe(self: *Screens, engine: *app.Engine, view: hud.View, options: *menus_mod.Options, arena: std.mem.Allocator, menu_nav: ui.Nav, dt: f32, pointer: bool, refocus: ?menus_mod.Item) !hud.Result {
         self.ctx.style = if (self.theme) |*theme| theme.style else fallbackStyle(self.font(engine));
         self.ctx.skin = if (self.theme) |*theme| theme.skin else null;
         self.ctx.begin(.{
             .keys = engine.input,
             // A captured pointer has no position (§4.4): the kernel is given one outside
             // every row.
-            .pointer = if (engine.input.mouse.captured) .init(-1, -1) else engine.input.mouse.position,
+            .pointer = if (engine.input.mouse.captured or !pointer) .init(-1, -1) else engine.input.mouse.position,
             .wheel = engine.input.mouse.wheel,
             .frame = engine.frame_index,
+            .nav = menu_nav,
+            .dt = dt,
         }, .init(0, 0, view.size.x, view.size.y));
-        defer self.ctx.end();
-        return hud.describe(&self.ctx, view, options);
+        errdefer self.ctx.end();
+        var result = try hud.describe(&self.ctx, view, options, arena, refocus);
+        self.ctx.end();
+        // The kernel decides at `end` whether `back` closed something or reached the game.
+        if (result.answer == null) result.back = self.ctx.backRequested();
+        return result;
     }
 
     fn draw(self: *Screens, engine: *app.Engine, logical: platform.Size, scale: f32) !void {
@@ -353,7 +361,7 @@ fn run(gpa: std.mem.Allocator, env: []const platform.os.EnvVar, options: Options
     // does not finish fails the process instead of leaving a window walking nowhere.
     const play_mode: ?scripted.ScriptKind = if (os.envVar("FOUNDRY_COURT_PLAY")) |val|
         scripted.ScriptKind.parse(val) orelse {
-            log.err("unknown FOUNDRY_COURT_PLAY '{s}' (expected win|caught|fell|soundtrack)", .{val});
+            log.err("unknown FOUNDRY_COURT_PLAY '{s}' (expected win|caught|fell|soundtrack|menus)", .{val});
             return error.InvalidPlayScript;
         }
     else
@@ -498,6 +506,16 @@ fn run(gpa: std.mem.Allocator, env: []const platform.os.EnvVar, options: Options
     var content_generation = engine.contentGeneration();
     var script_driver = if (play_mode) |m| scripted.ScriptDriver.init(m) else null;
     var menus: menus_mod.Menus = .{};
+    // Each menu screen's layout, resolved once a content generation (`game-ui.md` §9.3), and
+    // the most any frame of it left unbound, reported at exit.
+    var layouts: std.EnumArray(menus_mod.Screen, ?app.UiLayoutHeld) = .initFill(null);
+    for (std.enums.values(menus_mod.Screen)) |s| if (s.layout()) |name| layouts.set(s, .init(core.ContentId.fromString(name)));
+    defer for (&layouts.values) |*h| if (h.*) |*held| held.deinit();
+    var reports: std.EnumArray(menus_mod.Screen, ?ui.ScreenReport) = .initFill(null);
+    var screen_arena: std.heap.ArenaAllocator = .init(gpa);
+    defer screen_arena.deinit();
+    var last_frame_ns: u64 = 0;
+    var output_names: [@import("platform").audio.max_outputs + 1][]const u8 = undefined;
     var chosen = prefs.options();
     var owed: walk_mod.Owed = .{};
     var guard: controls.Guard = .{};
@@ -584,31 +602,54 @@ fn run(gpa: std.mem.Allocator, env: []const platform.os.EnvVar, options: Options
             hands.feed(&pressed, &engine.input);
         }
 
-        // 2. The screen, described from last frame's menu state, and what the pointer did.
-        const motion = engine.input.mouse.motion;
+        // 2. The screen, described from last frame's menu state, and what was picked on it.
         var use_buffer: [controls.label_capacity]u8 = undefined;
         const labels = engine.inputSources().labels;
         const pad_in_use: ?platform.GamepadState = if (last_device.pad) |slot| engine.input.gamepads[slot] else null;
-        if (menus.screen(game.phase) == .controls) table.fill(&bindings_screen, engine.inputMap(), &controls_text, labels, source_names, pad_in_use);
-        const shown = try screens.describe(engine, .{
-            .controls_text = &controls_text,
-            .use_label = controls.useLabel(&use_buffer, engine.inputMap(), last_device, &engine.input, labels, source_names),
-            .output_name = outputs.shown(mixer),
-            .table = table,
-            .phase = game.phase,
-            .menus = &menus,
-            .text = &text,
-            .lit = game.litCount(),
-            .beacons = game.beacon_count,
-            .aimed = game.aimed != null,
-            .gate_open = if (game.gate) |*g| g.opening else false,
-            .has_gate = game.gate != null,
-            .show_goal = game.tick < goal_ticks,
-            // A script's hands are the script's: the person's pointer neither hovers nor
-            // clicks for it, so a run cannot be steered by the mouse resting on the window.
-            .pointer_moved = script_driver == null and (motion.x != 0 or motion.y != 0),
-            .size = .init(@floatFromInt(logical.width), @floatFromInt(logical.height)),
-        }, &chosen);
+        const showing = menus.screen(game.phase);
+        if (showing == .controls) table.fill(&bindings_screen, engine.inputMap(), &controls_text, labels, source_names, pad_in_use);
+        var layout_diags: data.Diagnostics = .init(gpa, .default);
+        defer layout_diags.deinit(gpa);
+        const layout: ?*const ui.Layout = if (layouts.getPtr(showing).*) |*held| try held.get(gpa, &engine.store, engine.contentGeneration(), &layout_diags) else null;
+        for (layout_diags.items.items) |d| log.warn("{s}", .{d.message});
+        // The kernel's intents: a person's menu actions, or a script's presses. While Controls
+        // listens for a binding, the keys are the capture's and the kernel takes none.
+        const listening = showing == .controls and bindings_screen.mode != .browse;
+        const menu_nav: ui.Nav = if (listening) .{} else if (script_driver != null) controls.keysNav(frame.keys) else controls.menuNav(actions_now, &engine.input, &guard);
+        // Motion steps by the frame's own time; a script's by none, so its replay stays exact.
+        const frame_ns = engine.os.monotonicNanos();
+        const frame_dt: f32 = if (script_driver != null or last_frame_ns == 0) 0 else @min(0.1, @as(f32, @floatFromInt(frame_ns -| last_frame_ns)) / 1e9);
+        last_frame_ns = frame_ns;
+        var beacon_labels: [game_mod.Game.max_beacons]hud.Label = undefined;
+        _ = screen_arena.reset(.retain_capacity);
+        const shown = shown: {
+            const scope = engine.beginScope(if (showing == .options) "ui.options" else "ui.screen");
+            defer scope.end();
+            break :shown try screens.describe(engine, .{
+                .controls_text = &controls_text,
+                .use_label = controls.useLabel(&use_buffer, engine.inputMap(), last_device, &engine.input, labels, source_names),
+                .outputs = outputs.names(controls_text.system_default, &output_names),
+                .output = outputs.position(mixer),
+                .table = table,
+                .phase = game.phase,
+                .menus = &menus,
+                .text = &text,
+                .layout = layout,
+                .lit = game.litCount(),
+                .beacons = game.beacon_count,
+                .aimed = game.aimed != null,
+                .gate_open = if (game.gate) |*g| g.opening else false,
+                .has_gate = game.gate != null,
+                .show_goal = game.tick < goal_ticks,
+                .size = .init(@floatFromInt(logical.width), @floatFromInt(logical.height)),
+                .labels = if (game.phase == .playing) beaconLabels(&beacon_labels, &game, logical) else &.{},
+            }, &chosen, screen_arena.allocator(), menu_nav, frame_dt, script_driver == null, menus.takeRefocus());
+        };
+        if (showing != .hud) {
+            const seen = reports.get(showing) orelse ui.ScreenReport{};
+            reports.set(showing, .{ .missing = @max(seen.missing, shown.report.missing), .unused = @max(seen.unused, shown.report.unused) });
+        }
+        if (shown.opened) menus.confirm_opened = true;
 
         // The debug overlay declares no key of its own; F1 is the court's choice for it.
         if (actions_now.state(walk_mod.actions.panels).pressed) screens.panels_open = !screens.panels_open;
@@ -622,18 +663,22 @@ fn run(gpa: std.mem.Allocator, env: []const platform.os.EnvVar, options: Options
         try screens.describePanels(engine, .init(@floatFromInt(logical.width), @floatFromInt(logical.height)), &renderer, mixer, &nav_report, if (game.warden) |*w| &w.report else null, &physics_report);
 
         // 3. The menu's answer. Only a phase change travels to the tick.
-        const by_hand = script_driver == null;
-        const was_controls = menus.screen(game.phase) == .controls;
+        const was_controls = showing == .controls;
         var command: menus_mod.Command = .none;
         if (was_controls) {
-            const r = bindings_screen.update(frame.keys, &engine.input, engine.inputMap(), if (by_hand) shown.controls_hovered else null, if (by_hand) shown.controls_clicked else null);
+            // Browsing, the kernel moves the focus and a cell is pressed through the screen; while
+            // it listens, the keys are the capture's own.
+            const keys: menus_mod.Keys = if (listening) frame.keys else .{ .back = shown.back };
+            const r = bindings_screen.update(keys, &engine.input, engine.inputMap(), null, if (listening) null else shown.controls_clicked);
             if (r.moved) sounds.click();
             if (r.closed) menus.closeControls();
             if (r.change) |*change| saveControls(gpa, engine, change);
-        } else command = menus.update(game.phase, frame.keys, if (by_hand) shown.hovered else null, if (by_hand) shown.clicked else null, &chosen);
+        } else if (shown.answer) |yes| {
+            command = menus.answer(yes);
+        } else command = menus.update(game.phase, shown.picked, shown.back);
         if (!was_controls and menus.screen(game.phase) == .controls) bindings_screen.open();
-        if (command == .output_left or command == .output_right) {
-            if (outputs.step(mixer, if (command == .output_right) 1 else -1)) prefs.noteOutput(outputs.wantedName());
+        if (shown.output) |at| {
+            if (outputs.choose(mixer, at)) prefs.noteOutput(outputs.wantedName());
         }
         if (command == .play and !navigation.ready) command = .none;
         // Losing the window pauses a game in play: the capture is gone, and is asked for
@@ -647,7 +692,7 @@ fn run(gpa: std.mem.Allocator, env: []const platform.os.EnvVar, options: Options
             },
             else => sounds.click(),
         }
-        if (command == .options_changed or shown.options_changed) {
+        if (shown.options_changed) {
             prefs.noteOptions(chosen);
             sounds.applyVolumes(chosen);
         }
@@ -786,7 +831,18 @@ fn run(gpa: std.mem.Allocator, env: []const platform.os.EnvVar, options: Options
         log.err("text: the theme's face drew {d} glyphs and dropped {d}", .{ t.glyphs, t.dropped });
         return error.TextDropped;
     }
+    // `game-ui.md` §12: every layout a run showed, and what it left unbound. A scripted run
+    // fails on a word or value the court did not give.
+    var unbound: u32 = 0;
+    for (std.enums.values(menus_mod.Screen)) |s| if (reports.get(s)) |r| {
+        log.info("layout {s}: {d} missing, {d} unused", .{ s.layout().?, r.missing, r.unused });
+        unbound += r.missing;
+    };
     if (script_driver) |d| {
+        if (unbound != 0) {
+            log.err("play '{s}': the screens left {d} binding(s) missing", .{ @tagName(play_mode.?), unbound });
+            return error.PlayScriptFailed;
+        }
         log.info("replay: {d} tick hashes matched a fresh simulation", .{replay_ticks});
         log.info("play '{s}': {d} of {d} step(s) in {d} frames", .{ @tagName(play_mode.?), d.step, d.script.steps.len, d.ticks });
         if (!d.succeeded()) {
@@ -951,10 +1007,38 @@ const Tone = struct {
     }
 };
 
+/// The player's eye, as the frame draws it and as the beacons' labels are projected through.
+fn courtCamera(game: *const game_mod.Game) render3d.Camera {
+    return .{ .position = game.walk.eye(), .rotation = game.walk.rotation(), .vertical_fov = std.math.pi / 3.2, .near = 0.1, .far = 80 };
+}
+
+/// Each unlit beacon's place on the screen, a little above its top, and how far it is: the
+/// game projects, and the kernel only draws there (`game-ui.md` §11.3). A beacon behind the eye
+/// has none.
+fn beaconLabels(out: []hud.Label, game: *const game_mod.Game, logical: platform.Size) []const hud.Label {
+    if (logical.width == 0 or logical.height == 0) return out[0..0];
+    const camera = courtCamera(game);
+    const vp = camera.viewProjection(logical.width, logical.height);
+    const w: f32 = @floatFromInt(logical.width);
+    const h: f32 = @floatFromInt(logical.height);
+    var n: usize = 0;
+    for (game.beacons[0..game.beacon_count]) |*b| {
+        if (b.lit or n == out.len) continue;
+        const at = b.lightPosition().add(.init(0, 0.35, 0));
+        const clip = vp.mulVec4(.init(at.x, at.y, at.z, 1));
+        if (!(clip.w > camera.near)) continue;
+        const x = (clip.x / clip.w * 0.5 + 0.5) * w;
+        const y = (0.5 - clip.y / clip.w * 0.5) * h;
+        out[n] = .{ .point = .init(x, y), .distance = at.sub(camera.position).length() };
+        n += 1;
+    }
+    return out[0..n];
+}
+
 fn draw(engine: *app.Engine, renderer: *render3d.Renderer, content: *render3d.Content, screens: *Screens, level: render3d.ModelHandle, environment: ?render3d.EnvironmentHandle, tone: ?render3d.ToneHandle, exposure_ev100: ?f32, game: *game_mod.Game, navigation: *const nav_mod.Navigation, settings: Settings, extent: render3d.Extent2D, logical: platform.Size, scale: f32) !bool {
     if (extent.isEmpty()) return false;
     try renderer.begin(.{
-        .camera = .{ .position = game.walk.eye(), .rotation = game.walk.rotation(), .vertical_fov = std.math.pi / 3.2, .near = 0.1, .far = 80 },
+        .camera = courtCamera(game),
         .target_size = extent,
         .clear_color = settings.clear,
         .ambient = settings.lighting.ambient,
@@ -1015,4 +1099,5 @@ test {
     _ = @import("controls_tests.zig");
     _ = @import("font_tests.zig");
     _ = @import("layout_tests.zig");
+    _ = @import("menu_driver.zig");
 }

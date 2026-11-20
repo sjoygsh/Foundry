@@ -331,3 +331,23 @@ test "a widget far to one side is not below, however nothing else is" {
     try Frame.run(&ctx, .{ .right = true });
     try testing.expect(ctx.isFocused(id("b")));
 }
+
+test "a wide row under a narrow control is below it, wherever its centre is" {
+    var ctx: Context = .init(testing.allocator, testStyle());
+    defer ctx.deinit();
+    // A check at the right of its row, and under it a button the width of the panel, whose
+    // centre is 230 to the left and only 40 lower: below, since their spans overlap.
+    const Frame = struct {
+        fn run(c: *Context, nav: Nav) !void {
+            c.begin(input(nav), screen);
+            _ = try widget.buttonIn(c, id("check"), "C", .init(320, 0, 240, 30));
+            _ = try widget.buttonIn(c, id("wide"), "W", .init(0, 40, 560, 30));
+            c.end();
+        }
+    };
+    ctx.setFocus(id("check"));
+    try Frame.run(&ctx, .{ .down = true });
+    try testing.expect(ctx.isFocused(id("wide")));
+    try Frame.run(&ctx, .{ .up = true });
+    try testing.expect(ctx.isFocused(id("check")));
+}

@@ -1,0 +1,7 @@
+foundry:mod compact:content {
+    name "Compact"
+    version 1
+    license "Apache-2.0"
+    summary "The options in two columns, audio beside the look. Content only."
+    requires [ { id court:content } ]
+}

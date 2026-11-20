@@ -46,6 +46,14 @@ pub const Text = struct {
     applies_at_once: []const u8 = "applies_at_once",
     back: []const u8 = "back",
     no_gate: []const u8 = "no_gate",
+    yes: []const u8 = "yes",
+    no: []const u8 = "no",
+    confirm_quit: []const u8 = "confirm_quit",
+    confirm_restart: []const u8 = "confirm_restart",
+    sensitivity_tip: []const u8 = "sensitivity_tip",
+    invert_tip: []const u8 = "invert_tip",
+    output_tip: []const u8 = "output_tip",
+    beacon_label: []const u8 = "beacon_label",
 
     pub const record_id = "court:text.main";
 

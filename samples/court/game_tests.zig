@@ -149,14 +149,15 @@ pub const Recording = struct {
     events: std.EnumArray(game_mod.Event.Kind, u32) = .initFill(0),
 
     pub fn run(self: *Recording, game: *game_mod.Game, script: *const play.Script) !scripted.ScriptDriver {
+        const gpa = testing.allocator;
         var driver: scripted.ScriptDriver = .{ .script = script };
-        var menus: menus_mod.Menus = .{};
-        var chosen: menus_mod.Options = .{};
+        const screens = try @import("menu_driver.zig").Driver.init(gpa);
+        defer screens.deinit();
         while (!driver.done) {
             const frame = driver.next(game);
             if (driver.failure != null) break;
             try testing.expect(self.len < max_ticks);
-            const command = menus.update(game.phase, frame.keys, null, null, &chosen);
+            const command = (try screens.step(game.phase, frame.keys, null)).command;
             if (command == .quit) self.quit = true;
             var intent = frame.intent;
             intent.action = command.action();
@@ -345,15 +346,15 @@ test "court: a pause the script did not ask for fails it as interrupted, mid-jum
     // the refusal the script skips the rest of its route to `expect won` and the player,
     // resumed in mid-air with no hands on the pad, falls.
     var driver = scripted.ScriptDriver.init(.win);
-    var menus: menus_mod.Menus = .{};
-    var chosen: menus_mod.Options = .{};
+    const screens = try @import("menu_driver.zig").Driver.init(gpa);
+    defer screens.deinit();
     var paused_at: ?u32 = null;
     var ticks: u32 = 0;
     while (!driver.done) : (ticks += 1) {
         try testing.expect(ticks < 3000);
         const frame = driver.next(&env.game);
         if (driver.done) break;
-        var command = menus.update(env.game.phase, frame.keys, null, null, &chosen);
+        var command = (try screens.step(env.game.phase, frame.keys, null)).command;
         const airborne = env.game.phase == .playing and !env.game.walk.result.grounded and env.game.walk.result.feet.z < -2.1;
         if (paused_at == null and airborne and command == .none) {
             command = .pause;
@@ -361,7 +362,7 @@ test "court: a pause the script did not ask for fails it as interrupted, mid-jum
         }
         // Thirty frames later, a click on Resume: the person's pointer, not the script's.
         if (paused_at) |at| if (ticks == at + 30 and env.game.phase == .paused) {
-            command = menus.update(env.game.phase, .{}, null, .resume_game, &chosen);
+            command = screens.menus.update(env.game.phase, .resume_game, false);
         };
         var intent = frame.intent;
         intent.action = command.action();
@@ -819,17 +820,26 @@ const Digest = struct {
     ticks: usize = 0,
     body: u64 = 0xcbf29ce484222325,
     warden_steps: u32 = 0,
+    /// `body` once `prefix_len` ticks are folded: what a script was before M44 Step 10 added the
+    /// Quit question's frames on the title at its end.
+    prefix: u64 = 0,
+    prefix_len: usize = std.math.maxInt(usize),
 
     fn of(game: *game_mod.Game, script: *const play.Script) !Digest {
-        var out: Digest = .{};
+        return ofPrefix(game, script, std.math.maxInt(usize));
+    }
+
+    fn ofPrefix(game: *game_mod.Game, script: *const play.Script, prefix_len: usize) !Digest {
+        const gpa = testing.allocator;
+        var out: Digest = .{ .prefix_len = prefix_len };
         var driver: scripted.ScriptDriver = .{ .script = script };
-        var menus: menus_mod.Menus = .{};
-        var chosen: menus_mod.Options = .{};
+        const screens = try @import("menu_driver.zig").Driver.init(gpa);
+        defer screens.deinit();
         while (!driver.done) {
             const frame = driver.next(game);
             if (driver.failure != null) return error.ScriptFailed;
             var intent = frame.intent;
-            intent.action = menus.update(game.phase, frame.keys, null, null, &chosen).action();
+            intent.action = (try screens.step(game.phase, frame.keys, null)).command.action();
             try game.step(intent, dt);
             for (game.tickEvents()) |event| {
                 if (event.kind == .warden_step) {
@@ -844,6 +854,7 @@ const Digest = struct {
             const body = game.bodyHash();
             out.fold(std.mem.asBytes(&body));
             out.ticks += 1;
+            if (out.ticks == out.prefix_len) out.prefix = out.body;
         }
         return out;
     }
@@ -853,24 +864,31 @@ const Digest = struct {
     }
 };
 
+/// The scripts' pins: each digest after `ticks` ticks, the frames the Quit question added after
+/// them (`game-ui.md` §12), and the whole run's digest when that differs.
+pub const pinned_scripts = [_]struct { script: *const play.Script, ticks: usize, digest: u64, question: usize = 0, whole: ?u64 = null }{
+    .{ .script = &play.win, .ticks = 2441, .digest = 0x4cea12a2d26686ba, .question = 4, .whole = 0xa1b3b1134a7b7cda },
+    .{ .script = &play.caught, .ticks = 92, .digest = 0x448a83a95a46f1af },
+    .{ .script = &play.fell, .ticks = 185, .digest = 0x489ec244f5946487 },
+    .{ .script = &play.soundtrack, .ticks = 42023, .digest = 0x38ee55e6ad5b65da, .question = 4, .whole = 0x2c10d615ade5557a },
+};
+
 test "court: the warden's animation moves no body: every script keeps its digest, tick for tick" {
     if (comptime !options.available) return error.SkipZigTest;
     const gpa = testing.allocator;
     // Taken from the code before M35 Step 9 put the warden on a machine: every tick's world, and every
-    // event but `warden_step`, which comes from whichever clip leads.
-    for ([_]struct { script: *const play.Script, ticks: usize, digest: u64 }{
-        .{ .script = &play.win, .ticks = 2441, .digest = 0x4cea12a2d26686ba },
-        .{ .script = &play.caught, .ticks = 92, .digest = 0x448a83a95a46f1af },
-        .{ .script = &play.fell, .ticks = 185, .digest = 0x489ec244f5946487 },
-        .{ .script = &play.soundtrack, .ticks = 42023, .digest = 0x38ee55e6ad5b65da },
-    }) |case| {
+    // event but `warden_step`, which comes from whichever clip leads. Since M44 Step 10, Quit asks
+    // first, and a script answers it with four more frames on the title, where the world does not
+    // move: the old digest is the new run's first `ticks`, and the run is pinned whole as well.
+    for (pinned_scripts) |case| {
         var env = try TestEnv.init(gpa);
         defer env.deinit(gpa);
         env.game.stride = 1.6;
-        const digest = try Digest.of(&env.game, case.script);
+        const digest = try Digest.ofPrefix(&env.game, case.script, case.ticks);
         try testing.expect(digest.warden_steps > 0);
-        try testing.expectEqual(case.ticks, digest.ticks);
-        try testing.expectEqual(case.digest, digest.body);
+        try testing.expectEqual(case.ticks + case.question, digest.ticks);
+        try testing.expectEqual(case.digest, if (case.question == 0) digest.body else digest.prefix);
+        if (case.whole) |whole| try testing.expectEqual(whole, digest.body);
     }
 }
 

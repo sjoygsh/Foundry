@@ -200,6 +200,41 @@ test "court: a button held across a change of context is not pressed by it" {
     try testing.expect(intent.jump);
 }
 
+test "court: the kernel's menu intents are the guarded menu keys, so a held jump does not choose Restart" {
+    if (comptime !options.available) return error.SkipZigTest;
+    const gpa = testing.allocator;
+    var env = try Actions.init(gpa, false);
+    defer env.deinit(gpa);
+    var guard: controls.Guard = .{};
+    // Jumping when the warden catches: south still down as the menus' context comes on.
+    _ = controls.syncContexts(env.actions, true);
+    var s: platform.InputSnapshot = .{};
+    pad(&s, .south, true);
+    _ = env.actions.evaluate(&s, .{});
+    try testing.expect(controls.syncContexts(env.actions, false));
+    guard.arm(env.map, &s);
+    s = .{};
+    pad(&s, .south, false);
+    var frame = env.actions.evaluate(&s, .{});
+    guard.update(frame);
+    // The action reads a press; the intent the kernel gets does not.
+    try testing.expect(frame.state(ids.menu_accept).pressed);
+    try testing.expect(!controls.menuNav(frame, &s, &guard).accept);
+    // Let go and pressed again: an accept.
+    s = .{};
+    pad(&s, null, false);
+    guard.update(env.actions.evaluate(&s, .{}));
+    pad(&s, .south, true);
+    frame = env.actions.evaluate(&s, .{});
+    guard.update(frame);
+    try testing.expect(controls.menuNav(frame, &s, &guard).accept);
+    // Escape is back in a menu.
+    s = .{};
+    press(&s, .escape);
+    frame = env.actions.evaluate(&s, .{});
+    try testing.expect(controls.menuNav(frame, &s, &guard).back);
+}
+
 test "court: a script's hands reach its ticks as M26's Pending gave them" {
     if (comptime !options.available) return error.SkipZigTest;
     const gpa = testing.allocator;
@@ -267,14 +302,14 @@ test "court: evaluating the court's actions and feeding the tick view is a small
 
 /// `game_tests.zig`'s digest, with every tick's intent taken the way the court's host now takes a
 /// script's: its hands as actions, through a tick view, read by `walk.actionIntent`.
-fn handsDigest(gpa: std.mem.Allocator, map: *const input.Map, game: *@import("game.zig").Game, script: *const @import("testdata/play.zig").Script) !struct { ticks: usize, body: u64 } {
+fn handsDigest(gpa: std.mem.Allocator, map: *const input.Map, game: *@import("game.zig").Game, script: *const @import("testdata/play.zig").Script, prefix_len: usize) !struct { ticks: usize, body: u64, prefix: u64 } {
     const scripted = @import("scripted.zig");
-    const menus_mod = @import("menus.zig");
     var body: u64 = 0xcbf29ce484222325;
+    var prefix: u64 = 0;
     var ticks: usize = 0;
     var driver: scripted.ScriptDriver = .{ .script = script };
-    var menus: menus_mod.Menus = .{};
-    var chosen: menus_mod.Options = .{};
+    const screens = try @import("menu_driver.zig").Driver.init(gpa);
+    defer screens.deinit();
     var owed: walk_mod.Owed = .{};
     const hands = try gpa.create(input.TickView);
     defer gpa.destroy(hands);
@@ -290,7 +325,7 @@ fn handsDigest(gpa: std.mem.Allocator, map: *const input.Map, game: *@import("ga
         if (driver.failure != null) return error.ScriptFailed;
         const pressed = controls.handsFrame(map, frame.intent);
         hands.feed(&pressed, &snapshot);
-        frame.intent.action = menus.update(game.phase, frame.keys, null, null, &chosen).action();
+        frame.intent.action = (try screens.step(game.phase, frame.keys, null)).command.action();
         owed.feed(frame.intent);
         var intent = walk_mod.actionIntent(hands.take().actions, .{});
         intent.action = owed.take().action;
@@ -305,29 +340,25 @@ fn handsDigest(gpa: std.mem.Allocator, map: *const input.Map, game: *@import("ga
         const hash = game.bodyHash();
         fold(&body, std.mem.asBytes(&hash));
         ticks += 1;
+        if (ticks == prefix_len) prefix = body;
     }
-    return .{ .ticks = ticks, .body = body };
+    return .{ .ticks = ticks, .body = body, .prefix = prefix };
 }
 
 test "court: a script pressing the court's actions keeps every M40 digest, tick for tick" {
     if (comptime !options.available) return error.SkipZigTest;
     const gpa = testing.allocator;
-    const play = @import("testdata/play.zig");
     var env = try Actions.init(gpa, false);
     defer env.deinit(gpa);
     // `game_tests.zig`'s pins, which the court's scripted runs now reach through actions.
-    for ([_]struct { script: *const play.Script, ticks: usize, digest: u64 }{
-        .{ .script = &play.win, .ticks = 2441, .digest = 0x4cea12a2d26686ba },
-        .{ .script = &play.caught, .ticks = 92, .digest = 0x448a83a95a46f1af },
-        .{ .script = &play.fell, .ticks = 185, .digest = 0x489ec244f5946487 },
-        .{ .script = &play.soundtrack, .ticks = 42023, .digest = 0x38ee55e6ad5b65da },
-    }) |case| {
+    for (@import("game_tests.zig").pinned_scripts) |case| {
         var fixture = try @import("game_tests.zig").TestEnv.init(gpa);
         defer fixture.deinit(gpa);
         fixture.game.stride = 1.6;
-        const got = try handsDigest(gpa, env.map, &fixture.game, case.script);
-        try testing.expectEqual(case.ticks, got.ticks);
-        try testing.expectEqual(case.digest, got.body);
+        const got = try handsDigest(gpa, env.map, &fixture.game, case.script, case.ticks);
+        try testing.expectEqual(case.ticks + case.question, got.ticks);
+        try testing.expectEqual(case.digest, if (case.question == 0) got.body else got.prefix);
+        if (case.whole) |whole| try testing.expectEqual(whole, got.body);
     }
 }
 

@@ -67,6 +67,8 @@ pub const Size = union(enum) {
 pub const Align = enum { start, center, end, stretch };
 pub const Justify = enum { start, center, end, between };
 pub const Anchor = enum { top_left, top, top_right, left, center, right, bottom_left, bottom, bottom_right };
+/// Which of the style's or skin's colours a label or paragraph is written in.
+pub const Tone = enum { text, dim, accent, positive, negative, warning };
 
 /// A text field: none, the layout's own words, or the name of a binding the game fills.
 pub const Text = union(enum) {
@@ -103,6 +105,7 @@ pub const Node = struct {
     tooltip: Text = .none,
     /// Where text sits in a label, paragraph or button.
     text_align: style.Alignment = .left,
+    tone: Tone = .text,
     image: ?[]const u8 = null,
     icon: ?[]const u8 = null,
     scale: f32 = 1,

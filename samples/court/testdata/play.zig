@@ -28,7 +28,8 @@ pub const Step = union(enum) {
     expect: Phase,
 };
 
-pub const Key = enum { up, down, left, right, accept, back };
+/// `next` is Tab: the focus's next stop in its layout's description order.
+pub const Key = enum { up, down, left, right, accept, back, next };
 pub const Phase = enum { title, playing, paused, won, caught, fell };
 
 pub const Script = struct {
@@ -94,10 +95,92 @@ pub const win: Script = .{ .tick_limit = 3000, .quits = true, .steps = &(start +
     .{ .press = .down },
     .{ .press = .accept },
     .{ .expect = .title },
+} ++ quit_from_title) };
+
+/// From the title's first row: down to Quit, and Yes to the question it asks (`game-ui.md` §12).
+/// The modal opens on No, with Yes to its left; the waits let it open before it is answered.
+const quit_from_title = [_]Step{
     .{ .press = .down },
     .{ .press = .down },
     .{ .press = .accept },
-}) };
+    .{ .wait = 2 },
+    .{ .press = .left },
+    .{ .press = .accept },
+};
+
+/// Every menu screen and both questions, by the menu actions alone (`game-ui.md` §12): pause,
+/// Restart asked and refused; Options, each kind of row changed and the dropdown opened and
+/// chosen from; Controls opened and closed; back to the game, Restart asked and agreed; to the
+/// title, and Quit agreed. The world runs between, and each phase change is a press.
+pub const menus: Script = .{
+    .tick_limit = 2000,
+    .quits = true,
+    .steps = &(start ++ [_]Step{
+        .{ .press = .back },
+        .{ .expect = .paused },
+        // Restart asks; No (where the focus starts) keeps the game.
+        .{ .press = .down },
+        .{ .press = .accept },
+        .{ .wait = 2 },
+        .{ .press = .accept },
+        .{ .wait = 2 },
+        .{ .expect = .paused },
+        // Options, from the row under Restart. Its rows are stepped by Tab, their description
+        // order, which a mod's layout (`compact`) keeps however it places them.
+        .{ .press = .down },
+        .{ .press = .accept },
+        .{ .wait = 2 },
+        .{ .press = .left },
+        .{ .press = .right },
+        .{ .press = .next },
+        .{ .press = .next },
+        .{ .press = .next },
+        // The output's dropdown: open it, move, and choose.
+        .{ .press = .accept },
+        .{ .wait = 2 },
+        .{ .press = .down },
+        .{ .press = .accept },
+        .{ .wait = 2 },
+        .{ .press = .next },
+        .{ .press = .right },
+        .{ .press = .left },
+        .{ .press = .next },
+        .{ .press = .accept },
+        .{ .press = .accept },
+        // Controls, and back from it to Options, and from Options to the pause.
+        .{ .press = .next },
+        .{ .press = .accept },
+        .{ .wait = 2 },
+        .{ .press = .down },
+        .{ .press = .right },
+        .{ .press = .back },
+        .{ .wait = 2 },
+        .{ .press = .back },
+        .{ .wait = 2 },
+        .{ .expect = .paused },
+        // Resume, pause again, and Restart agreed: Yes is left of No.
+        .{ .press = .back },
+        .{ .expect = .playing },
+        .{ .wait = 30 },
+        .{ .press = .back },
+        .{ .expect = .paused },
+        .{ .press = .down },
+        .{ .press = .accept },
+        .{ .wait = 2 },
+        .{ .press = .left },
+        .{ .press = .accept },
+        .{ .expect = .playing },
+        .{ .wait = 30 },
+        // To the title from the pause's last row, and Quit.
+        .{ .press = .back },
+        .{ .expect = .paused },
+        .{ .press = .down },
+        .{ .press = .down },
+        .{ .press = .down },
+        .{ .press = .accept },
+        .{ .expect = .title },
+    } ++ quit_from_title),
+};
 
 /// One pass of the soundtrack's run (music.md §9, M30 Step 7), from the title back to it:
 /// the title's music past its loop; play, standing where the warden passes, so the music
@@ -137,11 +220,7 @@ const soundtrack_pass = [_]Step{
 
 /// Five passes, a little over ten minutes at 60 Hz, then Quit from the title: the
 /// soundtrack's run. Criteria 2 and 3 read its music log.
-pub const soundtrack: Script = .{ .tick_limit = 60_000, .quits = true, .steps = &(soundtrack_pass ** 5 ++ [_]Step{
-    .{ .press = .down },
-    .{ .press = .down },
-    .{ .press = .accept },
-}) };
+pub const soundtrack: Script = .{ .tick_limit = 60_000, .quits = true, .steps = &(soundtrack_pass ** 5 ++ quit_from_title ++ [_]Step{}) };
 
 /// Stands in the patrol and is caught, then restarts from the end screen.
 pub const caught: Script = .{ .tick_limit = 1000, .steps = &(start ++ [_]Step{

@@ -13,6 +13,9 @@ pub const Costs = struct {
     audio: [capacity]i64 = undefined,
     /// The engine's `input` span: events, the snapshot and the actions (M45, `input.md` §13).
     input: [capacity]i64 = undefined,
+    /// The options screen's frames: measured, placed and run (`game-ui.md` §13.2's budget).
+    options: [capacity]i64 = undefined,
+    options_len: usize = 0,
     len: usize = 0,
     character_len: usize = 0,
     skin_len: usize = 0,
@@ -30,6 +33,8 @@ pub const Costs = struct {
         var skin: i64 = 0;
         var audio: i64 = 0;
         var input: i64 = 0;
+        var options: i64 = 0;
+        var optioned = false;
         var moved = false;
         var skinned = false;
         var mixed = false;
@@ -50,6 +55,10 @@ pub const Costs = struct {
                 skinned = true;
             }
             if (std.mem.eql(u8, name, "input")) input += span.durationNs();
+            if (std.mem.eql(u8, name, "ui.options")) {
+                options += span.durationNs();
+                optioned = true;
+            }
             if (std.mem.eql(u8, name, "audio")) {
                 audio += span.durationNs();
                 mixed = true;
@@ -58,6 +67,10 @@ pub const Costs = struct {
         self.frame[self.len] = frame.total_ns - presenting;
         self.input[self.len] = input;
         self.len += 1;
+        if (optioned) {
+            self.options[self.options_len] = options;
+            self.options_len += 1;
+        }
         if (moved) {
             self.character[self.character_len] = character;
             self.character_len += 1;
@@ -79,6 +92,7 @@ pub const Costs = struct {
             .{ .name = "render.skin (one warden)", .values = self.skin[0..self.skin_len], .budget = 0.25 },
             .{ .name = "audio (placing, Mixer.update and Music.update; music.md criterion 4, mixing.md criterion 6)", .values = self.audio[0..self.audio_len], .budget = 0.10 },
             .{ .name = "input (events, the snapshot and the court's actions; input.md \u{a7}13)", .values = self.input[0..self.len], .budget = 0.05 },
+            .{ .name = "ui.options (the options screen measured, placed and run; game-ui.md \u{a7}13.2)", .values = self.options[0..self.options_len], .budget = 0.25 },
         }) |metric| {
             const summary = core.profile.summarise(metric.values, &self.scratch);
             log.info("cost {s}: {d} frames, median {d:.4}ms p95 {d:.4}ms; budget {d:.2}ms", .{

@@ -406,6 +406,12 @@ music_set court:music.main {
     controls_section string  look_sensitivity string  invert_look string  on string  off string
     applies_at_once string  back string
     no_gate string
+    yes string (default "Yes")  no string (default "No")
+    confirm_quit string (default "Quit the court?")  confirm_restart string (default "Restart this game?")
+    sensitivity_tip string (default "How far the view turns for the mouse or the stick.")
+    invert_tip string (default "Looking up moves the view down.")
+    output_tip string (default "Where the court's sound plays.")
+    beacon_label string (default "Light")
 }
 text court:text.main {
     title "The Court"
@@ -430,6 +436,12 @@ text court:text.main {
     applies_at_once "Changes apply at once and are saved."
     back "Back"
     no_gate "This court has no gate and cannot be finished."
+    yes "Yes"  no "No"
+    confirm_quit "Quit the court?"  confirm_restart "Restart this game? The beacons go out."
+    sensitivity_tip "How far the view turns for the mouse or the stick."
+    invert_tip "Looking up moves the view down, as a pilot's stick does."
+    output_tip "Where the court's sound plays. System default follows the machine's choice."
+    beacon_label "Light"
 }
 
 # How the court's screens look (ADR-0041): near-black surfaces, hairlines, one mint accent.

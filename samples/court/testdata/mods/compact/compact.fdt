@@ -1,0 +1,44 @@
+# M44's content-only layout mod (`game-ui.md` §12): the court's options in two columns, the
+# audio rows beside the look rows, with no code. It overrides `court:layouts.options` alone and
+# keeps every node name the court binds, so every word and value still lands; the focus order
+# follows this description order, the audio column before the look.
+
+foundry:ui_layout court:layouts.options {
+    root  "screen"
+    focus "volume"
+    enter "fade"
+    nodes [
+        { name "screen"        kind "overlay"  fill "both"  padding 0 }
+        { name "panel"         parent "screen"  kind "stack"  anchor "center"  gap 8  align "stretch" }
+        { name "heading"       parent "panel"  kind "label"  text "@options"  scale 2 }
+        { name "columns"       parent "panel"  kind "stack"  axis "horizontal"  gap 32  padding 0 }
+        { name "left"          parent "columns"  kind "stack"  width 420  gap 4  align "stretch"  padding 0 }
+        { name "audio"         parent "left"  kind "label"  text "@audio"  tone "dim" }
+        { name "audio_rule"    parent "left"  kind "separator" }
+        { name "volume_row"    parent "left"  kind "stack"  axis "horizontal"  align "center"  padding 0 }
+        { name "volume_name"   parent "volume_row"  kind "label"  text "@master_volume"  fill "width" }
+        { name "volume"        parent "volume_row"  kind "slider"  text "@volume_value"  width 180  min 0 max 1 step 0.05 }
+        { name "music_row"     parent "left"  kind "stack"  axis "horizontal"  align "center"  padding 0 }
+        { name "music_name"    parent "music_row"  kind "label"  text "@music_volume"  fill "width" }
+        { name "music"         parent "music_row"  kind "slider"  text "@music_value"  width 180  min 0 max 1 step 0.05 }
+        { name "effects_row"   parent "left"  kind "stack"  axis "horizontal"  align "center"  padding 0 }
+        { name "effects_name"  parent "effects_row"  kind "label"  text "@effects_volume"  fill "width" }
+        { name "effects"       parent "effects_row"  kind "slider"  text "@effects_value"  width 180  min 0 max 1 step 0.05 }
+        { name "output_row"    parent "left"  kind "stack"  axis "horizontal"  align "center"  padding 0 }
+        { name "output_name"   parent "output_row"  kind "label"  text "@output"  fill "width" }
+        { name "output"        parent "output_row"  kind "dropdown"  width 180  tooltip "@output_tip" }
+        { name "right"         parent "columns"  kind "stack"  width 420  gap 4  align "stretch"  padding 0 }
+        { name "look"          parent "right"  kind "label"  text "@controls_section"  tone "dim" }
+        { name "look_rule"     parent "right"  kind "separator" }
+        { name "sensitivity_row" parent "right"  kind "stack"  axis "horizontal"  align "center"  padding 0 }
+        { name "sensitivity_name" parent "sensitivity_row"  kind "label"  text "@look_sensitivity"  fill "width" }
+        { name "sensitivity"   parent "sensitivity_row"  kind "slider"  text "@sensitivity_value"  width 180  min 0.2 max 3 step 0.1  tooltip "@sensitivity_tip" }
+        { name "invert_row"    parent "right"  kind "stack"  axis "horizontal"  align "center"  padding 0 }
+        { name "invert_name"   parent "invert_row"  kind "label"  text "@invert_look"  fill "width" }
+        { name "invert"        parent "invert_row"  kind "checkbox"  text "@invert_state"  width 180  tooltip "@invert_tip" }
+        { name "controls"      parent "right"  kind "button"  text "@controls_screen" }
+        { name "note"          parent "panel"  kind "paragraph"  text "@applies_at_once"  tone "dim" }
+        { name "back"          parent "panel"  kind "button"  text "@back"  width 160 }
+        { name "hints"         parent "screen"  kind "label"  text "@options_hints"  tone "dim"  anchor "bottom"  offset_y -24 }
+    ]
+}

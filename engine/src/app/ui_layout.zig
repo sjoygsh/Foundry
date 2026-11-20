@@ -151,6 +151,7 @@ fn nodeOf(a: Allocator, n: schema.Node) Allocator.Error!ui.LayoutNode {
         .max = n.max orelse 1,
         .step = n.step orelse 0,
         .rows = if (n.rows) |r| @intCast(r) else 3,
+        .tone = @enumFromInt(@intFromEnum(n.tone)),
     };
     if (n.axis) |axis| out.axis = switch (axis) {
         .vertical => .vertical,
@@ -171,7 +172,7 @@ fn nodeOf(a: Allocator, n: schema.Node) Allocator.Error!ui.LayoutNode {
 }
 
 comptime {
-    for (.{ .{ schema.Align, ui.tree.Align }, .{ schema.Justify, ui.tree.Justify }, .{ schema.Anchor, ui.tree.Anchor } }) |pair| {
+    for (.{ .{ schema.Align, ui.tree.Align }, .{ schema.Justify, ui.tree.Justify }, .{ schema.Anchor, ui.tree.Anchor }, .{ schema.Tone, ui.tree.Tone } }) |pair| {
         const a = std.enums.values(pair[0]);
         const b = std.enums.values(pair[1]);
         if (a.len != b.len) @compileError("a layout word list differs from the kernel's");
@@ -259,7 +260,7 @@ const good =
     \\    root "panel" focus "volume" enter "fade"
     \\    nodes [
     \\        { name "panel" kind "stack" anchor "center" width 460 padding 18 gap 6 align "stretch" justify "center" }
-    \\        { name "heading" parent "panel" kind "label" text "@options" scale 2 align "center" }
+    \\        { name "heading" parent "panel" kind "label" text "@options" scale 2 align "center" tone "accent" }
     \\        { name "volume" parent "panel" kind "slider" text "@master_volume" tooltip "Loudness" min 0 max 1 step 0.05 fill "width" weight 2 }
     \\        { name "back" parent "panel" kind "button" text "@back" width 160 visible false }
     \\    ]
@@ -295,6 +296,7 @@ test "a layout resolves into the kernel's value, every field mapped" {
     try testing.expectEqualStrings("options", heading.text.binding);
     try testing.expectEqual(ui.TextAlignment.center, heading.text_align);
     try testing.expectEqual(@as(f32, 2), heading.scale);
+    try testing.expectEqual(ui.tree.Tone.accent, heading.tone);
     try testing.expectEqual(@as(?ui.tree.Index, 2), heading.next_sibling);
 
     const volume = layout.nodes[2];

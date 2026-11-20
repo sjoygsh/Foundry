@@ -817,7 +817,9 @@ pub const Context = struct {
             if (f.rank != top or f.id == from.id) continue;
             const delta = centre(f.bounds).sub(origin);
             const along = delta.dot(dir);
-            const across = @abs(delta.x * dir.y - delta.y * dir.x);
+            // Across is the gap between the two rectangles' spans, not their centres: a wide
+            // row straight under a narrow control is straight down, wherever its centre is.
+            const across = spanGap(from.bounds, f.bounds, dir);
             if (!(along > 0) or across > along) continue;
             const score = along + 2 * across;
             if (score < best_score) {
@@ -826,6 +828,12 @@ pub const Context = struct {
             }
         }
         return best;
+    }
+
+    /// How far apart `a` and `b` are across `dir`: zero when their spans across it overlap.
+    fn spanGap(a: Rect, b: Rect, dir: Vec2) f32 {
+        if (dir.x != 0) return @max(0, @max(a.y, b.y) - @min(a.y + a.h, b.y + b.h));
+        return @max(0, @max(a.x, b.x) - @min(a.x + a.w, b.x + b.w));
     }
 
     fn indexOf(self: *const Context, id: Id, top: u8) ?usize {

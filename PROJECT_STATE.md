@@ -1,7 +1,17 @@
 # Foundry Project State
 
 **Last updated:** 2026-11-20
-**Current handoff: M44 Step 9 of 13 is done (distance glyphs and anchored widgets, on Metal). Stop before Step 10**, the court on Metal (`docs/design/game-ui.md` §12), which needs the owner's play. No host runs a `Screen` or an anchored label yet, and no host passes the clipboard yet. `glyph_sdf` on Vulkan is compiled and validated, and is run on the PC at Step 12. M42's and M43's tags are not pushed. After M44, M45 resumes at its Step 10.
+**Current handoff: M44 Step 10 of 13 is done (the court, on Metal). Stop before Step 11**, the sandbox on Metal (`docs/design/game-ui.md` §12), with the 0.5 ms distance-glyph budget. `glyph_sdf` on Vulkan is run on the PC at Step 12. M42's and M43's tags are not pushed. After M44, M45 resumes at its Step 10.
+
+**M44 Step 10 is done (2026-11-20): the court, on Metal** (ADR-0096, ADR-0097).
+- **Screens as content:** five layouts in `samples/court/content/layouts.fdt` (title, pause, ended, options, controls), run by `ui.Screen` and held per generation. Each layout's missing and unused bindings are logged, and a script with any missing fails.
+- **The court:** `menus.zig` picks by node name and holds the Yes/No question (Quit, and Restart from the pause). `hud.zig` runs the screens, the modal and the beacons' anchored labels. Intents come from `controls.menuNav` (guarded) or `keysNav` (scripts); `dt` is zero under a script. The output is a dropdown.
+- **Scripts and mod:** the `menus` script goes through every screen and both questions by presses; `compact` overrides the options layout alone. `menu_driver.zig` drives the real layouts in tests.
+- **Engine:** `foundry:ui_layout` v1 gains `tone`; navigation's `across` is the gap between spans; `Font` derives an ASCII glyph table and per-glyph kerning ranges at `read`, and `measureFace` skips coverage boxes.
+- **Budget revised by the owner:** the options screen is 11 µs p95 hot but 0.10 to 0.15 ms paced, so §13.2 is now 0.25 ms on the M5 and 0.5 ms on the A750 (from 60 and 120 µs).
+- **Metal (ReleaseSafe, relocated):** `menus` passes plain and with `compact`, replay matched, 0 missing or unused, nothing dropped. The owner played it: all good.
+- **Bar:** null 3,432/3,442 (ten skips), Metal 3,447/3,468 (21 skips), `ui-test` 183/183, `render2d-test` 171/171 (165/171 on Metal). `zig fmt`, all four `check` variants, `fdt-check`, the four samples' headless runs, `sandbox3d-test` 83/84, `court-test` 103/105, `integration-test` 185/188, `editor-workflow` and `editor-smoke` all pass.
+- **Guards:** eleven, each broken and failing. Three first passed and led to new tests; two first came out as compile errors and were redone.
 
 **M44 Step 9 is done (2026-11-20): distance glyphs and anchored widgets, on Metal** (ADR-0098).
 - **`asset/raster.zig`:** `distanceField` and `placeDistance`, 48 px with a spread of 8, signed by non-zero winding at each texel centre. The contour walk is now shared with coverage, and coverage's pin did not move.

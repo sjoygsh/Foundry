@@ -277,3 +277,42 @@ test "a repeat whose count is not given draws nothing and is counted missing" {
     try testing.expectEqual(@as(u32, 1), s.report().missing);
     try testing.expect(drewText(&ctx, "Hidden"));
 }
+
+var tone_nodes = [_]Node{
+    .{ .name = "panel", .kind = .stack },
+    .{ .name = "plain", .kind = .label, .parent = 0, .text = .{ .literal = "plain" } },
+    .{ .name = "dim", .kind = .label, .parent = 0, .text = .{ .literal = "dim" }, .tone = .dim },
+    .{ .name = "accent", .kind = .label, .parent = 0, .text = .{ .literal = "accent" }, .tone = .accent },
+    .{ .name = "note", .kind = .paragraph, .parent = 0, .text = .{ .literal = "note" }, .tone = .accent },
+    .{ .name = "bad", .kind = .label, .parent = 0, .text = .{ .literal = "bad" }, .tone = .negative },
+};
+
+fn colourOf(ctx: *const Context, text: []const u8) ?@import("style.zig").Color {
+    for (ctx.list.items()) |c| switch (c) {
+        .text => |t| if (std.mem.eql(u8, ctx.list.textOf(t.text), text)) return t.color,
+        else => {},
+    };
+    return null;
+}
+
+test "a label or paragraph is drawn in its tone, and a skin's tone falls back to the text" {
+    tree.link(&tone_nodes);
+    const layout: tree.Layout = .{ .nodes = &tone_nodes, .root = 0, .seed = Id.ofContent(.fromString("t:tones")) };
+    var style = testStyle();
+    style.text = .linear(1, 1, 1, 1);
+    style.text_dim = .linear(0.5, 0.5, 0.5, 1);
+    style.accent = .linear(0.2, 0.9, 0.6, 1);
+    var ctx: Context = .init(testing.allocator, style);
+    defer ctx.deinit();
+    var f: Frame = .init(&ctx);
+    defer f.deinit();
+    _ = try f.run(framed(away, .up, 1), &layout, NoBinds{});
+    try testing.expectEqual(style.text, colourOf(&ctx, "plain").?);
+    try testing.expectEqual(style.text_dim, colourOf(&ctx, "dim").?);
+    try testing.expectEqual(style.accent, colourOf(&ctx, "accent").?);
+    try testing.expectEqual(style.accent, colourOf(&ctx, "note").?);
+    // No skin: the theme's other tones are the text's.
+    try testing.expectEqual(style.text, colourOf(&ctx, "bad").?);
+    // The paragraph's tone did not leak into the style.
+    try testing.expectEqual(style.text, ctx.style.text);
+}

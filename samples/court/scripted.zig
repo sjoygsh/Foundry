@@ -20,6 +20,7 @@ pub const ScriptKind = enum {
     caught,
     fell,
     soundtrack,
+    menus,
 
     pub fn parse(text: []const u8) ?ScriptKind {
         return std.meta.stringToEnum(ScriptKind, text);
@@ -31,6 +32,7 @@ pub const ScriptKind = enum {
             .caught => &play.caught,
             .fell => &play.fell,
             .soundtrack => &play.soundtrack,
+            .menus => &play.menus,
         };
     }
 };
@@ -93,6 +95,7 @@ pub const ScriptDriver = struct {
                         .right => out.keys.right = true,
                         .accept => out.keys.accept = true,
                         .back => out.keys.back = true,
+                        .next => out.keys.next = true,
                     }
                     // A script that ends on a press is done with it: its last key may
                     // be Quit, after which no frame comes.

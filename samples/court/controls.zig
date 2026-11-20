@@ -10,6 +10,7 @@ const core = @import("core");
 const data = @import("data");
 const input = @import("input");
 const platform = @import("platform");
+const ui = @import("ui");
 const walk_mod = @import("walk.zig");
 const menus_mod = @import("menus.zig");
 const SourceNames = @import("text.zig").SourceNames;
@@ -102,6 +103,33 @@ pub fn menuKeys(frame: *const input.Frame, guard: *const Guard) menus_mod.Keys {
         .accept = guard.pressed(frame, ids.menu_accept),
         .back = guard.pressed(frame, ids.menu_back) or frame.state(ids.pause).pressed,
     };
+}
+
+/// The kernel's `Nav` from the court's menu actions (`game-ui.md` §12): `app.uiNav` over
+/// `court:action.menu.*`, with a press the context change faked held back by `guard` as
+/// `menuKeys` holds it, and Escape's pause as `back` too, which leaves play.
+pub fn menuNav(frame: *const input.Frame, snapshot: *const platform.InputSnapshot, guard: *const Guard) ui.Nav {
+    var nav = app.uiNav(frame, snapshot, .{
+        .up = ids.menu_up,
+        .down = ids.menu_down,
+        .left = ids.menu_left,
+        .right = ids.menu_right,
+        .accept = ids.menu_accept,
+        .back = ids.menu_back,
+    });
+    const keys = menuKeys(frame, guard);
+    nav.up = keys.up;
+    nav.down = keys.down;
+    nav.left = keys.left;
+    nav.right = keys.right;
+    nav.accept = keys.accept;
+    nav.back = keys.back;
+    return nav;
+}
+
+/// A script's menu presses as the kernel's intents: what its hands would have pressed.
+pub fn keysNav(keys: menus_mod.Keys) ui.Nav {
+    return .{ .up = keys.up, .down = keys.down, .left = keys.left, .right = keys.right, .accept = keys.accept, .back = keys.back, .next = keys.next };
 }
 
 /// **A script presses actions, not keys.** Its hands for one frame, as the court's actions
