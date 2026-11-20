@@ -1,7 +1,15 @@
 # Foundry Project State
 
 **Last updated:** 2026-11-20
-**Current handoff: M44 Step 11 of 13 is done (the sandbox, on Metal). Stop before Step 12**, Windows/Vulkan on the PC (`docs/design/game-ui.md` §15): `glyph_sdf` run and compared to Metal, the paragraph pin on Vulkan, both samples there. M42's and M43's tags are not pushed. After M44, M45 resumes at its Step 10.
+**Current handoff: M44 Step 12 of 13 is done (Windows/Vulkan). Stop before Step 13**, M44's close (`docs/design/game-ui.md` §15): ADRs 0096–0098 to Accepted, CLAUDE.md, the roadmap, the tag, and the PC's M44 clone and scratch deleted. M42's and M43's tags are not pushed. After M44, M45 resumes at its Step 10.
+
+**M44 Step 12 is done (2026-11-20): Windows/Vulkan** (ADR-0098).
+- **The distance shader's width** now comes from the geometry (16/255 a texel times the texels a pixel spans), not from `fwidth` of the filtered sample, which the A750 rounds. Vulkan had differed from Metal by up to 99/255 on 42 pixels; now within 3/255 everywhere. Metal is re-pinned at `0xc1314e1926f786c4`, and matches coverage more closely (6 far pixels, from 16).
+- **Pins:** `testdata/distance_frame.gray` (Metal's field, one channel, every backend within 3/255), the distance frame's Vulkan pin `0xa38eafe654a88735`, and the paragraph's Vulkan pin `0xb32c4abf47fa458c`.
+- **PC (`scripts/m44/`):** null 3,405/3,424 and Vulkan 3,707/3,737 under validation; ReleaseSafe `court-test` and `integration-test` 288/293. Windowed and relocated read-only: the court's `menus` plain and with `compact`, and the sandbox's 900 frames, each clean with validation and without. The notes, driven by real input, show the double-click's word, Ctrl+V, Ctrl+A, Ctrl+C and Ctrl+Z.
+- **A750 budgets:** options p95 0.16 and 0.12 ms (budget 0.5). Distance glyph p95 0.46 and 0.64 ms, recorded, since its 0.5 ms is the M5's.
+- **Bar (Mac):** null 3,432/3,442 (ten skips), Metal 3,447/3,468 (21 skips), `ui-test` 183/183, `render2d-test` 171/171 (165/171 on Metal). `zig fmt`, all four `check` variants, `fdt-check`, both `vulkan-check`s, the three Vulkan `check`s, the four samples' headless runs, `sandbox3d-test` 83/84, `court-test` 103/105, `integration-test` 185/188, `editor-workflow` and `editor-smoke` all pass.
+- **PC left for Step 13:** `%USERPROFILE%\src\Foundry-m44` and `%USERPROFILE%\m44` (read-only ACL on `out\relocated`).
 
 **M44 Step 11 is done (2026-11-20): the sandbox, on Metal** (ADR-0098).
 - **The text panel** gains a second kernel in the panel's face (`TextPanel`): a Latin-1 paragraph in three alignments at a width `[` and `]` change, six rows of notes with the clipboard (`app.uiPaste`/`uiCopy`, its first host), and "Foundry" swept 1–4.5x by `animateFrom` in distance glyphs. Either kernel's keyboard holds the bindings back.

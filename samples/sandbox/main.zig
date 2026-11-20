@@ -1273,6 +1273,7 @@ const TextPanel = struct {
     disturbed: bool = false,
     scale: f32 = 0,
     timed: bool = false,
+    placed: bool = false,
 
     /// The frames the panel may rasterize in: the first second at 60 Hz.
     const warm_frames: u64 = 60;
@@ -3337,7 +3338,13 @@ const SpriteField = struct {
         }
 
         // Notes: six rows with selection, the clipboard and undo.
-        _ = try ui.textArea(&p.ui, root.child("notes"), &p.notes, &p.notes_len, 6);
+        const notes = p.ui.region().take(ui.widget.textAreaHeight(p.ui.style, 6));
+        _ = try ui.textAreaIn(&p.ui, root.child("notes"), &p.notes, &p.notes_len, notes);
+        // Where the notes are, once, for a script that types into them as a person does.
+        if (!p.placed) {
+            p.placed = true;
+            log.info("text panel: notes at ({d:.0}, {d:.0}), {d:.0} by {d:.0} points, at scale {d:.2}", .{ notes.x, notes.y, notes.w, notes.h, scale });
+        }
     }
 
     /// One 48-px distance glyph's generation, timed for each of the title's letters

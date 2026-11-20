@@ -1944,3 +1944,79 @@ is its only reader.
 - **Runs:** the four samples' headless runs, `editor-workflow` and `editor-smoke`.
 - **Suites:** `sandbox3d-test` 83/84, `court-test` 103/105, `integration-test` 185/188.
 - **`dist`:** `-Dapp=sandbox` and `-Dapp=court`.
+
+## Resolution — Step 12: Windows/Vulkan (2026-11-20)
+
+Run on the Arc A750 PC, from a clone at `a66cc9c` with this step's files laid over it and
+checked by hash (`scripts/m44/`, in M43's shape: `m44-setup.ps1`, `windows.ps1`,
+`m44-launch.ps1`).
+
+**The distance shader changed.** Vulkan's first frame of the magnified "AV" differed from
+Metal's at 42 of 25,600 pixels, by up to 99/255, on the rows where the glyphs' horizontal
+edges cross a row.
+- **The cause:** the smoothing width came from `fwidth` of the *sampled* distance. A GPU may
+  round a filtered 8-bit texel to eight bits, and then the width is noisy, and on some pixels
+  it collapses to its floor, a hard step. Metal's own width was noisy at the same edges: its
+  frame moved by up to 119 when the width changed.
+- **The answer:** in both `glyph_sdf.metal` and `glyph_sdf.frag.glsl`, the width is taken from
+  the geometry instead: the field's 16/255 a texel, times the texels a screen pixel spans
+  (`fwidth` of the texel coordinate). No uniform is added.
+- **The result:**
+  - Vulkan matches Metal within 3/255 at every pixel (worst 3).
+  - Against the same text rasterized at its size, 6 pixels differ by more than half the range,
+    where there were 16, and the total difference is 17,184 against a bound of 25,600.
+
+**Pinned:**
+- **The distance frame:** `testdata/distance_frame.gray` is Metal's frame, one channel. Every
+  backend must match it within 3/255.
+  - Metal is re-pinned at `0xc1314e1926f786c4`, from `0x4e295b6a2c104668`.
+  - Vulkan is pinned at `0xa38eafe654a88735`.
+- **The paragraph frame (Step 1's):** Vulkan pinned at `0xb32c4abf47fa458c`.
+
+**On the PC:**
+- **Under validation, synchronization included:** null 3,405/3,424 (19 skips) and Vulkan
+  3,707/3,737 (30 skips), the readbacks among them.
+- **ReleaseSafe:** `court-test` and `integration-test`, 288/293 (five skips).
+- **Windowed,** each from a relocated, read-only ReleaseSafe install in the desktop session:
+  - **The court's `menus` script,** plain and with `compact`, each under validation and
+    without:
+    - every layout 0 missing and 0 unused;
+    - the replay matched;
+    - no frame skipped and no glyph dropped.
+  - **The sandbox's 900 frames,** under validation and without: no glyph dropped, none
+    rasterized after warm-up.
+  - **The notes, by real keys and clicks** (`keybd_event`, `mouse_event`), read back from
+    the Windows clipboard:
+    - "alpha beta" typed;
+    - a double-click past the line's end copied `beta`, which is the OS's click count;
+    - Ctrl+V of `gamma`, then Ctrl+A and Ctrl+C, gave `alpha gamma`;
+    - Ctrl+Z gave back `alpha beta`.
+  - **The install:** unchanged after the runs, and no run wrote preferences.
+
+**Budgets on the A750:**
+- **The options screen:** p95 0.16 ms plain and 0.12 ms with `compact`, against its 0.5 ms.
+- **One 48-px distance glyph:** p95 0.46 and 0.64 ms in two runs, median 0.27 ms. Its 0.5 ms
+  is the M5's (§13.2), and the A750's is recorded, not held.
+
+**Corrections to the harness, both on its first desktop run:**
+- It held the distance glyph to the M5's 0.5 ms; it now only records it.
+- Its first click into the notes only activated the window, so the typing went to the game.
+  It now clicks twice, well apart.
+
+The two failed runs were rerun alone into a fresh evidence folder, and passed.
+
+**Guards broken, each failing:**
+- **The old width on Metal** fails the reference comparison before the pin.
+- **On Vulkan,** the same comparison is what failed the first run.
+
+**Bar (Mac):**
+- **Tests:** null 3,432/3,442 (ten skips), Metal 3,447/3,468 (21 skips), `ui-test` 183/183,
+  `render2d-test` 171/171 on null and 165/171 on Metal.
+- **Checks:** `zig fmt`, all four `check` variants, `fdt-check`, both `vulkan-check`s, and the
+  three Vulkan `check`s (Windows, Linux, Windows ReleaseSafe).
+- **Runs:** the four samples' headless runs, `editor-workflow` and `editor-smoke`.
+- **Suites:** `sandbox3d-test` 83/84, `court-test` 103/105, `integration-test` 185/188.
+
+**Left on the PC for Step 13 to delete, by exact path:** `%USERPROFILE%\src\Foundry-m44` and
+`%USERPROFILE%\m44`, the latter with a read-only ACL on `out\relocated` (reset with icacls
+first).

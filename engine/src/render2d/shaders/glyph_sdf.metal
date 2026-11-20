@@ -4,9 +4,9 @@
 // The vertex is the sprite vertex, as for `glyph.metal`, and the page travels in `u`'s
 // whole-number part. A page texel holds the distance from its centre to the outline, 128/255 on
 // the edge and a spread of 8 pixels at the field's base size either side. Coverage is the
-// distance passed through a smoothstep one screen pixel wide, the width taken from how fast the
-// distance changes across the screen, so it stays one pixel at every magnification and needs
-// no uniform beyond the sprite path's.
+// distance passed through a smoothstep one screen pixel wide, the width taken from how many
+// texels a screen pixel spans, so it stays one pixel at every magnification and needs no
+// uniform beyond the sprite path's.
 //
 //   attribute 0,1,2  -> render2d.sprite.Vertex, as sprite.metal
 //   buffer(8)        -> inline constants, both stages
@@ -49,8 +49,11 @@ fragment float4 fragmentMain(VertexOut in [[stage_in]],
     float layer = floor(in.uv.x);
     float2 uv = float2(in.uv.x - layer, in.uv.y);
     float distance = pages.sample(page_sampler, uv, uint(layer)).r;
-    // Half a screen pixel of distance either side of the edge.
-    float half_width = max(fwidth(distance) * 0.5, 1.0 / 1024.0);
+    // Half a screen pixel of distance either side of the edge: the field falls 16/255 a texel
+    // (128/255 over the spread of 8), times the texels one screen pixel spans. Taken from the
+    // geometry, not from the filtered samples, which a GPU may round to eight bits.
+    float2 texels = fwidth(uv * float2(pages.get_width(), pages.get_height()));
+    float half_width = max(0.25 * (texels.x + texels.y) * (16.0 / 255.0), 1.0 / 1024.0);
     const float edge = 128.0 / 255.0;
     float coverage = smoothstep(edge - half_width, edge + half_width, distance);
     // The tint is premultiplied on the CPU, as for coverage glyphs.

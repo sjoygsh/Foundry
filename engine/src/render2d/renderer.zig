@@ -3120,8 +3120,10 @@ test "a wrapped, centred paragraph reads back its pinned frame, inside its measu
         try testing.expect(@abs(right - left) <= 2);
     }
     try testing.expectEqual([3]usize{ 20, 25, 15 }, rows_min);
+    // Each backend's frame, pinned: Vulkan's on the Arc A750 (`game-ui.md` Step 12).
     const pin: ?u64 = switch (rhi.backend) {
         .metal => 0xe73d783b2f1e473b,
+        .vulkan => 0xb32c4abf47fa458c,
         else => null,
     };
     if (pin) |hash| try testing.expectEqual(hash, std.hash.Wyhash.hash(0, bytes[0 .. size * size * 4]));
@@ -3236,8 +3238,21 @@ test "a magnified \"AV\" reads back its pinned frame, and matches the same text 
     try testing.expect(lit > 2000);
     try testing.expect(far * 100 < lit);
     try testing.expect(total <= size * size);
+    // Every backend draws Metal's field within 3/255 a channel (`game-ui.md` Step 12's exit):
+    // `testdata/distance_frame.gray` is its one channel, read back on Metal, the tint white over
+    // black.
+    const reference = @embedFile("testdata/distance_frame.gray");
+    var worst: u8 = 0;
+    for (0..size * size) |i| {
+        const texel = field[i * 4 ..][0..4];
+        for (texel[0..3]) |channel| worst = @max(worst, @max(channel, reference[i]) - @min(channel, reference[i]));
+        try testing.expectEqual(@as(u8, 255), texel[3]);
+    }
+    try testing.expect(worst <= 3);
+    // And each backend's own frame, pinned: Vulkan's on the Arc A750 (Step 12).
     const pin: ?u64 = switch (rhi.backend) {
-        .metal => 0x4e295b6a2c104668,
+        .metal => 0xc1314e1926f786c4,
+        .vulkan => 0xa38eafe654a88735,
         else => null,
     };
     if (pin) |hash| try testing.expectEqual(hash, std.hash.Wyhash.hash(0, field));

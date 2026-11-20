@@ -15,7 +15,8 @@ void main() {
     float layer = floor(in_uv.x);
     vec2 uv = vec2(in_uv.x - layer, in_uv.y);
     float distance = texture(sampler2DArray(pages, page_sampler), vec3(uv, layer)).r;
-    float half_width = max(fwidth(distance) * 0.5, 1.0 / 1024.0);
+    vec2 texels = fwidth(uv * vec2(textureSize(sampler2DArray(pages, page_sampler), 0).xy));
+    float half_width = max(0.25 * (texels.x + texels.y) * (16.0 / 255.0), 1.0 / 1024.0);
     const float edge = 128.0 / 255.0;
     float coverage = smoothstep(edge - half_width, edge + half_width, distance);
     out_color = in_color * coverage;
