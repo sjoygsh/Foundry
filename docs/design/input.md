@@ -1,6 +1,6 @@
 # Design: M45 — Input: action maps, rebinding, gamepads, captured motion in counts, and audio outputs
 
-**Status:** Accepted 2026-11-15, when the owner asked for Step 1 (with M41's, ADR-0082), with §16 as written. Steps 1 to 3 are done (2026-11-15), and Steps 4 to 8 (2026-11-16), the owner playing Step 8 on 2026-11-16, and Step 9 on Windows (2026-11-17), the owner playing it there; Parked 2026-11-17 by ADR-0091; Step 10's span split and Step 11's records done 2026-11-21, and Step 10's Linux runs on 2026-12-06, the owner playing it there with the keyboard and mouse. The close (Step 11's tag) is next.
+**Status:** Accepted 2026-11-15, when the owner asked for Step 1 (with M41's, ADR-0082), with §16 as written. Steps 1 to 3 are done (2026-11-15), and Steps 4 to 8 (2026-11-16), the owner playing Step 8 on 2026-11-16, and Step 9 on Windows (2026-11-17), the owner playing it there; Parked 2026-11-17 by ADR-0091; Step 10's span split and Step 11's records done 2026-11-21, and Step 10's Linux runs on 2026-12-06, the owner playing it there with the keyboard and mouse. **Complete 2026-12-06, tag `m45`.** A real-pad play on Linux and a headphone unplug wait for the owner's hardware, owned by M48.
 **Date:** 2026-11-15
 **Baseline:** `225fbb9`, tag `m40`. M0–M40 are complete. M41 (Environment), this milestone's
 lead under ADR-0082, is being designed at the same time and has no step yet.
@@ -2383,7 +2383,7 @@ the root was painted: openbox's desktop, the motion window and the pointer are a
   and dropped the real-pad play with the unplug: "K&M Shove gamepad along with headphones".
   Pads on Linux stand on `gamepad-test` and the court's virtual-pad runs above.
 
-**The headphone unplug and the real pad: the owner's decisions.** There are still no headphones: "No don't have it
+**The headphone unplug and the real pad: the owner's decisions (given to M48 at the close).** There are still no headphones: "No don't have it
 yet let's do it without it's not that necessary". So the unplug of a chosen output mid-music is
 not an exit item of M45. The null backend's script proves the loss (Step 3), and `sequencedMix`'s
 `.moves` pins it with the mix unchanged.
@@ -2399,3 +2399,32 @@ not an exit item of M45. The null backend's script proves the loss (Step 3), and
 **What M45's close needs now:** only Step 11's own close. ADR-0087 to ADR-0090 move to
 implemented, then §9's row, the roadmap's "done", the index, the README, the cleanup (the
 Ubuntu clone and `~/m45`), and the tag.
+
+## Resolution — Step 11, the close (2026-12-06)
+
+The owner asked for the close: "The controller and headphones hang till I get them for now begin
+next step and close and finish everything upto M45". **Two checks wait for hardware the owner does
+not have yet:**
+- the court played with a real pad on Linux (Step 10's play was with the keyboard and mouse);
+- a chosen output unplugged mid-music, on any desktop.
+
+Rule 17 does not let a closed milestone keep work without an owner, so both are named in **M48**'s
+roadmap row, the next milestone that changes input (v9's input writes). They can run earlier,
+whenever the owner has the hardware: `scripts/m45/linux.sh person` and `windows.ps1 -Mode person`
+read both into their checklists. What stands without them:
+- **Pads on Linux:** `gamepad-test` and the court's virtual-pad runs under both sessions, and
+  Windows' real-pad play (Step 9).
+- **A lost output:** the null backend's script (Step 3), and `sequencedMix`'s `.moves` pin.
+
+**Closed:**
+- ADR-0087 to ADR-0090 are implemented, in their status lines and in `CLAUDE.md` §4.1.
+- `CLAUDE.md` §9's row says M45 is done, and the one-at-a-time row says it closed.
+- The roadmap's row says done; M48's row gains the two checks.
+- The design index and `README.md`: M0 to M45 are done, and M46 is next.
+- `audio.md`'s note now gives the unplug to M48.
+- **Cleanup:** the Ubuntu clone, scratch, bundle and evidence archive are deleted, and the idle
+  inhibitor and `ydotoold` that `scripts/m26/linux.sh desktop` started are stopped. The evidence
+  stays in the Mac's ignored `.zig-cache/m45-step10-linux/`. The Windows side had nothing left
+  since M41's close. The PC stays booted into Ubuntu; nothing was restarted.
+
+**Bar:** documents only since `9b11ae0`, whose full bar passed (null 3,433/3,443, Metal 3,448/3,469); `zig fmt`, `zig build check` and `fdt-check` pass on the closing tree.

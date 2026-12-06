@@ -1,14 +1,19 @@
 # Foundry Project State
 
 **Last updated:** 2026-12-06
-**Current handoff: M45 Step 10's Linux runs are done; M45's close (Step 11's tag) is next. Stop before it.** M46's design stays proposed (`docs/design/localization.md`, ADR-0099–0101), awaiting acceptance of §13, after M45 closes. The headphone unplug and a real-pad play on Linux are no longer M45 exit items, by the owner's decision. M42's, M43's and M44's tags are not pushed. The PC is still booted into Ubuntu, with `~/Foundry-m45` and `~/m45` left for the close's cleanup.
+**Current handoff: M45 is complete (2026-12-06, tag `m45`). Next is M46's acceptance: its design is proposed (`docs/design/localization.md`, ADR-0099–0101), awaiting acceptance of §13. Stop before M46 Step 1.** M42's, M43's, M44's and M45's tags are not pushed. The PC is still booted into Ubuntu, with nothing of Foundry's left on it.
+
+**M45 closed (2026-12-06), Step 11:**
+- ADR-0087 to ADR-0090 are implemented; `CLAUDE.md` §4.1 and §9, the roadmap, the design index and `README.md` say so (M0–M45 done, M46 next).
+- **Two checks wait for the owner's hardware, owned by M48:** the court played with a real pad on Linux, and a chosen output unplugged mid-music ("The controller and headphones hang till I get them"). `linux.sh person` and `windows.ps1 -Mode person` read both.
+- **Cleanup:** the Ubuntu clone and scratch are deleted and the helpers stopped; Windows had nothing left since M41. Evidence stays in the Mac's ignored `.zig-cache/m45-step10-linux/`.
 
 **M45 Step 10, the Linux runs (2026-12-06), on the PC's Ubuntu 26.04.1:**
 - **A bug found and fixed:** a stinger's duck never let go on Linux. `Music.stinger` read `self.duck` inside its own initializer, which x86_64 Linux builds in place; four `music_sequencing` tests failed there, the M30 pin among them. The old value is now read first, and the pin did not move.
 - **Motion on Wayland:** GNOME never shows a window that has not drawn, so the sweeps move to `engine/tests/motion_sweeps.zig`. `vulkan-window-test` runs them in a window that clears each frame; `native-window-test` skips them under Wayland.
 - **`scripts/m45/linux.sh`:** `build`, `desktop` and `motion` for `x11` or `gnome`, and `person`.
 - **Results:** null 3,415/3,425; the ReleaseSafe pins 455/455, equal to the Mac's; `gamepad-test` 3/3 and `audio-output-test` 1/1 under both sessions; 18 court runs clean; motion in counts and points under Xorg and GNOME; the owner played the court on GNOME with the keyboard and mouse, rebound an action and saw it kept on relaunch.
-- **The headphone unplug and the real pad:** "No don't have it yet let's do it without it's not that necessary", then "K&M Shove gamepad along with headphones". Both dropped from M45's exit; pads on Linux stand on `gamepad-test` and virtual-pad runs.
+- **The headphone unplug and the real pad:** "No don't have it yet let's do it without it's not that necessary", then "K&M Shove gamepad along with headphones". Both wait for the hardware and were given to M48 at the close; pads on Linux stand on `gamepad-test` and virtual-pad runs meanwhile.
 - **Bar:** null 3,433/3,443 (ten skips), Metal 3,448/3,469 (21 skips); `zig fmt`, all four `check` variants, both Vulkan cross-checks, `fdt-check`, the four samples' headless runs, `court-test` 104/106, `integration-test` 185/188 and `native-window-test` 3/11 (eight skips, the motion test's among them) all pass on the Mac.
 
 **M46 designed (2026-11-21), proposed:**

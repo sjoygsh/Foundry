@@ -6,7 +6,7 @@ A modular 2D-first game engine, written in Zig, built to grow into a general-pur
 2D/3D engine with modding as a first-class feature rather than an afterthought.
 
 Foundry is a long-term, incremental engineering project: **150 planned engine milestones and a final
-certified release, of which M0 to M25 are done**. It is a gradual ascent, not a sprint, and every milestone is required to
+certified release, of which M0 to M45 are done**. It is a gradual ascent, not a sprint, and every milestone is required to
 leave behind something that runs.
 
 ## Download
@@ -169,7 +169,7 @@ Decisions are recorded before they are built:
 
 ## Project status
 
-**M0 through M33 are complete: 34 of the 150 planned engine milestones, with
+**M0 through M45 are complete: 46 of the 150 planned engine milestones, with
 the certified release as M150 after them.** Foundry is a playable,
 moddable, networked 2D engine with an editor, and a 3D engine with lit, shadowed, animated
 models, collision, a public 3D modding API and a playable first-person sample, the court,
@@ -188,10 +188,13 @@ speed and direction. They ride lifts and turntables, push crates, stop doors, ju
 ledges, and hear the ground they walk on. They walk among thousands of bodies on hillsides of
 tens of thousands of triangles, and climb boulders shaped by their hulls. Their sun's shadows
 are sharp at their feet and reach across a yard, in cascades, and their lamps, spots and
-beacons cast too, softening with distance and tinted through glass. It runs on macOS, Windows and Linux (X11
+beacons cast too, softening with distance and tinted through glass. A sky from content lights them, a
+tone from content grades the frame and exposure follows the light, text is drawn from real fonts
+Foundry rasterizes itself, game screens are layouts in content, and players rebind actions on
+keyboard, mouse or gamepad. It runs on macOS, Windows and Linux (X11
 and Wayland), and the first game built on it is finished in its own repository.
 
-**What comes next** is M41, Environment, which has no design yet, on the long roadmap
+**What comes next** is M46, Localization, whose design awaits the owner's acceptance, on the long roadmap
 ([ADR-0060](docs/adr/0060-a-150-milestone-roadmap.md)): a complete game toolkit, dynamics and
 large worlds, the renderer's upper tier, tools, and reach onto more platforms, ending in
 Foundry 1.0 at M149. It is a gradual ascent, not a sprint: the count says how far there is to

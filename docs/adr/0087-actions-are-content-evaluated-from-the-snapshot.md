@@ -1,6 +1,6 @@
 # ADR-0087: Actions are content, evaluated from the frame's snapshot by an `input` module
 
-**Status:** Accepted 2026-11-15, when the owner requested M45 Step 1
+**Status:** Accepted 2026-11-15, when the owner requested M45 Step 1; implemented in M45 (2026-12-06, tag `m45`)
 **Date:** 2026-11-15
 **Informed by:** ADR-0006, ADR-0007, ADR-0013, ADR-0041, `docs/design/platform-interface.md` §4,
 `docs/design/playable3d.md` §13, `docs/design/input.md` §6 and §7
