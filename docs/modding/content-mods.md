@@ -913,7 +913,7 @@ that have to agree, and a type that reaches a compiled package can never be remo
 | `bool` | `true` / `false` |
 | `i32` `i64` `u32` `u64` | `42`, `-7`, `0xFF` |
 | `f32` `f64` | `1.5`, `-0.25` |
-| `string` | `"text"`, with `\"` `\\` `\n` `\r` `\t` `\u{...}` |
+| `string` | `"text"`, with `\"` `\\` `\n` `\r` `\t` `\u{...}`; or a text block over several lines, `"""` ending one line and `"""` starting the last, whose indentation is stripped |
 | `id` | a bare `namespace:name` token |
 | `[T]` | `[1 2 3]` |
 | `{ ... }` | `{ r 1.0  g 0.5  b 0.0 }` — named fields with no identity of their own |

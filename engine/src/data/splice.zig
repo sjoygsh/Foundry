@@ -119,7 +119,12 @@ pub fn apply(gpa: Allocator, bytes: []const u8, edits: []const Edit, limits: Lim
 pub fn replaceValue(gpa: Allocator, options: Options, text: Text, target: ValueSource, t: FieldType, v: Value) Error!Edit {
     try verify(text);
     try checkSpan(text, target.span);
-    const out = try written(gpa, options, text, target.span.start, .value, "", t, v);
+    // A string keeps the form it was written in, so editing one line of a text block leaves a
+    // block, and a quoted string stays quoted (ADR-0101).
+    const form: Form = if (t == .string) .{
+        .strings = if (std.mem.startsWith(u8, text.bytes[target.span.start..target.span.end], "\"\"\"")) .block else .quoted,
+    } else .{};
+    const out = try written(gpa, options, text, target.span.start, .value, "", t, v, form);
     return .{ .start = target.span.start, .end = target.span.end, .text = out };
 }
 
@@ -296,7 +301,7 @@ fn insertAt(
             // Anything else means the span is not an empty container, and nothing is cut.
             for (bytes[open + 1 .. close]) |c| if (c != ' ' and c != '\t' and c != '\r') return error.InvalidSpan;
             const pad = if (kind == .field) " " else "";
-            const out = try written(gpa, options, text, open, kind, pad, t, v);
+            const out = try written(gpa, options, text, open, kind, pad, t, v, .{});
             errdefer gpa.free(out);
             const padded = try std.mem.concat(gpa, u8, &.{ out, pad });
             gpa.free(out);
@@ -304,14 +309,14 @@ fn insertAt(
         }
         if (index < elements.len) {
             const at = elements[index].start;
-            const out = try written(gpa, options, text, at, kind, "", t, v);
+            const out = try written(gpa, options, text, at, kind, "", t, v, .{});
             errdefer gpa.free(out);
             const joined = try std.mem.concat(gpa, u8, &.{ out, separator });
             gpa.free(out);
             return .{ .start = at, .end = at, .text = joined };
         }
         const at = elements[elements.len - 1].end;
-        const out = try written(gpa, options, text, at, kind, separator, t, v);
+        const out = try written(gpa, options, text, at, kind, separator, t, v, .{});
         return .{ .start = at, .end = at, .text = out };
     }
 
@@ -319,7 +324,7 @@ fn insertAt(
         // Before an element with a line of its own: a line of the same indentation above it.
         const at = elements[index].start;
         const indent = indentOf(bytes, at);
-        const out = try written(gpa, options, text, at, kind, "", t, v);
+        const out = try written(gpa, options, text, at, kind, "", t, v, own_line);
         errdefer gpa.free(out);
         const joined = try std.mem.concat(gpa, u8, &.{ out, nl, indent });
         gpa.free(out);
@@ -327,7 +332,7 @@ fn insertAt(
     }
     if (index < elements.len) {
         const at = elements[index].start;
-        const out = try written(gpa, options, text, at, kind, "", t, v);
+        const out = try written(gpa, options, text, at, kind, "", t, v, .{});
         errdefer gpa.free(out);
         const joined = try std.mem.concat(gpa, u8, &.{ out, separator });
         gpa.free(out);
@@ -395,6 +400,7 @@ fn written(
     prefix: []const u8,
     t: FieldType,
     v: Value,
+    form: Form,
 ) Error![]u8 {
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(gpa);
@@ -404,6 +410,8 @@ fn written(
         .newline = emit.Newline.detect(text.bytes),
         .indent = indentOf(text.bytes, at),
         .limits = options.limits,
+        .strings = form.strings,
+        .own_line = form.own_line,
     };
     switch (kind) {
         .field => |name| try emit.writeField(&out, gpa, ctx, name, t, v),
@@ -412,6 +420,16 @@ fn written(
     return out.toOwnedSlice(gpa);
 }
 
+/// How new text sits: whether it ends a line of its own, and the form a replaced string keeps.
+const Form = struct {
+    strings: emit.StringForm = .auto,
+    own_line: bool = false,
+};
+
+/// On a line of its own: the text is the last thing on it.
+const own_line: Form = .{ .own_line = true };
+
+/// Where new text goes at the end of a line, alone on it.
 fn writtenWithIndent(gpa: Allocator, options: Options, text: Text, indent: []const u8, kind: Kind, t: FieldType, v: Value) Error![]u8 {
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(gpa);
@@ -420,6 +438,7 @@ fn writtenWithIndent(gpa: Allocator, options: Options, text: Text, indent: []con
         .newline = emit.Newline.detect(text.bytes),
         .indent = indent,
         .limits = options.limits,
+        .own_line = true,
     };
     switch (kind) {
         .field => |name| try emit.writeField(&out, gpa, ctx, name, t, v),
@@ -713,6 +732,39 @@ test "replacing a value changes its bytes and no others" {
             const inner: FieldType = .string;
             const elem: FieldType = .{ .list = &inner };
             return replaceValue(gpa, opts, text, doc.records[0].source.?.fields[0].value, .{ .list = &elem }, .{ .list = &.{.{ .list = &.{.{ .string = "x" }} }} });
+        }
+    }.f);
+}
+
+test "a string is written back in the form it was written: a block stays a block (ADR-0101)" {
+    const src = "item foundry:item.a {\n    name \"\"\"\n        One.\n          Two.\n        \"\"\"  # kept\n    tags [\"a\"]\n}\n";
+    try expectEdit(src, "item foundry:item.a {\n    name \"\"\"\n        One.\n          Two, changed.\n        \"\"\"  # kept\n    tags [\"a\"]\n}\n", struct {
+        fn f(gpa: Allocator, doc: *const parser.Document, text: Text) !Edit {
+            return replaceValue(gpa, opts, text, doc.records[0].source.?.fields[0].value, .string, .{ .string = "One.\n  Two, changed." });
+        }
+    }.f);
+    // A block edited down to one line is still a block; a quoted string given a line break stays quoted.
+    try expectEdit(src, "item foundry:item.a {\n    name \"\"\"\n        One.\n        \"\"\"  # kept\n    tags [\"a\"]\n}\n", struct {
+        fn f(gpa: Allocator, doc: *const parser.Document, text: Text) !Edit {
+            return replaceValue(gpa, opts, text, doc.records[0].source.?.fields[0].value, .string, .{ .string = "One." });
+        }
+    }.f);
+    try expectEdit("item foundry:item.a {\n    name \"A\"\n}\n", "item foundry:item.a {\n    name \"A\\nB\"\n}\n", struct {
+        fn f(gpa: Allocator, doc: *const parser.Document, text: Text) !Edit {
+            return replaceValue(gpa, opts, text, doc.records[0].source.?.fields[0].value, .string, .{ .string = "A\nB" });
+        }
+    }.f);
+    // A new field on a line of its own takes a line break as a block; one joining a line does not.
+    try expectEdit("item foundry:item.a {\n    tags []\n}\n", "item foundry:item.a {\n    tags []\n    name \"\"\"\n        A\n        B\n        \"\"\"\n}\n", struct {
+        fn f(gpa: Allocator, doc: *const parser.Document, text: Text) !Edit {
+            const r = doc.records[0].source.?;
+            return insertField(gpa, opts, text, r.body.?, r.fields, "name", .string, .{ .string = "A\nB" });
+        }
+    }.f);
+    try expectEdit("item foundry:item.a { tags [] }\n", "item foundry:item.a { tags []  name \"A\\nB\" }\n", struct {
+        fn f(gpa: Allocator, doc: *const parser.Document, text: Text) !Edit {
+            const r = doc.records[0].source.?;
+            return insertField(gpa, opts, text, r.body.?, r.fields, "name", .string, .{ .string = "A\nB" });
         }
     }.f);
 }

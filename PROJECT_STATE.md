@@ -1,7 +1,13 @@
 # Foundry Project State
 
 **Last updated:** 2026-12-06
-**Current handoff: M45 is complete (2026-12-06, tag `m45`). Next is M46's acceptance: its design is proposed (`docs/design/localization.md`, ADR-0099–0101), awaiting acceptance of §13. Stop before M46 Step 1.** M42's, M43's, M44's and M45's tags are not pushed. The PC is still booted into Ubuntu, with nothing of Foundry's left on it.
+**Current handoff: M46 is accepted (2026-12-06) and Step 1 is done: `.fdt` text blocks. Next is M46 Step 2, the `locale` module, `foundry:locale` and plural rules. Stop before it.** Everything through `m45` is pushed. The PC was restarted from Ubuntu at the owner's request.
+
+**M46 Step 1, text blocks (2026-12-06):**
+- **Accepted:** the owner's "begin adr for next step" accepted `localization.md` §13 as written, and ADR-0099 to ADR-0101; `CLAUDE.md` §4.1 indexes them.
+- **Built, in `data` alone:** `text_block.zig` finds a block and strips its layout; the lexer reads one as a `string` token, with two refusal tokens; the parser names each refusal at its line; the formatter moves a block whole and checks it by value; the emitter writes a newline-bearing string ending a line of its own as a block; `splice` keeps a replaced string's form; the grammar colours it.
+- **Settled:** a block line's trailing blanks are not part of its value, as in Java, so trimming can never change a string.
+- **Bar:** null 3,426/3,436 (ten skips), Metal 3,459/3,480 (21 skips; eleven new tests); `zig fmt`, all four `check` variants, both Vulkan cross-checks, `fdt-check`, the four samples' headless runs, `court-test` 104/106, `integration-test` 180/188 on Metal, `editor-workflow` and `editor-smoke` all pass.
 
 **M45 closed (2026-12-06), Step 11:**
 - ADR-0087 to ADR-0090 are implemented; `CLAUDE.md` §4.1 and §9, the roadmap, the design index and `README.md` say so (M0–M45 done, M46 next).

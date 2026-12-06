@@ -1,6 +1,6 @@
 # ADR-0100: Fallback fonts are chosen per glyph
 
-**Status:** Proposed
+**Status:** Accepted 2026-12-06
 **Date:** 2026-11-21
 
 ## Context

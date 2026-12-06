@@ -1,6 +1,6 @@
 # ADR-0099: Strings are content tables, formatted by locale
 
-**Status:** Proposed
+**Status:** Accepted 2026-12-06
 **Date:** 2026-11-21
 
 ## Context

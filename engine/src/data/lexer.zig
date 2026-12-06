@@ -11,6 +11,8 @@
 
 const std = @import("std");
 
+const text_block = @import("text_block.zig");
+
 pub const Token = struct {
     tag: Tag,
     /// Byte offsets into the source. Half-open.
@@ -37,6 +39,11 @@ pub const Token = struct {
         /// A string closed by a newline or by the end of the file. Reported where it
         /// opened, because that is where the missing quote is.
         unterminated_string,
+        /// A text block's opening `"""` with more than spaces after it on its line
+        /// (ADR-0101). The token runs to that line's end. A well-formed block is a `string`.
+        malformed_text_block,
+        /// A text block with no closing `"""`, reported where it opened.
+        unterminated_text_block,
         lbrace,
         rbrace,
         lbracket,
@@ -58,6 +65,8 @@ pub const Token = struct {
                 .malformed_number => "a malformed number",
                 .string => "a string",
                 .unterminated_string => "an unterminated string",
+                .malformed_text_block => "a text block with text after its opening quotes",
+                .unterminated_text_block => "an unterminated text block",
                 .lbrace => "'{'",
                 .rbrace => "'}'",
                 .lbracket => "'['",
@@ -170,6 +179,15 @@ pub const Lexer = struct {
 
     fn string(self: *Lexer) Token {
         const start = self.index;
+        if (text_block.opensAt(self.source, start)) {
+            const s = text_block.scan(self.source, start);
+            self.index = s.end;
+            return .{ .start = start, .end = s.end, .tag = switch (s.outcome) {
+                .ok => .string,
+                .content_after_opening => .malformed_text_block,
+                .unterminated => .unterminated_text_block,
+            } };
+        }
         self.index += 1; // opening quote
         while (self.index < self.source.len) {
             switch (self.source[self.index]) {
@@ -382,6 +400,19 @@ test "a string ends at its quote, and an unterminated one is reported where it o
     try testing.expectEqual(Token.Tag.identifier, tokens[3].tag);
 }
 
+test "a text block is one string token, and its refusals are their own tokens" {
+    var lexer: Lexer = .init("a \"\"\"\n  b # not a comment\n  \"\"\" }");
+    var buffer: [8]Token = undefined;
+    const tokens = lexer.tokenize(&buffer);
+    try testing.expectEqual(@as(usize, 4), tokens.len);
+    try testing.expectEqual(Token.Tag.string, tokens[1].tag);
+    try testing.expectEqual(Token.Tag.rbrace, tokens[2].tag);
+    try expectTags("\"\"\" b\nx", &.{ .malformed_text_block, .identifier });
+    try expectTags("x \"\"\"\n  open", &.{ .identifier, .unterminated_text_block });
+    // An empty string is still two quotes.
+    try expectTags("\"\" x", &.{ .string, .identifier });
+}
+
 test "a string that reaches the end of the file is unterminated, not eof" {
     try expectTags("\"no closing quote", &.{.unterminated_string});
     // A trailing backslash must not read past the end.
@@ -461,6 +492,7 @@ test "the editor grammar names every token this lexer makes, and every field typ
     inline for (@typeInfo(Token.Tag).@"enum".fields) |f| {
         const rule: ?[]const u8 = switch (@as(Token.Tag, @enumFromInt(f.value))) {
             .eof, .invalid, .invalid_directive, .malformed_number, .unterminated_string => null,
+            .malformed_text_block, .unterminated_text_block => null,
             .identifier => "identifier",
             .content_id => "content-id",
             .directive => "directive",
@@ -471,6 +503,7 @@ test "the editor grammar names every token this lexer makes, and every field typ
         if (rule) |name| try std.testing.expect(repository.get(name) != null);
     }
     try std.testing.expect(repository.get("comment") != null);
+    try std.testing.expect(repository.get("text-block") != null);
     const types = repository.get("type").?.object.get("match").?.string;
     inline for (@typeInfo(schema.FieldType).@"union".fields) |f| {
         if (f.type == void) try std.testing.expect(std.mem.indexOf(u8, types, f.name) != null);

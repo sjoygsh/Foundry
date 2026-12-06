@@ -72,6 +72,7 @@ test {
     _ = fpk;
     _ = id;
     _ = lexer;
+    _ = @import("text_block.zig");
     _ = parser;
     _ = limits;
     _ = schema;

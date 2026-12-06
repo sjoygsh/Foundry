@@ -1,6 +1,6 @@
 # Design: M46 — Localization: string tables, plural rules, locale selection, fallback fonts and multi-line strings
 
-**Status:** Proposed 2026-11-21; awaiting the owner's acceptance of §13. No step has begun.
+**Status:** Accepted 2026-12-06, §13 as written (the owner: "begin adr for next step"). Step 1 is done; Step 2 is next.
 **Date:** 2026-11-21
 **Baseline:** `6b845bc`. M0–M44 are complete (tag `m44`). M45 is open, but only for items the
 owner holds: its Step 10 Linux runs and its headphone unplug. Its Step 11 records are done, and
@@ -12,7 +12,7 @@ nothing here depends on what is held. This milestone touches no module M45's hel
   - ADR-0094 and ADR-0095 (fonts are Foundry's, glyphs in pages);
   - ADR-0096 (layouts are content);
   - ADR-0013 and I9 (determinism).
-- **Proposed:**
+- **Accepted 2026-12-06** (proposed 2026-11-21):
   - [ADR-0099](../adr/0099-strings-are-content-tables-formatted-by-locale.md): a string is a
     message in a `foundry:string_table`, found by a domain and a key, and formatted for a locale
     whose plural rules and number symbols are a `foundry:locale` record. A new L2 module,
@@ -578,3 +578,38 @@ Each is recommended as written.
 | 23 | Windows/Vulkan on the PC for the fallback frame and the court's locales; no Linux run | §11.1 |
 
 Nothing blocks Step 1 once these are accepted.
+
+## Resolution — Step 1, text blocks (2026-12-06)
+
+**Accepted.** The owner's "begin adr for next step", after M45's close, accepted §13 as written,
+and ADR-0099 to ADR-0101 with it.
+
+**What was built,** in `data` alone:
+- **`text_block.zig`**, new: a block's extent for the lexer, and its layout stripped for the
+  parser, still escaped, so both kinds of string decode their escapes in one place.
+- **The lexer** reads a well-formed block as one `string` token, so nothing past the parser sees
+  a difference. Two new tokens carry the refusals: `malformed_text_block` (text after the
+  opening `"""`, running to that line's end) and `unterminated_text_block`.
+- **The parser** names each refusal at its line: "must end its line", "indented less than its
+  closing", "unterminated text block" (at the opening), and a bad escape as a string's.
+- **The formatter** moves a block whole, its closing delimiter one level inside the line that
+  opened it, its lines kept relative to it and its blank lines kept, since they are part of the
+  value. The rest of the closing line is ordinary text, and may open another block. Its own
+  check compares a block by its value, so a moved block is not a changed token.
+- **The emitter** writes a string with a line break as a block where it ends a line of its own:
+  a record's field, a field or element of a block laid out over lines, or where a caller says
+  so (`Context.own_line`). Elsewhere it stays quoted. `Context.strings` can force either form.
+  Inside a block it escapes what the layout would eat: a line's trailing space or tab, a `"`
+  that would begin a delimiter, every tab and carriage return, and control bytes.
+- **`splice`** writes a replaced string in the form it was written, so an edited block stays a
+  block and a quoted string stays quoted. A new field on a line of its own takes a block.
+- **`fdt.tmLanguage.json`** colours a block as `string.quoted.triple.fdt`.
+
+**One rule the design left open, settled:** a line's trailing spaces and tabs are not part of
+the value, as in Java, so no editor or formatter that trims them can change a string; `\u{20}`
+keeps one. A line of nothing but blanks is an empty line, whatever its indentation.
+
+**Documents:** `content-schemas.md` §4.3 specifies blocks and closes its first open question;
+`docs/modding/content-mods.md`'s type table names them.
+
+**Bar:** null 3,426/3,436 (ten skips), Metal 3,459/3,480 (21 skips; eleven new tests); `zig fmt`, all four `check` variants, both Vulkan cross-checks, `fdt-check`, the four samples' headless runs, `court-test` 104/106, `integration-test` 180/188 on Metal, `editor-workflow` and `editor-smoke` all pass.

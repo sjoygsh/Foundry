@@ -5,6 +5,7 @@
   "comment": "Foundry's authoring format (ADR-0020, content-schemas.md §4). Kept beside data/lexer.zig, whose tests check it names every token the lexer makes. Installed as share/foundry/fdt.tmLanguage.json.",
   "patterns": [
     { "include": "#comment" },
+    { "include": "#text-block" },
     { "include": "#string" },
     { "include": "#directive" },
     { "include": "#number" },
@@ -18,6 +19,13 @@
     "comment": {
       "name": "comment.line.number-sign.fdt",
       "match": "#.*$"
+    },
+    "text-block": {
+      "comment": "ADR-0101: opens with three quotes ending a line, closes with three quotes starting one.",
+      "name": "string.quoted.triple.fdt",
+      "begin": "\"\"\"(?=[ \\t\\r]*$)",
+      "end": "^[ \\t]*\"\"\"",
+      "patterns": [{ "name": "constant.character.escape.fdt", "match": "\\\\(?:.|$)" }]
     },
     "string": {
       "name": "string.quoted.double.fdt",

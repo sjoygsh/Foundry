@@ -21,6 +21,7 @@ const id_mod = @import("id.zig");
 const lexer_mod = @import("lexer.zig");
 const limits_mod = @import("limits.zig");
 const schema_mod = @import("schema.zig");
+const text_block = @import("text_block.zig");
 const value_mod = @import("value.zig");
 
 const Allocator = std.mem.Allocator;
@@ -857,6 +858,14 @@ const Parser = struct {
                 try self.errAt(token, "unterminated string; a string may not contain a line break", .{});
                 return error.Recorded;
             },
+            .malformed_text_block => {
+                try self.errAt(token, "a text block's opening \"\"\" must end its line; its text starts on the next", .{});
+                return error.Recorded;
+            },
+            .unterminated_text_block => {
+                try self.errAt(.{ .tag = token.tag, .start = token.start, .end = token.start + 3 }, "unterminated text block; it needs a closing \"\"\" on a line of its own", .{});
+                return error.Recorded;
+            },
             .malformed_number => {
                 try self.errAt(token, "'{s}' is not a number", .{token.text(self.source.bytes)});
                 return error.Recorded;
@@ -916,7 +925,20 @@ const Parser = struct {
     /// how a format acquires an accidental specification.
     fn stringValue(self: *Parser, token: Token) ParseError![]const u8 {
         const raw = token.text(self.source.bytes);
-        const body = raw[1 .. raw.len - 1];
+        var block: ?[]u8 = null;
+        defer if (block) |b| self.gpa.free(b);
+        const body = if (text_block.opensAt(raw, 0)) blk: {
+            // A text block (ADR-0101): its layout goes first, then its escapes are a string's.
+            switch (try text_block.strip(self.gpa, raw)) {
+                .text => |t| block = t,
+                .under_indented => |at| {
+                    const line: Token = .{ .tag = .string, .start = token.start + at.offset, .end = token.start + at.offset + at.len };
+                    try self.errAt(line, "a line of a text block is indented less than its closing \"\"\"", .{});
+                    return error.Recorded;
+                },
+            }
+            break :blk block.?;
+        } else raw[1 .. raw.len - 1];
 
         var out: std.ArrayList(u8) = .empty;
         defer out.deinit(self.gpa);
@@ -1637,4 +1659,39 @@ test "every byte value in a file produces diagnostics rather than a panic" {
     defer diags.deinit(testing.allocator);
     var doc = parse(testing.allocator, "bytes.fdt", &all, .{ .namespace = "foundry" }, &diags) catch return;
     doc.deinit(testing.allocator);
+}
+
+test "a text block parses to its text, with a string's escapes and a joined line (ADR-0101)" {
+    var doc = try parseOk(
+        \\item foundry:x {
+        \\    s """
+        \\        Walk through the gate to leave.
+        \\          Keep clear of the "warden" \u{2764}\
+        \\         and of the gap.\t
+        \\
+        \\        """
+        \\    after "x"
+        \\}
+    );
+    defer doc.deinit(testing.allocator);
+    try testing.expectEqualStrings(
+        "Walk through the gate to leave.\n  Keep clear of the \"warden\" \u{2764} and of the gap.\t\n",
+        doc.records[0].fields[0].value.string,
+    );
+    try testing.expectEqualStrings("x", doc.records[0].fields[1].value.string);
+}
+
+test "each refusal of a text block is named at its line" {
+    var buf: [1024]u8 = undefined;
+    const Case = struct { source: []const u8, message: []const u8, at: []const u8 };
+    for ([_]Case{
+        .{ .source = "item foundry:x {\n    s \"\"\" text\n    \"\"\"\n}", .message = "must end its line", .at = "test.fdt:2:" },
+        .{ .source = "item foundry:x {\n    s \"\"\"\n        fine\n      short\n        \"\"\"\n}", .message = "indented less than its closing", .at = "test.fdt:4:" },
+        .{ .source = "item foundry:x {\n    s \"\"\"\n        never closed\n}\n", .message = "unterminated text block", .at = "test.fdt:2:" },
+        .{ .source = "item foundry:x {\n    s \"\"\"\n        bad \\q\n        \"\"\"\n}", .message = "unknown escape '\\q'", .at = "test.fdt:2:" },
+    }) |case| {
+        const rendered = try parseErr(case.source, &buf);
+        try testing.expect(std.mem.indexOf(u8, rendered, case.message) != null);
+        try testing.expect(std.mem.indexOf(u8, rendered, case.at) != null);
+    }
 }

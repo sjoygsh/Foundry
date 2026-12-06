@@ -286,7 +286,23 @@ because silently accepting `\d` is how a format acquires an accidental specifica
 literal newline inside a string is an error: it turns a missing quote into a diagnostic on
 the right line instead of a parse failure a hundred lines later.
 
-Multi-line strings are an **open question** (§10), not an omission.
+**Text blocks** (ADR-0101, M46) are the multi-line form, a string over several lines:
+
+```
+text """
+    Walk through the gate to leave.
+    Keep clear of the warden.
+    """
+```
+
+The opening `"""` ends its line. The closing `"""` is the first thing on a line of its own, and
+its indentation is stripped from every line, which may not be indented less. The newline before
+it is not part of the value, and neither are a line's trailing spaces and tabs (`\u{20}` keeps
+one). The escapes are a string's, plus `\` at a line's end, which joins it to the next. Content
+after the opening delimiter, a line indented too little and a missing closing delimiter are each
+refused at their line. The formatter moves a block whole, one level inside the line that opens
+it; the emitter writes a newline-bearing string on a line of its own as one; `splice` writes a
+string back in the form it was written. `.fpk` does not change: a string is bytes either way.
 
 ### 4.4 Directives
 
@@ -591,7 +607,8 @@ The three that would hurt most to change, and are therefore worth being sure abo
 Recorded rather than resolved, per CLAUDE.md §8's rule that a decision nobody can falsify is
 a habit.
 
-1. **Multi-line strings.** Deliberately absent from M3. Long prose is probably a localisation
+1. ~~**Multi-line strings.**~~ **Answered 2026-12-06 by ADR-0101's text blocks (§4.3, M46
+   Step 1).** Deliberately absent from M3. Long prose is probably a localisation
    problem — text in string tables keyed by ID, not inline in records — and designing a
    quoting scheme before knowing whether prose lives in `.fdt` at all would be inventing.
    Due when the first content that wants a paragraph appears.

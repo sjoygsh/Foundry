@@ -70,6 +70,23 @@ pub const Context = struct {
     /// `indent_step` deeper, and its closing bracket goes at this.
     indent: []const u8 = "",
     limits: Limits = .default,
+    /// How a string is written (ADR-0101).
+    strings: StringForm = .auto,
+    /// Whether what `writeValue` or `writeField` writes ends a line of its own, so a string
+    /// there may be a text block. Only the caller knows where the text goes; inside a record
+    /// or a block, the emitter knows for itself.
+    own_line: bool = false,
+};
+
+pub const StringForm = enum {
+    /// A text block where the string holds a line break and ends a line of its own (a
+    /// field of a record or of a struct laid out as a block, or an element of such a list);
+    /// a quoted string everywhere else.
+    auto,
+    /// Always quoted, line breaks escaped.
+    quoted,
+    /// Always a text block, as `splice` keeps a value that was written as one.
+    block,
 };
 
 pub const Error = error{
@@ -117,13 +134,13 @@ pub fn checkSpelling(spellings: *const Spellings, text: []const u8) Error!Conten
 /// Appends `v`, typed by `t`.
 pub fn writeValue(out: *std.ArrayList(u8), gpa: Allocator, ctx: Context, t: FieldType, v: Value) Error!void {
     try checkIndent(ctx.indent);
-    try writeAt(out, gpa, ctx, t, v, 0, 0);
+    try writeAt(out, gpa, ctx, t, v, 0, 0, ctx.own_line);
 }
 
 /// Appends `name value`.
 pub fn writeField(out: *std.ArrayList(u8), gpa: Allocator, ctx: Context, name: []const u8, t: FieldType, v: Value) Error!void {
     try checkIndent(ctx.indent);
-    try writeFieldAt(out, gpa, ctx, name, t, v, 0, 0);
+    try writeFieldAt(out, gpa, ctx, name, t, v, 0, 0, ctx.own_line);
 }
 
 /// Appends a whole record, from its schema name through its closing brace, with no line
@@ -156,7 +173,7 @@ pub fn writeRecord(
     for (fields, values) |field, maybe| {
         const v = maybe orelse continue;
         try writeIndent(out, gpa, ctx, 1);
-        try writeFieldAt(out, gpa, ctx, field.name, field.type, v, 0, 1);
+        try writeFieldAt(out, gpa, ctx, field.name, field.type, v, 0, 1, true);
         try out.appendSlice(gpa, ctx.newline.text());
     }
     try writeIndent(out, gpa, ctx, 0);
@@ -181,6 +198,33 @@ pub fn writeString(out: *std.ArrayList(u8), gpa: Allocator, text: []const u8) Er
     try out.append(gpa, '"');
 }
 
+/// Appends `text` as a text block (ADR-0101) whose lines go one step past `level`, escaped
+/// exactly as the parser reads it back: `\\`, a `"` that would begin a closing delimiter, a
+/// carriage return, every tab, and a space or tab ending a line, since a block's trailing blanks
+/// are not part of its value.
+pub fn writeTextBlock(out: *std.ArrayList(u8), gpa: Allocator, ctx: Context, text: []const u8, level: u32) Error!void {
+    if (!std.unicode.utf8ValidateSlice(text)) return error.InvalidUtf8;
+    try out.appendSlice(gpa, "\"\"\"");
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |line| {
+        try out.appendSlice(gpa, ctx.newline.text());
+        if (line.len == 0) continue;
+        try writeIndent(out, gpa, ctx, level + 1);
+        for (line, 0..) |c, i| switch (c) {
+            '"' => try out.appendSlice(gpa, if (std.mem.startsWith(u8, line[i..], "\"\"\"")) "\\\"" else "\""),
+            '\\' => try out.appendSlice(gpa, "\\\\"),
+            '\r' => try out.appendSlice(gpa, "\\r"),
+            '\t' => try out.appendSlice(gpa, "\\t"),
+            ' ' => try out.appendSlice(gpa, if (i + 1 == line.len) "\\u{20}" else " "),
+            0...8, 11, 12, 14...31, 127 => try out.print(gpa, "\\u{{{x}}}", .{c}),
+            else => try out.append(gpa, c),
+        };
+    }
+    try out.appendSlice(gpa, ctx.newline.text());
+    try writeIndent(out, gpa, ctx, level + 1);
+    try out.appendSlice(gpa, "\"\"\"");
+}
+
 fn writeFieldAt(
     out: *std.ArrayList(u8),
     gpa: Allocator,
@@ -190,15 +234,17 @@ fn writeFieldAt(
     v: Value,
     depth: u32,
     level: u32,
+    own_line: bool,
 ) Error!void {
     if (!id_mod.isValidSegment(name)) return error.InvalidFieldName;
     try out.appendSlice(gpa, name);
     try out.append(gpa, ' ');
-    try writeAt(out, gpa, ctx, t, v, depth, level);
+    try writeAt(out, gpa, ctx, t, v, depth, level, own_line);
 }
 
 /// `depth` bounds recursion as the parser bounds it; `level` is how many steps past
-/// `ctx.indent` the current line is.
+/// `ctx.indent` the current line is. `own_line` is whether the value ends a line of its own,
+/// rather than sitting among others on one, which is where a text block may go.
 fn writeAt(
     out: *std.ArrayList(u8),
     gpa: Allocator,
@@ -207,6 +253,7 @@ fn writeAt(
     v: Value,
     depth: u32,
     level: u32,
+    own_line: bool,
 ) Error!void {
     if (depth >= ctx.limits.max_nesting_depth) return error.NestingTooDeep;
     switch (t) {
@@ -222,7 +269,12 @@ fn writeAt(
         .f64 => try writeFloat(f64, out, gpa, t, v, ctx.limits),
         .string => {
             if (v != .string) return error.WrongType;
-            try writeString(out, gpa, v.string);
+            const block = switch (ctx.strings) {
+                .auto => own_line and std.mem.indexOfScalar(u8, v.string, '\n') != null,
+                .quoted => false,
+                .block => true,
+            };
+            if (block) try writeTextBlock(out, gpa, ctx, v.string, level) else try writeString(out, gpa, v.string);
         },
         .id => {
             if (v != .id) return error.WrongType;
@@ -239,7 +291,7 @@ fn writeAt(
                 try out.append(gpa, '[');
                 for (v.list, 0..) |item, i| {
                     if (i != 0) try out.append(gpa, ' ');
-                    try writeAt(out, gpa, ctx, elem.*, item, depth + 1, level);
+                    try writeAt(out, gpa, ctx, elem.*, item, depth + 1, level, false);
                 }
                 return out.append(gpa, ']');
             }
@@ -247,7 +299,7 @@ fn writeAt(
             for (v.list) |item| {
                 try out.appendSlice(gpa, ctx.newline.text());
                 try writeIndent(out, gpa, ctx, level + 1);
-                try writeAt(out, gpa, ctx, elem.*, item, depth + 1, level + 1);
+                try writeAt(out, gpa, ctx, elem.*, item, depth + 1, level + 1, true);
             }
             try out.appendSlice(gpa, ctx.newline.text());
             try writeIndent(out, gpa, ctx, level);
@@ -274,7 +326,7 @@ fn writeAt(
                 for (v.nested, 0..) |named, i| {
                     if (i != 0) try out.appendSlice(gpa, "  ");
                     const field = fieldNamed(fields, named.name).?;
-                    try writeFieldAt(out, gpa, ctx, named.name, field.type, named.value, depth + 1, level);
+                    try writeFieldAt(out, gpa, ctx, named.name, field.type, named.value, depth + 1, level, false);
                 }
                 return out.appendSlice(gpa, " }");
             }
@@ -283,7 +335,7 @@ fn writeAt(
                 const field = fieldNamed(fields, named.name).?;
                 try out.appendSlice(gpa, ctx.newline.text());
                 try writeIndent(out, gpa, ctx, level + 1);
-                try writeFieldAt(out, gpa, ctx, named.name, field.type, named.value, depth + 1, level + 1);
+                try writeFieldAt(out, gpa, ctx, named.name, field.type, named.value, depth + 1, level + 1, true);
             }
             try out.appendSlice(gpa, ctx.newline.text());
             try writeIndent(out, gpa, ctx, level);
@@ -511,6 +563,52 @@ test "a string is escaped with exactly the parser's escapes, and every character
     var doc = try parser.parse(testing.allocator, "t.fdt", source, .{ .namespace = "foundry" }, &diags);
     defer doc.deinit(testing.allocator);
     try testing.expectEqualSlices(u8, &all, doc.records[0].fields[0].value.string);
+}
+
+fn writtenBlock(v: []const u8, newline: Newline) ![]u8 {
+    var text: std.ArrayList(u8) = .empty;
+    errdefer text.deinit(testing.allocator);
+    try writeField(&text, testing.allocator, .{ .spellings = &no_spellings, .own_line = true, .newline = newline, .indent = "  " }, "s", .string, .{ .string = v });
+    return text.toOwnedSlice(testing.allocator);
+}
+
+test "a string with a line break on a line of its own is a text block that reads back exactly" {
+    const block = try writtenBlock("Walk on.\n  Keep clear.", .lf);
+    defer testing.allocator.free(block);
+    try testing.expectEqualStrings("s \"\"\"\n      Walk on.\n        Keep clear.\n      \"\"\"", block);
+
+    // Among others on a line, or with no line break, it stays quoted.
+    try expectWritten("\"a\\nb\"", .string, .{ .string = "a\nb" });
+    const one = try writtenBlock("one line", .lf);
+    defer testing.allocator.free(one);
+    try testing.expectEqualStrings("s \"one line\"", one);
+
+    // What a block's layout would otherwise eat survives: blank and indented lines, trailing
+    // blanks, a delimiter inside the text, backslashes before a line end, every control byte.
+    var all: [128]u8 = undefined;
+    for (&all, 0..) |*c, i| c.* = @intCast(i);
+    for ([_][]const u8{
+        "\n",
+        "\n\n",
+        "a\n",
+        "\na",
+        "  lead\n\ttab\ntrail  \nend\t",
+        "\"\"\"\n  \"\"\"\n\"\"",
+        "slash\\\nslash\\\\\n",
+        "cr\r\nlf",
+        &all,
+    }) |v| for ([_]Newline{ .lf, .crlf }) |newline| {
+        const text = try writtenBlock(v, newline);
+        defer testing.allocator.free(text);
+        try testing.expect(std.mem.startsWith(u8, text, "s \"\"\""));
+        const source = try std.fmt.allocPrint(testing.allocator, "x foundry:r {{{s}  {s}{s}}}", .{ newline.text(), text, newline.text() });
+        defer testing.allocator.free(source);
+        var diags: Diagnostics = .init(testing.allocator, .default);
+        defer diags.deinit(testing.allocator);
+        var doc = try parser.parse(testing.allocator, "t.fdt", source, .{ .namespace = "foundry" }, &diags);
+        defer doc.deinit(testing.allocator);
+        try testing.expectEqualSlices(u8, v, doc.records[0].fields[0].value.string);
+    };
 }
 
 test "a content id is written by its spelling, and one with no spelling is refused" {
