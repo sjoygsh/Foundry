@@ -1,6 +1,6 @@
 # Design: M45 — Input: action maps, rebinding, gamepads, captured motion in counts, and audio outputs
 
-**Status:** Accepted 2026-11-15, when the owner asked for Step 1 (with M41's, ADR-0082), with §16 as written. Steps 1 to 3 are done (2026-11-15), and Steps 4 to 8 (2026-11-16), the owner playing Step 8 on 2026-11-16, and Step 9 on Windows (2026-11-17), the owner playing it there; Parked 2026-11-17 by ADR-0091; Step 10's span split and Step 11's records done 2026-11-21, and Step 10's Linux runs on 2026-12-06, the owner playing it there. The close (Step 11's tag) is next.
+**Status:** Accepted 2026-11-15, when the owner asked for Step 1 (with M41's, ADR-0082), with §16 as written. Steps 1 to 3 are done (2026-11-15), and Steps 4 to 8 (2026-11-16), the owner playing Step 8 on 2026-11-16, and Step 9 on Windows (2026-11-17), the owner playing it there; Parked 2026-11-17 by ADR-0091; Step 10's span split and Step 11's records done 2026-11-21, and Step 10's Linux runs on 2026-12-06, the owner playing it there with the keyboard and mouse. The close (Step 11's tag) is next.
 **Date:** 2026-11-15
 **Baseline:** `225fbb9`, tag `m40`. M0–M40 are complete. M41 (Environment), this milestone's
 lead under ADR-0082, is being designed at the same time and has no step yet.
@@ -2379,10 +2379,11 @@ the root was painted: openbox's desktop, the motion window and the pointer are a
   the rebinding kept in Controls ("It does yes"). 2,872 frames, none skipped, and music 0
   missed and 0 late.
 - **No output was chosen** in either play. Windows' play chose all three (Step 9).
-- **The pad play rests on the owner's word,** as on Windows, because the court logs only virtual
-  pads.
+- **It was played with the keyboard and mouse, not a pad.** The owner has no controller at the PC,
+  and dropped the real-pad play with the unplug: "K&M Shove gamepad along with headphones".
+  Pads on Linux stand on `gamepad-test` and the court's virtual-pad runs above.
 
-**The headphone unplug: the owner's decision.** There are still no headphones: "No don't have it
+**The headphone unplug and the real pad: the owner's decisions.** There are still no headphones: "No don't have it
 yet let's do it without it's not that necessary". So the unplug of a chosen output mid-music is
 not an exit item of M45. The null backend's script proves the loss (Step 3), and `sequencedMix`'s
 `.moves` pins it with the mix unchanged.
@@ -2390,7 +2391,8 @@ not an exit item of M45. The null backend's script proves the loss (Step 3), and
 **The exit:**
 - the pin equals the Mac's;
 - both desktop tests pass under both sessions;
-- the court has been played there with a pad, on the owner's word.
+- the court has been played there, with the keyboard and mouse: the pad, like the unplug, is
+  dropped from the exit by the owner (2026-12-06).
 
 **Bar, on the Mac:** null 3,433/3,443 (ten skips), Metal 3,448/3,469 (21 skips); `zig fmt`, all four `check` variants, both Vulkan cross-checks, `fdt-check`, the four samples' headless runs, `court-test` 104/106, `integration-test` 185/188 and `native-window-test` 3/11 (eight skips, the motion test's among them) all pass on the Mac.
 
