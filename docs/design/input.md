@@ -1,6 +1,6 @@
 # Design: M45 — Input: action maps, rebinding, gamepads, captured motion in counts, and audio outputs
 
-**Status:** Accepted 2026-11-15, when the owner asked for Step 1 (with M41's, ADR-0082), with §16 as written. Steps 1 to 3 are done (2026-11-15), and Steps 4 to 8 (2026-11-16), the owner playing Step 8 on 2026-11-16, and Step 9 on Windows (2026-11-17), the owner playing it there; Parked 2026-11-17 by ADR-0091: Step 10 (Linux) resumes after M44 closes, before M46's design.
+**Status:** Accepted 2026-11-15, when the owner asked for Step 1 (with M41's, ADR-0082), with §16 as written. Steps 1 to 3 are done (2026-11-15), and Steps 4 to 8 (2026-11-16), the owner playing Step 8 on 2026-11-16, and Step 9 on Windows (2026-11-17), the owner playing it there; Parked 2026-11-17 by ADR-0091; Step 10's span split and Step 11's records done 2026-11-21, and Step 10's Linux runs on 2026-12-06, the owner playing it there. The close (Step 11's tag) is next.
 **Date:** 2026-11-15
 **Baseline:** `225fbb9`, tag `m40`. M0–M40 are complete. M41 (Environment), this milestone's
 lead under ADR-0082, is being designed at the same time and has no step yet.
@@ -2293,3 +2293,107 @@ otherwise (rule 17).
 - **Checks:** `zig fmt`, all four `check` variants and `fdt-check`.
 - **Runs:** the four samples' headless runs, `editor-workflow` and `editor-smoke`.
 - **Suites:** `court-test` 104/106, `sandbox3d-test` 83/84, `integration-test` 185/188.
+
+## Resolution — Step 10, the Linux runs (2026-12-06)
+
+The owner booted the PC's Ubuntu 26.04.1 (M26's install, the kit unchanged) and asked for the
+held runs: "Finish the Linux work". They ran from a clone of `b68d0e4`, `~/Foundry-m45`, with
+scratch under `~/m45`, through a new `scripts/m45/linux.sh` in `windows.ps1`'s shape: `build`,
+`desktop <session>`, `motion <session>` and `person`. Sessions are `scripts/m18/x11.sh`'s Xorg
+with openbox, and the logged-in GNOME 50 on Wayland. The evidence is in the Mac's ignored
+`.zig-cache/m45-step10-linux/`.
+
+**A bug the Linux suite found, and fixed: a stinger's duck never let go.** Four of
+`music_sequencing`'s tests failed on Linux and nowhere else, the M30 pin among them. In
+`Music.stinger`, `self.duck = .{ ..., .until = @max(until, if (self.duck) |d| d.until else 0),
+... }` reads `self.duck` inside its own initializer. On x86_64 Linux the compiler builds the
+value in place, so that read saw the half-written new duck and its undefined `until`
+(`0xaaaa…` in Debug), and the music stayed ducked after every stinger. The Mac, and x86_64 macOS
+under Rosetta, happened to build it in a temporary. The old value is now read before the
+assignment. No other initializer in `engine/src` or `samples` reads its own target. The four
+failures are the guard: they failed on Linux before the fix and pass after it, and the pin did
+not move.
+
+**A correction to Step 9's instrument: on Wayland the motion window has to draw.** GNOME never
+maps a window that has not drawn, so `native-window-test`'s motion window, which draws nothing,
+waited unseen. The measurement moves to `engine/tests/motion_sweeps.zig`, shared by two tests:
+- `native-window-test`'s, unchanged, which skips under Wayland and says so;
+- a new one in `vulkan-window-test`, which clears a grey 1100×200 window each frame.
+
+`linux.sh motion gnome` runs the second. A drawer is called once a loop after the input is read,
+and it must not pump events itself.
+
+**`build`:**
+- **The null suite:** 3,415/3,425, ten skips, after the fix. Before it, 3,411 with the four
+  failures.
+- **The pins** at ReleaseSafe on x86_64: 455/455 across `court-test`, `input-test`, `app-test` and
+  `abi-test`. These are the court's four M40 digests, the input digest `0x003888cb676c2786`, the
+  bindings file and v8's calls, so **the pin equals the Mac's**. They need a session: the court's
+  walk tests start SDL's video, which refuses with no display ("No available video device"), so
+  the script runs them in GNOME's environment.
+- **The install:** relocated, 246 files, read-only, hashed and unchanged after every run.
+
+**`desktop`, unattended, no physical pad, in each session:**
+
+| | GNOME (Wayland) | Xorg |
+| --- | --- | --- |
+| `gamepad-test` (virtual pads attached, five slots, removal) | 3/3 | 3/3 |
+| `audio-output-test` (PipeWire) | 1/1: 2 outputs, moved to 2 of 2 | 1/1: 1 output, moved to 1 of 1 |
+| `native-window-test` | 8/11, three skips | 8/11, three skips |
+| Court runs, nine each | all pass | all pass |
+| `input.actions` p95 | 0.008–0.013 ms | 0.007–0.010 ms |
+| `input.pump` p95 | 0.07–0.12 ms | 0.04–0.08 ms |
+| Frame work p95 | 2.55 ms, 9.01 ms validated | 2.41 ms, 8.72 ms validated |
+
+- **The court runs:** `win`, `caught` and `fell`, with a virtual pad and without; the title for 900
+  frames with a pad, without validation and with it; and `southpaw` selected for 600 frames.
+- **What every court run showed:** each replay matched (94–2,453 ticks), no frame was skipped,
+  nothing was dropped, and no music start was missed, late or refused. Both validated runs per
+  session were clean, and nothing was written to user data.
+- **The catch's rumble** reached the virtual PlayStation pad at 0.6 and 0.9 in both sessions.
+- **Under Xorg, PipeWire offered one output where GNOME offered two.** The test moves to every
+  output it is offered, so under Xorg it had no second output to move to.
+
+**`motion`, by the owner at the monitor:**
+
+| Session | Sweep 1, `raw` | Sweep 2, `system` | Sweep 3, `raw` | Lost |
+| --- | --- | --- | --- | --- |
+| Xorg | **counts**, 7,740 frames | **points**, 5,918 frames | **counts**, 6,538 frames | 0 |
+| GNOME (Wayland) | **counts**, 315 frames | **points**, 360 frames | **counts**, 373 frames | 0 |
+
+No frame reported the other unit, and each sweep took one capture. Under Xorg the run was
+`native-window-test`, and under GNOME it was `vulkan-window-test`, whose ten tests all passed
+there with validation required. The system-to-raw ratios, 1.96 and 1.57, say the sweeps were not
+alike, as on Windows, so **the units are the result**. Xorg's screen was black on black until
+the root was painted: openbox's desktop, the motion window and the pointer are all dark there.
+
+**`person`, the court on GNOME, played by the owner:**
+- **`play1`:** 7,321 frames, none skipped.
+  - One action was rebound, and `bindings.fset` was written (absent before).
+  - It fell at tick 3,980 and won at tick 5,267.
+  - Music: 19 starts asked, 19 on their frame, 0 missed, late or refused, and 0 underruns.
+  - `input.actions` p95 0.011 ms; `input.pump` p95 0.17 ms; frame work p95 3.13 ms.
+  - It was left on the title, and I ended it with a quit request (SIGTERM, which SDL makes a quit
+    event), so its exit lines are the court's own.
+- **`play2`, the relaunch:** `bindings.fset` had the same hash before and after, and the owner saw
+  the rebinding kept in Controls ("It does yes"). 2,872 frames, none skipped, and music 0
+  missed and 0 late.
+- **No output was chosen** in either play. Windows' play chose all three (Step 9).
+- **The pad play rests on the owner's word,** as on Windows, because the court logs only virtual
+  pads.
+
+**The headphone unplug: the owner's decision.** There are still no headphones: "No don't have it
+yet let's do it without it's not that necessary". So the unplug of a chosen output mid-music is
+not an exit item of M45. The null backend's script proves the loss (Step 3), and `sequencedMix`'s
+`.moves` pins it with the mix unchanged.
+
+**The exit:**
+- the pin equals the Mac's;
+- both desktop tests pass under both sessions;
+- the court has been played there with a pad, on the owner's word.
+
+**Bar, on the Mac:** null 3,433/3,443 (ten skips), Metal 3,448/3,469 (21 skips); `zig fmt`, all four `check` variants, both Vulkan cross-checks, `fdt-check`, the four samples' headless runs, `court-test` 104/106, `integration-test` 185/188 and `native-window-test` 3/11 (eight skips, the motion test's among them) all pass on the Mac.
+
+**What M45's close needs now:** only Step 11's own close. ADR-0087 to ADR-0090 move to
+implemented, then §9's row, the roadmap's "done", the index, the README, the cleanup (the
+Ubuntu clone and `~/m45`), and the tag.

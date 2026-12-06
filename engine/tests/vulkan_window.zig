@@ -12,6 +12,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const platform = @import("platform");
 const rhi = @import("rhi");
+const motion = @import("motion_sweeps.zig");
 
 const testing = std.testing;
 const Device = rhi.Device;
@@ -47,14 +48,18 @@ const Fixture = struct {
     dev: *Device,
 
     fn init(title: []const u8) !Fixture {
+        return initSized(title, 480, 320);
+    }
+
+    fn initSized(title: []const u8, width: u32, height: u32) !Fixture {
         const p = try platform.Platform.init(testing.allocator, .{});
         errdefer p.deinit();
         const os = try platform.os.Os.init(testing.allocator, .{ .app_name = "foundry-test" });
         errdefer os.deinit();
         const window = try p.openWindow(.{
             .title = title,
-            .logical_width = 480,
-            .logical_height = 320,
+            .logical_width = width,
+            .logical_height = height,
             .surface = .native_window,
         });
         errdefer p.closeWindow(window);
@@ -503,4 +508,30 @@ test "a device torn down with a frame open or an image held releases everything"
         try fx.dev.endFrame();
         try testing.expect(fx.dev.held != null);
     }
+}
+
+// §3's motion, measured by a person (`motion_sweeps.zig`), in a window that clears each frame: a
+// Wayland compositor shows only a window that has drawn (M45 Step 10, on GNOME). Skipped unless
+// `FOUNDRY_MOTION_MINUTES` says how long the person has.
+test "a person's captured motion in each mode, in a window that draws, when FOUNDRY_MOTION_MINUTES gives them time" {
+    const limit = try motion.minutes();
+    var fx = try Fixture.initSized("Foundry motion: click here to begin", 1100, 200);
+    defer fx.deinit();
+    const Drawer = struct {
+        fx: *Fixture,
+        /// One cleared frame, without pumping: the measurement reads the events. A frame the
+        /// surface cannot take now is skipped, as the engine skips it.
+        pub fn frame(self: @This()) !void {
+            const f = self.fx.dev.beginFrame() catch |err| switch (err) {
+                error.SurfaceUnavailable => return,
+                else => return err,
+            };
+            try drawClear(self.fx.dev, f, gray);
+            self.fx.dev.endFrame() catch |err| switch (err) {
+                error.SurfaceUnavailable => {},
+                else => return err,
+            };
+        }
+    };
+    try motion.measure(fx.p, fx.window, limit, Drawer{ .fx = &fx });
 }

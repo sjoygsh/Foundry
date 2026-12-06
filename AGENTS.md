@@ -628,7 +628,10 @@ Run them when `anim`, `scene.animation`, `asset.Rigs`, a machine or either sampl
   - `zig build input-test` pins the input sequence at `0x003888cb676c2786`, and `app-test` the
     bindings file.
   - `gamepad-test` and `audio-output-test` are desktop tests (above). `native-window-test` sweeps
-    §3's motion only when `FOUNDRY_MOTION_MINUTES` is set.
+    §3's motion only when `FOUNDRY_MOTION_MINUTES` is set, and `vulkan-window-test` does too, in a
+    window that draws: under Wayland only the second can be seen (M45 Step 10).
+  - `scripts/m45/linux.sh` runs them on the PC's Ubuntu: `build`, `desktop` and `motion` for
+    `x11` or `gnome`, and `person` for a played court on GNOME.
   - **The court's timing lines** split the engine's `input` span in two:
     `cost input.pump …; no budget`, the OS's events, and `cost input.actions …; budget 0.05ms`,
     Foundry's own work.

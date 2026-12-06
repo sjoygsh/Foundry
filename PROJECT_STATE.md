@@ -1,7 +1,15 @@
 # Foundry Project State
 
-**Last updated:** 2026-11-21
-**Current handoff: M46's design is proposed (`docs/design/localization.md`, ADR-0099–0101); awaiting acceptance of §13. Stop before Step 1.** M45 stays open for the items the owner holds (Step 10's Linux runs and the headphone unplug); its Step 11 records are done. M42's, M43's and M44's tags are not pushed. **Next session (the owner, 2026-11-21): start with M45 Step 10's Ubuntu runs on the PC's throwaway Ubuntu**, which the owner boots; M46's acceptance waits behind it.
+**Last updated:** 2026-12-06
+**Current handoff: M45 Step 10's Linux runs are done; M45's close (Step 11's tag) is next. Stop before it.** M46's design stays proposed (`docs/design/localization.md`, ADR-0099–0101), awaiting acceptance of §13, after M45 closes. The headphone unplug is no longer an M45 exit item, by the owner's decision. M42's, M43's and M44's tags are not pushed. The PC is still booted into Ubuntu, with `~/Foundry-m45` and `~/m45` left for the close's cleanup.
+
+**M45 Step 10, the Linux runs (2026-12-06), on the PC's Ubuntu 26.04.1:**
+- **A bug found and fixed:** a stinger's duck never let go on Linux. `Music.stinger` read `self.duck` inside its own initializer, which x86_64 Linux builds in place; four `music_sequencing` tests failed there, the M30 pin among them. The old value is now read first, and the pin did not move.
+- **Motion on Wayland:** GNOME never shows a window that has not drawn, so the sweeps move to `engine/tests/motion_sweeps.zig`. `vulkan-window-test` runs them in a window that clears each frame; `native-window-test` skips them under Wayland.
+- **`scripts/m45/linux.sh`:** `build`, `desktop` and `motion` for `x11` or `gnome`, and `person`.
+- **Results:** null 3,415/3,425; the ReleaseSafe pins 455/455, equal to the Mac's; `gamepad-test` 3/3 and `audio-output-test` 1/1 under both sessions; 18 court runs clean; motion in counts and points under Xorg and GNOME; the owner played the court on GNOME, rebound an action and saw it kept on relaunch.
+- **The headphone unplug:** "No don't have it yet let's do it without it's not that necessary". Dropped from M45's exit.
+- **Bar:** null 3,433/3,443 (ten skips), Metal 3,448/3,469 (21 skips); `zig fmt`, all four `check` variants, both Vulkan cross-checks, `fdt-check`, the four samples' headless runs, `court-test` 104/106, `integration-test` 185/188 and `native-window-test` 3/11 (eight skips, the motion test's among them) all pass on the Mac.
 
 **M46 designed (2026-11-21), proposed:**
 - **Strings as content:** `foundry:string_table`, one domain's messages in one locale, and `foundry:locale`, a language's CLDR plural rules, number symbols and fallback fonts, read by a new L2 `locale` module, presentation only, chosen live (ADR-0099).

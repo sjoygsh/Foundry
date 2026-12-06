@@ -331,7 +331,10 @@ pub fn MusicOf(comptime M: type) type {
             const frames: u32 = @intCast(self.seconds(value.duck_fade));
             const down = at -| frames;
             const until = at + info.frames;
-            self.duck = .{ .factor = value.duck, .until = @max(until, if (self.duck) |d| d.until else 0), .frames = frames };
+            // Read before the assignment: an initializer is built in place, so reading `self.duck`
+            // inside it can see the half-written new value (M45 Step 10 found that on Linux).
+            const held = if (self.duck) |d| d.until else 0;
+            self.duck = .{ .factor = value.duck, .until = @max(until, held), .frames = frames };
             for (&self.voices) |*slot| if (slot.*) |v| {
                 self.mixer.fadeGainAt(v.handle, down, v.base * self.gain * value.duck, frames);
                 self.release(v.handle, down, self.duck.?.until, v.base, frames);
