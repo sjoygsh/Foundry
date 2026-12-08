@@ -1,7 +1,9 @@
 # Foundry Project State
 
-**Last updated:** 2026-12-06
-**Current handoff: M46 is accepted (2026-12-06) and Step 1 is done: `.fdt` text blocks. Next is M46 Step 2, the `locale` module, `foundry:locale` and plural rules. Stop before it.** Everything through `m45` is pushed. The PC was restarted from Ubuntu at the owner's request.
+**Last updated:** 2026-12-08
+**Current handoff: M46 is accepted (2026-12-06) and Step 1 is done: `.fdt` text blocks. Next is M46 Step 2, the `locale` module, `foundry:locale` and plural rules. Stop before it.** Everything through `m45` is pushed. The PC is in Windows.
+
+**M45's pad, 2026-12-08:** the owner's new pad (a Cosmic Byte, XInput) played the court at `m45` on Windows/Vulkan: every ending, the catch's rumble felt, two actions rebound and kept across a relaunch (`bindings.fset` unchanged; "Rebind stayed"). The owner closed the Linux pad check on that play; it was **not** played on Linux with a real pad. The headphone unplug stays held for M48. Details in `input.md`'s last note; the PC's clone and scratch are deleted.
 
 **M46 Step 1, text blocks (2026-12-06):**
 - **Accepted:** the owner's "begin adr for next step" accepted `localization.md` §13 as written, and ADR-0099 to ADR-0101; `CLAUDE.md` §4.1 indexes them.
@@ -11,7 +13,7 @@
 
 **M45 closed (2026-12-06), Step 11:**
 - ADR-0087 to ADR-0090 are implemented; `CLAUDE.md` §4.1 and §9, the roadmap, the design index and `README.md` say so (M0–M45 done, M46 next).
-- **Two checks wait for the owner's hardware, owned by M48:** the court played with a real pad on Linux, and a chosen output unplugged mid-music ("The controller and headphones hang till I get them"). `linux.sh person` and `windows.ps1 -Mode person` read both.
+- **Two checks waited for the owner's hardware, owned by M48** (the pad one closed 2026-12-08, above; the unplug still waits): the court played with a real pad on Linux, and a chosen output unplugged mid-music ("The controller and headphones hang till I get them"). `linux.sh person` and `windows.ps1 -Mode person` read both.
 - **Cleanup:** the Ubuntu clone and scratch are deleted and the helpers stopped; Windows had nothing left since M41. Evidence stays in the Mac's ignored `.zig-cache/m45-step10-linux/`.
 
 **M45 Step 10, the Linux runs (2026-12-06), on the PC's Ubuntu 26.04.1:**

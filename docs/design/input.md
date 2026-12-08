@@ -1,6 +1,6 @@
 # Design: M45 — Input: action maps, rebinding, gamepads, captured motion in counts, and audio outputs
 
-**Status:** Accepted 2026-11-15, when the owner asked for Step 1 (with M41's, ADR-0082), with §16 as written. Steps 1 to 3 are done (2026-11-15), and Steps 4 to 8 (2026-11-16), the owner playing Step 8 on 2026-11-16, and Step 9 on Windows (2026-11-17), the owner playing it there; Parked 2026-11-17 by ADR-0091; Step 10's span split and Step 11's records done 2026-11-21, and Step 10's Linux runs on 2026-12-06, the owner playing it there with the keyboard and mouse. **Complete 2026-12-06, tag `m45`.** A real-pad play on Linux and a headphone unplug wait for the owner's hardware, owned by M48.
+**Status:** Accepted 2026-11-15, when the owner asked for Step 1 (with M41's, ADR-0082), with §16 as written. Steps 1 to 3 are done (2026-11-15), and Steps 4 to 8 (2026-11-16), the owner playing Step 8 on 2026-11-16, and Step 9 on Windows (2026-11-17), the owner playing it there; Parked 2026-11-17 by ADR-0091; Step 10's span split and Step 11's records done 2026-11-21, and Step 10's Linux runs on 2026-12-06, the owner playing it there with the keyboard and mouse. **Complete 2026-12-06, tag `m45`.** A real pad played it on Windows on 2026-12-08, and the owner closed the Linux pad check on that play (see the note at the end); a headphone unplug waits for the owner's hardware, owned by M48.
 **Date:** 2026-11-15
 **Baseline:** `225fbb9`, tag `m40`. M0–M40 are complete. M41 (Environment), this milestone's
 lead under ADR-0082, is being designed at the same time and has no step yet.
@@ -2428,3 +2428,25 @@ read both into their checklists. What stands without them:
   since M41's close. The PC stays booted into Ubuntu; nothing was restarted.
 
 **Bar:** documents only since `9b11ae0`, whose full bar passed (null 3,433/3,443, Metal 3,448/3,469); `zig fmt`, `zig build check` and `fdt-check` pass on the closing tree.
+
+## Note — 2026-12-08: a real pad on Windows, and the Linux pad check closed
+
+The owner bought a pad, a Cosmic Byte that Windows lists as an "Xbox 360 Controller for
+Windows" (XInput), and played the court at tag `m45` on the PC's Windows/Vulkan, from a relocated
+ReleaseSafe install with its user data in scratch (`windows.ps1 -Mode person`):
+- **`play1`:** 5,893 frames, none skipped; fell twice and won at tick 5,003; no rebinding saved.
+- **`play2`:** 6,063 frames; caught at tick 5,855, and the owner felt the catch's rumble on the
+  real pad; two actions rebound and `bindings.fset` written (absent before).
+- **A third launch:** `bindings.fset` had the same hash before and after, and the owner saw both
+  rebindings kept ("Rebind stayed").
+- `input.actions` p95 0.0049 ms and 0.0047 ms against 0.05 ms; music 0 missed, 0 underruns, 0
+  late in every run. No output was chosen or lost.
+
+**The Linux pad check is closed by the owner's decision** ("The game pad test on linux mark it
+as passed too"), on this Windows play with a real pad and Step 10's Linux runs (`gamepad-test`
+3/3 and the virtual-pad court under Xorg and GNOME). **It was not played on Linux with a real
+pad.** If a real pad on Linux ever misbehaves, this note is where the gap is.
+
+**The headphone unplug stays held** ("Headphones still not keep that holding"), owned by M48 as
+before. Evidence is in the Mac's ignored `.zig-cache/m45-windows-pad-2026-12-08/`; the PC's clone
+and scratch are deleted.
