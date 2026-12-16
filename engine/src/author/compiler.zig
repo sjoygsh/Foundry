@@ -32,6 +32,7 @@ const dependency = @import("dependency.zig");
 const gltf = @import("gltf/root.zig");
 const physics3d = @import("physics3d");
 const input = @import("input");
+const locale = @import("locale");
 
 const Allocator = std.mem.Allocator;
 const Diagnostics = data.Diagnostics;
@@ -347,6 +348,8 @@ fn checkMeanings(
         var input_why: [96]u8 = undefined;
         var layout_fault: asset.ui_layout.Fault = .{};
         var layout_why: [192]u8 = undefined;
+        var locale_fault: locale.schemas.Fault = .{};
+        var locale_why: [192]u8 = undefined;
         const what: []const u8, const why: []const u8 = if (view.schema_id.eql(asset.light.schema.id)) blk: {
             _ = asset.light.decode(fields) catch |err| break :blk .{ "light", asset.light.describe(err) };
             continue;
@@ -391,6 +394,9 @@ fn checkMeanings(
             continue;
         } else if (input.schemas.check(view.schema_id, fields, &input_fault)) |result| blk: {
             result catch |err| break :blk .{ input.schemas.noun(view.schema_id).?, input.schemas.describeAt(err, input_fault, &input_why) };
+            continue;
+        } else if (locale.schemas.check(view.schema_id, fields, &locale_fault)) |result| blk: {
+            result catch |err| break :blk .{ locale.schemas.noun(view.schema_id).?, locale.schemas.describeAt(err, locale_fault, &locale_why) };
             continue;
         } else continue;
         ok = false;
@@ -530,6 +536,14 @@ pub fn registerAvailableSchemas(
             return error.ContentInvalid;
         },
     };
+
+    locale.schemas.registerAll(gpa, registry) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => {
+            try diags.addFmt(gpa, .err, .whole("<engine>"), 1, "", "the engine's locale schema did not register: {s}", .{data.schema.describeRegisterError(err)});
+            return error.ContentInvalid;
+        },
+    };
 }
 
 /// Every schema `registerAvailableSchemas` registers without a dependency, by the spelling
@@ -586,6 +600,7 @@ pub const engine_schema_names = [_][]const u8{
     scene.animation.animator_name,
     input.schemas.action_name,
     input.schemas.context_name,
+    locale.schemas.name,
 };
 
 /// Reads `mod.fdt` and takes the package's id and version from the manifest record in it.
@@ -2805,6 +2820,43 @@ test "a package with actions compiles, and a malformed action is refused by name
     try testing.expect(std.mem.containsAtLeast(u8, text, 1, "input.fdt:3:"));
     try testing.expect(std.mem.containsAtLeast(u8, text, 1, "input action 'demo:action.jump' has a binding whose source cannot feed its kind (binding 1)"));
     try testing.expect(std.mem.containsAtLeast(u8, text, 1, "input action 'demo:action.spin' has a kind that is not button, axis, vector or delta"));
+}
+
+test "a locale compiles, and a bad rule or a sample its rules miss is refused at its line" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    try f.write("locales.fdt",
+        \\foundry:locale demo:locale.cy {
+        \\    tag "cy" name "Cymraeg" decimal "." group ","
+        \\    plural [ { category "one" rule "n = 1" } { category "two" rule "n = 2" } ]
+        \\    samples [ { category "two" integers "2" } { category "other" integers "0, 3~5" } ]
+        \\}
+    );
+    try f.compileIt("demo:content");
+    var reader = try f.open();
+    defer reader.deinit();
+    const view = recordNamed(&reader, "demo:locale.cy").?;
+    var fault: locale.schemas.Fault = .{};
+    const cy = try locale.schemas.decode(reader.fieldsOf(view, reader.schemaFor(view.schema_id).?.*), &fault);
+    try testing.expectEqual(locale.Category.two, cy.cardinal.select(.fromInt(2)));
+
+    try f.write("locales.fdt",
+        \\foundry:locale demo:locale.cy { tag "cy" name "Cymraeg" decimal "." group "," plural [ { category "one" rule "n = 1" } { category "two" rule "n within 2..2" } ] }
+        \\
+        \\foundry:locale demo:locale.xx {
+        \\    tag "xx" name "X" decimal "." group ","
+        \\    plural [ { category "one" rule "n = 1" } ]
+        \\    samples [ { category "one" integers "1, 11" } ]
+        \\}
+    );
+    try testing.expectError(error.ContentInvalid, f.compileIt("demo:content"));
+    try testing.expectEqual(@as(usize, 0), f.bytes.items.len);
+    var buf: [2048]u8 = undefined;
+    const text = try f.rendered(&buf);
+    try testing.expect(std.mem.containsAtLeast(u8, text, 1, "locales.fdt:1:"));
+    try testing.expect(std.mem.containsAtLeast(u8, text, 1, "locale 'demo:locale.cy' has a rule using within, is, in or not, which CLDR replaced with = and != (plural 1)"));
+    try testing.expect(std.mem.containsAtLeast(u8, text, 1, "locales.fdt:3:"));
+    try testing.expect(std.mem.containsAtLeast(u8, text, 1, "locale 'demo:locale.xx' has a sample its rules do not select (samples 0: 11 selects other)"));
 }
 
 test "every schema the engine registers has a spelling an author can write" {

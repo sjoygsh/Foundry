@@ -1,7 +1,24 @@
 # Foundry Project State
 
-**Last updated:** 2026-12-08
-**Current handoff: M46 is accepted (2026-12-06) and Step 1 is done: `.fdt` text blocks. Next is M46 Step 2, the `locale` module, `foundry:locale` and plural rules. Stop before it.** Everything through `m45` is pushed. The PC is in Windows.
+**Last updated:** 2026-12-17
+**Current handoff: M46 Steps 1 and 2 are done: `.fdt` text blocks, and the `locale` module with `foundry:locale` and CLDR plural rules. Next is M46 Step 3: string tables, messages and formatting. Stop before it.** No string table, message or formatter exists yet. Everything through `m45` is pushed; `0f5800a`, `0d24a4f` and Step 2 are not. The PC is in Windows.
+
+**M46 Step 2, the `locale` module (2026-12-17):**
+- **Built:**
+  - `locale` at L2 on `core` and `data`, granted to `author` and `app`;
+  - CLDR's plural rule syntax, parsed into fixed values and evaluated;
+  - operands read from a number as written;
+  - BCP 47 tag shape;
+  - `foundry:locale` v1;
+  - `content/core/locales.fdt` with `en` and `pl` from CLDR 49, and `THIRD_PARTY_LICENSES/unicode-cldr.md`.
+- **Settled:**
+  - A locale's CLDR samples are checked against its rules wherever it is decoded, so `fpack` refuses a wrongly copied rule at its line.
+  - `group_min` (CLDR's `minimumGroupingDigits`) is added. Polish is 2, so 1000 stays whole and 10 000 is grouped; §11.2's "1 000" was wrong.
+  - Secondary grouping is M147's.
+- **Bar:** null 3,460/3,470 (ten skips) and Metal 3,475/3,496 (21 skips). These also pass:
+  - `zig fmt`, all four `check` variants, `fdt-check` and the four samples' headless runs;
+  - `court-test` 104/106 and `integration-test` 181/189 on Metal;
+  - `editor-workflow`, `editor-smoke`, and `dist` for the room and the court.
 
 **M45's pad, 2026-12-08:** the owner's new pad (a Cosmic Byte, XInput) played the court at `m45` on Windows/Vulkan: every ending, the catch's rumble felt, two actions rebound and kept across a relaunch (`bindings.fset` unchanged; "Rebind stayed"). The owner closed the Linux pad check on that play; it was **not** played on Linux with a real pad. The headphone unplug stays held for M48. Details in `input.md`'s last note; the PC's clone and scratch are deleted.
 

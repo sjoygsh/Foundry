@@ -1,0 +1,60 @@
+# The languages the engine ships (`docs/design/localization.md` §3.2, ADR-0099).
+#
+# Each is one `foundry:locale` record, written from the Unicode CLDR, release 49
+# (2026-10-22): the plural rules from `supplemental/plurals.xml` and
+# `supplemental/ordinals.xml`, the number symbols from `main/<tag>.xml`. CLDR's data is
+# under the Unicode License v3 (`THIRD_PARTY_LICENSES/unicode-cldr.md`).
+#
+# Each record carries CLDR's own sample numbers for every category, and `fpack` refuses a
+# record whose rules select a sample differently. A rule copied wrongly is refused here, at its
+# line, never found later in a translated sentence.
+#
+# A mod adds a language with a record of its own, as the court's `kartuli` does.
+
+foundry:locale foundry:locale.en {
+    tag "en"
+    name "English"
+    plural [
+        { category "one" rule "i = 1 and v = 0" }
+    ]
+    ordinal [
+        { category "one" rule "n % 10 = 1 and n % 100 != 11" }
+        { category "two" rule "n % 10 = 2 and n % 100 != 12" }
+        { category "few" rule "n % 10 = 3 and n % 100 != 13" }
+    ]
+    decimal "."
+    group ","
+    group_size 3
+    group_min 1
+    samples [
+        { category "one" integers "1" }
+        { category "other" integers "0, 2~16, 100, 1000, 10000, 100000, 1000000, …" decimals "0.0~1.5, 10.0, 100.0, 1000.0, 10000.0, 100000.0, 1000000.0, …" }
+        { ordinal true category "one" integers "1, 21, 31, 41, 51, 61, 71, 81, 101, 1001, …" }
+        { ordinal true category "two" integers "2, 22, 32, 42, 52, 62, 72, 82, 102, 1002, …" }
+        { ordinal true category "few" integers "3, 23, 33, 43, 53, 63, 73, 83, 103, 1003, …" }
+        { ordinal true category "other" integers "0, 4~18, 100, 1000, 10000, 100000, 1000000, …" }
+    ]
+}
+
+# Polish groups with a no-break space, and only from five digits: CLDR's
+# `minimumGroupingDigits` is 2, so 1000 is written whole and 10000 as "10 000".
+foundry:locale foundry:locale.pl {
+    tag "pl"
+    name "Polski"
+    plural [
+        { category "one" rule "i = 1 and v = 0" }
+        { category "few" rule "v = 0 and i % 10 = 2..4 and i % 100 != 12..14" }
+        { category "many" rule "v = 0 and i != 1 and i % 10 = 0..1 or v = 0 and i % 10 = 5..9 or v = 0 and i % 100 = 12..14" }
+    ]
+    decimal ","
+    group "\u{a0}"
+    group_size 3
+    group_min 2
+    samples [
+        { category "one" integers "1" }
+        { category "few" integers "2~4, 22~24, 32~34, 42~44, 52~54, 62, 102, 1002, …" }
+        { category "many" integers "0, 5~19, 100, 1000, 10000, 100000, 1000000, …" }
+        { category "other" decimals "0.0~1.5, 10.0, 100.0, 1000.0, 10000.0, 100000.0, 1000000.0, …" }
+        { ordinal true category "other" integers "0~15, 100, 1000, 10000, 100000, 1000000, …" }
+    ]
+}

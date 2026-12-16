@@ -1,6 +1,6 @@
 # Design: M46 — Localization: string tables, plural rules, locale selection, fallback fonts and multi-line strings
 
-**Status:** Accepted 2026-12-06, §13 as written (the owner: "begin adr for next step"). Step 1 is done; Step 2 is next.
+**Status:** Accepted 2026-12-06, §13 as written (the owner: "begin adr for next step"). Steps 1 and 2 are done; Step 3 is next.
 **Date:** 2026-11-21
 **Baseline:** `6b845bc`. M0–M44 are complete (tag `m44`). M45 is open, but only for items the
 owner holds: its Step 10 Linux runs and its headphone unplug. Its Step 11 records are done, and
@@ -613,3 +613,65 @@ keeps one. A line of nothing but blanks is an empty line, whatever its indentati
 `docs/modding/content-mods.md`'s type table names them.
 
 **Bar:** null 3,426/3,436 (ten skips), Metal 3,459/3,480 (21 skips; eleven new tests); `zig fmt`, all four `check` variants, both Vulkan cross-checks, `fdt-check`, the four samples' headless runs, `court-test` 104/106, `integration-test` 180/188 on Metal, `editor-workflow` and `editor-smoke` all pass.
+
+## Resolution — Step 2, the `locale` module and plural rules (2026-12-17)
+
+**What was built:**
+- **`locale`, at L2 on `core` and `data`**, in the build graph with its own `locale-test`.
+  `author` and `app` are granted it. `author` registers `foundry:locale`, lists its spelling for
+  the editor, and refuses a bad record at its line. `app` registers it before package zero
+  loads. Nothing in `app` reads a locale yet; that is Step 4.
+- **`plural.zig`:**
+  - CLDR's rule syntax, parsed into a fixed-size `Rule`, with no allocation. The bounds are
+    256 bytes, 16 relations and 32 ranges; Polish `many`, the longest shipped rule, has seven
+    relations.
+  - `Rules.select`, first match in the record's order, then `other`.
+  - `Operands`, read from decimal text as written: "1" and "1.0" select differently in English.
+  - `Samples`, which walks CLDR's sample lists. A range steps in its last digit, and a range
+    is capped at 1,000 numbers.
+- **`tag.zig`:** BCP 47 shape only. A language subtag of 2–3 or 5–8 letters, then subtags of
+  1–8 letters or digits, at most 35 bytes. Comparison ignores case.
+- **`schemas.zig`:** `foundry:locale` v1, decoded with every refusal named, and its place given
+  for a rule or a sample.
+- **`content/core/locales.fdt`:** `en` and `pl` from CLDR 49 (2026-10-22). Each carries CLDR's
+  samples for every cardinal and ordinal category.
+- **`THIRD_PARTY_LICENSES/unicode-cldr.md`:** the Unicode License v3, verbatim from
+  unicode.org.
+- **`engine/tests/locale_content.zig`:** compiles the shipped file from source. It checks that
+  exactly `en` and `pl` ship, that each has exactly its CLDR categories, and that each category
+  has samples.
+
+**Where the design was sharpened:**
+- **Samples are checked wherever a locale is decoded,** not only by a test. `fpack` refuses a
+  record whose own examples select a different category (`SampleDisagrees`, naming the number
+  and what it selected). So a rule copied wrongly from CLDR is refused at its line, and
+  `kartuli`'s Georgian record will be held to the same check.
+- **The `samples` shape:** a record-level list of
+  `{ ordinal category integers decimals }`, because `other` is implicit and has no rule entry to
+  carry its samples. An `integers` list may hold no fraction, and a `decimals` list must.
+- **`group_min` is added** (CLDR's `minimumGroupingDigits`, 1 to 4, default 1). Polish is 2
+  (checked in CLDR 49's `pl.xml`), so Polish writes 1000 whole and 10 000 grouped. §11.2's
+  "Polish `1 000`" was wrong, and Step 3's number tests use `1000` and `10 000`. The separator
+  is U+00A0, also checked.
+- **Refused relations:** `within`, `is`, `in` and `not` are refused together as
+  `WithinRelation`, since CLDR's data uses only `=` and `!=`. `mod 0` is `ZeroModulus`. A rule
+  past the bounds is `RuleTooComplex`. Any other break of the grammar is `MalformedRule`.
+- **A compact exponent in a sample (`1c6`) is refused,** since `e` is always 0 here (M147).
+- **Not in v1:** secondary grouping (Indian `#,##,##0`). No shipped or planned locale needs it.
+  It joins M147's number and currency formatting.
+
+**Guards broken and seen to fail:**
+- the sample check (two `schemas` tests);
+- `n` keeping its fraction through `mod`;
+- `ExplicitOther`;
+- the range order;
+- `ZeroModulus`;
+- the language subtag's shape;
+- the sample range bound.
+
+**Bar:** null 3,460/3,470 (ten skips) and Metal 3,475/3,496 (21 skips). These also pass:
+- `zig fmt` and all four `check` variants;
+- `fdt-check` and the four samples' headless runs;
+- `court-test` 104/106 and `integration-test` 181/189 on Metal;
+- `editor-workflow` and `editor-smoke`;
+- `dist` for the room and the court, with the CLDR notice in each release's attribution.

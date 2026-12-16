@@ -111,6 +111,14 @@ const layering = [_]Module{
     // is loaded.
     .{ .name = "input", .deps = &.{ "core", "data", "platform" } },
 
+    // L2 — strings and the languages they are formatted for, as content (ADR-0099,
+    // docs/design/localization.md §3.1). `data` for `foundry:locale` and, from Step 3,
+    // `foundry:string_table`, whose meaning this module owns as `input` owns its actions'.
+    // **No `platform`:** it draws nothing, reads no device and keeps no clock; the OS's
+    // preferred languages are `app`'s to read and hand down (Step 4). Not `app`, because
+    // `author` refuses a bad rule or message at its line and cannot see `app`.
+    .{ .name = "locale", .deps = &.{ "core", "data" } },
+
     // L2 — authenticated network sessions (ADR-0044/0045,
     // docs/design/networking.md). `platform` is present for its authenticated
     // streams (`platform.Transport`, Step 2); the module owns checked limits,
@@ -164,7 +172,10 @@ const layering = [_]Module{
     // routine that finds its faces, so there is one of each and the two cannot drift.
     // `input` joined at M45 Step 4 for its two record types (`input.md` §1): `fpack` must know
     // them to compile a package with actions, and refuses one as a load would.
-    .{ .name = "author", .deps = &.{ "core", "data", "platform", "asset", "mod", "scene", "physics3d", "input" } },
+    // `locale` joined at M46 Step 2 for the same reason (`localization.md` §3.1): `fpack`
+    // compiles `foundry:locale` and refuses a bad plural rule, or a sample its rules do not
+    // select, at its line.
+    .{ .name = "author", .deps = &.{ "core", "data", "platform", "asset", "mod", "scene", "physics3d", "input", "locale" } },
 
     // L4 — the engine loop and subsystem lifecycle. Gains dependencies as the layers
     // between it and `platform` arrive; it is allowed to see all of them (ADR-0007).
@@ -181,7 +192,10 @@ const layering = [_]Module{
     // answer from files alone; `app` is where they meet the settings a selection is saved in.
     // `input` joined at M45 Step 4: the engine registers its record types before content
     // loads, and from Step 6 evaluates actions in the frame (`input.md` §9).
-    .{ .name = "app", .deps = &.{ "core", "data", "platform", "ui", "rhi", "asset", "render2d", "render3d", "mod", "input" } },
+    // `locale` joined at M46 Step 2: the engine registers `foundry:locale` before package
+    // zero, which ships `en` and `pl`, loads; from Step 4 it holds the chosen language's
+    // strings (`localization.md` §3.5).
+    .{ .name = "app", .deps = &.{ "core", "data", "platform", "ui", "rhi", "asset", "render2d", "render3d", "mod", "input", "locale" } },
 
     // L5 — the in-process debug overlay (ADR-0025, docs/design/debug-overlay.md). Above
     // `app` rather than inside it, because it needs `scene` and the engine loop does not:
@@ -1666,6 +1680,9 @@ pub fn build(b: *std.Build) void {
         if (std.mem.eql(u8, spec.name, "input")) {
             b.step("input-test", "Run the input action, context and source tests").dependOn(&run.step);
         }
+        if (std.mem.eql(u8, spec.name, "locale")) {
+            b.step("locale-test", "Run the locale record, tag and plural rule tests").dependOn(&run.step);
+        }
         if (std.mem.eql(u8, spec.name, "app")) {
             b.step("app-test", "Run the engine loop, settings, profiles and bindings file tests").dependOn(&run.step);
         }
@@ -1832,13 +1849,15 @@ pub fn build(b: *std.Build) void {
     // M41 Step 4 pins the bytes the shipped environments prefilter to (`environment.md` §7.2).
     pipeline_options.addOptionPath("sandbox3d_content_dir", b.path("samples/sandbox3d/content"));
     pipeline_options.addOptionPath("court_content_dir", b.path("samples/court/content"));
+    // M46 Step 2 reads the shipped languages from their source (`localization.md` §4).
+    pipeline_options.addOptionPath("core_content_dir", b.path("content/core"));
 
     const integration_mod = b.createModule(.{
         .root_source_file = b.path("engine/tests/root.zig"),
         .target = target,
         .optimize = optimize,
     });
-    for ([_][]const u8{ "core", "data", "platform", "physics2d", "physics3d", "particles", "nav", "ui", "rhi", "asset", "mod", "render2d", "render3d", "scene", "audio", "app", "author", "debug", "abi", "input" }) |name| {
+    for ([_][]const u8{ "core", "data", "platform", "physics2d", "physics3d", "particles", "nav", "ui", "rhi", "asset", "mod", "render2d", "render3d", "scene", "audio", "app", "author", "debug", "abi", "input", "locale" }) |name| {
         integration_mod.addImport(name, modules.get(name).?);
     }
     integration_mod.addImport("mod_pipeline_options", pipeline_options.createModule());

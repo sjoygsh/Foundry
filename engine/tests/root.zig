@@ -34,6 +34,7 @@ pub const mod_pipeline = @import("mod_pipeline.zig");
 pub const instances = @import("instances.zig");
 pub const model_content = @import("model_content.zig");
 pub const environment_content = @import("environment_content.zig");
+pub const locale_content = @import("locale_content.zig");
 pub const environment_residency = @import("environment_residency.zig");
 pub const tone_residency = @import("tone_residency.zig");
 pub const model_loaders = @import("model_loaders.zig");
@@ -65,6 +66,7 @@ test {
     _ = @import("public3d.zig");
     _ = model_content;
     _ = environment_content;
+    _ = locale_content;
     _ = environment_residency;
     _ = tone_residency;
     _ = model_loaders;

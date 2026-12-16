@@ -21,7 +21,8 @@ layer as build-time tools from the pinned Vulkan SDK, and RenderDoc as a hand-ru
 on the Vulkan target, plus the adapted Khronos PBR Neutral tone-map formula compiled into
 `render3d` (ADR-0056), MikkTSpace, ported to Zig in `asset` (ADR-0086), and two fonts (ADR-0094): the
 Go fonts, test data for the font compiler and the court's body text, and Roboto Slab, the sandbox's
-text panel and the court's `serif` mod. Their exact versions, provenance, elected licenses and distribution
+text panel and the court's `serif` mod, and the Unicode CLDR's plural rules and number symbols,
+copied as data into the base package's `foundry:locale` records (ADR-0099). Their exact versions, provenance, elected licenses and distribution
 status are recorded in the entries beside this file.
 
 ## What to record
