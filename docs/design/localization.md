@@ -1072,5 +1072,6 @@ now.
 
 **The owner's play (2026-12-18):** in Polish, from the ReleaseSafe Metal build with `kartuli`
 installed. They won once, were caught three times, and returned to the title. The screens were in
-Polish, with 0 missing, 0 overflowing and no warnings. `hud.lines` read 0.0245 ms p95 over 3,064
+Polish, and otherwise the court played as it does in English (the owner's words). The log had 0
+missing, 0 overflowing and no warnings. `hud.lines` read 0.0245 ms p95 over 3,064
 frames. Step 7 is done.
