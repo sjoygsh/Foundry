@@ -19,6 +19,9 @@ pub const Costs = struct {
     /// The options screen's frames: measured, placed and run (`game-ui.md` §13.2's budget).
     options: [capacity]i64 = undefined,
     options_len: usize = 0,
+    /// The HUD's counted lines formatted in the chosen language (M46, `localization.md` §5.2).
+    lines: [capacity]i64 = undefined,
+    lines_len: usize = 0,
     len: usize = 0,
     character_len: usize = 0,
     skin_len: usize = 0,
@@ -39,6 +42,8 @@ pub const Costs = struct {
         var input: i64 = 0;
         var options: i64 = 0;
         var optioned = false;
+        var lines: i64 = 0;
+        var formatted = false;
         var moved = false;
         var skinned = false;
         var mixed = false;
@@ -64,6 +69,10 @@ pub const Costs = struct {
                 options += span.durationNs();
                 optioned = true;
             }
+            if (std.mem.eql(u8, name, "hud.lines")) {
+                lines += span.durationNs();
+                formatted = true;
+            }
             if (std.mem.eql(u8, name, "audio")) {
                 audio += span.durationNs();
                 mixed = true;
@@ -76,6 +85,10 @@ pub const Costs = struct {
         if (optioned) {
             self.options[self.options_len] = options;
             self.options_len += 1;
+        }
+        if (formatted) {
+            self.lines[self.lines_len] = lines;
+            self.lines_len += 1;
         }
         if (moved) {
             self.character[self.character_len] = character;
@@ -100,6 +113,7 @@ pub const Costs = struct {
             .{ .name = "input.pump (the OS's events, measured and not budgeted; input.md \u{a7}13)", .values = self.pump[0..self.len], .budget = null },
             .{ .name = "input.actions (the snapshot and the court's actions; input.md \u{a7}13)", .values = self.input[0..self.len], .budget = 0.05 },
             .{ .name = "ui.options (the options screen measured, placed and run; game-ui.md \u{a7}13.2)", .values = self.options[0..self.options_len], .budget = 0.25 },
+            .{ .name = "hud.lines (the HUD's counted lines formatted; localization.md \u{a7}5.2)", .values = self.lines[0..self.lines_len], .budget = 0.02 },
         }) |metric| {
             const summary = core.profile.summarise(metric.values, &self.scratch);
             if (metric.budget) |budget| log.info("cost {s}: {d} frames, median {d:.4}ms p95 {d:.4}ms; budget {d:.2}ms", .{

@@ -1,0 +1,136 @@
+# Noon's words. A table overrides whole (`localization.md` §3.4): to change five English words,
+# noon carries the court's whole English table, which is the cost of having no `@patch` (M103).
+# Polish keeps the court's own words.
+
+foundry:string_table court:strings.en {
+    domain court:strings  locale "en"  base true
+    messages [
+        { key "title.heading"  text "The Court at Noon" }
+        { key "title.goal"  text "{total, plural, one {Daylight changes the court, not the goal. Light the beacon.} other {Daylight changes the court, not the goal. Light the # beacons.}}" }
+        { key "title.goal_detail"  text "The warden walks more slowly. Light every beacon, then leave through the gate." }
+        { key "title.controls"  text "WASD move   Mouse look   Space jump   E light a beacon   Esc pause" }
+        { key "title.play"  text "Play" }
+        { key "title.quit"  text "Quit" }
+        { key "menu.options"  text "Options" }
+        { key "menu.restart"  text "Restart" }
+        { key "menu.to_title"  text "Quit to title" }
+        { key "menu.back"  text "Back" }
+        { key "menu.hints"  text "Up/Down  Choose     Enter  Select     Esc  Back" }
+        { key "pause.heading"  text "Paused" }
+        { key "pause.resume"  text "Resume" }
+        { key "pause.pointer_released"  text "Pointer released while paused." }
+        { key "ended.won"  text "You left the sunlit court." }
+        { key "ended.won_detail"  text "{total, plural, one {The beacon burns and the gate stands open.} other {All # beacons burn and the gate stands open.}}" }
+        { key "ended.caught"  text "The warden caught you." }
+        { key "ended.caught_detail"  text "Even a slower patrol must be avoided." }
+        { key "ended.fell"  text "You fell into the gap." }
+        { key "ended.fell_detail"  text "The ledge is a jump away, not a step." }
+        { key "hud.count"  text "{lit, integer} / {total, integer}" }
+        { key "hud.beacons"  text "{total, plural, one {{lit} of # beacon lit} other {{lit} of # beacons lit}}" }
+        { key "hud.objective"  text "{total, plural, one {Light the beacon} other {Light the # beacons}}" }
+        { key "hud.objective_gate"  text "The gate is open. Walk through it." }
+        { key "hud.no_gate"  text "This court has no gate and cannot be finished." }
+        { key "hud.pause_hint"  text "Esc  Pause" }
+        { key "hud.use_prompt"  text "Light the beacon" }
+        { key "hud.beacon_label"  text "Light" }
+        { key "confirm.quit"  text "Quit the court?" }
+        { key "confirm.restart"  text "Restart this game? The beacons go out." }
+        { key "confirm.yes"  text "Yes" }
+        { key "confirm.no"  text "No" }
+        { key "options.audio"  text "Audio" }
+        { key "options.master_volume"  text "Master volume" }
+        { key "options.music_volume"  text "Music" }
+        { key "options.effects_volume"  text "Effects" }
+        { key "options.volume_value"  text "{value, percent}" }
+        { key "options.output"  text "Output" }
+        { key "options.output_tip"  text "Where the court's sound plays. System default follows the machine's choice." }
+        { key "options.system_default"  text "System default" }
+        { key "options.language"  text "Language" }
+        { key "options.language_tip"  text "The language of every word. System follows the machine's own languages." }
+        { key "options.language_system"  text "System" }
+        { key "options.controls_section"  text "Controls" }
+        { key "options.look_sensitivity"  text "Look sensitivity" }
+        { key "options.sensitivity_value"  text "{value, number}×" }
+        { key "options.sensitivity_tip"  text "How far the view turns for the mouse or the stick." }
+        { key "options.invert_look"  text "Invert look" }
+        { key "options.invert_tip"  text "Looking up moves the view down, as a pilot's stick does." }
+        { key "options.on"  text "On" }
+        { key "options.off"  text "Off" }
+        { key "options.applies_at_once"  text "Changes apply at once and are saved." }
+        { key "options.hints"  text "Up/Down  Choose     Left/Right  Change     Esc  Back" }
+        { key "controls.heading"  text "Controls" }
+        { key "controls.keyboard"  text "Keyboard and mouse" }
+        { key "controls.pad"  text "Gamepad" }
+        { key "controls.unbound"  text "-" }
+        { key "controls.reset"  text "Reset to defaults" }
+        { key "controls.press_key"  text "Press a key or a mouse button" }
+        { key "controls.press_pad"  text "Press a gamepad button or move a stick" }
+        { key "controls.press_cancel"  text "Esc or Start cancels" }
+        { key "controls.sequence_up"  text "Forward or up" }
+        { key "controls.sequence_down"  text "Back or down" }
+        { key "controls.sequence_left"  text "Left" }
+        { key "controls.sequence_right"  text "Right" }
+        { key "controls.asking"  text "{prompt}: {direction}" }
+        { key "controls.conflict"  text "{source} is also bound to {action}" }
+        { key "controls.another_action"  text "another action" }
+        { key "controls.conflict_hint"  text "Enter swaps them     Esc keeps the old binding" }
+        { key "controls.hints"  text "Up/Down  Choose     Left/Right  Column     Enter  Rebind     Esc  Back" }
+        { key "action.move"  text "Move" }
+        { key "action.jump"  text "Jump" }
+        { key "action.use"  text "Light a beacon" }
+        { key "action.look_stick"  text "Look" }
+        { key "action.menu_up"  text "Menu up" }
+        { key "action.menu_down"  text "Menu down" }
+        { key "action.menu_left"  text "Menu left" }
+        { key "action.menu_right"  text "Menu right" }
+        { key "action.menu_accept"  text "Menu select" }
+        { key "action.menu_back"  text "Menu back" }
+        { key "action.panels"  text "Debug panels" }
+        { key "source.mouse.left"  text "Left click" }
+        { key "source.mouse.right"  text "Right click" }
+        { key "source.mouse.middle"  text "Middle click" }
+        { key "source.mouse.back"  text "Mouse back" }
+        { key "source.mouse.forward"  text "Mouse forward" }
+        { key "source.mouse.wheel_up"  text "Wheel up" }
+        { key "source.mouse.wheel_down"  text "Wheel down" }
+        { key "source.mouse.wheel_left"  text "Wheel left" }
+        { key "source.mouse.wheel_right"  text "Wheel right" }
+        { key "source.pad.south"  text "South" }
+        { key "source.pad.east"  text "East" }
+        { key "source.pad.west"  text "West" }
+        { key "source.pad.north"  text "North" }
+        { key "source.pad.back"  text "Back" }
+        { key "source.pad.guide"  text "Guide" }
+        { key "source.pad.start"  text "Start" }
+        { key "source.pad.left_stick_press"  text "L3" }
+        { key "source.pad.right_stick_press"  text "R3" }
+        { key "source.pad.left_shoulder"  text "LB" }
+        { key "source.pad.right_shoulder"  text "RB" }
+        { key "source.pad.dpad_up"  text "D-pad up" }
+        { key "source.pad.dpad_down"  text "D-pad down" }
+        { key "source.pad.dpad_left"  text "D-pad left" }
+        { key "source.pad.dpad_right"  text "D-pad right" }
+        { key "source.pad.misc1"  text "Share" }
+        { key "source.pad.touchpad_press"  text "Touchpad" }
+        { key "source.pad.left_paddle1"  text "P1" }
+        { key "source.pad.left_paddle2"  text "P2" }
+        { key "source.pad.right_paddle1"  text "P3" }
+        { key "source.pad.right_paddle2"  text "P4" }
+        { key "source.pad.left_stick"  text "Left stick" }
+        { key "source.pad.right_stick"  text "Right stick" }
+        { key "source.pad.left_x"  text "Left stick X" }
+        { key "source.pad.left_y"  text "Left stick Y" }
+        { key "source.pad.right_x"  text "Right stick X" }
+        { key "source.pad.right_y"  text "Right stick Y" }
+        { key "source.pad.left_trigger"  text "LT" }
+        { key "source.pad.right_trigger"  text "RT" }
+        { key "face.a"  text "A" }
+        { key "face.b"  text "B" }
+        { key "face.x"  text "X" }
+        { key "face.y"  text "Y" }
+        { key "face.cross"  text "Cross" }
+        { key "face.circle"  text "Circle" }
+        { key "face.square"  text "Square" }
+        { key "face.triangle"  text "Triangle" }
+    ]
+}

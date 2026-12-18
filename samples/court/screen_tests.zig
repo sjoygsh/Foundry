@@ -13,7 +13,8 @@ const menus_mod = @import("menus.zig");
 const hud = @import("hud.zig");
 const sounds_mod = @import("sounds.zig");
 const Preferences = @import("prefs.zig").Preferences;
-const Text = @import("text.zig").Text;
+const text_mod = @import("text.zig");
+const Worded = @import("menu_driver.zig").Worded;
 const Settings = @import("settings.zig").Settings;
 const game_tests = @import("game_tests.zig");
 const options = @import("court_test_options");
@@ -229,45 +230,64 @@ test "court: the sound set names real sounds, and refuses missing, non-finite an
     @memcpy(block, saved);
 }
 
-test "court: every string comes from the text record, and a missing one shows its field's name" {
+test "court: every word the code draws is a message in English and in Polish, and a key no table has shows itself and is counted" {
     if (comptime !options.available) return error.SkipZigTest;
     const gpa = testing.allocator;
     var env = try TestEnv.init(gpa);
     defer env.deinit(gpa);
-    const text = Text.read(&env.store);
-    inline for (@typeInfo(Text).@"struct".fields) |field| {
-        const value = @field(text, field.name);
-        try testing.expect(value.len != 0);
-        // The record's string, not the placeholder.
-        try testing.expect(!std.mem.eql(u8, value, field.name));
+    var w: Worded = undefined;
+    try w.init(gpa, &env.store, "en");
+    defer w.deinit(gpa);
+    const words = &w.words;
+    inline for (.{ text_mod.Text, text_mod.ControlsText }, .{ &words.text, &words.controls }) |T, read| {
+        inline for (@typeInfo(T).@"struct".fields) |field| {
+            const value = @field(read, field.name);
+            // The table's word, not the key it was read by.
+            try testing.expect(value.len != 0 and !std.mem.eql(u8, value, field.defaultValue().?));
+        }
     }
-    try testing.expectEqualStrings("The Court", text.title);
+    try testing.expectEqualStrings("Light the beacon", words.text.use_prompt);
+    try testing.expectEqualStrings("Left stick", words.sourceNames().source("pad.left_stick").?);
+    try testing.expectEqualStrings("Square", words.sourceNames().face("square").?);
+    // A source the court names nothing is its own name, and nothing was looked up for it.
+    try testing.expect(words.sourceNames().source("mouse.wheel") == null);
+    try testing.expectEqual(@as(u32, 0), w.strings.report().missing);
 
-    const fields = env.store.lookup(core.ContentId.fromString(Text.record_id)).?.fields;
-    const block = @constCast(fields.block);
-    const play_index: usize = for (fields.fields, 0..) |f, i| {
-        if (std.mem.eql(u8, f.name, "play")) break i;
-    } else unreachable;
-    block[play_index / 8] &= ~(@as(u8, 1) << @intCast(play_index % 8));
-    const partial = Text.read(&env.store);
-    try testing.expectEqualStrings("play", partial.play);
-    try testing.expectEqualStrings("The Court", partial.title);
-    block[play_index / 8] |= @as(u8, 1) << @intCast(play_index % 8);
-    // A string that is there but empty is no better than one that is missing. A string
-    // field is an offset and a length; the length is the second half.
-    const length = block[fieldOffset(fields.fields, play_index) + 4 ..][0..4];
-    const old_length: [4]u8 = length.*;
-    std.mem.writeInt(u32, length, 0, .little);
-    try testing.expectEqualStrings("play", Text.read(&env.store).play);
-    length.* = old_length;
-    try testing.expectEqualStrings("Play", Text.read(&env.store).play);
+    // Polish has every key: nothing falls back, and the counts take Polish plurals.
+    try w.choose("pl");
+    try testing.expectEqualStrings("Zapal latarnię", words.text.use_prompt);
+    try testing.expectEqualStrings("Lewa gałka", words.sourceNames().source("pad.left_stick").?);
+    const report = w.strings.report();
+    try testing.expectEqual(@as(u32, 0), report.fallen_back);
+    try testing.expectEqual(@as(u32, 0), report.missing);
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    for ([_]struct { lit: usize, total: usize, beacons: []const u8, objective: []const u8 }{
+        .{ .lit = 1, .total = 3, .beacons = "1 z 3 latarni zapalona", .objective = "Zapal 3 latarnie" },
+        .{ .lit = 2, .total = 5, .beacons = "2 z 5 latarni zapalone", .objective = "Zapal 5 latarni" },
+        .{ .lit = 0, .total = 1, .beacons = "0 z 1 latarni zapalonych", .objective = "Zapal latarnię" },
+    }) |case| {
+        const lines = try text_mod.hudLines(arena.allocator(), &w.strings, case.lit, case.total);
+        try testing.expectEqualStrings(case.beacons, lines.beacons);
+        try testing.expectEqualStrings(case.objective, lines.objective);
+    }
+    // And English's, by the total.
+    try w.choose("en");
+    try testing.expectEqualStrings("2 of 3 beacons lit", (try text_mod.hudLines(arena.allocator(), &w.strings, 2, 3)).beacons);
+    try testing.expectEqualStrings("0 of 1 beacon lit", (try text_mod.hudLines(arena.allocator(), &w.strings, 0, 1)).beacons);
+    try testing.expectEqualStrings("15%", w.with("options.volume_value", &.{.float("value", 0.15)}));
+    try testing.expectEqualStrings("1.5\u{d7}", w.with("options.sensitivity_value", &.{.float("value", 1.5)}));
+    try w.choose("pl");
+    try testing.expectEqualStrings("1,5\u{d7}", w.with("options.sensitivity_value", &.{.float("value", 1.5)}));
 
-    // No record at all: every screen still has words.
-    var empty: data.Store = .init(gpa, .default);
-    defer empty.deinit(gpa);
-    const bare = Text.read(&empty);
-    try testing.expectEqualStrings("title", bare.title);
-    try testing.expectEqualStrings("resume", bare.@"resume");
+    // The pseudo-locale: every word accented, bracketed and longer, its arguments kept.
+    try w.choose("qps-ploc");
+    try testing.expect(std.mem.startsWith(u8, words.text.use_prompt, "[") and words.text.use_prompt.len > "Light the beacon".len + 4);
+    try testing.expect(std.mem.indexOf(u8, w.with("hud.count", &.{ .int("lit", 2), .int("total", 3) }), "2") != null);
+
+    // A key no table has is drawn as itself and counted, which fails a scripted run.
+    try testing.expectEqualStrings("\u{27e6}court:strings/hud.nowhere\u{27e7}", w.word("hud.nowhere"));
+    try testing.expectEqual(@as(u32, 1), w.strings.report().missing);
 }
 
 fn fieldOffset(fields: []const data.schema.Field, index: usize) usize {
@@ -322,23 +342,24 @@ test "court: the HUD shows the count, the goal and the prompt, and each screen i
     const gpa = testing.allocator;
     var ctx: ui.Context = .init(gpa, @import("menu_driver.zig").testStyle());
     defer ctx.deinit();
-    const text: Text = .{};
+    const text: text_mod.Text = .{};
     var menus: menus_mod.Menus = .{};
     var chosen: menus_mod.Options = .{};
+    const lines: text_mod.HudLines = .{ .count = "1 / 3", .beacons = "1 of 3 beacons lit", .objective = "Light the 3 beacons", .goal = "Light them" };
 
-    // The HUD while playing: code, beside the layouts.
-    _ = try describeHud(&ctx, .{ .phase = .playing, .menus = &menus, .text = &text, .lit = 1, .beacons = 3, .size = size }, &chosen);
+    // The HUD while playing: code, beside the layouts, drawing the lines its host formatted.
+    _ = try describeHud(&ctx, .{ .phase = .playing, .menus = &menus, .text = &text, .lit = 1, .beacons = 3, .size = size, .count_line = lines.count, .beacons_line = lines.beacons, .objective_line = lines.objective, .goal_line = lines.goal }, &chosen);
     try testing.expect(shows(&ctx, "1 / 3"));
-    try testing.expect(shows(&ctx, text.beacons_lit) and shows(&ctx, text.objective) and shows(&ctx, text.pause_hint));
-    try testing.expect(!shows(&ctx, text.use_prompt) and !shows(&ctx, text.goal) and !shows(&ctx, text.objective_gate));
+    try testing.expect(shows(&ctx, lines.beacons) and shows(&ctx, lines.objective) and shows(&ctx, text.pause_hint));
+    try testing.expect(!shows(&ctx, text.use_prompt) and !shows(&ctx, lines.goal) and !shows(&ctx, text.objective_gate));
     try testing.expect(!ctx.wantsPointer());
     // The goal line in a game's first seconds; the prompt when a beacon is in reach; the
     // gate's line once it opens; and a court with no gate says so.
-    _ = try describeHud(&ctx, .{ .phase = .playing, .menus = &menus, .text = &text, .lit = 3, .beacons = 3, .aimed = true, .show_goal = true, .gate_open = true, .size = size, .use_label = "Square" }, &chosen);
+    _ = try describeHud(&ctx, .{ .phase = .playing, .menus = &menus, .text = &text, .lit = 3, .beacons = 3, .aimed = true, .show_goal = true, .gate_open = true, .size = size, .use_label = "Square", .count_line = "3 / 3", .goal_line = lines.goal }, &chosen);
     try testing.expect(shows(&ctx, "3 / 3") and shows(&ctx, text.use_prompt) and shows(&ctx, "Square"));
-    try testing.expect(shows(&ctx, text.goal) and shows(&ctx, text.goal_detail) and shows(&ctx, text.objective_gate));
-    _ = try describeHud(&ctx, .{ .phase = .playing, .menus = &menus, .text = &text, .beacons = 3, .has_gate = false, .show_goal = true, .size = size }, &chosen);
-    try testing.expect(shows(&ctx, text.no_gate) and !shows(&ctx, text.goal));
+    try testing.expect(shows(&ctx, lines.goal) and shows(&ctx, text.goal_detail) and shows(&ctx, text.objective_gate));
+    _ = try describeHud(&ctx, .{ .phase = .playing, .menus = &menus, .text = &text, .beacons = 3, .has_gate = false, .show_goal = true, .size = size, .goal_line = lines.goal }, &chosen);
+    try testing.expect(shows(&ctx, text.no_gate) and !shows(&ctx, lines.goal));
     // An unlit beacon's label, over its point; none past its fade.
     _ = try describeHud(&ctx, .{ .phase = .playing, .menus = &menus, .text = &text, .size = size, .labels = &.{ .{ .point = .init(400, 300), .distance = 5 }, .{ .point = .init(600, 300), .distance = 40 } } }, &chosen);
     var labels: usize = 0;
@@ -351,27 +372,31 @@ test "court: the HUD shows the count, the goal and the prompt, and each screen i
     };
     try testing.expectEqual(@as(usize, 1), labels);
 
-    // The menu screens, from their layouts, in the court's own words.
+    // The menu screens, from their layouts, in the court's own words: keys the layouts name,
+    // and values the court formats.
     const d = try Driver.init(gpa);
     defer d.deinit();
-    const w = &d.text;
+    const w = &d.worded;
     _ = try d.step(.title, .{}, null);
-    for ([_][]const u8{ w.title, w.goal, w.goal_detail, w.controls, w.play, w.options, w.quit, w.menu_hints }) |words| try testing.expect(shows(&d.ctx, words));
-    try testing.expect(!shows(&d.ctx, w.@"resume"));
+    for ([_][]const u8{ "title.heading", "title.goal_detail", "title.controls", "title.play", "menu.options", "title.quit", "menu.hints" }) |key| try testing.expect(shows(&d.ctx, w.word(key)));
+    try testing.expect(shows(&d.ctx, w.with("title.goal", &.{.int("total", 3)})));
+    try testing.expect(!shows(&d.ctx, w.word("pause.resume")));
     _ = try d.step(.paused, .{}, null);
-    for ([_][]const u8{ w.paused, w.@"resume", w.restart, w.options, w.to_title, w.pointer_released }) |words| try testing.expect(shows(&d.ctx, words));
-    try testing.expect(!shows(&d.ctx, w.play));
+    for ([_][]const u8{ "pause.heading", "pause.resume", "menu.restart", "menu.options", "menu.to_title", "pause.pointer_released" }) |key| try testing.expect(shows(&d.ctx, w.word(key)));
+    try testing.expect(shows(&d.ctx, w.with("hud.beacons", &.{ .int("lit", 1), .int("total", 3) })));
+    try testing.expect(!shows(&d.ctx, w.word("title.play")));
+    const won_detail = w.with("ended.won_detail", &.{.int("total", 0)});
     const endings = [_]struct { phase: game_mod.Phase, heading: []const u8, detail: []const u8 }{
-        .{ .phase = .won, .heading = w.won, .detail = w.won_detail },
-        .{ .phase = .caught, .heading = w.caught, .detail = w.caught_detail },
-        .{ .phase = .fell, .heading = w.fell, .detail = w.fell_detail },
+        .{ .phase = .won, .heading = w.word("ended.won"), .detail = won_detail },
+        .{ .phase = .caught, .heading = w.word("ended.caught"), .detail = w.word("ended.caught_detail") },
+        .{ .phase = .fell, .heading = w.word("ended.fell"), .detail = w.word("ended.fell_detail") },
     };
     for (endings) |ending| {
         const shown = try d.step(ending.phase, .{}, null);
         try testing.expect(shows(&d.ctx, ending.heading) and shows(&d.ctx, ending.detail));
         // The heading not shown is not bound, so nothing is left over either way.
         try testing.expectEqual(ui.ScreenReport{}, shown.result.report);
-        try testing.expect(shows(&d.ctx, w.restart) and shows(&d.ctx, w.to_title));
+        try testing.expect(shows(&d.ctx, w.word("menu.restart")) and shows(&d.ctx, w.word("menu.to_title")));
         for (endings) |other| if (other.phase != ending.phase) try testing.expect(!shows(&d.ctx, other.heading));
     }
     // Options, opened from the title, showing the values the player chose.
@@ -379,9 +404,42 @@ test "court: the HUD shows the count, the goal and the prompt, and each screen i
     _ = d.menus.update(.title, .options, false);
     d.chosen = .{ .volume = 0.8, .sensitivity = 1.5, .invert = true };
     _ = try d.step(.title, .{}, null);
-    for ([_][]const u8{ w.audio, w.master_volume, w.controls_section, w.look_sensitivity, w.invert_look, w.applies_at_once, w.back, w.options_hints, "80%", "1.5x", w.on }) |words| try testing.expect(shows(&d.ctx, words));
-    try testing.expect(!shows(&d.ctx, w.off) and !shows(&d.ctx, w.play));
+    for ([_][]const u8{ "options.audio", "options.master_volume", "options.controls_section", "options.look_sensitivity", "options.invert_look", "options.applies_at_once", "menu.back", "options.hints", "options.language", "options.on" }) |key| try testing.expect(shows(&d.ctx, w.word(key)));
+    for ([_][]const u8{ "80%", "1.5\u{d7}", "System" }) |words| try testing.expect(shows(&d.ctx, words));
+    try testing.expect(!shows(&d.ctx, w.word("options.off")) and !shows(&d.ctx, w.word("title.play")));
     try testing.expectEqual(@as(u32, 0), d.missing);
+    try testing.expectEqual(@as(u32, 0), w.strings.report().missing);
+}
+
+test "court: choosing Polski on the Language row words the next frame in Polish, with no reload" {
+    if (comptime !options.available) return error.SkipZigTest;
+    const gpa = testing.allocator;
+    const d = try Driver.init(gpa);
+    defer d.deinit();
+    _ = d.menus.update(.title, .options, false);
+    _ = try d.step(.title, .{}, null);
+    try testing.expect(shows(&d.ctx, "Options") and shows(&d.ctx, "Language"));
+    // The row's options: System, then each installed language in tag order.
+    try testing.expectEqualStrings("en", d.worded.strings.locales[0].tag);
+    try testing.expectEqualStrings("pl", d.worded.strings.locales[1].tag);
+    // Tab to the Language row (after the volumes and the output), open it, move down twice
+    // to Polski, and choose.
+    for (0..4) |_| _ = try d.step(.title, .{ .next = true }, null);
+    _ = try d.step(.title, .{ .accept = true }, null);
+    _ = try d.step(.title, .{ .down = true }, null);
+    _ = try d.step(.title, .{ .down = true }, null);
+    const chose = try d.step(.title, .{ .accept = true }, null);
+    try testing.expectEqual(@as(?usize, 2), chose.result.language);
+    // The very next frame is Polish: the layout's keys and the formatted values.
+    d.chosen.volume = 0.5;
+    const next = try d.step(.title, .{}, null);
+    try testing.expect(shows(&d.ctx, "Opcje") and shows(&d.ctx, "J\u{119}zyk") and shows(&d.ctx, "50%"));
+    try testing.expect(!shows(&d.ctx, "Options"));
+    // Every word and value lands. Whether Polish fits its boxes is the court's run to say, in
+    // its own face: this kernel draws a wide grid font (`menu_driver.testStyle`).
+    try testing.expectEqual(@as(u32, 0), next.result.report.missing);
+    try testing.expectEqual(@as(u32, 0), next.result.report.unused);
+    try testing.expectEqual(@as(u32, 0), d.worded.strings.report().missing);
 }
 
 test "court: the pointer picks a row and answers a question, a menu owns the pointer, and a dragged slider changes its option within bounds" {
@@ -390,7 +448,7 @@ test "court: the pointer picks a row and answers a question, a menu owns the poi
     const d = try Driver.init(gpa);
     defer d.deinit();
     _ = try d.step(.title, .{}, null);
-    const quit = rowCentre(&d.ctx, d.text.quit).?;
+    const quit = rowCentre(&d.ctx, d.worded.word("title.quit")).?;
     // Down and up on Quit is a pick, and Quit asks first.
     _ = try d.step(.title, .{}, ui.Input.at(quit, .up));
     _ = try d.step(.title, .{}, ui.Input.at(quit, .pressed));
@@ -400,8 +458,9 @@ test "court: the pointer picks a row and answers a question, a menu owns the poi
     try testing.expectEqual(menus_mod.Confirm.quit, d.menus.confirm.?);
     // The modal asks, over a scrim, with Yes and No.
     _ = try d.step(.title, .{}, ui.Input.at(.init(5, 5), .up));
-    try testing.expect(shows(&d.ctx, d.text.confirm_quit) and shows(&d.ctx, d.text.yes) and shows(&d.ctx, d.text.no));
-    const no = rowCentre(&d.ctx, d.text.no).?;
+    const said = &d.worded.words.text;
+    try testing.expect(shows(&d.ctx, said.confirm_quit) and shows(&d.ctx, said.yes) and shows(&d.ctx, said.no));
+    const no = rowCentre(&d.ctx, said.no).?;
     _ = try d.step(.title, .{}, ui.Input.at(no, .up));
     _ = try d.step(.title, .{}, ui.Input.at(no, .pressed));
     const refused = try d.step(.title, .{}, ui.Input.at(no, .released));
@@ -412,7 +471,7 @@ test "court: the pointer picks a row and answers a question, a menu owns the poi
     _ = try d.step(.title, .{}, ui.Input.at(.init(size.x - 5, 5), .up));
     try testing.expect(d.ctx.wantsPointer());
     // A press that slides off a row before letting go is not a pick.
-    const play = rowCentre(&d.ctx, d.text.play).?;
+    const play = rowCentre(&d.ctx, d.worded.word("title.play")).?;
     _ = try d.step(.title, .{}, ui.Input.at(play, .up));
     _ = try d.step(.title, .{}, ui.Input.at(play, .pressed));
     const slid = try d.step(.title, .{}, ui.Input.at(.init(size.x - 5, 5), .released));
@@ -562,7 +621,7 @@ test "court: a damaged or newer preferences file gives the content defaults and 
         defer fixture.deinit();
         var newer = Preferences.schema;
         newer.version = Preferences.schema.version + 1;
-        const values = [_]?data.Value{ .{ .int = 640 }, .{ .int = 480 }, .{ .float = 0.1 }, .{ .float = 2.5 }, .{ .bool = true }, .{ .float = 0.1 }, .{ .float = 0.1 }, .{ .string = "Headphones" } };
+        const values = [_]?data.Value{ .{ .int = 640 }, .{ .int = 480 }, .{ .float = 0.1 }, .{ .float = 2.5 }, .{ .bool = true }, .{ .float = 0.1 }, .{ .float = 0.1 }, .{ .string = "Headphones" }, .{ .string = "pl" } };
         var encoded: std.ArrayList(u8) = .empty;
         defer encoded.deinit(gpa);
         try app.settings.encode(gpa, newer, &values, .default, &encoded);
@@ -588,7 +647,7 @@ test "court: a damaged or newer preferences file gives the content defaults and 
     {
         var fixture = try PrefsFixture.init();
         defer fixture.deinit();
-        const values = [_]?data.Value{ .{ .int = 100 }, .{ .int = 100000 }, .{ .float = 7 }, .{ .float = -3 }, .{ .bool = true }, .{ .float = 2 }, .{ .float = -1 }, null };
+        const values = [_]?data.Value{ .{ .int = 100 }, .{ .int = 100000 }, .{ .float = 7 }, .{ .float = -3 }, .{ .bool = true }, .{ .float = 2 }, .{ .float = -1 }, null, .{ .string = "not a tag!" } };
         var encoded: std.ArrayList(u8) = .empty;
         defer encoded.deinit(gpa);
         try app.settings.encode(gpa, Preferences.schema, &values, .default, &encoded);
@@ -606,6 +665,8 @@ test "court: a damaged or newer preferences file gives the content defaults and 
         try testing.expectApproxEqAbs(@as(f32, 1), prefs.effects.value, 1e-6);
         // The one value that was usable is used.
         try testing.expect(prefs.invert.value);
+        // A language that is not a tag's shape is the system's.
+        try testing.expectEqualStrings("", prefs.localeTag());
     }
 
     // A run that does not persist reads and never writes; headless opens nothing.
@@ -698,6 +759,44 @@ test "court: an M31 preferences file follows the system default, and a chosen ou
     again.noteOutput("");
     again.resolve(&env.store);
     try testing.expectEqualStrings("", again.output());
+}
+
+test "court: an M45 preferences file follows the system's language, and a chosen one is kept by tag, installed or not" {
+    if (comptime !options.available) return error.SkipZigTest;
+    const gpa = testing.allocator;
+    var env = try TestEnv.init(gpa);
+    defer env.deinit(gpa);
+    var fixture = try PrefsFixture.init();
+    defer fixture.deinit();
+    // Version 3, as M45 wrote it.
+    const values = [_]?data.Value{ null, null, .{ .float = 0.4 }, null, null, null, null, .{ .string = "Headphones" } };
+    var encoded: std.ArrayList(u8) = .empty;
+    defer encoded.deinit(gpa);
+    try app.settings.encode(gpa, Preferences.schema_v3, &values, .default, &encoded);
+    try fixture.writeRaw(encoded.items);
+
+    var prefs = try fixture.open(true);
+    try testing.expectEqual(app.settings.State.loaded, prefs.file.state());
+    prefs.readLocale();
+    try testing.expectEqualStrings("", prefs.localeTag());
+    prefs.resolve(&env.store);
+    try testing.expectEqualStrings("Headphones", prefs.output());
+    // Georgian chosen while `kartuli` is installed: written at version 4 by tag. Read back with
+    // the mod gone, it is still the player's, for the engine to skip until it returns.
+    prefs.noteLocale("ka");
+    prefs.flush(gpa);
+    prefs.deinit(gpa);
+    var again = try fixture.open(true);
+    defer again.deinit(gpa);
+    again.readLocale();
+    try testing.expectEqualStrings("ka", again.localeTag());
+    again.resolve(&env.store);
+    try testing.expectEqualStrings("ka", again.localeTag());
+    try testing.expectEqualStrings("Headphones", again.output());
+    // "System" chosen again is a choice too: an empty tag.
+    again.noteLocale("");
+    again.resolve(&env.store);
+    try testing.expectEqualStrings("", again.localeTag());
 }
 
 test "court: the config record refuses a goal time that is missing, non-finite or out of bounds" {

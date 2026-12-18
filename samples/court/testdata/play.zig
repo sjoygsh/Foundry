@@ -141,6 +141,21 @@ pub const menus: Script = .{
         .{ .press = .down },
         .{ .press = .accept },
         .{ .wait = 2 },
+        // M46: the Language row. Choosing the one above switches language at once, and every
+        // screen is worded again on the next frame; choosing back returns to the run's own, so
+        // the rest is in the language the run was started in. From "System" (a run with no
+        // language set, or the pseudo-locale), up stays, and nothing changes.
+        .{ .press = .next },
+        .{ .press = .accept },
+        .{ .wait = 2 },
+        .{ .press = .up },
+        .{ .press = .accept },
+        .{ .wait = 2 },
+        .{ .press = .accept },
+        .{ .wait = 2 },
+        .{ .press = .down },
+        .{ .press = .accept },
+        .{ .wait = 2 },
         .{ .press = .next },
         .{ .press = .right },
         .{ .press = .left },

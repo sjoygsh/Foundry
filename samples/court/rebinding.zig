@@ -12,7 +12,9 @@ const platform = @import("platform");
 const walk_mod = @import("walk.zig");
 const menus_mod = @import("menus.zig");
 const controls = @import("controls.zig");
-const ControlsText = @import("text.zig").ControlsText;
+const locale = @import("locale");
+const text_mod = @import("text.zig");
+const ControlsText = text_mod.ControlsText;
 const SourceNames = @import("text.zig").SourceNames;
 const Labels = @import("app").InputSources.Labels;
 
@@ -22,7 +24,7 @@ const Column = controls.Column;
 const ids = walk_mod.actions;
 const max_bindings = input.schemas.max_bindings;
 
-/// A row: an action and the field of `court:text.controls` that names it.
+/// A row: an action and the field of `text.ControlsText` that names it.
 pub const Row = struct { id: ContentId, name: []const u8 };
 
 /// Every rebindable action the court declares, in the order the screen lists them. Look and
@@ -392,6 +394,7 @@ pub const Table = struct {
         labels: ?Labels,
         names: SourceNames,
         pad: ?platform.GamepadState,
+        strings: ?*locale.Strings,
     ) void {
         self.focus = state.focus;
         self.column = state.column;
@@ -410,24 +413,42 @@ pub const Table = struct {
             .browse => {},
             .capturing => {
                 self.line = if (state.column == .pad) t.press_pad else t.press_key;
-                if (state.asking()) |n| self.line = std.fmt.bufPrint(&self.line_buffer, "{s}: {s}", .{
-                    self.line,
-                    switch (n) {
+                if (state.asking()) |n| self.line = formatInto(&self.line_buffer, strings, "controls.asking", &.{
+                    .string("prompt", self.line),
+                    .string("direction", switch (n) {
                         0 => t.sequence_up,
                         1 => t.sequence_down,
                         2 => t.sequence_left,
                         else => t.sequence_right,
-                    },
-                }) catch self.line;
+                    }),
+                });
                 self.detail = t.press_cancel;
             },
             .conflict => {
                 var one: [controls.label_capacity]u8 = undefined;
                 const source = if (state.conflicting()) |s| controls.sourceLabel(&one, s, labels, names, pad) else "";
                 const other = if (state.conflicts().len != 0) nameOf(t, state.conflicts()[0]) else t.another_action;
-                self.line = std.fmt.bufPrint(&self.line_buffer, "{s} {s} {s}", .{ source, t.conflict, other }) catch t.conflict;
+                self.line = formatInto(&self.line_buffer, strings, "controls.conflict", &.{ .string("source", source), .string("action", other) });
                 self.detail = t.conflict_hint;
             },
         }
     }
 };
+
+/// The message for `key` with `args` in `buffer`, cut short at the buffer's end on a whole
+/// character. With no strings, its key spelled as a missing one.
+fn formatInto(buffer: []u8, strings: ?*locale.Strings, key: []const u8, args: []const locale.Arg) []const u8 {
+    var w: std.Io.Writer = .fixed(buffer);
+    if (strings) |s| {
+        s.format(&w, text_mod.domain, key, args) catch {};
+    } else {
+        w.print("\u{27e6}{s}/{s}\u{27e7}", .{ text_mod.domain.name, key }) catch {};
+    }
+    var n = w.buffered().len;
+    // A full buffer may end inside a character: back off to its start.
+    if (n == buffer.len) while (n > 0 and (buffer[n - 1] & 0xC0) == 0x80) {
+        n -= 1;
+    };
+    if (n == buffer.len and n > 0 and buffer[n - 1] >= 0xC0) n -= 1;
+    return buffer[0..n];
+}

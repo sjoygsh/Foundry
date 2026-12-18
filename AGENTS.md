@@ -638,6 +638,20 @@ Run them when `anim`, `scene.animation`, `asset.Rigs`, a machine or either sampl
   - `FOUNDRY_COURT_PAD` seats a virtual pad, and a catch rumbles it. `southpaw` is the
     content-only rebinding mod.
 
+- **M46's localization.** Run them when `locale`, string tables, `foundry:locale`, fallback fonts,
+  `foundry:ui_layout` v2's keys, `.fdt` text blocks, or the court's words change.
+  - `zig build locale-test` runs the module alone, with CLDR's samples for each shipped locale.
+  - **The court in each language:** `FOUNDRY_COURT_LOCALE=en|pl|qps-ploc` with
+    `FOUNDRY_COURT_PLAY=menus`, and `ka` with `FOUNDRY_COURT_PACKAGES=kartuli:content`. Each prints
+    `layout court:layouts.<name>: N missing, N unused, N overflowing` and
+    `strings: in <tag>, N missing, N fallen back …`. A run fails on a missing word or argument, or
+    on a node whose words are wider than its box. `ka` falls back on 106 keys and says so;
+    `en`, `pl` and `qps-ploc` on none. The script switches language on the Options screen and
+    back, so every run also re-words its screens live.
+  - **The HUD's lines,** `cost hud.lines …; budget 0.02ms`, are read paced.
+  - `kartuli` is the content-only Georgian mod, with DejaVu Sans as its font; `noon` carries a
+    whole English table, which is what overriding one string costs until M103's `@patch`.
+
 On the Windows target, `scripts/m31/windows.ps1` runs M30's and M31's, with M31's court runs,
 `scripts/m32/windows.ps1` runs M32's, with both samples' navigation runs,
 `scripts/m33/windows.ps1` runs M33's, with the crowd, `marsh` and the warden's endings, and

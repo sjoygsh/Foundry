@@ -1,0 +1,277 @@
+# Every word the court shows (`docs/design/localization.md` §6, ADR-0099): one domain,
+# `court:strings`, in two languages. English is the base every other language falls back to.
+#
+# Keys group by screen. The screens name a word by key (`#title.play`); the court's code formats
+# the words that carry a value -- the beacons counted with each language's plural rules, the
+# volumes as percentages -- from the same tables, and a word only code draws is here too.
+#
+# A table is one record and overrides whole (§3.4): a mod that corrects one Polish word carries
+# every other. A new language replaces nothing; `kartuli` adds Georgian beside these.
+
+# The base: every key the court names.
+foundry:string_table court:strings.en {
+    domain court:strings  locale "en"  base true
+    messages [
+        { key "title.heading"  text "The Court" }
+        { key "title.goal"  text "{total, plural, one {Light the beacon. The gate opens when it burns.} other {Light the # beacons. The gate opens when all # burn.}}" }
+        { key "title.goal_detail"  text "Walk through the gate to leave. Keep clear of the warden, and of the gap." }
+        { key "title.controls"  text "WASD move   Mouse look   Space jump   E light a beacon   Esc pause" }
+        { key "title.play"  text "Play" }
+        { key "title.quit"  text "Quit" }
+        { key "menu.options"  text "Options" }
+        { key "menu.restart"  text "Restart" }
+        { key "menu.to_title"  text "Quit to title" }
+        { key "menu.back"  text "Back" }
+        { key "menu.hints"  text "Up/Down  Choose     Enter  Select     Esc  Back" }
+        { key "pause.heading"  text "Paused" }
+        { key "pause.resume"  text "Resume" }
+        { key "pause.pointer_released"  text "Pointer released while paused." }
+        { key "ended.won"  text "You left the court." }
+        { key "ended.won_detail"  text "{total, plural, one {The beacon burns and the gate stands open.} other {All # beacons burn and the gate stands open.}}" }
+        { key "ended.caught"  text "The warden caught you." }
+        { key "ended.caught_detail"  text "It saw you. Keep out of its sight, and outrun it if you cannot." }
+        { key "ended.fell"  text "You fell into the gap." }
+        { key "ended.fell_detail"  text "The ledge is a jump away, not a step." }
+        { key "hud.count"  text "{lit, integer} / {total, integer}" }
+        { key "hud.beacons"  text "{total, plural, one {{lit} of # beacon lit} other {{lit} of # beacons lit}}" }
+        { key "hud.objective"  text "{total, plural, one {Light the beacon} other {Light the # beacons}}" }
+        { key "hud.objective_gate"  text "The gate is open. Walk through it." }
+        { key "hud.no_gate"  text "This court has no gate and cannot be finished." }
+        { key "hud.pause_hint"  text "Esc  Pause" }
+        { key "hud.use_prompt"  text "Light the beacon" }
+        { key "hud.beacon_label"  text "Light" }
+        { key "confirm.quit"  text "Quit the court?" }
+        { key "confirm.restart"  text "Restart this game? The beacons go out." }
+        { key "confirm.yes"  text "Yes" }
+        { key "confirm.no"  text "No" }
+        { key "options.audio"  text "Audio" }
+        { key "options.master_volume"  text "Master volume" }
+        { key "options.music_volume"  text "Music" }
+        { key "options.effects_volume"  text "Effects" }
+        { key "options.volume_value"  text "{value, percent}" }
+        { key "options.output"  text "Output" }
+        { key "options.output_tip"  text "Where the court's sound plays. System default follows the machine's choice." }
+        { key "options.system_default"  text "System default" }
+        { key "options.language"  text "Language" }
+        { key "options.language_tip"  text "The language of every word. System follows the machine's own languages." }
+        { key "options.language_system"  text "System" }
+        { key "options.controls_section"  text "Controls" }
+        { key "options.look_sensitivity"  text "Look sensitivity" }
+        { key "options.sensitivity_value"  text "{value, number}×" }
+        { key "options.sensitivity_tip"  text "How far the view turns for the mouse or the stick." }
+        { key "options.invert_look"  text "Invert look" }
+        { key "options.invert_tip"  text "Looking up moves the view down, as a pilot's stick does." }
+        { key "options.on"  text "On" }
+        { key "options.off"  text "Off" }
+        { key "options.applies_at_once"  text "Changes apply at once and are saved." }
+        { key "options.hints"  text "Up/Down  Choose     Left/Right  Change     Esc  Back" }
+        { key "controls.heading"  text "Controls" }
+        { key "controls.keyboard"  text "Keyboard and mouse" }
+        { key "controls.pad"  text "Gamepad" }
+        { key "controls.unbound"  text "-" }
+        { key "controls.reset"  text "Reset to defaults" }
+        { key "controls.press_key"  text "Press a key or a mouse button" }
+        { key "controls.press_pad"  text "Press a gamepad button or move a stick" }
+        { key "controls.press_cancel"  text "Esc or Start cancels" }
+        { key "controls.sequence_up"  text "Forward or up" }
+        { key "controls.sequence_down"  text "Back or down" }
+        { key "controls.sequence_left"  text "Left" }
+        { key "controls.sequence_right"  text "Right" }
+        { key "controls.asking"  text "{prompt}: {direction}" }
+        { key "controls.conflict"  text "{source} is also bound to {action}" }
+        { key "controls.another_action"  text "another action" }
+        { key "controls.conflict_hint"  text "Enter swaps them     Esc keeps the old binding" }
+        { key "controls.hints"  text "Up/Down  Choose     Left/Right  Column     Enter  Rebind     Esc  Back" }
+        { key "action.move"  text "Move" }
+        { key "action.jump"  text "Jump" }
+        { key "action.use"  text "Light a beacon" }
+        { key "action.look_stick"  text "Look" }
+        { key "action.menu_up"  text "Menu up" }
+        { key "action.menu_down"  text "Menu down" }
+        { key "action.menu_left"  text "Menu left" }
+        { key "action.menu_right"  text "Menu right" }
+        { key "action.menu_accept"  text "Menu select" }
+        { key "action.menu_back"  text "Menu back" }
+        { key "action.panels"  text "Debug panels" }
+        { key "source.mouse.left"  text "Left click" }
+        { key "source.mouse.right"  text "Right click" }
+        { key "source.mouse.middle"  text "Middle click" }
+        { key "source.mouse.back"  text "Mouse back" }
+        { key "source.mouse.forward"  text "Mouse forward" }
+        { key "source.mouse.wheel_up"  text "Wheel up" }
+        { key "source.mouse.wheel_down"  text "Wheel down" }
+        { key "source.mouse.wheel_left"  text "Wheel left" }
+        { key "source.mouse.wheel_right"  text "Wheel right" }
+        { key "source.pad.south"  text "South" }
+        { key "source.pad.east"  text "East" }
+        { key "source.pad.west"  text "West" }
+        { key "source.pad.north"  text "North" }
+        { key "source.pad.back"  text "Back" }
+        { key "source.pad.guide"  text "Guide" }
+        { key "source.pad.start"  text "Start" }
+        { key "source.pad.left_stick_press"  text "L3" }
+        { key "source.pad.right_stick_press"  text "R3" }
+        { key "source.pad.left_shoulder"  text "LB" }
+        { key "source.pad.right_shoulder"  text "RB" }
+        { key "source.pad.dpad_up"  text "D-pad up" }
+        { key "source.pad.dpad_down"  text "D-pad down" }
+        { key "source.pad.dpad_left"  text "D-pad left" }
+        { key "source.pad.dpad_right"  text "D-pad right" }
+        { key "source.pad.misc1"  text "Share" }
+        { key "source.pad.touchpad_press"  text "Touchpad" }
+        { key "source.pad.left_paddle1"  text "P1" }
+        { key "source.pad.left_paddle2"  text "P2" }
+        { key "source.pad.right_paddle1"  text "P3" }
+        { key "source.pad.right_paddle2"  text "P4" }
+        { key "source.pad.left_stick"  text "Left stick" }
+        { key "source.pad.right_stick"  text "Right stick" }
+        { key "source.pad.left_x"  text "Left stick X" }
+        { key "source.pad.left_y"  text "Left stick Y" }
+        { key "source.pad.right_x"  text "Right stick X" }
+        { key "source.pad.right_y"  text "Right stick Y" }
+        { key "source.pad.left_trigger"  text "LT" }
+        { key "source.pad.right_trigger"  text "RT" }
+        { key "face.a"  text "A" }
+        { key "face.b"  text "B" }
+        { key "face.x"  text "X" }
+        { key "face.y"  text "Y" }
+        { key "face.cross"  text "Cross" }
+        { key "face.circle"  text "Circle" }
+        { key "face.square"  text "Square" }
+        { key "face.triangle"  text "Triangle" }
+    ]
+}
+
+# Polish, every key, so nothing falls back.
+foundry:string_table court:strings.pl {
+    domain court:strings  locale "pl"
+    messages [
+        { key "title.heading"  text "Dziedziniec" }
+        { key "title.goal"  text "{total, plural, one {Zapal latarnię. Brama otworzy się, gdy zapłonie.} few {Zapal # latarnie. Brama otworzy się, gdy wszystkie zapłoną.} many {Zapal # latarni. Brama otworzy się, gdy wszystkie zapłoną.} other {Zapal # latarni. Brama otworzy się, gdy wszystkie zapłoną.}}" }
+        { key "title.goal_detail"  text "Wyjdź przez bramę. Trzymaj się z dala od strażnika i od przepaści." }
+        { key "title.controls"  text "WASD ruch   Mysz rozglądanie   Spacja skok   E zapal latarnię   Esc pauza" }
+        { key "title.play"  text "Graj" }
+        { key "title.quit"  text "Wyjdź" }
+        { key "menu.options"  text "Opcje" }
+        { key "menu.restart"  text "Od nowa" }
+        { key "menu.to_title"  text "Wyjdź do menu" }
+        { key "menu.back"  text "Wstecz" }
+        { key "menu.hints"  text "Góra/Dół  Wybór     Enter  Zatwierdź     Esc  Wstecz" }
+        { key "pause.heading"  text "Pauza" }
+        { key "pause.resume"  text "Wznów" }
+        { key "pause.pointer_released"  text "Kursor zwolniony na czas pauzy." }
+        { key "ended.won"  text "Udało się opuścić dziedziniec." }
+        { key "ended.won_detail"  text "{total, plural, one {Latarnia płonie, a brama stoi otworem.} few {Płoną wszystkie # latarnie, a brama stoi otworem.} many {Płonie wszystkich # latarni, a brama stoi otworem.} other {Płonie wszystkich # latarni, a brama stoi otworem.}}" }
+        { key "ended.caught"  text "Strażnik cię złapał." }
+        { key "ended.caught_detail"  text "Zobaczył cię. Unikaj jego wzroku, a jeśli nie zdołasz, uciekaj." }
+        { key "ended.fell"  text "Upadek w przepaść." }
+        { key "ended.fell_detail"  text "Na półkę trzeba skoczyć, nie wejść." }
+        { key "hud.count"  text "{lit, integer} / {total, integer}" }
+        { key "hud.beacons"  text "{lit, plural, one {# z {total} latarni zapalona} few {# z {total} latarni zapalone} many {# z {total} latarni zapalonych} other {# z {total} latarni zapalonej}}" }
+        { key "hud.objective"  text "{total, plural, one {Zapal latarnię} few {Zapal # latarnie} many {Zapal # latarni} other {Zapal # latarni}}" }
+        { key "hud.objective_gate"  text "Brama jest otwarta. Przejdź przez nią." }
+        { key "hud.no_gate"  text "Ten dziedziniec nie ma bramy i nie da się go ukończyć." }
+        { key "hud.pause_hint"  text "Esc  Pauza" }
+        { key "hud.use_prompt"  text "Zapal latarnię" }
+        { key "hud.beacon_label"  text "Latarnia" }
+        { key "confirm.quit"  text "Opuścić dziedziniec?" }
+        { key "confirm.restart"  text "Zacząć od nowa? Latarnie zgasną." }
+        { key "confirm.yes"  text "Tak" }
+        { key "confirm.no"  text "Nie" }
+        { key "options.audio"  text "Dźwięk" }
+        { key "options.master_volume"  text "Głośność ogólna" }
+        { key "options.music_volume"  text "Muzyka" }
+        { key "options.effects_volume"  text "Efekty" }
+        { key "options.volume_value"  text "{value, percent}" }
+        { key "options.output"  text "Wyjście" }
+        { key "options.output_tip"  text "Gdzie gra dźwięk dziedzińca. Domyślne systemowe idzie za wyborem komputera." }
+        { key "options.system_default"  text "Domyślne systemowe" }
+        { key "options.language"  text "Język" }
+        { key "options.language_tip"  text "Język wszystkich słów. System idzie za językami komputera." }
+        { key "options.language_system"  text "System" }
+        { key "options.controls_section"  text "Sterowanie" }
+        { key "options.look_sensitivity"  text "Czułość rozglądania" }
+        { key "options.sensitivity_value"  text "{value, number}×" }
+        { key "options.sensitivity_tip"  text "Jak daleko obraca się widok przy ruchu myszy lub gałki." }
+        { key "options.invert_look"  text "Odwróć oś pionową" }
+        { key "options.invert_tip"  text "Spojrzenie w górę obniża widok, jak drążek pilota." }
+        { key "options.on"  text "Wł." }
+        { key "options.off"  text "Wył." }
+        { key "options.applies_at_once"  text "Zmiany działają od razu i są zapisywane." }
+        { key "options.hints"  text "Góra/Dół  Wybór     Lewo/Prawo  Zmiana     Esc  Wstecz" }
+        { key "controls.heading"  text "Sterowanie" }
+        { key "controls.keyboard"  text "Klawiatura i mysz" }
+        { key "controls.pad"  text "Pad" }
+        { key "controls.unbound"  text "-" }
+        { key "controls.reset"  text "Przywróć domyślne" }
+        { key "controls.press_key"  text "Naciśnij klawisz lub przycisk myszy" }
+        { key "controls.press_pad"  text "Naciśnij przycisk pada lub wychyl gałkę" }
+        { key "controls.press_cancel"  text "Esc lub Start anuluje" }
+        { key "controls.sequence_up"  text "Naprzód lub w górę" }
+        { key "controls.sequence_down"  text "Wstecz lub w dół" }
+        { key "controls.sequence_left"  text "W lewo" }
+        { key "controls.sequence_right"  text "W prawo" }
+        { key "controls.asking"  text "{prompt}: {direction}" }
+        { key "controls.conflict"  text "{source} jest też przypisany do: {action}" }
+        { key "controls.another_action"  text "innej akcji" }
+        { key "controls.conflict_hint"  text "Enter zamienia     Esc zostawia stare przypisanie" }
+        { key "controls.hints"  text "Góra/Dół  Wybór     Lewo/Prawo  Kolumna     Enter  Zmień     Esc  Wstecz" }
+        { key "action.move"  text "Ruch" }
+        { key "action.jump"  text "Skok" }
+        { key "action.use"  text "Zapal latarnię" }
+        { key "action.look_stick"  text "Rozglądanie" }
+        { key "action.menu_up"  text "Menu w górę" }
+        { key "action.menu_down"  text "Menu w dół" }
+        { key "action.menu_left"  text "Menu w lewo" }
+        { key "action.menu_right"  text "Menu w prawo" }
+        { key "action.menu_accept"  text "Menu: zatwierdź" }
+        { key "action.menu_back"  text "Menu: wstecz" }
+        { key "action.panels"  text "Panele debugowania" }
+        { key "source.mouse.left"  text "Lewy przycisk" }
+        { key "source.mouse.right"  text "Prawy przycisk" }
+        { key "source.mouse.middle"  text "Środkowy przycisk" }
+        { key "source.mouse.back"  text "Mysz wstecz" }
+        { key "source.mouse.forward"  text "Mysz naprzód" }
+        { key "source.mouse.wheel_up"  text "Kółko w górę" }
+        { key "source.mouse.wheel_down"  text "Kółko w dół" }
+        { key "source.mouse.wheel_left"  text "Kółko w lewo" }
+        { key "source.mouse.wheel_right"  text "Kółko w prawo" }
+        { key "source.pad.south"  text "Dolny" }
+        { key "source.pad.east"  text "Prawy" }
+        { key "source.pad.west"  text "Lewy" }
+        { key "source.pad.north"  text "Górny" }
+        { key "source.pad.back"  text "Back" }
+        { key "source.pad.guide"  text "Guide" }
+        { key "source.pad.start"  text "Start" }
+        { key "source.pad.left_stick_press"  text "L3" }
+        { key "source.pad.right_stick_press"  text "R3" }
+        { key "source.pad.left_shoulder"  text "LB" }
+        { key "source.pad.right_shoulder"  text "RB" }
+        { key "source.pad.dpad_up"  text "Krzyżak w górę" }
+        { key "source.pad.dpad_down"  text "Krzyżak w dół" }
+        { key "source.pad.dpad_left"  text "Krzyżak w lewo" }
+        { key "source.pad.dpad_right"  text "Krzyżak w prawo" }
+        { key "source.pad.misc1"  text "Share" }
+        { key "source.pad.touchpad_press"  text "Panel dotykowy" }
+        { key "source.pad.left_paddle1"  text "P1" }
+        { key "source.pad.left_paddle2"  text "P2" }
+        { key "source.pad.right_paddle1"  text "P3" }
+        { key "source.pad.right_paddle2"  text "P4" }
+        { key "source.pad.left_stick"  text "Lewa gałka" }
+        { key "source.pad.right_stick"  text "Prawa gałka" }
+        { key "source.pad.left_x"  text "Lewa gałka X" }
+        { key "source.pad.left_y"  text "Lewa gałka Y" }
+        { key "source.pad.right_x"  text "Prawa gałka X" }
+        { key "source.pad.right_y"  text "Prawa gałka Y" }
+        { key "source.pad.left_trigger"  text "LT" }
+        { key "source.pad.right_trigger"  text "RT" }
+        { key "face.a"  text "A" }
+        { key "face.b"  text "B" }
+        { key "face.x"  text "X" }
+        { key "face.y"  text "Y" }
+        { key "face.cross"  text "Krzyżyk" }
+        { key "face.circle"  text "Kółko" }
+        { key "face.square"  text "Kwadrat" }
+        { key "face.triangle"  text "Trójkąt" }
+    ]
+}

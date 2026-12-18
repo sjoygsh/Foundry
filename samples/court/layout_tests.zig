@@ -12,6 +12,7 @@ const options = @import("court_test_options");
 const menus_mod = @import("menus.zig");
 const hud = @import("hud.zig");
 const text_mod = @import("text.zig");
+const Worded = @import("menu_driver.zig").Worded;
 const rebinding = @import("rebinding.zig");
 const t = std.testing;
 
@@ -96,10 +97,11 @@ test "court: the options layout's sliders carry the options' own bounds and step
     try t.expectEqual(O.sensitivity_min, s.min);
     try t.expectEqual(O.sensitivity_max, s.max);
     try t.expectEqual(O.sensitivity_step, s.step);
-    try t.expectEqualStrings("sensitivity_tip", s.tooltip.binding);
+    // Since M46 a word is a key, resolved into a literal; with no tables, its key as missing.
+    try t.expectEqualStrings("\u{27e6}#options.sensitivity_tip\u{27e7}", s.tooltip.literal);
     const output = layout.nodes[layout.find("output").?];
     try t.expectEqual(ui.LayoutKind.dropdown, output.kind);
-    try t.expectEqualStrings("output_tip", output.tooltip.binding);
+    try t.expectEqualStrings("\u{27e6}#options.output_tip\u{27e7}", output.tooltip.literal);
     try t.expectEqual(ui.LayoutKind.checkbox, layout.nodes[layout.find("invert").?].kind);
     try t.expectEqualStrings("volume", layout.nodes[layout.focus.?].name);
     try t.expectEqual(ui.popup.Enter.fade, layout.enter);
@@ -123,11 +125,13 @@ fn testStyle() ui.Style {
 
 /// The options screen as the court describes it over `l`'s layout: what it reported, and its
 /// focus stops in order, by node name.
-fn runOptions(gpa: std.mem.Allocator, l: *Loaded, stops: *[16][]const u8) !struct { report: ui.ScreenReport, count: usize } {
-    var resolved = (try app.resolveUiLayout(gpa, &l.store, null, .fromString("court:layouts.options"), &l.diags)).?;
+/// `names` holds the stops, which outlive the layout resolved here.
+fn runOptions(gpa: std.mem.Allocator, names: std.mem.Allocator, l: *Loaded, stops: *[16][]const u8) !struct { report: ui.ScreenReport, count: usize } {
+    var w: Worded = undefined;
+    try w.init(gpa, &l.store, "en");
+    defer w.deinit(gpa);
+    var resolved = (try app.resolveUiLayout(gpa, &l.store, &w.strings, .fromString("court:layouts.options"), &l.diags)).?;
     defer resolved.deinit();
-    const text = text_mod.Text.read(&l.store);
-    const controls_text = text_mod.ControlsText.read(&l.store);
     var menus: menus_mod.Menus = .{ .options_open = true, .seen = .paused };
     var choices: menus_mod.Options = .{};
     var arena: std.heap.ArenaAllocator = .init(gpa);
@@ -138,16 +142,18 @@ fn runOptions(gpa: std.mem.Allocator, l: *Loaded, stops: *[16][]const u8) !struc
     const result = try hud.describe(&ctx, .{
         .phase = .paused,
         .menus = &menus,
-        .text = &text,
-        .controls_text = &controls_text,
+        .text = &w.words.text,
+        .controls_text = &w.words.controls,
         .layout = &resolved.layout,
         .size = .init(1280, 720),
         .outputs = &.{"System default"},
+        .strings = &w.strings,
+        .languages = &.{ "System", "English", "Polski" },
     }, &choices, arena.allocator(), null);
     var n: usize = 0;
     for (ctx.focusables.items) |f| {
         for (resolved.layout.nodes) |node| if (resolved.layout.seed.child(node.name) == f.id) {
-            if (n < stops.len) stops[n] = node.name;
+            if (n < stops.len) stops[n] = try names.dupe(u8, node.name);
             n += 1;
         };
     }
@@ -158,12 +164,14 @@ fn runOptions(gpa: std.mem.Allocator, l: *Loaded, stops: *[16][]const u8) !struc
 test "court: compact puts the options in two columns with no code, and every binding still lands" {
     if (comptime !options.available) return error.SkipZigTest;
     const gpa = t.allocator;
-    const wanted = [_][]const u8{ "volume", "music", "effects", "output", "sensitivity", "invert", "controls", "back" };
+    const wanted = [_][]const u8{ "volume", "music", "effects", "output", "language", "sensitivity", "invert", "controls", "back" };
 
     const base = try Loaded.init(gpa, false);
     defer base.deinit(gpa);
+    var names: std.heap.ArenaAllocator = .init(gpa);
+    defer names.deinit();
     var stops: [16][]const u8 = undefined;
-    const plain = try runOptions(gpa, base, &stops);
+    const plain = try runOptions(gpa, names.allocator(), base, &stops);
     try t.expectEqual(ui.ScreenReport{}, plain.report);
     try t.expectEqual(wanted.len, plain.count);
     for (wanted, stops[0..wanted.len]) |w, s| try t.expectEqualStrings(w, s);
@@ -177,7 +185,7 @@ test "court: compact puts the options in two columns with no code, and every bin
     const left = resolved.layout.find("left").?;
     try t.expectEqual(left, resolved.layout.nodes[resolved.layout.find("volume_row").?].parent.?);
 
-    const two = try runOptions(gpa, modded, &stops);
+    const two = try runOptions(gpa, names.allocator(), modded, &stops);
     // Nothing missing, nothing unused: every word and value the court binds lands.
     try t.expectEqual(ui.ScreenReport{}, two.report);
     // The focus order is its description order: the audio column, then the look's.

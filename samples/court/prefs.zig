@@ -1,12 +1,14 @@
 //! The player's preferences: `settings.fset` under `foundry-court` (playable3d.md §8,
 //! ADR-0031). Window size, the master, music and effects volumes, look sensitivity and
-//! invert, and the audio output by name (M45), each bounded and validated on read. Content supplies the defaults; a missing, damaged or newer file
-//! leaves them standing. Only what the player chose is written back.
+//! invert, the audio output by name (M45) and the language by tag (M46), each bounded and
+//! validated on read. Content supplies the defaults; a missing, damaged or newer file leaves
+//! them standing. Only what the player chose is written back.
 const std = @import("std");
 const app = @import("app");
 const core = @import("core");
 const data = @import("data");
 const platform = @import("platform");
+const locale = @import("locale");
 const menus = @import("menus.zig");
 
 const settings = app.settings;
@@ -26,13 +28,19 @@ pub const Preferences = struct {
     output_buffer: [max_output]u8 = undefined,
     output_len: usize = 0,
     output_chosen: bool = false,
+    /// The chosen language's tag, or empty for the system's (`localization.md` §3.5). Only
+    /// ever the player's, like the output. A tag whose language is no longer installed is kept
+    /// and written back, and the engine skips it until the language returns.
+    locale_buffer: [locale.tag.max_len]u8 = undefined,
+    locale_len: usize = 0,
+    locale_chosen: bool = false,
 
     /// The file's own schema. Not content: it carries no manifest and is never merged.
-    /// Version 2 (M31) adds the music and effects volumes after the first five, and version 3
-    /// (M45) the audio output after those (I8).
+    /// Version 2 (M31) adds the music and effects volumes after the first five, version 3
+    /// (M45) the audio output after those, and version 4 (M46) the language (I8).
     pub const schema: data.Schema = .{
         .id = data.SchemaId.parse("court:preferences") catch unreachable,
-        .version = 3,
+        .version = 4,
         .fields = &.{
             .{ .name = "window_width", .type = .u32, .presence = .optional },
             .{ .name = "window_height", .type = .u32, .presence = .optional },
@@ -42,10 +50,18 @@ pub const Preferences = struct {
             .{ .name = "music_volume", .type = .f32, .presence = .optional },
             .{ .name = "effects_volume", .type = .f32, .presence = .optional },
             .{ .name = "audio_output", .type = .string, .presence = .optional },
+            .{ .name = "locale", .type = .string, .presence = .optional },
         },
     };
 
     pub const max_output = @import("outputs.zig").max_name;
+
+    /// Version 3, as M45 wrote it: the first eight fields.
+    pub const schema_v3: data.Schema = .{
+        .id = schema.id,
+        .version = 3,
+        .fields = schema.fields[0..8],
+    };
 
     /// Version 2, as M31 to M44 wrote it: the first seven fields.
     pub const schema_v2: data.Schema = .{
@@ -72,9 +88,15 @@ pub const Preferences = struct {
         @memcpy(new[0..7], old[0..7]);
     }
 
+    /// A version 3 file keeps its eight, and follows the system's language.
+    fn fromV3(_: std.mem.Allocator, old: []const ?data.Value, new: []?data.Value) std.mem.Allocator.Error!void {
+        @memcpy(new[0..8], old[0..8]);
+    }
+
     pub const migrations = [_]settings.Migration{
         .{ .from = schema_v1, .convert = fromV1 },
         .{ .from = schema_v2, .convert = fromV2 },
+        .{ .from = schema_v3, .convert = fromV3 },
     };
 
     /// The package's defaults, in an ordinary record a mod can override.
@@ -141,6 +163,35 @@ pub const Preferences = struct {
             self.sensitivity = settings.resolveFloat(f32, "look_sensitivity", fallback_sensitivity, menus.Options.sensitivity_min, menus.Options.sensitivity_max, &layers);
         if (!self.invert.isUser()) self.invert = resolveBool("invert_look", false, &layers);
         if (!self.output_chosen) self.readOutput(self.file.layer(schema));
+        if (!self.locale_chosen) self.readLocale();
+    }
+
+    /// The file's language, before content loads, so the engine starts in it. A value that is
+    /// not a tag's shape came from a damaged or hostile file: the system's language stands.
+    pub fn readLocale(self: *Preferences) void {
+        self.locale_len = 0;
+        const l = self.file.layer(schema) orelse return;
+        const index = l.schema.fieldIndex("locale") orelse return;
+        const value = (l.fields.stringAt(index) catch null) orelse return;
+        if (value.len == 0 or value.len > locale.tag.max_len or !locale.tag.valid(value)) return;
+        @memcpy(self.locale_buffer[0..value.len], value);
+        self.locale_len = value.len;
+        self.locale_chosen = true;
+    }
+
+    /// The chosen language's tag, or empty for the system's.
+    pub fn localeTag(self: *const Preferences) []const u8 {
+        return self.locale_buffer[0..self.locale_len];
+    }
+
+    /// The player chose a language on the Language row: a tag, or empty for the system's.
+    pub fn noteLocale(self: *Preferences, tag: []const u8) void {
+        if (tag.len > locale.tag.max_len) return;
+        if (self.locale_chosen and std.mem.eql(u8, tag, self.localeTag())) return;
+        @memcpy(self.locale_buffer[0..tag.len], tag);
+        self.locale_len = tag.len;
+        self.locale_chosen = true;
+        self.file.touch();
     }
 
     fn readOutput(self: *Preferences, layer: ?settings.Layer) void {
@@ -152,6 +203,9 @@ pub const Preferences = struct {
         if (value.len > max_output or !std.unicode.utf8ValidateSlice(value)) return;
         @memcpy(self.output_buffer[0..value.len], value);
         self.output_len = value.len;
+        // The file's is the player's choice, so it is written back with the rest. Before M46 it
+        // was not, and the next save of any other preference dropped it.
+        self.output_chosen = true;
     }
 
     /// The chosen output's name, or empty for the system default.
@@ -215,7 +269,7 @@ pub const Preferences = struct {
     }
 
     /// The player's own choices and nothing else.
-    pub fn values(self: *const Preferences) [8]?data.Value {
+    pub fn values(self: *const Preferences) [9]?data.Value {
         return .{
             if (self.width.isUser()) data.Value{ .int = self.width.value } else null,
             if (self.height.isUser()) data.Value{ .int = self.height.value } else null,
@@ -225,6 +279,7 @@ pub const Preferences = struct {
             if (self.music.isUser()) data.Value{ .float = self.music.value } else null,
             if (self.effects.isUser()) data.Value{ .float = self.effects.value } else null,
             if (self.output_chosen) data.Value{ .string = self.output() } else null,
+            if (self.locale_chosen) data.Value{ .string = self.localeTag() } else null,
         };
     }
 

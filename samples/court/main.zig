@@ -8,8 +8,10 @@
 //! `FOUNDRY_COURT_FRAMES`, `FOUNDRY_COURT_PLAY=win|caught|fell|soundtrack|menus`, `FOUNDRY_COURT_WORKERS`,
 //! `FOUNDRY_COURT_SAVE_DIR` (a disposable preferences root), `FOUNDRY_COURT_OVERLAY=1`
 //! (the debug overlay, also F1), `FOUNDRY_COURT_NAV=show|off` (M32's warden navigation mesh drawn, or
-//! not built at all as a measured baseline; `nav.zig`) and `FOUNDRY_COURT_MUSIC_LOG=on|off` (`music.zig`'s
-//! evidence: every scheduled start, and the counters every ten seconds).
+//! not built at all as a measured baseline; `nav.zig`), `FOUNDRY_COURT_MUSIC_LOG=on|off` (`music.zig`'s
+//! evidence: every scheduled start, and the counters every ten seconds) and
+//! `FOUNDRY_COURT_LOCALE=<tag>` (M46: the language for this run, over the player's, never saved;
+//! `qps-ploc` is the pseudo-locale, offered nowhere else).
 const std = @import("std");
 const anim = @import("anim");
 const app = @import("app");
@@ -34,15 +36,14 @@ const scripted = @import("scripted.zig");
 const sounds_mod = @import("sounds.zig");
 const music_mod = @import("music.zig");
 const Preferences = @import("prefs.zig").Preferences;
-const Text = @import("text.zig").Text;
+const text_mod = @import("text.zig");
+const locale = @import("locale");
 const Settings = @import("settings.zig").Settings;
 // M45 (`input.md` §11): the court on actions, Controls, prompts, rumble and Output.
 const input = @import("input");
 const controls = @import("controls.zig");
 const rebinding = @import("rebinding.zig");
 const Outputs = @import("outputs.zig").Outputs;
-const ControlsText = @import("text.zig").ControlsText;
-const SourceNames = @import("text.zig").SourceNames;
 const build_options = @import("build_options");
 const packages_mod = @import("packages.zig");
 const Costs = @import("timing.zig").Costs;
@@ -133,6 +134,15 @@ const Screens = struct {
         self.ctx.skin = null;
         if (self.theme) |*old| old.deinit(&engine.assets);
         self.theme = fresh;
+        self.useLanguageFonts(engine);
+    }
+
+    /// The chosen language's fonts after the theme's face (`localization.md` §7): after each
+    /// resolve and whenever the language changes.
+    fn useLanguageFonts(self: *Screens, engine: *app.Engine) void {
+        const theme = if (self.theme) |*t| t else return;
+        theme.useFallbacks(self.gpa, &engine.assets, engine.localeFonts());
+        if (theme.fallback_count != 0) log.info("the screens' face falls back to {d} font(s) of {s}", .{ theme.fallback_count, if (engine.chosenLocale()) |l| l.tag else "?" });
     }
 
     fn deinit(self: *Screens, engine: *app.Engine) void {
@@ -169,6 +179,42 @@ const Screens = struct {
         log.info("the window's scale is {d:.2} pixels a point; the screens' face follows it", .{scale});
         self.theme_scale = scale;
         self.resolveTheme(engine);
+    }
+
+    /// `localization.md` §11.2's second budget: an all-Latin measure through the face and the
+    /// language's fonts, against the face alone, within 5%. Timed in interleaved batches, the
+    /// median of each kind compared, so a clock-down or a busy moment lands on both. Only when
+    /// the language has fonts (`kartuli`), and measurement only.
+    fn timeChain(self: *Screens, engine: *app.Engine) void {
+        const theme = if (self.theme) |*t| t else return;
+        const face = theme.face orelse return;
+        const chain = face.face.fallbacks;
+        if (chain.len == 0) return;
+        defer face.face.fallbacks = chain;
+        const latin = [_][]const u8{
+            "Master volume",                                                             "Look sensitivity",                                     "Keyboard and mouse", "Changes apply at once and are saved.",
+            "Walk through the gate to leave. Keep clear of the warden, and of the gap.", "Up/Down  Choose     Left/Right  Change     Esc  Back",
+        };
+        const batches = 31;
+        const rounds = 200;
+        var times: [2][batches]i64 = undefined;
+        var sink: f32 = 0;
+        for (0..batches) |b| for ([_]usize{ 0, 1 }) |kind| {
+            face.face.fallbacks = if (kind == 0) &.{} else chain;
+            const started = engine.os.monotonicNanos();
+            for (0..rounds) |_| for (latin) |words| {
+                sink += theme.style.font.measure(words, 1).x;
+            };
+            times[kind][b] = @intCast(engine.os.monotonicNanos() - started);
+        };
+        std.mem.doNotOptimizeAway(sink);
+        for (&times) |*t| std.mem.sort(i64, t, {}, std.sort.asc(i64));
+        const one = times[0][batches / 2];
+        const two = times[1][batches / 2];
+        const ratio = @as(f64, @floatFromInt(two)) / @as(f64, @floatFromInt(@max(one, 1)));
+        log.info("cost text through {d} font(s): an all-Latin measure takes {d:.3} of the face's alone ({d:.4}ms against {d:.4}ms a batch); budget 1.050", .{
+            chain.len + 1, ratio, @as(f64, @floatFromInt(two)) / core.time.ns_per_ms, @as(f64, @floatFromInt(one)) / core.time.ns_per_ms,
+        });
     }
 
     /// Counts what the last completed frame's face text cost, when the theme is a face.
@@ -252,6 +298,55 @@ const Screens = struct {
         if (self.panels_open) try app.drawUi(&self.panels_ctx.list, &self.overlay, self.plainFont(engine), .screen, .{ .layer = 1 });
     }
 };
+
+/// The Language row's options: "System", then each installed language's own name, in tag order.
+/// The pseudo-locale is listed last, by its tag, only in a run started in it
+/// (`FOUNDRY_COURT_LOCALE=qps-ploc`), so that run can choose away and back; no other run
+/// offers it (§6.3).
+fn languageNames(out: []([]const u8), engine: *app.Engine, system: []const u8, pseudo: bool) []const []const u8 {
+    out[0] = system;
+    var n: usize = 1;
+    for (engine.strings().locales) |l| {
+        if (n == out.len - 1) break;
+        out[n] = l.name;
+        n += 1;
+    }
+    if (pseudo) {
+        out[n] = locale.strings.pseudo_tag;
+        n += 1;
+    }
+    return out[0..n];
+}
+
+/// Where the preference is in `languageNames`: "System" for none, and for a tag no installed
+/// language has (a mod removed).
+fn languagePosition(engine: *app.Engine, pseudo: bool) usize {
+    const pref = engine.localePreference();
+    if (pref.len == 0) return 0;
+    const locales = engine.strings().locales;
+    for (locales, 1..) |l, i| if (locale.tag.eql(l.tag, pref)) return i;
+    if (pseudo and locale.tag.eql(pref, locale.strings.pseudo_tag)) return locales.len + 1;
+    return 0;
+}
+
+/// The player chose a language: applied at once, with no restart and no reload (§3.5), and
+/// kept in their preferences.
+fn chooseLanguage(engine: *app.Engine, prefs: *Preferences, at: usize, pseudo: bool) void {
+    const locales = engine.strings().locales;
+    if (at > locales.len + @intFromBool(pseudo)) return;
+    var buffer: [locale.tag.max_len]u8 = undefined;
+    const tag: []const u8 = if (at == 0) "" else if (at == locales.len + 1) locale.strings.pseudo_tag else blk: {
+        const t = locales[at - 1].tag;
+        @memcpy(buffer[0..t.len], t);
+        break :blk buffer[0..t.len];
+    };
+    engine.setLocale(tag) catch |err| {
+        log.warn("language: '{s}' could not be chosen ({t})", .{ tag, err });
+        return;
+    };
+    prefs.noteLocale(tag);
+    log.info("language: {s} chosen at frame {d}; the screens are worded again on the next", .{ if (tag.len == 0) "the system's" else tag, engine.frame_index });
+}
 
 const TextTally = struct {
     frames: u64 = 0,
@@ -374,6 +469,10 @@ fn run(gpa: std.mem.Allocator, env: []const platform.os.EnvVar, options: Options
     // Headless and budgeted runs leave the player's file alone (§8); so does a script.
     var prefs = try Preferences.open(gpa, os, headless, frame_budget != null or play_mode != null, os.envVar("FOUNDRY_COURT_SAVE_DIR"));
     defer prefs.deinit(gpa);
+    prefs.readLocale();
+    // M46: the run's language, over the player's for this run only; the menu changes it after.
+    const run_locale = os.envVar("FOUNDRY_COURT_LOCALE");
+    const pseudo_run = if (run_locale) |tag| locale.tag.eql(tag, locale.strings.pseudo_tag) else false;
 
     var engine = try app.Engine.init(gpa, .{
         .env = env,
@@ -388,6 +487,7 @@ fn run(gpa: std.mem.Allocator, env: []const platform.os.EnvVar, options: Options
         .content = packages,
         // A run nobody is watching leaves the player's bindings as it found them.
         .input = .{ .persist_bindings = frame_budget == null and play_mode == null },
+        .locale = run_locale orelse prefs.localeTag(),
     });
     defer engine.deinit();
     const record = engine.store.lookup(core.ContentId.fromString("court:config.main")) orelse return error.MissingConfig;
@@ -482,10 +582,14 @@ fn run(gpa: std.mem.Allocator, env: []const platform.os.EnvVar, options: Options
         navigation.request(engine.tasks(), &engine.store, &engine.assets, gateBox(&game), asked);
         log.info("navigation: the request took {d:.3}ms on the main thread", .{@as(f64, @floatFromInt(engine.os.monotonicNanos() - asked)) / core.time.ns_per_ms});
     }
-    // Borrowed from the store, so read again at the content seam below: a reload frees it.
-    var text = Text.read(&engine.store);
-    var controls_text = ControlsText.read(&engine.store);
-    var source_names = SourceNames.read(&engine.store);
+    // M46: every word code draws, in the chosen language, formatted again when the string
+    // generation moves (a language chosen, the system's changed, content reloaded).
+    var words: text_mod.Words = .init(gpa);
+    defer words.deinit();
+    try words.update(engine.strings(), engine.stringGeneration());
+    var fonts_generation = engine.stringGeneration();
+    // The Language row's names: "System", then each installed language's own name.
+    var language_names: [locale.strings.max_locales + 2][]const u8 = undefined;
     const rumble = controls.Rumble.read(&engine.store);
     const goal_ticks: u64 = @intFromFloat(@round(settings.goal_seconds / engine.step_delta.toSecondsF32()));
 
@@ -545,7 +649,7 @@ fn run(gpa: std.mem.Allocator, env: []const platform.os.EnvVar, options: Options
 
     log.info("WASD walk, Space jump, E light a beacon, mouse or arrows look, Escape pause; menus: arrows, Enter, Escape or the pointer", .{});
     log.info("content: '{s}', exposure {d:.1}, warden speed {d:.2}; {d} selected package(s)", .{
-        text.title, settings.lighting.exposure_ev100 orelse 0, if (game.warden) |w| if (w.settings) |s| s.speed else 0 else 0, selected.len,
+        settings.title, settings.lighting.exposure_ev100 orelse 0, if (game.warden) |w| if (w.settings) |s| s.speed else 0 else 0, selected.len,
     });
     // Headless with neither a budget nor a script would run for ever.
     const limit: ?u64 = frame_budget orelse if (headless and play_mode == null) @as(u64, 120) else null;
@@ -558,10 +662,8 @@ fn run(gpa: std.mem.Allocator, env: []const platform.os.EnvVar, options: Options
         // Before any tick: a reload replaced what the warden's rig borrows, here and in its replay.
         if (engine.contentGeneration() != content_generation) {
             content_generation = engine.contentGeneration();
-            text = Text.read(&engine.store);
-            controls_text = ControlsText.read(&engine.store);
-            source_names = SourceNames.read(&engine.store);
             screens.resolveTheme(engine);
+            fonts_generation = engine.stringGeneration();
             game.contentChanged(&engine.assets) catch |err| log.warn("the warden's rig could not follow a content change ({t})", .{err});
             if (replay) |*fresh| fresh.contentChanged(&engine.assets) catch |err| log.warn("the replay's rig could not follow a content change ({t})", .{err});
         }
@@ -582,6 +684,13 @@ fn run(gpa: std.mem.Allocator, env: []const platform.os.EnvVar, options: Options
             .audio_output_lost => log.info("audio: the chosen output went away; following the system default", .{}),
             else => {},
         };
+
+        // The words, again when they may differ, and the chosen language's fonts with them.
+        try words.update(engine.strings(), engine.stringGeneration());
+        if (fonts_generation != engine.stringGeneration()) {
+            fonts_generation = engine.stringGeneration();
+            screens.useLanguageFonts(engine);
+        }
 
         const info = engine.windowInfo();
         const logical: platform.Size = if (info) |i| i.logical_size else .{ .width = prefs.width.value, .height = prefs.height.value };
@@ -607,7 +716,7 @@ fn run(gpa: std.mem.Allocator, env: []const platform.os.EnvVar, options: Options
         const labels = engine.inputSources().labels;
         const pad_in_use: ?platform.GamepadState = if (last_device.pad) |slot| engine.input.gamepads[slot] else null;
         const showing = menus.screen(game.phase);
-        if (showing == .controls) table.fill(&bindings_screen, engine.inputMap(), &controls_text, labels, source_names, pad_in_use);
+        if (showing == .controls) table.fill(&bindings_screen, engine.inputMap(), &words.controls, labels, words.sourceNames(), pad_in_use, engine.strings());
         var layout_diags: data.Diagnostics = .init(gpa, .default);
         defer layout_diags.deinit(gpa);
         const layout: ?*const ui.Layout = if (layouts.getPtr(showing).*) |*held| try held.get(gpa, &engine.store, engine.strings(), engine.contentGeneration(), engine.stringGeneration(), &layout_diags) else null;
@@ -622,18 +731,33 @@ fn run(gpa: std.mem.Allocator, env: []const platform.os.EnvVar, options: Options
         last_frame_ns = frame_ns;
         var beacon_labels: [game_mod.Game.max_beacons]hud.Label = undefined;
         _ = screen_arena.reset(.retain_capacity);
+        // The HUD's counted lines, in the chosen language with its plural rules, timed as
+        // `hud.lines` (`localization.md` §5.2).
+        const lines = lines: {
+            const scope = engine.beginScope("hud.lines");
+            defer scope.end();
+            break :lines try text_mod.hudLines(screen_arena.allocator(), engine.strings(), game.litCount(), game.beacon_count);
+        };
+        const chosen_language = languagePosition(engine, pseudo_run);
         const shown = shown: {
             const scope = engine.beginScope(if (showing == .options) "ui.options" else "ui.screen");
             defer scope.end();
             break :shown try screens.describe(engine, .{
-                .controls_text = &controls_text,
-                .use_label = controls.useLabel(&use_buffer, engine.inputMap(), last_device, &engine.input, labels, source_names),
-                .outputs = outputs.names(controls_text.system_default, &output_names),
+                .controls_text = &words.controls,
+                .use_label = controls.useLabel(&use_buffer, engine.inputMap(), last_device, &engine.input, labels, words.sourceNames()),
+                .outputs = outputs.names(words.controls.system_default, &output_names),
+                .strings = engine.strings(),
+                .count_line = lines.count,
+                .beacons_line = lines.beacons,
+                .objective_line = lines.objective,
+                .goal_line = lines.goal,
+                .languages = languageNames(&language_names, engine, words.controls.language_system, pseudo_run),
+                .language = chosen_language,
                 .output = outputs.position(mixer),
                 .table = table,
                 .phase = game.phase,
                 .menus = &menus,
-                .text = &text,
+                .text = &words.text,
                 .layout = layout,
                 .lit = game.litCount(),
                 .beacons = game.beacon_count,
@@ -647,7 +771,11 @@ fn run(gpa: std.mem.Allocator, env: []const platform.os.EnvVar, options: Options
         };
         if (showing != .hud) {
             const seen = reports.get(showing) orelse ui.ScreenReport{};
-            reports.set(showing, .{ .missing = @max(seen.missing, shown.report.missing), .unused = @max(seen.unused, shown.report.unused) });
+            reports.set(showing, .{
+                .missing = @max(seen.missing, shown.report.missing),
+                .unused = @max(seen.unused, shown.report.unused),
+                .overflowing = @max(seen.overflowing, shown.report.overflowing),
+            });
         }
         if (shown.opened) menus.confirm_opened = true;
 
@@ -680,6 +808,7 @@ fn run(gpa: std.mem.Allocator, env: []const platform.os.EnvVar, options: Options
         if (shown.output) |at| {
             if (outputs.choose(mixer, at)) prefs.noteOutput(outputs.wantedName());
         }
+        if (shown.language) |at| chooseLanguage(engine, &prefs, at, pseudo_run);
         if (command == .play and !navigation.ready) command = .none;
         // Losing the window pauses a game in play: the capture is gone, and is asked for
         // again only when the player resumes (§4.2).
@@ -803,6 +932,7 @@ fn run(gpa: std.mem.Allocator, env: []const platform.os.EnvVar, options: Options
     const stats = renderer.frameStats();
     const commands_dropped = if (mixer) |m| m.commandsDropped() else 0;
     costs.report();
+    screens.timeChain(engine);
     log.info("stopped after {d} frames ({d} skipped), {d} ticks; {d} draws, {d} lights; phase {s}; feet ({d:.3}, {d:.3}, {d:.3})", .{
         engine.frame_index, skipped, engine.stepper.tick, stats.draws, stats.lights, @tagName(game.phase), game.walk.result.feet.x, game.walk.result.feet.y, game.walk.result.feet.z,
     });
@@ -834,13 +964,30 @@ fn run(gpa: std.mem.Allocator, env: []const platform.os.EnvVar, options: Options
     // `game-ui.md` §12: every layout a run showed, and what it left unbound. A scripted run
     // fails on a word or value the court did not give.
     var unbound: u32 = 0;
+    var overflowing: u32 = 0;
     for (std.enums.values(menus_mod.Screen)) |s| if (reports.get(s)) |r| {
-        log.info("layout {s}: {d} missing, {d} unused", .{ s.layout().?, r.missing, r.unused });
+        log.info("layout {s}: {d} missing, {d} unused, {d} overflowing", .{ s.layout().?, r.missing, r.unused, r.overflowing });
         unbound += r.missing;
+        overflowing += r.overflowing;
     };
+    // M46 (`localization.md` §11.2): what the language left out. A key missing from every
+    // table fails a scripted run; a key drawn from the base is a partial translation, counted.
+    const words_report = engine.strings().report();
+    const language_tag = if (engine.chosenLocale()) |l| l.tag else if (std.mem.eql(u8, engine.localePreference(), locale.strings.pseudo_tag)) locale.strings.pseudo_tag else "base";
+    log.info("strings: in {s}, {d} missing, {d} fallen back to the base, {d} argument(s) missing, {d} warning(s)", .{
+        language_tag, words_report.missing, words_report.fallen_back, words_report.arguments, words_report.warnings.len,
+    });
     if (script_driver) |d| {
         if (unbound != 0) {
             log.err("play '{s}': the screens left {d} binding(s) missing", .{ @tagName(play_mode.?), unbound });
+            return error.PlayScriptFailed;
+        }
+        if (words_report.missing != 0 or words_report.arguments != 0) {
+            log.err("play '{s}': {d} word(s) missing from every table and {d} argument(s) missing", .{ @tagName(play_mode.?), words_report.missing, words_report.arguments });
+            return error.PlayScriptFailed;
+        }
+        if (overflowing != 0) {
+            log.err("play '{s}': {d} node(s) drew words wider than their box", .{ @tagName(play_mode.?), overflowing });
             return error.PlayScriptFailed;
         }
         log.info("replay: {d} tick hashes matched a fresh simulation", .{replay_ticks});

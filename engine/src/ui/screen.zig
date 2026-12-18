@@ -68,6 +68,10 @@ pub const Report = struct {
     /// Bindings no node used: a word nothing names, or a value, count, visibility or
     /// enablement for a node the layout lacks or one of another kind.
     unused: u32 = 0,
+    /// Nodes whose words are wider than the box they were placed in, so the box cuts them: a
+    /// label, a button or a control. A longer language shows here first. A paragraph wraps
+    /// instead, and is never counted; a repeat's node is counted once, by its widest item.
+    overflowing: u32 = 0,
 };
 
 const TextBinding = struct { name: []const u8, item: ?u32, text: []const u8, used: bool = false };
@@ -91,6 +95,7 @@ pub const Screen = struct {
     results: []Result,
     unused: u32 = 0,
     missing: u32 = 0,
+    overflowing: u32 = 0,
 
     /// Starts a frame's run of `layout`, its bindings and results in `arena`, which must
     /// outlive the frame's queries.
@@ -230,7 +235,7 @@ pub const Screen = struct {
     }
 
     pub fn report(self: *const Screen) Report {
-        return .{ .missing = self.missing +| self.layout.unresolved, .unused = self.unused };
+        return .{ .missing = self.missing +| self.layout.unresolved, .unused = self.unused, .overflowing = self.overflowing };
     }
 
     /// The rectangle `node` was placed at this frame (item 0's, under a repeat).
@@ -260,6 +265,11 @@ pub const Screen = struct {
 
         for (0..l.nodes.len) |i| self.leaves[i] = self.leafOf(@intCast(i));
         box.place(l, self.leaves, ctx.style, entering.bounds, self.placed);
+        for (l.nodes, self.leaves, self.placed) |n, leaf, p| {
+            if (!p.visible or !cuts(n.kind)) continue;
+            // Half a unit of slack, for a width that is the sum of rounded parts.
+            if (leaf.natural.x > p.rect.w + 0.5) self.overflowing += 1;
+        }
 
         // Once per opening: a screen not described on the frame before this one is opening,
         // and its layout's focus is given. A reload, which describes it every frame, keeps
@@ -596,6 +606,14 @@ pub const Screen = struct {
         try ctx.list.addRect(ctx.gpa, line, ctx.style.text_dim);
     }
 };
+
+/// Whether a node of `kind` draws its words on one line its box can cut.
+fn cuts(kind: tree.Kind) bool {
+    return switch (kind) {
+        .label, .button, .image_button, .checkbox, .slider, .dropdown, .stepper, .radio_group => true,
+        else => false,
+    };
+}
 
 fn scaleOf(scale: f32) f32 {
     return if (std.math.isFinite(scale) and scale > 0) scale else 1;

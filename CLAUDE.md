@@ -511,7 +511,7 @@ sample to load consented native code, `nav` since M32, `input` since M45), and n
 build error there.
 
 `samples/court`, M26's playable consumer, is granted `app`, `asset`, `audio`, `anim`,
-`core`, `data`, `debug`, `input` (since M45), `mod`, `nav` (since M32), `physics3d`, `platform`,
+`core`, `data`, `debug`, `input` (since M45), `locale` (since M46), `mod`, `nav` (since M32), `physics3d`, `platform`,
 `render2d`, `render3d`, `scene` and `ui`, never `rhi` or `abi`. Its state and gameplay policy belong to the sample.
 
 **`script` sits at L6, as a consumer of the public API rather than a layer of the engine.**

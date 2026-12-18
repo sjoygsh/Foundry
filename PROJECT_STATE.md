@@ -1,7 +1,32 @@
 # Foundry Project State
 
 **Last updated:** 2026-12-18
-**Current handoff: M46 Steps 1 to 6 are done: `.fdt` text blocks, the `locale` module, string tables with ICU messages, the live locale choice, fallback fonts, and layouts v2 (`#key`). Next is M46 Step 7: the court and `kartuli` on Metal (its tables, HUD messages, Language dropdown, preferences v4, the pseudo-locale run, DejaVu Sans, and plays in four locales, one by the owner in Polish). Stop before it.** The court's layouts name no key yet, and no sample hands a theme the language's fonts. Everything through `m45` is pushed; `0f5800a`, `0d24a4f` and Steps 2–6 are not. The PC is in Windows.
+**Current handoff: M46 Steps 1 to 6 are done, and Step 7's runs pass: the court and `kartuli` on Metal. Two things remain before Step 7 closes: the owner's play in Polish, and their answer on the HUD lines' budget, which Polish misses by up to 3 µs at p95. Then stop before Step 8, Windows/Vulkan.** Everything through `m45` is pushed; `0f5800a`, `0d24a4f` and Steps 2–7 are not. The PC is in Windows.
+
+**M46 Step 7, the court and `kartuli` (2026-12-18):**
+- **Built:**
+  - the court's words as `court:strings.en` and `court:strings.pl` (127 messages each), with its text schemas gone;
+  - layouts by `#key`, and the HUD's, volumes', sensitivity's and controls' lines as messages;
+  - the Language row, preferences v4 with `locale`, and `FOUNDRY_COURT_LOCALE` for one run;
+  - `kartuli`, a content-only Georgian mod with DejaVu Sans and its licence entry;
+  - `ui.Screen.Report.overflowing`; scripted runs fail on a missing word or argument, or on an overflowing node.
+- **Settled:**
+  - English plurals on the total and Polish on `lit`;
+  - the pseudo-locale is in the menu only in its own run;
+  - a preference read from the file is written back (the output was being dropped);
+  - `compact`'s dropdowns widened to 220 points for Polish.
+- **Runs (Metal, ReleaseSafe, paced):** `menus` in en, pl, ka, qps-ploc and compact+pl:
+  - 0 missing and 0 overflowing;
+  - `ka` falls back on 106 keys;
+  - the replay matched, with a language switch mid-run.
+- **Budgets:**
+  - the two-font measure is 1.011 of one font (budget 1.05);
+  - `hud.lines` p95 is 0.0196 ms in en, but 0.0214–0.0231 ms in pl, against 0.02 ms. The warm cost is 0.9 µs; the rest is a cold cache.
+- **Bar:** null 3,507/3,517 (ten skips) and Metal 3,522/3,543 (21 skips). These also pass:
+  - `zig fmt`, all four `check` variants and `fdt-check`;
+  - the four samples' headless runs;
+  - `court-test` 109/111 and `integration-test` 182/190 on Metal;
+  - `editor-workflow`, `editor-smoke`, and the court's `dist`.
 
 **M46 Step 6, layouts v2 (2026-12-18):**
 - **Built:**

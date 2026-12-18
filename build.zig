@@ -721,7 +721,7 @@ pub fn build(b: *std.Build) void {
     const court_mod = b.createModule(.{ .root_source_file = b.path("samples/court/main.zig"), .target = target, .optimize = optimize });
     // `nav` since M32 Step 7 (`navigation.md` §9.2): the warden's navigation mesh.
     // `input` since M45 Step 8, for the action frame's type (`input.md` §11).
-    for ([_][]const u8{ "app", "asset", "audio", "anim", "core", "data", "debug", "input", "mod", "nav", "physics3d", "render2d", "render3d", "scene", "ui" }) |name| court_mod.addImport(name, modules.get(name).?);
+    for ([_][]const u8{ "app", "asset", "audio", "anim", "core", "data", "debug", "input", "locale", "mod", "nav", "physics3d", "render2d", "render3d", "scene", "ui" }) |name| court_mod.addImport(name, modules.get(name).?);
     court_mod.addImport("platform", platform_module);
     court_mod.addImport("build_options", build_options_module);
     const court = b.addExecutable(.{ .name = "court", .root_module = court_mod });
@@ -937,6 +937,17 @@ pub fn build(b: *std.Build) void {
                 });
                 court_test_options.addOptionPath("compact_package", compact.fpk);
                 b.getInstallStep().dependOn(&b.addInstallFileWithDir(compact.fpk, .prefix, "content/compact.fpk").step);
+                // M46's content-only language mod (`localization.md` §6.4): the court in Georgian,
+                // its font compiled beside its package as serif's is.
+                const kartuli = release.compilePackage(b, fpack, .{
+                    .dir = "samples/court/testdata/mods/kartuli",
+                    .stem = "kartuli",
+                    .dependencies = &.{ core_compiled.?.fpk, compiled.fpk },
+                });
+                court_test_options.addOptionPath("kartuli_package", kartuli.fpk);
+                court_test_options.addOptionPath("kartuli_generated", kartuli.generated);
+                b.getInstallStep().dependOn(&b.addInstallFileWithDir(kartuli.fpk, .prefix, "content/kartuli.fpk").step);
+                b.getInstallStep().dependOn(&b.addInstallDirectory(.{ .source_dir = kartuli.generated, .install_dir = .prefix, .install_subdir = "content/kartuli" }).step);
                 court_test_options.addOptionPath("nocturne_sources", b.path("samples/court/testdata/mods/nocturne"));
                 court_test_options.addOptionPath("sources", b.path(pkg.dir));
                 // Optional in the installation, never automatically selected.
@@ -1165,8 +1176,8 @@ pub fn build(b: *std.Build) void {
             .optimize = optimize,
         });
         const release_imports: []const []const u8 = if (dist_app == .court) &.{
-            "app", "asset", "audio",     "anim",     "core",     "data",  "debug", "input",
-            "mod", "nav",   "physics3d", "render2d", "render3d", "scene", "ui",
+            "app",    "asset", "audio", "anim",      "core",     "data",     "debug", "input",
+            "locale", "mod",   "nav",   "physics3d", "render2d", "render3d", "scene", "ui",
         } else &.{
             "app",      "asset", "audio", "core", "data", "debug", "mod", "physics2d",
             "render2d", "rhi",   "scene", "ui",

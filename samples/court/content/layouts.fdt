@@ -3,125 +3,134 @@
 # stays the court's own code; a mod may override a layout record to rearrange a screen with no
 # code, as `compact` does the options.
 #
-# Every word is a binding (`@name`) the court fills from `court:text.main` and its controls text,
-# or with a value it formats (`@volume_value`, `@progress`), so a translation overrides those
-# records and never a layout. The node names are the court's contract with a mod's layout: a
-# mod that renames a row loses that row's binding, and the court's report counts it.
+# Since M46 each is a version 2 layout naming `court:strings` (`localization.md` §8): a word is a
+# key (`#title.play`), drawn in the chosen language, and a value the court formats is a binding
+# (`@volume_value`, `@progress`). A translation adds a table and never touches a layout. The
+# node names are the court's contract with a mod's layout: a mod that renames a row loses that
+# row's binding, and the court's report counts it.
 
 foundry:ui_layout court:layouts.title {
     root  "screen"
+    strings court:strings
     focus "play"
     enter "fade"
     nodes [
         { name "screen"      kind "overlay"  fill "both"  padding 0 }
         { name "column"      parent "screen"  kind "stack"  anchor "left"  offset_x 64  width 680  gap 6 }
-        { name "heading"     parent "column"  kind "label"  text "@title"  scale 2.5 }
+        { name "heading"     parent "column"  kind "label"  text "#title.heading"  scale 2.5 }
         { name "goal"        parent "column"  kind "label"  text "@goal"  tone "dim" }
-        { name "goal_detail" parent "column"  kind "label"  text "@goal_detail"  tone "dim" }
+        { name "goal_detail" parent "column"  kind "label"  text "#title.goal_detail"  tone "dim" }
         { name "gap"         parent "column"  kind "spacer"  height 18 }
-        { name "play"        parent "column"  kind "button"  text "@play"  width 340 }
-        { name "options"     parent "column"  kind "button"  text "@options"  width 340 }
-        { name "quit"        parent "column"  kind "button"  text "@quit"  width 340 }
+        { name "play"        parent "column"  kind "button"  text "#title.play"  width 340 }
+        { name "options"     parent "column"  kind "button"  text "#menu.options"  width 340 }
+        { name "quit"        parent "column"  kind "button"  text "#title.quit"  width 340 }
         { name "hints"       parent "screen"  kind "stack"  anchor "bottom_left"  offset_x 64  offset_y -24  gap 0 }
-        { name "controls"    parent "hints"  kind "label"  text "@controls"  tone "dim" }
-        { name "menu_hints"  parent "hints"  kind "label"  text "@menu_hints"  tone "dim" }
+        { name "controls"    parent "hints"  kind "label"  text "#title.controls"  tone "dim" }
+        { name "menu_hints"  parent "hints"  kind "label"  text "#menu.hints"  tone "dim" }
     ]
 }
 
 foundry:ui_layout court:layouts.pause {
     root  "screen"
+    strings court:strings
     focus "resume_game"
     enter "fade"
     nodes [
         { name "screen"      kind "overlay"  fill "both"  padding 0 }
         { name "column"      parent "screen"  kind "stack"  anchor "center"  gap 6  align "center" }
-        { name "heading"     parent "column"  kind "label"  text "@paused"  scale 2 }
+        { name "heading"     parent "column"  kind "label"  text "#pause.heading"  scale 2 }
         { name "progress"    parent "column"  kind "label"  text "@progress"  tone "dim" }
         { name "gap"         parent "column"  kind "spacer"  height 12 }
-        { name "resume_game" parent "column"  kind "button"  text "@resume"  width 340 }
-        { name "restart"     parent "column"  kind "button"  text "@restart"  width 340 }
-        { name "options"     parent "column"  kind "button"  text "@options"  width 340 }
-        { name "to_title"    parent "column"  kind "button"  text "@to_title"  width 340 }
-        { name "released"    parent "column"  kind "label"  text "@pointer_released"  tone "dim" }
-        { name "hints"       parent "screen"  kind "label"  text "@menu_hints"  tone "dim"  anchor "bottom"  offset_y -24 }
+        { name "resume_game" parent "column"  kind "button"  text "#pause.resume"  width 340 }
+        { name "restart"     parent "column"  kind "button"  text "#menu.restart"  width 340 }
+        { name "options"     parent "column"  kind "button"  text "#menu.options"  width 340 }
+        { name "to_title"    parent "column"  kind "button"  text "#menu.to_title"  width 340 }
+        { name "released"    parent "column"  kind "label"  text "#pause.pointer_released"  tone "dim" }
+        { name "hints"       parent "screen"  kind "label"  text "#menu.hints"  tone "dim"  anchor "bottom"  offset_y -24 }
     ]
 }
 
 foundry:ui_layout court:layouts.ended {
     root  "screen"
+    strings court:strings
     focus "restart"
     enter "slide_up"
     nodes [
         { name "screen"      kind "overlay"  fill "both"  padding 0 }
         { name "column"      parent "screen"  kind "stack"  anchor "center"  gap 6  align "center" }
-        { name "won"         parent "column"  kind "label"  text "@won"  scale 2  tone "accent" }
+        { name "won"         parent "column"  kind "label"  text "#ended.won"  scale 2  tone "accent" }
         { name "lost"        parent "column"  kind "label"  text "@lost"  scale 2  tone "negative" }
         { name "detail"      parent "column"  kind "label"  text "@detail"  tone "dim" }
         { name "gap"         parent "column"  kind "spacer"  height 12 }
-        { name "restart"     parent "column"  kind "button"  text "@restart"  width 340 }
-        { name "to_title"    parent "column"  kind "button"  text "@to_title"  width 340 }
-        { name "hints"       parent "screen"  kind "label"  text "@menu_hints"  tone "dim"  anchor "bottom"  offset_y -24 }
+        { name "restart"     parent "column"  kind "button"  text "#menu.restart"  width 340 }
+        { name "to_title"    parent "column"  kind "button"  text "#menu.to_title"  width 340 }
+        { name "hints"       parent "screen"  kind "label"  text "#menu.hints"  tone "dim"  anchor "bottom"  offset_y -24 }
     ]
 }
 
 foundry:ui_layout court:layouts.options {
     root  "screen"
+    strings court:strings
     focus "volume"
     enter "fade"
     nodes [
         { name "screen"        kind "overlay"  fill "both"  padding 0 }
         { name "panel"         parent "screen"  kind "stack"  anchor "center"  width 560  gap 4  align "stretch" }
-        { name "heading"       parent "panel"  kind "label"  text "@options"  scale 2 }
-        { name "audio"         parent "panel"  kind "label"  text "@audio"  tone "dim" }
+        { name "heading"       parent "panel"  kind "label"  text "#menu.options"  scale 2 }
+        { name "audio"         parent "panel"  kind "label"  text "#options.audio"  tone "dim" }
         { name "audio_rule"    parent "panel"  kind "separator" }
         { name "volume_row"    parent "panel"  kind "stack"  axis "horizontal"  align "center"  padding 0 }
-        { name "volume_name"   parent "volume_row"  kind "label"  text "@master_volume"  fill "width" }
+        { name "volume_name"   parent "volume_row"  kind "label"  text "#options.master_volume"  fill "width" }
         { name "volume"        parent "volume_row"  kind "slider"  text "@volume_value"  width 240  min 0 max 1 step 0.05 }
         { name "music_row"     parent "panel"  kind "stack"  axis "horizontal"  align "center"  padding 0 }
-        { name "music_name"    parent "music_row"  kind "label"  text "@music_volume"  fill "width" }
+        { name "music_name"    parent "music_row"  kind "label"  text "#options.music_volume"  fill "width" }
         { name "music"         parent "music_row"  kind "slider"  text "@music_value"  width 240  min 0 max 1 step 0.05 }
         { name "effects_row"   parent "panel"  kind "stack"  axis "horizontal"  align "center"  padding 0 }
-        { name "effects_name"  parent "effects_row"  kind "label"  text "@effects_volume"  fill "width" }
+        { name "effects_name"  parent "effects_row"  kind "label"  text "#options.effects_volume"  fill "width" }
         { name "effects"       parent "effects_row"  kind "slider"  text "@effects_value"  width 240  min 0 max 1 step 0.05 }
         { name "output_row"    parent "panel"  kind "stack"  axis "horizontal"  align "center"  padding 0 }
-        { name "output_name"   parent "output_row"  kind "label"  text "@output"  fill "width" }
-        { name "output"        parent "output_row"  kind "dropdown"  width 240  tooltip "@output_tip" }
-        { name "look"          parent "panel"  kind "label"  text "@controls_section"  tone "dim" }
+        { name "output_name"   parent "output_row"  kind "label"  text "#options.output"  fill "width" }
+        { name "output"        parent "output_row"  kind "dropdown"  width 240  tooltip "#options.output_tip" }
+        { name "language_row"  parent "panel"  kind "stack"  axis "horizontal"  align "center"  padding 0 }
+        { name "language_name" parent "language_row"  kind "label"  text "#options.language"  fill "width" }
+        { name "language"      parent "language_row"  kind "dropdown"  width 240  tooltip "#options.language_tip" }
+        { name "look"          parent "panel"  kind "label"  text "#options.controls_section"  tone "dim" }
         { name "look_rule"     parent "panel"  kind "separator" }
         { name "sensitivity_row" parent "panel"  kind "stack"  axis "horizontal"  align "center"  padding 0 }
-        { name "sensitivity_name" parent "sensitivity_row"  kind "label"  text "@look_sensitivity"  fill "width" }
-        { name "sensitivity"   parent "sensitivity_row"  kind "slider"  text "@sensitivity_value"  width 240  min 0.2 max 3 step 0.1  tooltip "@sensitivity_tip" }
+        { name "sensitivity_name" parent "sensitivity_row"  kind "label"  text "#options.look_sensitivity"  fill "width" }
+        { name "sensitivity"   parent "sensitivity_row"  kind "slider"  text "@sensitivity_value"  width 240  min 0.2 max 3 step 0.1  tooltip "#options.sensitivity_tip" }
         { name "invert_row"    parent "panel"  kind "stack"  axis "horizontal"  align "center"  padding 0 }
-        { name "invert_name"   parent "invert_row"  kind "label"  text "@invert_look"  fill "width" }
-        { name "invert"        parent "invert_row"  kind "checkbox"  text "@invert_state"  width 240  tooltip "@invert_tip" }
-        { name "controls"      parent "panel"  kind "button"  text "@controls_screen" }
-        { name "note"          parent "panel"  kind "paragraph"  text "@applies_at_once"  tone "dim" }
-        { name "back"          parent "panel"  kind "button"  text "@back"  width 160 }
-        { name "hints"         parent "screen"  kind "label"  text "@options_hints"  tone "dim"  anchor "bottom"  offset_y -24 }
+        { name "invert_name"   parent "invert_row"  kind "label"  text "#options.invert_look"  fill "width" }
+        { name "invert"        parent "invert_row"  kind "checkbox"  text "@invert_state"  width 240  tooltip "#options.invert_tip" }
+        { name "controls"      parent "panel"  kind "button"  text "#controls.heading" }
+        { name "note"          parent "panel"  kind "paragraph"  text "#options.applies_at_once"  tone "dim" }
+        { name "back"          parent "panel"  kind "button"  text "#menu.back"  width 160 }
+        { name "hints"         parent "screen"  kind "label"  text "#options.hints"  tone "dim"  anchor "bottom"  offset_y -24 }
     ]
 }
 
 foundry:ui_layout court:layouts.controls {
     root  "screen"
+    strings court:strings
     focus "key"
     enter "fade"
     nodes [
         { name "screen"      kind "overlay"  fill "both"  padding 0 }
         { name "panel"       parent "screen"  kind "stack"  anchor "top"  offset_y 24  gap 2 }
-        { name "heading"     parent "panel"  kind "label"  text "@controls_screen"  scale 2 }
+        { name "heading"     parent "panel"  kind "label"  text "#controls.heading"  scale 2 }
         { name "columns"     parent "panel"  kind "stack"  axis "horizontal"  gap 4  padding 0 }
         { name "name_column" parent "columns"  kind "spacer"  width 280 }
-        { name "keyboard"    parent "columns"  kind "label"  text "@keyboard"  tone "dim"  width 240 }
-        { name "pad_column"  parent "columns"  kind "label"  text "@pad"  tone "dim"  width 240 }
+        { name "keyboard"    parent "columns"  kind "label"  text "#controls.keyboard"  tone "dim"  width 240 }
+        { name "pad_column"  parent "columns"  kind "label"  text "#controls.pad"  tone "dim"  width 240 }
         { name "rows"        parent "panel"  kind "repeat"  gap 2 }
         { name "row"         parent "rows"  kind "stack"  axis "horizontal"  gap 4  align "center"  padding 0 }
         { name "action"      parent "row"  kind "label"  text "@action_name"  width 280 }
         { name "key"         parent "row"  kind "button"  text "@key_cell"  width 240 }
         { name "pad"         parent "row"  kind "button"  text "@pad_cell"  width 240 }
-        { name "reset"       parent "panel"  kind "button"  text "@reset"  width 320 }
-        { name "back"        parent "panel"  kind "button"  text "@back"  width 320 }
+        { name "reset"       parent "panel"  kind "button"  text "#controls.reset"  width 320 }
+        { name "back"        parent "panel"  kind "button"  text "#menu.back"  width 320 }
         { name "line"        parent "panel"  kind "label"  text "@line"  tone "accent" }
         { name "detail"      parent "panel"  kind "label"  text "@detail_line"  tone "dim" }
-        { name "hints"       parent "screen"  kind "label"  text "@controls_hints"  tone "dim"  anchor "bottom"  offset_y -24 }
+        { name "hints"       parent "screen"  kind "label"  text "#controls.hints"  tone "dim"  anchor "bottom"  offset_y -24 }
     ]
 }

@@ -1,6 +1,6 @@
 # Design: M46 — Localization: string tables, plural rules, locale selection, fallback fonts and multi-line strings
 
-**Status:** Accepted 2026-12-06, §13 as written (the owner: "begin adr for next step"). Steps 1 to 6 are done; Step 7 is next.
+**Status:** Accepted 2026-12-06, §13 as written (the owner: "begin adr for next step"). Steps 1 to 6 are done. Step 7's runs pass; the owner's play in Polish and the HUD budget's answer remain.
 **Date:** 2026-11-21
 **Baseline:** `6b845bc`. M0–M44 are complete (tag `m44`). M45 is open, but only for items the
 owner holds: its Step 10 Linux runs and its headphone unplug. Its Step 11 records are done, and
@@ -955,3 +955,118 @@ now.
 - the four samples' headless runs;
 - `court-test` 104/106 and `integration-test` 182/190 on Metal;
 - `editor-workflow` and `editor-smoke`.
+
+## Resolution — Step 7, the court and `kartuli` (2026-12-18)
+
+**What was built:**
+- **The court's words are tables.** `court:strings.en` (the base) and `court:strings.pl`, 127
+  messages each, in `samples/court/content/strings.fdt`. The `court:text`, `court:controls_text`
+  and `court:source_names` schemas and records are gone.
+  - Every layout names `strings court:strings`, and its words are `#keys`.
+  - The code's words are read once per string generation into `text.Words`.
+  - The counted and formatted lines are messages: the HUD's count, beacons, objective and goal;
+    the volumes as `{value, percent}`; the sensitivity as `{value, number}×`; the controls'
+    prompts and conflicts; the end screens' details.
+  - The source names (38) and pad faces (8) are messages too, keyed `source.<name>` and
+    `face.<label>`.
+- **The Language row,** on Options after the output: "System", then each installed language's
+  own name, in tag order. A choice applies on the next frame and is saved.
+- **Preferences v4** add `locale`, a tag checked for shape. v3 files migrate with the system's
+  language.
+- **`FOUNDRY_COURT_LOCALE`** chooses a language for the run only, and is never saved.
+- **`kartuli`,** in `samples/court/testdata/mods/kartuli/`, is a content-only mod:
+  - a `foundry:locale` for `ka`, from CLDR 49 (plural, ordinal, `,` and a no-break space from
+    five digits, with CLDR's samples);
+  - a table of 21 Georgian messages (the title, pause and HUD);
+  - DejaVu Sans 2.37, compiled to `.ffnt`, with its entry `THIRD_PARTY_LICENSES/dejavu-fonts.md`.
+- **`ui.Screen.Report.overflowing`,** new in the kernel. It counts a visible node whose words are
+  wider than its box. A paragraph never counts, since it wraps. It is what the pseudo-locale
+  check reads.
+- **The court's scripted runs fail** on any missing word or argument and on any overflowing
+  node, and log each layout's counts and the strings' report.
+- **Timing:**
+  - `cost hud.lines`, the HUD's four counted lines formatted each frame;
+  - `cost text through 2 font(s)`, an all-Latin measure with the language's fonts against the
+    face alone, in interleaved batches. It runs only when the language has fonts.
+- **Grants:** the court is granted `locale`, in its development and release builds alike.
+
+**Where the design was sharpened:**
+- **English plurals on the total, Polish on `lit`.** §6.2 put English on `lit`. But "2 of 3
+  beacons" agrees with the 3, and Polish's noun agrees with the count it follows.
+- **The source names and faces moved into the tables.** A source no list names is never looked
+  up, so it is never counted missing.
+- **The pseudo-locale is listed in the menu only in a run started in it.** It sits last, by its
+  tag, so that run's scripted language switch can choose away and back. Any other run never
+  offers it, as §6.3 says.
+- **The Language row shows "System"** for an empty preference and for a tag no installed
+  language has (a removed mod). The tag is kept in the file, so the language returns with its
+  mod.
+- **A preference read from the file is written back with the rest.** Before, the audio output
+  was not marked chosen, so the next save of any other preference dropped it. The new
+  migration test found this, and the locale follows the same rule.
+- **`noon` carries the whole English table.** That is §3.4's cost of overriding one string
+  until M103's `@patch`. It changes the heading, goal and endings.
+- **The tests' monospace kernel is not the overflow judge.** The grid font is wider than Go, so
+  the Polish screen test checks words and bindings only. Overflow is judged by the court's
+  runs, in the theme's own face.
+- **`compact`'s dropdowns widen from 180 to 220 points.** Its first Polish run cut "Domyślne
+  systemowe", and the run failed as designed.
+
+**Runs (`FOUNDRY_COURT_PLAY=menus`, ReleaseSafe, windowed on Metal, paced):**
+- in `en`, `pl`, `ka` (with `kartuli`), `qps-ploc`, and `pl` with `compact`:
+  - every layout had 0 missing, 0 unused and 0 overflowing;
+  - the strings had 0 missing and 0 arguments missing;
+  - `ka` fell back on 106 keys, the others on none;
+  - the replay matched in each (143–144 tick hashes).
+- The same five also pass headless, as do `compact` in `en`, `qps-ploc` and `ka`.
+- Each script switches language on the Options row and back. The log shows the choice, and
+  every screen is worded again on the next frame.
+- `ka` logs the face falling back to one font.
+
+**Budgets:**
+- **An all-Latin measure through two fonts:** 1.011 of one font (budget 1.050).
+- **The HUD's lines (budget 0.02 ms p95):**
+
+  | Run | Frames | Median | p95 |
+  | --- | --- | --- | --- |
+  | `en`, `win` | 2,443 | 0.0123 ms | 0.0196 ms |
+  | `pl`, `win` | 2,442 | 0.0141 ms | 0.0231 ms |
+  | `pl`, `win`, rerun | 2,449 | 0.0130 ms | 0.0214 ms |
+  | `menus` runs | 138 | — | 0.020–0.027 ms |
+
+  - The same four messages formatted warm cost 0.9 µs in all (0.21, 0.37, 0.29 and 0.04 µs,
+    ReleaseSafe, measured in a throwaway benchmark). So the paced figure is a cold cache after
+    the frame's sleep, as M44 Step 10 found for the options screen.
+  - One growth-free writer and one shared buffer were each tried and changed nothing, and both
+    were reverted.
+  - **Polish is over by up to 3 µs at p95.** How to answer that is the owner's call.
+
+**Tests:**
+- `ui`: words wider than their box count as overflowing, and a wrapping paragraph does not.
+- The court:
+  - every code word is a message in English and Polish, including Polish's three plural forms,
+    `15%`, `1.5×` and `1,5×`, a missing key counted, and the pseudo-locale's brackets;
+  - choosing Polski on the Language row words the next frame in Polish, with no reload;
+  - a v3 preferences file migrates, and a chosen tag is kept;
+  - a value that is not a tag's shape is refused;
+  - `kartuli` adds Georgian by content alone: its name, its font, its words and plural, English
+    for the rest, and 106 keys fallen back;
+  - `noon`'s table in English and Polish;
+  - the layouts' tests read keys.
+
+**Guards broken and seen to fail:**
+- **The overflow count ignoring width:** failed the `ui` test.
+- **The locale preference skipping its shape check:** failed the damaged-file test.
+- **A read output not marked chosen:** failed the migration test.
+- **The Language row's choice ignored:** failed the Polski test.
+- **One key removed from both tables:** failed the `pl` `menus` run with one missing.
+- **`compact` at 180 points:** failed its `pl` run with one overflowing (found, not planted).
+
+**Bar:** null 3,507/3,517 (ten skips) and Metal 3,522/3,543 (21 skips). These also pass:
+- `zig fmt`, all four `check` variants and `fdt-check`;
+- the four samples' headless runs;
+- `court-test` 109/111 and `integration-test` 182/190 on Metal;
+- `editor-workflow` and `editor-smoke`;
+- the court's `dist` staging, whose notices list DejaVu Fonts.
+
+**Still open before Step 8:** the owner's play in Polish, and their answer on the HUD's budget.

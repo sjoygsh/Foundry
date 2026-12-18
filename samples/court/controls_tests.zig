@@ -474,7 +474,10 @@ test "court: the prompt names Use's binding on the device in use" {
     const gpa = testing.allocator;
     var env = try Actions.init(gpa, false);
     defer env.deinit(gpa);
-    const names = text_mod.SourceNames.read(&env.store);
+    var w: @import("menu_driver.zig").Worded = undefined;
+    try w.init(gpa, &env.store, "en");
+    defer w.deinit(gpa);
+    const names = w.words.sourceNames();
     var buf: [controls.label_capacity]u8 = undefined;
     var device: controls.LastDevice = .{};
     var s: platform.InputSnapshot = .{};

@@ -1,0 +1,7 @@
+foundry:mod kartuli:content {
+    name "Kartuli"
+    version 1
+    license "Apache-2.0"
+    summary "The court in Georgian: a language, a partial translation and a font that draws it. Content only."
+    requires [ { id court:content } ]
+}

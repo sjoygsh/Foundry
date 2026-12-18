@@ -1,0 +1,70 @@
+# M46's content-only language mod (`localization.md` §6.4): the court in Georgian, with no code.
+#
+# Three records: the language, its words and a font that draws them. Nothing is replaced; the
+# court's English and Polish stay, and Georgian joins the Language row beside them. The table
+# translates the title screen, the pause screen and the HUD. Every other word falls back to the
+# court's English, and is counted, not failed.
+#
+# Georgian is written with spaces, needs no shaping and runs left to right, so it needs nothing
+# M145 (shaping and bidirectional text) owns. The court's Go Regular has no Georgian letters, so
+# the language names DejaVu Sans, and each letter Go lacks is drawn from it (ADR-0100).
+
+# Written from the Unicode CLDR, release 49: the plural rules from `supplemental/plurals.xml`
+# and `supplemental/ordinals.xml`, the number symbols from `main/ka.xml`, under the Unicode
+# License v3 (`THIRD_PARTY_LICENSES/unicode-cldr.md`). Georgian groups with a no-break space,
+# and only from five digits.
+foundry:locale kartuli:locale.ka {
+    tag "ka"
+    name "ქართული"
+    plural [
+        { category "one" rule "n = 1" }
+    ]
+    ordinal [
+        { category "one" rule "i = 1" }
+        { category "many" rule "i = 0 or i % 100 = 2..20,40,60,80" }
+    ]
+    decimal ","
+    group "\u{a0}"
+    group_size 3
+    group_min 2
+    fonts [ kartuli:fonts.dejavu_sans ]
+    samples [
+        { category "one" integers "1" decimals "1.0, 1.00, 1.000, 1.0000" }
+        { category "other" integers "0, 2~16, 100, 1000, 10000, 100000, 1000000, …" decimals "0.0~0.9, 1.1~1.6, 10.0, 100.0, 1000.0, 10000.0, 100000.0, 1000000.0, …" }
+        { ordinal true category "one" integers "1" }
+        { ordinal true category "many" integers "0, 2~16, 102, 1002, …" }
+        { ordinal true category "other" integers "21~36, 100, 1000, 10000, 100000, 1000000, …" }
+    ]
+}
+
+# DejaVu Sans 2.37 (THIRD_PARTY_LICENSES/dejavu-fonts.md): `author` compiles `fonts/dejavu_sans.ttf`
+# into the `.ffnt` beside the package, which is all a runtime reads.
+foundry:font kartuli:fonts.dejavu_sans { source "fonts/dejavu_sans.ffnt" }
+
+# The court's words in Georgian: the title screen, the pause screen and the HUD.
+foundry:string_table kartuli:strings.court_ka {
+    domain court:strings  locale "ka"
+    messages [
+        { key "title.heading"  text "ეზო" }
+        { key "title.goal"  text "{total, plural, one {აანთე შუქურა. კარიბჭე გაიღება, როცა აინთება.} other {აანთე # შუქურა. კარიბჭე გაიღება, როცა ყველა აინთება.}}" }
+        { key "title.goal_detail"  text "გასასვლელად გაიარე კარიბჭე. მოერიდე მცველს და უფსკრულს." }
+        { key "title.controls"  text "WASD სვლა   თაგვი ხედი   Space ხტომა   E შუქურის ანთება   Esc პაუზა" }
+        { key "title.play"  text "თამაში" }
+        { key "title.quit"  text "გასვლა" }
+        { key "menu.options"  text "პარამეტრები" }
+        { key "menu.restart"  text "თავიდან" }
+        { key "menu.to_title"  text "მთავარ მენიუში" }
+        { key "menu.hints"  text "ზემოთ/ქვემოთ  არჩევა     Enter  დადასტურება     Esc  უკან" }
+        { key "pause.heading"  text "პაუზა" }
+        { key "pause.resume"  text "გაგრძელება" }
+        { key "pause.pointer_released"  text "პაუზისას მაჩვენებელი გათავისუფლდა." }
+        { key "hud.count"  text "{lit, integer} / {total, integer}" }
+        { key "hud.beacons"  text "{total, plural, one {ანთია {lit} შუქურა #-დან} other {ანთია {lit} შუქურა #-დან}}" }
+        { key "hud.objective"  text "{total, plural, one {აანთე შუქურა} other {აანთე # შუქურა}}" }
+        { key "hud.objective_gate"  text "კარიბჭე ღიაა. გაიარე იგი." }
+        { key "hud.no_gate"  text "ამ ეზოს კარიბჭე არ აქვს და ვერ დასრულდება." }
+        { key "hud.pause_hint"  text "Esc  პაუზა" }
+        { key "hud.use_prompt"  text "შუქურის ანთება" }
+        { key "hud.beacon_label"  text "შუქურა" }
+    ]
+}

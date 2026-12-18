@@ -22,7 +22,9 @@ on the Vulkan target, plus the adapted Khronos PBR Neutral tone-map formula comp
 `render3d` (ADR-0056), MikkTSpace, ported to Zig in `asset` (ADR-0086), and two fonts (ADR-0094): the
 Go fonts, test data for the font compiler and the court's body text, and Roboto Slab, the sandbox's
 text panel and the court's `serif` mod, and the Unicode CLDR's plural rules and number symbols,
-copied as data into the base package's `foundry:locale` records (ADR-0099). Their exact versions, provenance, elected licenses and distribution
+copied as data into the base package's `foundry:locale` records (ADR-0099), and DejaVu Sans, the
+font the court's `kartuli` mod draws Georgian in (M46, under the Bitstream Vera and Arev font
+licenses, admitted by `docs/design/localization.md` decision 17). Their exact versions, provenance, elected licenses and distribution
 status are recorded in the entries beside this file.
 
 ## What to record

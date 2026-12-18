@@ -338,3 +338,27 @@ test "words a layout's builder could not find count as missing in the screen's r
     layout.unresolved = 0;
     try testing.expectEqual(@as(u32, 0), (try f.run(framed(away, .up, 2), &layout, Nothing{})).report().missing);
 }
+
+test "words wider than their box count as overflowing, and a paragraph that wraps does not" {
+    // The test style's font is 8 units a character at scale 1, and pads 4 each side.
+    var nodes = [_]Node{
+        .{ .name = "panel", .kind = .stack, .width = .{ .points = 400 } },
+        .{ .name = "fits", .kind = .button, .parent = 0, .width = .{ .points = 120 }, .text = .{ .literal = "Play" } },
+        .{ .name = "cut", .kind = .button, .parent = 0, .width = .{ .points = 120 }, .text = .{ .literal = "A much longer word" } },
+        .{ .name = "wraps", .kind = .paragraph, .parent = 0, .width = .{ .points = 120 }, .text = .{ .literal = "A much longer word than fits" } },
+        .{ .name = "hidden", .kind = .label, .parent = 0, .width = .{ .points = 40 }, .text = .{ .literal = "Not shown at all" } },
+    };
+    tree.link(&nodes);
+    const layout: tree.Layout = .{ .nodes = &nodes, .root = 0 };
+    var ctx: Context = .init(testing.allocator, testStyle());
+    defer ctx.deinit();
+    var f: Frame = .init(&ctx);
+    defer f.deinit();
+    const Hide = struct {
+        fn bind(_: @This(), s: *Screen) !void {
+            s.visible("hidden", false);
+        }
+    };
+    const s = try f.run(framed(away, .up, 1), &layout, Hide{});
+    try testing.expectEqual(@import("screen.zig").Report{ .overflowing = 1 }, s.report());
+}

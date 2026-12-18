@@ -4,17 +4,21 @@
 //! **The HUD is code;** every menu screen is a layout (`content/layouts.fdt`) that a `ui.Screen`
 //! runs, with the court's words and values bound into it by name. The look is
 //! `court:ui.theme`'s (ADR-0041): this file names colours and patches by role and holds no
-//! colour of its own. Every string is `court:text.main`'s or its controls text's.
+//! colour of its own. Every word is a message of `court:strings` (`text.zig`, M46): the
+//! layouts name theirs by key, and this file draws the rest, formatting those that carry a
+//! value in the chosen language.
 //!
 //! It decides nothing: it reports what was picked, answered or changed, and `Menus.update`
 //! turns that into a command.
 const std = @import("std");
 const core = @import("core");
 const ui = @import("ui");
+const locale = @import("locale");
 const menus_mod = @import("menus.zig");
 const game_mod = @import("game.zig");
-const Text = @import("text.zig").Text;
-const ControlsText = @import("text.zig").ControlsText;
+const text_mod = @import("text.zig");
+const Text = text_mod.Text;
+const ControlsText = text_mod.ControlsText;
 const rebinding = @import("rebinding.zig");
 
 const Rect = core.math.Rect;
@@ -53,6 +57,18 @@ pub const View = struct {
     table: ?*const rebinding.Table = null,
     /// The unlit beacons the HUD labels.
     labels: []const Label = &.{},
+    /// M46 (`localization.md` §6.2): the tables, for the words a screen formats with a value;
+    /// null in a test that reads none, which draws each such word as its missing key.
+    strings: ?*locale.Strings = null,
+    /// The HUD's counted lines, formatted by the host each frame so it can time them: the
+    /// count, the beacons lit, the objective and the goal.
+    count_line: []const u8 = "",
+    beacons_line: []const u8 = "",
+    objective_line: []const u8 = "",
+    goal_line: []const u8 = "",
+    /// The Language row: "System", then each installed language's name, and the one chosen.
+    languages: []const []const u8 = &.{},
+    language: usize = 0,
 };
 
 const default_controls_text: ControlsText = .{};
@@ -67,6 +83,8 @@ pub const Result = struct {
     options_changed: bool = false,
     /// The output chosen in the dropdown, as a position in `View.outputs`.
     output: ?usize = null,
+    /// The language chosen in its dropdown, as a position in `View.languages`.
+    language: ?usize = null,
     /// On the Controls screen: a cell pressed or accepted.
     controls_clicked: ?rebinding.Cell = null,
     /// The modal's answer, or that `back` closed it.
@@ -103,23 +121,21 @@ fn hud(ctx: *ui.Context, view: View) Allocator.Error!void {
     const line = style.line_height;
 
     // Top left: the count, a segment per beacon, and what is being counted.
-    var buffer: [32]u8 = undefined;
-    const count = std.fmt.bufPrint(&buffer, "{d} / {d}", .{ view.lit, view.beacons }) catch buffer[0..0];
-    try text(ctx, count, .init(24, 20), style.text, 1.5);
+    try text(ctx, view.count_line, .init(24, 20), style.text, 1.5);
     const segment: Vec2 = .init(30, 6);
     for (0..view.beacons) |n| {
         const at: Rect = .init(24 + @as(f32, @floatFromInt(n)) * (segment.x + 4), 20 + line + 4, segment.x, segment.y);
         try ctx.list.addRect(ctx.gpa, at, if (n < view.lit) style.accent else style.control_hot);
     }
-    try text(ctx, t.beacons_lit, .init(24, 20 + line + 18), style.text_dim, 1);
+    try text(ctx, view.beacons_line, .init(24, 20 + line + 18), style.text_dim, 1);
 
     // Top centre: the objective, and under it the goal for the first seconds of a game.
-    const objective = if (view.gate_open) t.objective_gate else t.objective;
+    const objective = if (view.gate_open) t.objective_gate else view.objective_line;
     try centred(ctx, objective, view.size.x / 2, 20, if (view.gate_open) style.accent else style.text, 1);
     if (!view.has_gate) {
         try centred(ctx, t.no_gate, view.size.x / 2, 20 + line, negative(ctx), 1);
     } else if (view.show_goal) {
-        try centred(ctx, t.goal, view.size.x / 2, 20 + line, style.text_dim, 1);
+        try centred(ctx, view.goal_line, view.size.x / 2, 20 + line, style.text_dim, 1);
         try centred(ctx, t.goal_detail, view.size.x / 2, 20 + line * 2 - 8, style.text_dim, 1);
     }
 
@@ -192,6 +208,7 @@ fn runScreen(ctx: *ui.Context, view: View, screen: menus_mod.Screen, layout: *co
             try s.slider("sensitivity", &options.sensitivity);
             try s.checkbox("invert", &options.invert);
             try s.choices("output", view.outputs, &dynamic.output);
+            try s.choices("language", view.languages, &dynamic.language);
         },
         .controls => if (view.table) |table| {
             s.count("rows", rebinding.rows.len);
@@ -216,6 +233,7 @@ fn runScreen(ctx: *ui.Context, view: View, screen: menus_mod.Screen, layout: *co
                 if (s.changed(name)) result.options_changed = true;
             }
             if (s.changed("output")) result.output = dynamic.output;
+            if (s.changed("language")) result.language = dynamic.language;
         },
         .controls => {
             if (s.clicked("key")) result.controls_clicked = .{ .row = @intCast(s.item("key") orelse 0), .column = .keyboard };
@@ -228,8 +246,10 @@ fn runScreen(ctx: *ui.Context, view: View, screen: menus_mod.Screen, layout: *co
     result.report = s.report();
 }
 
-/// The words a screen shows that are values: formatted this frame, into `arena`.
+/// The words a screen shows that are values: formatted this frame, into `arena`, in the chosen
+/// language.
 const Dynamic = struct {
+    goal: []const u8 = "",
     progress: []const u8 = "",
     lost: []const u8 = "",
     detail: []const u8 = "",
@@ -239,31 +259,34 @@ const Dynamic = struct {
     sensitivity_value: []const u8 = "",
     invert_state: []const u8 = "",
     line: []const u8 = "",
-    // `controls_hints` and the rest of the Controls screen's words are `ControlsText`'s.
     output: usize = 0,
+    language: usize = 0,
 
     fn of(view: View, options: *const Options, arena: Allocator) Allocator.Error!Dynamic {
         const t = view.text;
+        const strings = view.strings;
         return .{
-            .progress = try std.fmt.allocPrint(arena, "{d} / {d}  {s}", .{ view.lit, view.beacons, t.beacons_lit }),
+            .goal = view.goal_line,
+            .progress = view.beacons_line,
             .lost = if (view.phase == .caught) t.caught else t.fell,
             .detail = switch (view.phase) {
-                .won => t.won_detail,
+                .won => try text_mod.format(arena, strings, "ended.won_detail", &.{.int("total", @intCast(view.beacons))}),
                 .caught => t.caught_detail,
                 else => t.fell_detail,
             },
-            .volume_value = try std.fmt.allocPrint(arena, "{d:.0}%", .{options.volume * 100}),
-            .music_value = try std.fmt.allocPrint(arena, "{d:.0}%", .{options.music * 100}),
-            .effects_value = try std.fmt.allocPrint(arena, "{d:.0}%", .{options.effects * 100}),
-            .sensitivity_value = try std.fmt.allocPrint(arena, "{d:.1}x", .{options.sensitivity}),
+            .volume_value = try text_mod.format(arena, strings, "options.volume_value", &.{.float("value", options.volume)}),
+            .music_value = try text_mod.format(arena, strings, "options.volume_value", &.{.float("value", options.music)}),
+            .effects_value = try text_mod.format(arena, strings, "options.volume_value", &.{.float("value", options.effects)}),
+            .sensitivity_value = try text_mod.format(arena, strings, "options.sensitivity_value", &.{.float("value", options.sensitivity)}),
             .invert_state = if (options.invert) t.on else t.off,
             .line = if (view.table) |table| table.line else "",
             .output = view.output,
+            .language = view.language,
         };
     }
 
     fn word(self: *const Dynamic, view: View, name: []const u8) ?[]const u8 {
-        inline for (.{ "progress", "lost", "detail", "volume_value", "music_value", "effects_value", "sensitivity_value", "invert_state", "line" }) |field| {
+        inline for (.{ "goal", "progress", "lost", "detail", "volume_value", "music_value", "effects_value", "sensitivity_value", "invert_state", "line" }) |field| {
             if (std.mem.eql(u8, name, field)) return @field(self, field);
         }
         if (std.mem.eql(u8, name, "detail_line")) return if (view.table) |table| table.detail else "";
@@ -271,8 +294,8 @@ const Dynamic = struct {
     }
 };
 
-/// Binds every word `layout` names, once each: a value this frame formats, or a string of
-/// `court:text.main` or its controls text by its field's name. A name none of them has is left
+/// Binds every value `layout` names as a word, once each, formatted this frame. The layout's
+/// other words are keys its builder resolved (M46). A name the court does not format is left
 /// unbound, and the screen shows it as `@name` and counts it missing.
 fn bindWords(s: *ui.Screen, layout: *const ui.Layout, view: View, dynamic: *const Dynamic, hidden: []const u8) Allocator.Error!void {
     var bound: [64][]const u8 = undefined;
@@ -289,20 +312,13 @@ fn bindWords(s: *ui.Screen, layout: *const ui.Layout, view: View, dynamic: *cons
         if (seen) continue;
         // Bound per item by the screen's own code.
         if (std.mem.eql(u8, name, "action_name") or std.mem.eql(u8, name, "key_cell") or std.mem.eql(u8, name, "pad_cell")) continue;
-        const words = dynamic.word(view, name) orelse fieldOf(Text, view.text, name) orelse fieldOf(ControlsText, view.controls_text, name) orelse continue;
+        const words = dynamic.word(view, name) orelse continue;
         try s.text(name, words);
         if (count < bound.len) {
             bound[count] = name;
             count += 1;
         }
     };
-}
-
-fn fieldOf(comptime T: type, value: *const T, name: []const u8) ?[]const u8 {
-    inline for (@typeInfo(T).@"struct".fields) |field| {
-        if (std.mem.eql(u8, field.name, name)) return @field(value, field.name);
-    }
-    return null;
 }
 
 /// Quit, and restart from a pause, ask in a modal with Yes and No (`game-ui.md` §12). The

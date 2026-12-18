@@ -392,58 +392,6 @@ music_set court:music.main {
     ending_fade 1
 }
 
-# Every string the court shows. A translation overrides this one record.
-@schema text {
-    title string  goal string  goal_detail string  controls string
-    play string  options string  quit string
-    paused string  resume string  restart string  to_title string  pointer_released string
-    won string  won_detail string  caught string  caught_detail string  fell string  fell_detail string
-    beacons_lit string  objective string  objective_gate string  pause_hint string
-    use_prompt string
-    menu_hints string  options_hints string
-    audio string  master_volume string
-    music_volume string (default "Music")  effects_volume string (default "Effects")
-    controls_section string  look_sensitivity string  invert_look string  on string  off string
-    applies_at_once string  back string
-    no_gate string
-    yes string (default "Yes")  no string (default "No")
-    confirm_quit string (default "Quit the court?")  confirm_restart string (default "Restart this game?")
-    sensitivity_tip string (default "How far the view turns for the mouse or the stick.")
-    invert_tip string (default "Looking up moves the view down.")
-    output_tip string (default "Where the court's sound plays.")
-    beacon_label string (default "Light")
-}
-text court:text.main {
-    title "The Court"
-    goal "Light the three beacons. The gate opens when all three burn."
-    goal_detail "Walk through the gate to leave. Keep clear of the warden, and of the gap."
-    controls "WASD move   Mouse look   Space jump   E light a beacon   Esc pause"
-    play "Play"  options "Options"  quit "Quit"
-    paused "Paused"  resume "Resume"  restart "Restart"  to_title "Quit to title"
-    pointer_released "Pointer released while paused."
-    won "You left the court."  won_detail "All three beacons burn and the gate stands open."
-    caught "The warden caught you."  caught_detail "It saw you. Keep out of its sight, and outrun it if you cannot."
-    fell "You fell into the gap."  fell_detail "The ledge is a jump away, not a step."
-    beacons_lit "Beacons lit"
-    objective "Light the three beacons"  objective_gate "The gate is open. Walk through it."
-    pause_hint "Esc  Pause"
-    use_prompt "Light the beacon"
-    menu_hints "Up/Down  Choose     Enter  Select     Esc  Back"
-    options_hints "Up/Down  Choose     Left/Right  Change     Esc  Back"
-    audio "Audio"  master_volume "Master volume"  music_volume "Music"  effects_volume "Effects"
-    controls_section "Controls"  look_sensitivity "Look sensitivity"  invert_look "Invert look"
-    on "On"  off "Off"
-    applies_at_once "Changes apply at once and are saved."
-    back "Back"
-    no_gate "This court has no gate and cannot be finished."
-    yes "Yes"  no "No"
-    confirm_quit "Quit the court?"  confirm_restart "Restart this game? The beacons go out."
-    sensitivity_tip "How far the view turns for the mouse or the stick."
-    invert_tip "Looking up moves the view down, as a pilot's stick does."
-    output_tip "Where the court's sound plays. System default follows the machine's choice."
-    beacon_label "Light"
-}
-
 # How the court's screens look (ADR-0041): near-black surfaces, hairlines, one mint accent.
 # `textures/ui.png` is drawn by scripts/m26/make_court.py. Colours are sRGB, 0xRRGGBBAA.
 #
