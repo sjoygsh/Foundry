@@ -1,6 +1,6 @@
 # ADR-0099: Strings are content tables, formatted by locale
 
-**Status:** Accepted 2026-12-06
+**Status:** Accepted 2026-12-06, when the owner asked to begin; implemented in M46 (2026-12-18, tag `m46`)
 **Date:** 2026-11-21
 
 ## Context

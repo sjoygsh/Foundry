@@ -1,7 +1,14 @@
 # Foundry Project State
 
 **Last updated:** 2026-12-18
-**Current handoff: M46 Steps 1 to 8 are done. Step 8 ran on Windows/Vulkan: the Georgian frame is pinned on Vulkan within 3/255 of Metal's, and the court's ten windowed runs (five languages and layouts, with and without validation) passed from a relocated read-only install. Next is M46 Step 9, the close. Stop before it.** Everything through `m45` is pushed; `0f5800a`, `0d24a4f` and Steps 2–8 are not. The PC holds `src\Foundry-m46` and `m46\` (two installs, `out` and `out2`) for the close to clean.
+**Current handoff: M46, Localization, is complete (2026-12-18, tag `m46`, not pushed). The court plays in English, Polish and Georgian (`kartuli`, a content-only mod), chosen live, on macOS/Metal and Windows/Vulkan. Next is M47's design. Stop before it.** Everything through `m45` is pushed; `0f5800a`, `0d24a4f`, M46 Steps 2–9 and the tag are not. The PC holds no Foundry checkout.
+
+**M46 Step 9, the close (2026-12-18):**
+- dated notes in `content-schemas.md`, ADR-0020, `game-ui.md` §9.4, `text.md` §14 and `playable3d.md` §5.5;
+- ADR-0099 to ADR-0101 implemented; `locale` in `CLAUDE.md` §4.3; §9's row;
+- the roadmap's M48, M49, M103, M114, M145, M146 and M147 gain M46's exclusions;
+- the PC and the Mac's scratch cleaned;
+- `zig fmt`, `check` and `fdt-check` pass.
 
 **M46 Step 8, Windows/Vulkan (2026-12-18):**
 - **Built:**

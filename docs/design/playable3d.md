@@ -247,7 +247,10 @@ share source, because each is the reference for a separate consumer.
 The package is `court:content`. Its records: `court:config` (window, clear colour, lights,
 ambient, exposure), `court:rules` (spawn, speeds, jump, reach, catch distance, exit volume, pit
 height), the beacons, the gate, the warden, `court:text` (every string on screen) and
-`court:ui.theme`. No position, speed, string or count is in the source (I5). A content mod
+`court:ui.theme`. *(2026-12-18, M46: the words are now `court:strings.en` and
+`court:strings.pl`, string tables in domain `court:strings`, and `court:text` is gone. A
+translation adds a table rather than overriding a record, and `noon` overrides the English
+table whole until M103's `@patch`.)* No position, speed, string or count is in the source (I5). A content mod
 loaded after the package changes any of them (§9). The sample names content IDs and no path
 (ADR-0021).
 

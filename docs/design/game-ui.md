@@ -490,7 +490,10 @@ mod's screen can still use literals.
 
 **M46's string tables add a third form,** a table key, to this field without changing the first
 two. That is why the field is a string with a prefix, not a fixed type. *(2026-11-21: designed in
-[`localization.md`](localization.md) §8, proposed.)*
+[`localization.md`](localization.md) §8, proposed.)* *(2026-12-18, answered by M46:
+`foundry:ui_layout` v2 names a domain in `strings`, and `#key` draws that key's message in the
+chosen language, `##` a literal `#`. A v1 layout keeps `#` literal. The court's words are no
+longer `court:text` records: they are `court:strings` tables, and its layouts name them by key.)*
 
 ### 9.5 Ids, answering `ui.md` §14
 

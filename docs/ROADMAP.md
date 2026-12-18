@@ -1,14 +1,14 @@
 # Foundry Roadmap
 
 Staged milestones from a minimal engine toward 2D, then 3D, then an industry-grade
-general-purpose engine: **150 engine milestones, M0 to M149, and M150, the certified release** (ADR-0060). M0–M33 are
+general-purpose engine: **150 engine milestones, M0 to M149, and M150, the certified release** (ADR-0060). M0–M46 are
 done; M26 closed Phase 5, and M27 opened Phase 6. The plan
 beyond M26 is [the long roadmap](#the-long-roadmap--m27-to-m150) at the end of this file. It is
 a gradual ascent, not a sprint.
 
 **One milestone at a time** (ADR-0091, 2026-11-17). ADR-0082's pairs ran from M41 to M41's
-close (M41 with M45) and then ended. M45, its Steps 1–9 done, is parked and resumes at its Step 10
-after M44 closes, before M46's design.
+close (M41 with M45) and then ended. M45, parked after its Steps 1–9, resumed after M44 and
+closed 2026-12-06, before M46's design.
 
 **Milestones are units of work, not units of time.** No dates. Sessions are bounded by
 available context, so each milestone is sized to be resumable from `PROJECT_STATE.md` alone,
@@ -1256,10 +1256,10 @@ What a real 3D game reaches for first. Ends in a second 3D sample that uses all 
 | M43 | Text I | Scalable fonts loaded as content; also glyph pages as the renderer's first texture array (M41). **Done 2026-11-19, tag `m43`: [`text.md`](design/text.md), ADR-0094/0095.** |
 | M44 | Game UI | Content-described layouts and a fuller game widget set over the existing kernel; also keyboard navigation and tab order, popups, tooltips, an overlay layer, multi-line editing, animation and transitions, and double-click; also M43's wrapping, alignment and signed-distance glyphs. **Done 2026-11-20, tag `m44`: [`game-ui.md`](design/game-ui.md), ADR-0096–0098.** |
 | M45 | Input | Action maps, rebinding and gamepads; also raw input and normalised mouse motion, keyboard state published to the table, and audio device change and enumeration. **Done 2026-12-06, tag `m45`: [`input.md`](design/input.md), ADR-0087–0090.** Designed as M41's partner (ADR-0082) and finished alone (ADR-0091). A real-pad play on Linux and a headphone unplug mid-music wait for the owner's hardware and belong to M48. |
-| M46 | Localization | String tables as content, plural rules and locale selection; also multi-line strings in `.fdt`; also fallback fonts, for a locale the base font cannot draw (M43); also string tables in layouts, a third form of a layout's `text` (M44). **Design accepted 2026-12-06: [`localization.md`](design/localization.md), ADR-0099–0101; Step 1 done.** |
+| M46 | Localization | String tables as content, plural rules and locale selection; also multi-line strings in `.fdt`; also fallback fonts, for a locale the base font cannot draw (M43); also string tables in layouts, a third form of a layout's `text` (M44). **Complete 2026-12-18 (tag `m46`): [`localization.md`](design/localization.md), ADR-0099–0101.** |
 | M47 | Saves II | Saving component types registered by native mods; versioned migration; also script-defined components and saves, a mod's own storage, the package set and load order kept per save, settings migrations, and whether `f64` stays a field type |
-| M48 | Public API v9 | Publishes what M27–M47 built, with a granted camera write, per-mod quotas and jobs for native mods; also pointer capture by grant, frame-callback drawing, `render3d_stats`, hull and mesh shapes and contacts for mod bodies, the zero-cone light relaxation, per-mod tables and policy, what a mod may learn about its host, and M30's music: the mixer's clock, scheduled starts, fades and `audio.Music`; also M31's mix: the listener, positions and occlusion, buses and their effects, priorities and start offsets; also M32's navigation: a mesh built from a recipe, and `locate`; also M33's paths, crowds, areas and `nav.Report`; also M34's animation: `foundry:animator` on mod entities, event subscription and skinned instances; also M35's machines, parameters and layers; also M36's blend spaces, feet and aim chains, placed on what the host's world answers through M25's queries; also M37's moving bodies and pushing, surfaces and one-sided faces in hits, shape sweeps, body scale and the world's up; also M38's hulls by content ID and `physics3d.Report`; also mod lights that cast shadows, and a light's source radius (`shadows-local.md` §15); also choosing the frame's environment and placing a model's lights through the table (M41); also choosing the frame's tone and reading its exposure through the table (M42); also scalable text by content ID (M43); also M44's layouts, navigation, layers, the new widgets, editing, wrapping, distance text and motion; also M45's writes, each by grant: enabling input contexts, writing bindings, pointer capture, rumble, and audio outputs and their names; also M45's hardware check, once the owner has headphones: a chosen output unplugged mid-music |
-| M49 | 3D in Lua | The script host's binding over v6 to v9; also several script modules with imports, and Lua bindings for input, UI, collision, audio (M30's music among it) and networking |
+| M48 | Public API v9 | Publishes what M27–M47 built, with a granted camera write, per-mod quotas and jobs for native mods; also pointer capture by grant, frame-callback drawing, `render3d_stats`, hull and mesh shapes and contacts for mod bodies, the zero-cone light relaxation, per-mod tables and policy, what a mod may learn about its host, and M30's music: the mixer's clock, scheduled starts, fades and `audio.Music`; also M31's mix: the listener, positions and occlusion, buses and their effects, priorities and start offsets; also M32's navigation: a mesh built from a recipe, and `locate`; also M33's paths, crowds, areas and `nav.Report`; also M34's animation: `foundry:animator` on mod entities, event subscription and skinned instances; also M35's machines, parameters and layers; also M36's blend spaces, feet and aim chains, placed on what the host's world answers through M25's queries; also M37's moving bodies and pushing, surfaces and one-sided faces in hits, shape sweeps, body scale and the world's up; also M38's hulls by content ID and `physics3d.Report`; also mod lights that cast shadows, and a light's source radius (`shadows-local.md` §15); also choosing the frame's environment and placing a model's lights through the table (M41); also choosing the frame's tone and reading its exposure through the table (M42); also scalable text by content ID (M43); also M44's layouts, navigation, layers, the new widgets, editing, wrapping, distance text and motion; also M45's writes, each by grant: enabling input contexts, writing bindings, pointer capture, rumble, and audio outputs and their names; also M45's hardware check, once the owner has headphones: a chosen output unplugged mid-music; also M46's string tables, locales and the language choice through the table |
+| M49 | 3D in Lua | The script host's binding over v6 to v9; also several script modules with imports, and Lua bindings for input, UI, collision, audio (M30's music among it) and networking; also string tables and formatted messages in Lua (M46) |
 | M50 | The second 3D sample | A game slice built only from the above, played by someone who did not build it; also a third-person body, a save game, the mod screen and profiles, and the sample published as a labelled pre-release |
 
 ### Phase 7 — Dynamics and worlds (M51–M68)
@@ -1334,7 +1334,7 @@ Every tool stays a client of the public API (I4). Ends with the whole product re
 
 | # | Milestone | Intent |
 | --- | --- | --- |
-| M103 | Prefabs | Nested, overridable scenes as content; also a hierarchy authored in content, `@patch`/`@remove` and per-instance overrides, and an engine "draws this model" component, and one that carries a particle emitter on an entity |
+| M103 | Prefabs | Nested, overridable scenes as content; also a hierarchy authored in content, `@patch`/`@remove` and per-instance overrides, and an engine "draws this model" component, and one that carries a particle emitter on an entity; also changing one message of another package's string table by `@patch`, instead of replacing the table whole (M46) |
 | M104 | Scene editor I | A 3D viewport, selection and gizmos; also docking, multiple windows, tables, a colour picker, plots and drag-and-drop; also editor-wide undo (M44) |
 | M105 | Scene editor II | Placement, hierarchy editing and saving scenes; also a child index, and editing poses |
 | M106 | Scene editor III | 2D scenes and tile maps; also the tile grid out of `render2d` into its own module, the 2D layer's depth type, and particles drawn by `render2d` |
@@ -1345,7 +1345,7 @@ Every tool stays a client of the public API (I4). Ends with the whole product re
 | M111 | Animation editor | Clip preview and state-machine editing |
 | M112 | Sequencer | Timelines and cinematics |
 | M113 | World tools | Terrain, foliage and voxel editing |
-| M114 | UI editor | Laying out M44's game UI |
+| M114 | UI editor | Laying out M44's game UI; also the editor's own words in string tables (M46) |
 | M115 | Import breadth I | More model formats; each is a license and dependency decision; also stable names for generated meshes and textures |
 | M116 | Import breadth II | More image formats, including HDR, and `foundry:environment`'s HDR `image` source (M41) |
 | M117 | Video | Video playback |
@@ -1383,9 +1383,9 @@ More players, more languages, more machines. Ends in 1.0.
 | M142 | Web I | A WebGPU backend |
 | M143 | Web II | The browser runtime: storage, audio and input |
 | M144 | VR and XR | Head-mounted displays through OpenXR; also HRTF and binaural rendering with front–back cues, for a tracked head (M31); also UI depth-tested in the 3D world (M44) |
-| M145 | Text II | Complex shaping, right-to-left text and input methods; also IME preedit; also CFF/CFF2, variable and colour fonts and ligatures (M43); also justified and bidirectional text, dictionary hyphenation and breaking without spaces (M44) |
-| M146 | Accessibility | Screen-reader hooks, subtitles, colour-blind modes and full remapping; also reading the UI's focus list aloud (M44); also hold-or-toggle per action, chords, remapping unknown joysticks with mapping strings, wheels and flight sticks, gyro aiming, touchpads and light bars (M45) |
-| M147 | Services | Crash reporting, opt-in telemetry and store integration behind a host interface; also a crash dump of the log ring, and storefront signing |
+| M145 | Text II | Complex shaping, right-to-left text and input methods; also IME preedit; also CFF/CFF2, variable and colour fonts and ligatures (M43); also justified and bidirectional text, dictionary hyphenation and breaking without spaces (M44); also shaping, right-to-left and lines without spaces for string tables' languages (M46) |
+| M146 | Accessibility | Screen-reader hooks, subtitles, colour-blind modes and full remapping; also reading the UI's focus list aloud (M44); also hold-or-toggle per action, chords, remapping unknown joysticks with mapping strings, wheels and flight sticks, gyro aiming, touchpads and light bars (M45); also speech, subtitle timing and audio per language (M46) |
+| M147 | Services | Crash reporting, opt-in telemetry and store integration behind a host interface; also a crash dump of the log ring, and storefront signing; also date, time and currency formatting, compact numbers, secondary grouping and a locale's own percent pattern (M46) |
 | M148 | Hardening II | Fuzzing every format, performance regression gates, long soaks and a security review; also process isolation for scripts and native code, and anti-cheat claims |
 | M149 | Foundry 1.0 | A complete game shipped by someone else on every supported platform, and the stability promise written down |
 

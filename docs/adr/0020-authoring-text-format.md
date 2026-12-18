@@ -66,7 +66,9 @@ list. Fewer characters to get wrong, and every diff stays line-oriented.
 floats; a float is written with a decimal point or an exponent, so `1` and `1.0` are
 different tokens with different types; strings are double-quoted with a small, fixed escape
 set. The ambiguity ADR-0006 objected to in JSON is designed out rather than documented
-around.
+around. *(2026-12-18, M46: [ADR-0101](0101-fdt-text-blocks.md) adds text blocks, a multi-line
+form of the same string with the same escapes. A one-line string is unchanged, and a literal
+newline in one is still refused.)*
 
 **The format is not a programming language.** No expressions, no arithmetic, no conditionals,
 no variables, no string interpolation. `fpack` is a compiler, not an interpreter, and content

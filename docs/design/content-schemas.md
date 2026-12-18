@@ -303,6 +303,8 @@ after the opening delimiter, a line indented too little and a missing closing de
 refused at their line. The formatter moves a block whole, one level inside the line that opens
 it; the emitter writes a newline-bearing string on a line of its own as one; `splice` writes a
 string back in the form it was written. `.fpk` does not change: a string is bytes either way.
+*(2026-12-18, M46 closed: as built in Step 1. The court's `strings.fdt` writes its messages as
+ordinary strings, and the external editor's grammar knows both forms.)*
 
 ### 4.4 Directives
 

@@ -1,6 +1,6 @@
 # Design: M46 — Localization: string tables, plural rules, locale selection, fallback fonts and multi-line strings
 
-**Status:** Accepted 2026-12-06, §13 as written (the owner: "begin adr for next step"). Steps 1 to 8 are done; Step 9, the close, is next.
+**Status:** Accepted 2026-12-06, §13 as written (the owner: "begin adr for next step"). **Complete 2026-12-18 (tag `m46`).** All nine steps are done.
 **Date:** 2026-11-21
 **Baseline:** `6b845bc`. M0–M44 are complete (tag `m44`). M45 is open, but only for items the
 owner holds: its Step 10 Linux runs and its headphone unplug. Its Step 11 records are done, and
@@ -1134,3 +1134,49 @@ run, naming `output`, cut by 53.0 points.
 - the four samples' headless runs;
 - `court-test` 109/111 and `integration-test` 182/190 on Metal;
 - `editor-workflow` and `editor-smoke`.
+
+## Resolution — Step 9, the close (2026-12-18)
+
+**The discrepancies, each answered by a dated note:**
+- **`content-schemas.md` §4.3:** text blocks as built, and the multi-line question, answered in
+  Step 1.
+- **ADR-0020:** ADR-0101 adds text blocks, a multi-line form of the same string. A one-line
+  string and its escapes are unchanged.
+- **`game-ui.md` §9.4:** the third form is `foundry:ui_layout` v2's `#key`, and the court's
+  words are tables.
+- **`text.md` §14:** fallback fonts, done by ADR-0100.
+- **`playable3d.md` §5.5:** `court:text` is gone, and the court's words are `court:strings`
+  tables.
+
+**Records:**
+- ADR-0099 to ADR-0101 are marked implemented, and so are their `CLAUDE.md` §4.1 rows.
+- `CLAUDE.md` §4.3 gains `locale` at L2, on `core` and `data` alone, and `app`'s live choice.
+  `author`'s grant of `locale` is listed, with its reason. The court's grants already named it
+  (Step 7).
+- §4.5 lists `input/` and `locale/`, and §9's row names M46 done.
+
+**The roadmap:**
+- M46 is marked complete. The head's "M0–M33 are done" now reads M0–M46, and M45's parked note
+  says it closed.
+- Each of §1's exclusions joined its owner's row:
+  - M48: string tables, locales and the language choice through the table;
+  - M49: string tables and messages in Lua;
+  - M103: `@patch` of one message;
+  - M114: the editor's own words;
+  - M145: shaping, right-to-left and lines without spaces;
+  - M146: speech, subtitle timing and audio per language;
+  - M147: date, time, currency and compact numbers, secondary grouping, and a locale's percent
+    pattern.
+
+**Indexes and state:** the design index names M46 complete. `AGENTS.md`'s M46 runs were written
+in Steps 7 and 8, and `PROJECT_STATE.md` is current.
+
+**Cleanup:**
+- On the PC, `src\Foundry-m46` and `m46\` are deleted by exact path, the installs' read-only
+  ACLs reset first. No scheduled task remains.
+- The Mac's scratch from M46 is cleared.
+
+**Check:** `zig fmt`, `zig build check` and `fdt-check` pass on the closing tree. It changes only
+documents over Step 8's, whose full bar passed on the Mac and the PC.
+
+M46 is complete: tag `m46`.

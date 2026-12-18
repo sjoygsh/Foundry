@@ -230,9 +230,9 @@ fast-math. Bit-exactness across machines is explicitly *not* guaranteed (ADR-001
 | Rebinding | A player's rebinding is a preference file keyed by action content ID that replaces an action's bindings whole; never content; accepted 2026-11-15, implemented in M45 (2026-12-06) | [0088](docs/adr/0088-rebinding-is-a-preference-keyed-by-action.md) |
 | Gamepads and motion | Gamepads are positional devices in four fixed slots, unfiltered, +y up; captured mouse motion is the device's counts on every platform, its unit named in the snapshot; accepted 2026-11-15, implemented in M45 (2026-12-06) | [0089](docs/adr/0089-gamepads-are-positional-devices-in-fixed-slots.md) |
 | Public input | `FoundryApi_v8` publishes keyboard, mouse, gamepad and action state read-only, as the tick sees it; writes wait for M48's grants, and M48's table becomes v9; accepted 2026-11-15, implemented in M45 (2026-12-06) | [0090](docs/adr/0090-the-table-publishes-input-as-the-tick-sees-it.md) |
-| Strings | A string is a message in a `foundry:string_table` (one domain's messages in one locale, an ICU MessageFormat subset), found by domain and key and formatted for a locale whose CLDR plural rules, number symbols and fonts are a `foundry:locale` record; a new L2 `locale` module does both; presentation only, never simulation; the locale a preference applied live; accepted 2026-12-06 | [0099](docs/adr/0099-strings-are-content-tables-formatted-by-locale.md) |
-| Fallback fonts | A glyph the face lacks is drawn from the first font in the chain (the theme's face, then the locale's fonts) that has it; every font's glyphs share the pages; nothing is kerned across fonts; accepted 2026-12-06 | [0100](docs/adr/0100-fallback-fonts-are-chosen-per-glyph.md) |
-| Text blocks | `.fdt` gains a multi-line string, `"""` ending one line and `"""` starting the last, the closing delimiter's indentation stripped (Swift's and Java's rules); `.fpk` unchanged; accepted 2026-12-06, implemented in M46 Step 1 | [0101](docs/adr/0101-fdt-text-blocks.md) |
+| Strings | A string is a message in a `foundry:string_table` (one domain's messages in one locale, an ICU MessageFormat subset), found by domain and key and formatted for a locale whose CLDR plural rules, number symbols and fonts are a `foundry:locale` record; a new L2 `locale` module does both; presentation only, never simulation; the locale a preference applied live; accepted 2026-12-06, implemented in M46 (2026-12-18) | [0099](docs/adr/0099-strings-are-content-tables-formatted-by-locale.md) |
+| Fallback fonts | A glyph the face lacks is drawn from the first font in the chain (the theme's face, then the locale's fonts) that has it; every font's glyphs share the pages; nothing is kerned across fonts; accepted 2026-12-06, implemented in M46 (2026-12-18) | [0100](docs/adr/0100-fallback-fonts-are-chosen-per-glyph.md) |
+| Text blocks | `.fdt` gains a multi-line string, `"""` ending one line and `"""` starting the last, the closing delimiter's indentation stripped (Swift's and Java's rules); `.fpk` unchanged; accepted 2026-12-06, implemented in M46 (2026-12-18) | [0101](docs/adr/0101-fdt-text-blocks.md) |
 | Metal bridge | Thin Objective-C shim exposing a C API | [0012](docs/adr/0012-metal-objc-shim.md) |
 | Shaders | MSL now; shaders are assets with per-backend variants | [0015](docs/adr/0015-shader-strategy.md) |
 | Shader ownership | Engine-owned shaders embedded; content-owned shaders are assets | [0019](docs/adr/0019-builtin-versus-content-shaders.md) |
@@ -418,6 +418,13 @@ L2  input       -> core, data, platform.  Actions and contexts as content
                                 with a tick view that hands each edge to one step;
                                 a player's rebinding as a preference keyed by action
                                 (ADR-0087, ADR-0088, M45).
+L2  locale      -> core, data.  Languages and their words as content (`foundry:locale`,
+                                `foundry:string_table`): CLDR plural rules, an ICU
+                                MessageFormat subset, numbers in a locale's symbols,
+                                lookup chains with fallback to each domain's base, and
+                                the pseudo-locale. Presentation only, never simulation
+                                (ADR-0099, M46). No `platform`: the OS's preferred
+                                languages are read by `app`, which chooses.
 L2  net         -> core, platform.  M16's runtime channels, FNET wire codec and
                                 sessions — grants, admission, negotiation, allowlist,
                                 limits, deadlines, baselines, tick-admitted command
@@ -466,8 +473,10 @@ L3  audio       -> core, platform, asset. Mixer, voices, playback by content ID;
                                           priority, seeking and loop regions (ADR-0067,
                                           ADR-0068, M31).
 
-L4  app         -> all of the above.      Engine loop, subsystem lifecycle, config.
-L4  author      -> core, data, platform, asset, mod, scene, physics3d, input.
+L4  app         -> all of the above.      Engine loop, subsystem lifecycle, config;
+                                          the language chosen live from a preference,
+                                          then the OS's list (ADR-0099, M46).
+L4  author      -> core, data, platform, asset, mod, scene, physics3d, input, locale.
                 The one content-package compiler, the dependency packages a host grants,
                 and bounded source workspaces (ADR-0042). Since M37 it derives surfaces and
                 one-sided faces from glTF materials and compiles collision proxies (ADR-0076). Since M38
@@ -475,7 +484,9 @@ L4  author      -> core, data, platform, asset, mod, scene, physics3d, input.
                 to compile a hull import (ADR-0077, ADR-0078). Since M41 it imports glTF's lights and generates
                 missing tangents (ADR-0085, ADR-0086). Since M42 it compiles `.cube` tables into `.flut`
                 and refuses a bad tone or grade at its line (ADR-0093). Since M43 it compiles a `.ttf`
-                into `.ffnt`, flattening composites and baking `kern` and `GPOS` pairs (ADR-0094). Beside `app`, not inside it: a
+                into `.ffnt`, flattening composites and baking `kern` and `GPOS` pairs (ADR-0094). Since M46 it is granted
+                `locale`, to refuse a malformed message, rule or locale at its line, and a layout key whose base message
+                takes arguments (ADR-0099). Beside `app`, not inside it: a
                 tool that authors content is not the engine that runs it, and a game that
                 never opens a source file never builds it. No `rhi`, no `render2d`, no
                 `ui`, no `audio` — it reads text and writes packages, so a workspace
@@ -601,7 +612,7 @@ Foundry/
 
   engine/
     src/
-      core/  platform/  data/  physics2d/  physics3d/  anim/  particles/  nav/  ui/  rhi/  asset/  mod/  net/  render2d/  render3d/
+      core/  platform/  data/  physics2d/  physics3d/  anim/  particles/  nav/  ui/  rhi/  asset/  mod/  input/  locale/  net/  render2d/  render3d/
       scene/  audio/  app/  author/  debug/  abi/  script/
       rhi/backends/      null/  metal/ (Zig backend + Objective-C shim)  vulkan/
     tests/               Integration tests. Unit tests are colocated with source.
@@ -872,7 +883,7 @@ milestone named below is where `docs/ROADMAP.md` now places it.
 | Networking | **Done in M16** (2026-09-23) | Owner requires internet multiplayer. [networking.md](docs/design/networking.md) and accepted ADR-0044/0045 fix the initial architecture. Mbed TLS and FNET wire v1 are qualified/frozen, authenticated streams exist, sessions admit peers, and active peers exchange tick-admitted commands and complete state, published as `FoundryApi_v5`; the sandbox connects through it alone (Step 6) and holds against hostile peers and the controlled envelope (Step 7); desktops, the public internet and the external consumer are proven (Step 8, [networking guide](docs/modding/networking.md)). What it deliberately left out — relays, NAT traversal, accounts, prediction, lockstep, IPv6 — is networking.md §11's, and each is its own decision. |
 | Certified releases (Developer ID, notarization, Windows code signing) | **M150, the last milestone** (ADR-0060, re-dating ADR-0047) | M17 publishes unsigned, labelled GitHub pre-releases instead. When due, use the implemented Developer ID/notary path and verify the exact quarantined download on a genuinely clean recipient Mac; add Windows signing. No membership is bought before then. |
 | Linux runtime support | **Done in M18** (2026-09-27) | Removed from M13 by ADR-0039; headless servers proven in M16.5 (ADR-0046). The desktop is a runtime claim on one Intel Arc/Mesa machine, under Xorg, sway and GNOME, with its limits in [linux-desktop.md](docs/design/linux-desktop.md). In M26 a person played the 3D court there under GNOME, on an Ubuntu 26.04 rebuilt from the kit. No Linux release artifact exists; that is M137's. |
-| Everything the design documents deferred | **Scheduled** (2026-10-02, ADR-0060); **owned** (2026-10-17, rule 17); **M27 done** (2026-10-18, tag `m27`); **M28 done** (2026-10-23, tag `m28`); **M29 done** (2026-10-24, tag `m29`); **M30 done** (2026-10-27, tag `m30`); **M31 done** (2026-10-27, tag `m31`); **M32 done** (2026-10-29, tag `m32`); **M33 done** (2026-10-31, tag `m33`); **M34 done** (2026-11-06, tag `m34`); **M35 done** (2026-11-06, tag `m35`); **M36 done** (2026-11-09, tag `m36`); **M37 done** (2026-11-09, tag `m37`); **M38 done** (2026-11-11, tag `m38`); **M39 done** (2026-11-14, tag `m39`); **M40 done** (2026-11-15, tag `m40`); **M41 done** (2026-11-17, tag `m41`); **M42 done** (2026-11-18, tag `m42`); **M43 done** (2026-11-19, tag `m43`); **M44 done** (2026-11-20, tag `m44`); **M45 done** (2026-12-06, tag `m45`) | M27–M149 in `docs/ROADMAP.md`: the game toolkit, dynamics and worlds, the renderer's upper tier, tools, and reach. Each item names its milestone in the roadmap's intent column; what belonged to M0–M25's own work was finished in M26 (Steps 8–11). Each item's recorded trigger no longer decides whether it is built; it still decides its shape and budget. A milestone is designed only when its turn comes. |
+| Everything the design documents deferred | **Scheduled** (2026-10-02, ADR-0060); **owned** (2026-10-17, rule 17); **M27 done** (2026-10-18, tag `m27`); **M28 done** (2026-10-23, tag `m28`); **M29 done** (2026-10-24, tag `m29`); **M30 done** (2026-10-27, tag `m30`); **M31 done** (2026-10-27, tag `m31`); **M32 done** (2026-10-29, tag `m32`); **M33 done** (2026-10-31, tag `m33`); **M34 done** (2026-11-06, tag `m34`); **M35 done** (2026-11-06, tag `m35`); **M36 done** (2026-11-09, tag `m36`); **M37 done** (2026-11-09, tag `m37`); **M38 done** (2026-11-11, tag `m38`); **M39 done** (2026-11-14, tag `m39`); **M40 done** (2026-11-15, tag `m40`); **M41 done** (2026-11-17, tag `m41`); **M42 done** (2026-11-18, tag `m42`); **M43 done** (2026-11-19, tag `m43`); **M44 done** (2026-11-20, tag `m44`); **M45 done** (2026-12-06, tag `m45`); **M46 done** (2026-12-18, tag `m46`) | M27–M149 in `docs/ROADMAP.md`: the game toolkit, dynamics and worlds, the renderer's upper tier, tools, and reach. Each item names its milestone in the roadmap's intent column; what belonged to M0–M25's own work was finished in M26 (Steps 8–11). Each item's recorded trigger no longer decides whether it is built; it still decides its shape and budget. A milestone is designed only when its turn comes. |
 | 3D | **Decided** (2026-09-27); **M19 done** (2026-09-27, tag `m19`); **M20 done** (2026-09-29, tag `m20`); **M21 done** (2026-09-29, tag `m21`); **M22 done** (2026-09-30, tag `m22`); **M23 done** (2026-10-01, tag `m23`); **M24 done** (2026-10-01, tag `m24`); **M25 done** (2026-10-02, tag `m25`); **M26 done** (2026-10-18, tag `m26`) | [3d.md](docs/design/3d.md) and ADR-0048 to ADR-0059: conventions, fixed vertex slots, engine shading models per backend, the engine-declared hierarchy, collision without dynamics, forward rendering, assets kept apart from the renderer, photometric lighting with pre-exposure and Neutral, compiled collision geometry copied into physics, and skeletal animation sampled in `anim` and skinned on the CPU. M22's lit room is changed by a content-only mod. M23's [collision design](docs/design/collision3d.md) is implemented: a character walks that room and a course on Metal and Windows/Vulkan. M24's [animation design](docs/design/animation3d.md) is implemented (ADR-0058): a glTF character, skinned on the CPU with no shader variant, patrols the room on both. M25's [public 3D design](docs/design/public3d.md) is implemented (ADR-0059): `FoundryApi_v6` is frozen, a content mod and a consented C99 mod add lit, solid objects to that room on both, and [the 3D modding guide](docs/modding/3d.md) is written from a mod built outside the repository. M26's [playable sample](docs/design/playable3d.md), `samples/court`, was played from a relocated install by a person on macOS/Metal, Windows/Vulkan and Linux/Vulkan (a freshly provisioned Ubuntu), adding only pointer capture to the engine for it; by rule 17 it also finished M19–M25's own leftovers. M27–M149 follow (ADR-0060). Linux is a reproducible target, not a kept machine: it runs when a milestone changes something Linux-specific (3d.md §10.2). What 3d.md §11, light.md §14, collision3d.md §15, animation3d.md §14, public3d.md §14 and playable3d.md §13 set aside each names its milestone. |
 
 **Out of scope indefinitely, not constraining the initial architecture:** consoles, iOS,
