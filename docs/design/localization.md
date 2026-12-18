@@ -1,6 +1,6 @@
 # Design: M46 — Localization: string tables, plural rules, locale selection, fallback fonts and multi-line strings
 
-**Status:** Accepted 2026-12-06, §13 as written (the owner: "begin adr for next step"). Steps 1 to 4 are done; Step 5 is next.
+**Status:** Accepted 2026-12-06, §13 as written (the owner: "begin adr for next step"). Steps 1 to 5 are done; Step 6 is next.
 **Date:** 2026-11-21
 **Baseline:** `6b845bc`. M0–M44 are complete (tag `m44`). M45 is open, but only for items the
 owner holds: its Step 10 Linux runs and its headphone unplug. Its Step 11 records are done, and
@@ -809,3 +809,86 @@ keeps one. A line of nothing but blanks is an empty line, whatever its indentati
 
 The warning's wording changed after the bar (it now names the record); `zig fmt`, `app-test`
 and `check` were run again on that.
+
+## Resolution — Step 5, fallback fonts (2026-12-18)
+
+**What was built:**
+- **In `render2d`:**
+  - `Fonts`, a face's chain: its own font, then up to `max_fallbacks` (4) more. `pick` asks
+    the first font, and the fallbacks only on a miss.
+  - `FaceLayout`, `measureFace` and `faceLineAt` take a `Fonts` (`Fonts.one` for one font), so
+    measuring, breaking and drawing are still one walk.
+  - `FacePlacement.font` says which font in the chain a glyph is from.
+  - `Face.fallbacks`, borrowed asset handles, and `resolveFace`, which resolves the whole
+    chain. `drawFaceText` draws each glyph from its own font's pages, keyed by that font's
+    handle as before.
+- **In `app`:**
+  - `UiFace` measures, breaks and draws through `face.fallbacks`; its line height stays the
+    face's.
+  - `Theme.useFallbacks` acquires a list of `foundry:font` IDs, points the face at them, and
+    releases the fonts held before. `deinit` releases them too.
+  - `Engine.localeFonts` is the chosen language's `fonts`. It is empty when no language is
+    chosen, or for the pseudo-locale.
+- **`asset.sfnt_fixture.georgian()`:** a test font with its own em (2048 units), taller metrics,
+  a wide 'A' and two Georgian letters, ა at glyph 2 and a tall ბ.
+
+**Where the design was sharpened:**
+- **Kerning is decided by the font, not the glyph index.** Two glyphs are kerned only when both
+  come from one font. Indices collide across fonts, so a pair looked up by index alone would
+  kern a face's 'A' against a fallback's ა. The fixture puts ა at the index the face kerns,
+  and the test catches exactly that.
+- **Each font is scaled by its own em** to the face's pixel size, for its advance, kerning and
+  coverage. The glyph pages already rasterize each font at its own em.
+- **The chain holds the face's font and up to four fallbacks.** That matches
+  `foundry:locale`'s four fonts, and a compile-time check in `app` keeps the two in step. Any
+  past four are not asked.
+- **A fallback that does not resolve is skipped,** as a missing glyph is. When the face's own
+  font does not resolve, nothing draws, as before.
+- **U+FFFD (a malformed byte):** if a fallback has the glyph, it draws it; otherwise the face's
+  `.notdef` is drawn.
+- **Who holds the fonts:** the theme, as it holds its face's font. The engine only names them.
+  A host calls `useFallbacks(engine.localeFonts())` after resolving a theme and whenever the
+  string generation moves. The court does this in Step 7, which brings the first language
+  with fonts (`kartuli`).
+- **Only the chosen language's own fonts are used,** not its parents'. A `pt-BR` that wants
+  `pt`'s fonts names them itself.
+- **The test font is synthetic.** DejaVu Sans and its licence entry arrive with `kartuli` in
+  Step 7, as §6.4 and decision 17 place them.
+- **The budget is measured in Step 7.** §11.2's budgets are ReleaseSafe and paced, which is
+  how M44 measured text, so the two-font Latin measure is timed in the running court beside
+  the HUD's lines. On a hit in the face, the walk does only one more comparison per glyph.
+
+**Tests:**
+- **In `text.zig`:** a glyph the face lacks comes from the fallback at its own em, on the
+  face's baseline. 'A' stays the face's even though the fallback has one. A codepoint no font
+  has draws the face's `.notdef`. A fallback's own pair kerns, and no pair kerns across fonts.
+  A mixed line measures exactly as it draws, on the face's line height, and wraps by the same
+  rule. Only four fallbacks are asked.
+- **`renderer.zig`, the frame:** "Kაaბ1" in Go Regular with the fixture as its fallback, at 20
+  px. The pages hold the fallback's two glyphs under its own handle and no `.notdef`; the ink
+  is inside the measured width; each Georgian glyph's middle is fully lit. The frame is pinned
+  on Metal (`0xc7c316ff267c86dd`), and its one channel is kept in
+  `testdata/fallback_frame.gray`, so Step 8 can hold Vulkan within 3/255 of it.
+- **`engine/tests/ui_theme.zig`:** a face theme given a missing font, a texture and the Georgian
+  font skips the first two and uses the third. The kernel's measure is the chain's walk; the
+  line height stays the face's. The fallback's glyph is in the pages under its handle. An empty
+  list returns the face to itself.
+
+**Guards broken and seen to fail:**
+- **Kerning across fonts:** failed the kerning, first-fallback and mixed-line tests, and the
+  theme's.
+- **The four-fallback limit:** failed its test.
+- **Drawing from the face's pages instead of the glyph's own font:** the frame test stopped on
+  the placement assertion.
+- **A fallback scaled by the face's em:** failed the three text tests and the theme's. The
+  frame did not notice, because Go Regular and the fixture both have a 2048-unit em.
+- **`useFallbacks` not pointing the face at its fonts:** failed the theme test.
+
+**Bar:** null 3,493/3,503 (ten skips) and Metal 3,508/3,529 (21 skips). These also pass:
+- `zig fmt`, all four `check` variants and `fdt-check`;
+- the four samples' headless runs;
+- `court-test` 104/106 and `integration-test` 182/190 on Metal;
+- `editor-workflow` and `editor-smoke`.
+
+`zig fmt` first failed on the new fixture's alignment; that was whitespace only, and it passes
+now.

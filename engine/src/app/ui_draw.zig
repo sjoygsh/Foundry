@@ -103,6 +103,9 @@ pub const Face = struct {
     /// The registry the font is resolved in, on every measure and draw, so a reloaded font is
     /// the one used.
     assets: *asset.Registry,
+    /// `face.fallbacks` are the fonts a glyph the face lacks is drawn from (ADR-0100): the
+    /// chosen language's, borrowed, and set again when the language changes
+    /// (`Theme.useFallbacks`).
     face: render2d.Face,
     pixel_scale: f32 = 1,
     /// In points, unscaled, as `Bitmap`'s are.
@@ -113,6 +116,7 @@ pub const Face = struct {
     /// uses. A font that does not resolve measures zero and has no line height, and draws
     /// nothing.
     pub fn metrics(self: *const Face) ui.FontMetrics {
+        // The first font's alone: a line of mixed scripts keeps the face's height (ADR-0100).
         const line_height = if (render2d.resolveFont(self.assets, self.face.font)) |font|
             render2d.text.FaceMetrics.of(font.font, self.face.pixel_size).line_height / self.pixel_scale
         else
@@ -136,7 +140,7 @@ pub const Face = struct {
         const pixels = std.math.clamp(@round(want), @as(f32, @floatFromInt(render2d.glyphs.min_pixel_size)), @as(f32, @floatFromInt(render2d.glyphs.max_pixel_size)));
         const magnify = if (pixels == @round(want)) 1 else want / pixels;
         return .{
-            .face = .{ .font = self.face.font, .pixel_size = @intFromFloat(pixels) },
+            .face = .{ .font = self.face.font, .pixel_size = @intFromFloat(pixels), .fallbacks = self.face.fallbacks },
             .options = .{
                 .position = position,
                 .scale = magnify / self.pixel_scale,
@@ -153,19 +157,19 @@ pub const Face = struct {
 
     fn lineThrough(context: *const anyopaque, text: []const u8, start: usize, scale: f32, width: f32) ui.LineBreak {
         const self: *const Face = @ptrCast(@alignCast(context));
-        const font = render2d.resolveFont(self.assets, self.face.font) orelse return .{ .end = text.len, .next = text.len };
+        const fonts = render2d.resolveFace(self.assets, self.face) orelse return .{ .end = text.len, .next = text.len };
         var placed = self.at(.zero, scale);
         placed.options.wrap_width = width;
-        const line = render2d.faceLineAt(font.font, placed.face, text, start, placed.options);
+        const line = render2d.faceLineAt(fonts.fonts(), placed.face, text, start, placed.options);
         return .{ .end = line.end, .next = line.next };
     }
 
     fn measureThrough(context: *const anyopaque, text: []const u8, scale: f32, wrap: ui.Wrap) core.math.Vec2 {
         const self: *const Face = @ptrCast(@alignCast(context));
-        const font = render2d.resolveFont(self.assets, self.face.font) orelse return .zero;
+        const fonts = render2d.resolveFace(self.assets, self.face) orelse return .zero;
         var placed = self.at(.zero, scale);
         wrapInto(&placed.options, wrap);
-        return render2d.measureFace(font.font, placed.face, text, placed.options);
+        return render2d.measureFace(fonts.fonts(), placed.face, text, placed.options);
     }
 };
 

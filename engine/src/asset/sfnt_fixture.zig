@@ -71,6 +71,44 @@ pub fn basic() Spec {
     return .{ .glyphs = &basic_glyphs, .cmap = &basic_map, .long_metrics = 3 };
 }
 
+const georgian_square = [_]font.Point{
+    .{ .x = 100, .y = 0, .on_curve = true },    .{ .x = 900, .y = 0, .on_curve = true },
+    .{ .x = 900, .y = 1000, .on_curve = true }, .{ .x = 100, .y = 1000, .on_curve = true },
+};
+const georgian_bar = [_]font.Point{
+    .{ .x = 100, .y = 0, .on_curve = true },    .{ .x = 400, .y = 0, .on_curve = true },
+    .{ .x = 400, .y = 1400, .on_curve = true }, .{ .x = 100, .y = 1400, .on_curve = true },
+};
+const georgian_glyphs = [_]Glyph{
+    .{ .advance = 1024, .lsb = 100, .contours = &.{&georgian_square} },
+    // An 'A' far wider than a face's, which a chain must never draw while the face has one.
+    .{ .advance = 2000, .lsb = 100, .contours = &.{&georgian_square} },
+    // U+10D0 is glyph 2, the index `basic()` kerned would pair with itself, so a pair looked up
+    // in the wrong font would move it.
+    .{ .advance = 1024, .lsb = 100, .contours = &.{&georgian_square} },
+    // U+10D1 is a bar taller than the face's ascender, reaching past its line.
+    .{ .advance = 1024, .lsb = 100, .contours = &.{&georgian_bar} },
+};
+const georgian_map = [_]font.MapEntry{
+    .{ .codepoint = 'A', .glyph = 1 },
+    .{ .codepoint = 0x10D0, .glyph = 2 },
+    .{ .codepoint = 0x10D1, .glyph = 3 },
+};
+
+/// A fallback font for chains (`localization.md` §7): 2048 units an em, ascender 1900 and
+/// descender −500, a wide 'A', a square ა (U+10D0, glyph 2) and a tall bar ბ (U+10D1), and
+/// "აა" kerned by −205 units.
+pub fn georgian() Spec {
+    return .{
+        .units_per_em = 2048,
+        .ascender = 1900,
+        .descender = -500,
+        .glyphs = &georgian_glyphs,
+        .cmap = &georgian_map,
+        .kern = &.{.{ .left = 2, .right = 2, .adjust = -205 }},
+    };
+}
+
 const Bytes = struct {
     list: std.ArrayList(u8) = .empty,
     gpa: Allocator,

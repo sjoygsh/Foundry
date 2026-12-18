@@ -63,9 +63,9 @@ const Fonts = struct {
 fn pair(font: *const asset.font.Font, face: render2d.Face, text: []const u8) struct { kern: i16, width: f32, apart: f32 } {
     const left = font.glyphFor(text[0]);
     const right = font.glyphFor(text[1]);
-    const together = render2d.measureFace(font, face, text, .{ .position = .zero }).x;
-    const one = render2d.measureFace(font, face, text[0..1], .{ .position = .zero }).x;
-    const two = render2d.measureFace(font, face, text[1..2], .{ .position = .zero }).x;
+    const together = render2d.measureFace(.one(font), face, text, .{ .position = .zero }).x;
+    const one = render2d.measureFace(.one(font), face, text[0..1], .{ .position = .zero }).x;
+    const two = render2d.measureFace(.one(font), face, text[1..2], .{ .position = .zero }).x;
     return .{ .kern = font.kerning(left, right), .width = together, .apart = one + two };
 }
 
@@ -93,7 +93,7 @@ test "court: the theme names the court's own font, and serif replaces it with no
         const face: render2d.Face = .{ .font = handle, .pixel_size = 14 };
         // Every character the court's text record uses is in either font.
         for ("The Court of Lamps, 0123456789: beacons lit, Esc pause.") |c| try t.expect(font.glyphFor(c) != 0);
-        widths[i] = render2d.measureFace(font, face, "The Court of Lamps", .{ .position = .zero }).x;
+        widths[i] = render2d.measureFace(.one(font), face, "The Court of Lamps", .{ .position = .zero }).x;
         for ([_][]const u8{ "AV", "To", "Wa" }) |text| {
             // At 64 pixels, where a pair's kerning is several pixels and not lost to the
             // whole-pixel origins a measurement rounds to.

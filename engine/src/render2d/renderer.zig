@@ -421,6 +421,42 @@ pub fn resolveFont(assets: *asset.Registry, handle: asset.AssetHandle) ?glyphs_m
     };
 }
 
+/// A face's fonts, resolved for one measure or draw: the face's own, then each fallback that
+/// resolves, in order, at most `text.max_fallbacks` of them (`localization.md` §7). A fallback
+/// that is stale or not a loaded font is skipped, as a missing glyph would be.
+pub const ResolvedFace = struct {
+    refs: [1 + text_mod.max_fallbacks]glyphs_mod.FontRef = undefined,
+    fonts_buffer: [1 + text_mod.max_fallbacks]*const asset.font.Font = undefined,
+    len: u8 = 0,
+
+    /// The chain the walk takes: its indices are `refs`'.
+    pub fn fonts(self: *const ResolvedFace) text_mod.Fonts {
+        return .{ .first = self.fonts_buffer[0], .fallbacks = self.fonts_buffer[1..self.len] };
+    }
+
+    /// The face's own font.
+    pub fn first(self: *const ResolvedFace) glyphs_mod.FontRef {
+        return self.refs[0];
+    }
+
+    fn add(self: *ResolvedFace, ref: glyphs_mod.FontRef) void {
+        self.refs[self.len] = ref;
+        self.fonts_buffer[self.len] = ref.font;
+        self.len += 1;
+    }
+};
+
+/// The fonts behind `face`, or null when its own font does not resolve (`resolveFont`).
+pub fn resolveFace(assets: *asset.Registry, face: text_mod.Face) ?ResolvedFace {
+    var out: ResolvedFace = .{};
+    out.add(resolveFont(assets, face.font) orelse return null);
+    for (face.fallbacks) |handle| {
+        if (out.len == out.refs.len) break;
+        out.add(resolveFont(assets, handle) orelse continue);
+    }
+    return out;
+}
+
 const GlyphStaging = struct {
     buffer: rhi.BufferHandle = .none,
     size: u64 = 0,
@@ -1280,6 +1316,9 @@ pub const Renderer = struct {
     /// advances and draws nothing, and a glyph the pages had to drop this frame is skipped
     /// and counted (`Stats.glyphs_dropped`).
     ///
+    /// A codepoint the face's font lacks is drawn from the first of `face.fallbacks` that has
+    /// it (ADR-0100), each font's glyphs keyed in the pages by its own handle.
+    ///
     /// The bytes are untrusted and are never asserted on, as for `drawText`.
     pub fn drawFaceText(
         self: *Self,
@@ -1289,13 +1328,13 @@ pub const Renderer = struct {
         options: TextOptions,
     ) Error!void {
         if (!self.recording) return error.NotRecording;
-        const font = resolveFont(assets, face.font) orelse return error.InvalidFont;
-        return self.drawGlyphs(font, face.pixel_size, string, options);
+        const fonts = resolveFace(assets, face) orelse return error.InvalidFont;
+        return self.drawGlyphs(&fonts, face.pixel_size, string, options);
     }
 
     /// `drawFaceText` once its font is resolved: what the unit tests drive, since `render2d`
     /// is not granted the modules a registry needs.
-    fn drawGlyphs(self: *Self, font: glyphs_mod.FontRef, pixel_size: u16, string: []const u8, options: TextOptions) Error!void {
+    fn drawGlyphs(self: *Self, fonts: *const ResolvedFace, pixel_size: u16, string: []const u8, options: TextOptions) Error!void {
         if (!self.recording) return error.NotRecording;
         // Before any glyph, so a refused string draws nothing rather than part of itself.
         if (pixel_size < glyphs_mod.min_pixel_size or pixel_size > glyphs_mod.max_pixel_size) return error.InvalidPixelSize;
@@ -1309,9 +1348,10 @@ pub const Renderer = struct {
             .up => -1,
             .down => 1,
         };
-        var layout: text_mod.FaceLayout = .initIn(font.font, pixel_size, string, options, y_axis);
+        var layout: text_mod.FaceLayout = .initIn(fonts.fonts(), pixel_size, string, options, y_axis);
         while (layout.next()) |placed| {
             if (placed.placement.texels() == 0) continue;
+            const font = fonts.refs[placed.font];
             const entry = (if (distance)
                 try self.glyphDistance(font, placed.glyph)
             else
@@ -2891,6 +2931,12 @@ const GlyphTestFont = struct {
     fn ref(self: *const GlyphTestFont) glyphs_mod.FontRef {
         return .{ .id = 1, .revision = 0, .font = &self.font };
     }
+
+    fn chain(self: *const GlyphTestFont) ResolvedFace {
+        var out: ResolvedFace = .{};
+        out.add(self.ref());
+        return out;
+    }
 };
 
 test "glyph pages are made on first need, upload only what changed, and read back as their shadow" {
@@ -2997,18 +3043,18 @@ test "scalable text is drawn by the glyph pipeline, one batch a run, and a sprit
     defer fx.deinit();
     const r = &fx.renderer;
 
-    try testing.expectError(error.NotRecording, r.drawGlyphs(font.ref(), 20, "A", .{ .position = .init(0, 0) }));
+    try testing.expectError(error.NotRecording, r.drawGlyphs(&font.chain(), 20, "A", .{ .position = .init(0, 0) }));
     try r.begin(fx.view());
     // Refused before any glyph: nothing is added and no page is made.
-    try testing.expectError(error.InvalidPixelSize, r.drawGlyphs(font.ref(), 3, "A", .{ .position = .init(0, 0) }));
-    try testing.expectError(error.InvalidPixelSize, r.drawGlyphs(font.ref(), 257, "A", .{ .position = .init(0, 0) }));
+    try testing.expectError(error.InvalidPixelSize, r.drawGlyphs(&font.chain(), 3, "A", .{ .position = .init(0, 0) }));
+    try testing.expectError(error.InvalidPixelSize, r.drawGlyphs(&font.chain(), 257, "A", .{ .position = .init(0, 0) }));
     try testing.expectEqual(@as(u32, 0), r.batcher.count());
     try testing.expect(r.glyph_pages == null);
 
-    try r.drawGlyphs(font.ref(), 20, "AA A", .{ .position = .init(0, 0) });
+    try r.drawGlyphs(&font.chain(), 20, "AA A", .{ .position = .init(0, 0) });
     try r.drawSprite(fx.sprite(fx.texture, 0, .alpha));
-    try r.drawGlyphs(font.ref(), 20, "B", .{ .position = .init(0, 0), .blend = .additive });
-    try r.drawGlyphs(font.ref(), 20, "C", .{ .position = .init(0, 0), .blend = .additive });
+    try r.drawGlyphs(&font.chain(), 20, "B", .{ .position = .init(0, 0), .blend = .additive });
+    try r.drawGlyphs(&font.chain(), 20, "C", .{ .position = .init(0, 0), .blend = .additive });
     // A space draws nothing, so three glyphs, then the sprite, then two more glyphs.
     try testing.expectEqual(@as(u32, 6), r.batcher.count());
     try drawFrame(fx.device, r);
@@ -3030,7 +3076,7 @@ test "scalable text is drawn by the glyph pipeline, one batch a run, and a sprit
 
     // Each glyph's quad is the layout's placement, and its page coordinates are the cache's:
     // the page in the whole part of `u`, the cell inside it.
-    var layout: text_mod.FaceLayout = .initIn(&font.font, 20, "AA A", .{ .position = .init(0, 0) }, .up);
+    var layout: text_mod.FaceLayout = .initIn(.one(&font.font), 20, "AA A", .{ .position = .init(0, 0) }, .up);
     var quad: usize = 0;
     while (layout.next()) |placed| {
         if (placed.placement.texels() == 0) continue;
@@ -3063,7 +3109,7 @@ test "a wrapped, centred paragraph reads back its pinned frame, inside its measu
     const text = "AA A AAA";
     try renderer.begin(.{ .camera = .{ .viewport = .init(0, 0, size, size) } });
     try renderer.setView(.screen);
-    try renderer.drawGlyphs(font.ref(), 20, text, options);
+    try renderer.drawGlyphs(&font.chain(), 20, text, options);
 
     const ctx = try device.beginFrame();
     const cmd = try device.beginCommandBuffer();
@@ -3093,7 +3139,7 @@ test "a wrapped, centred paragraph reads back its pinned frame, inside its measu
     }
     device.waitIdle();
 
-    const box = text_mod.measureFace(&font.font, .{ .font = .none, .pixel_size = 20 }, text, options);
+    const box = text_mod.measureFace(.one(&font.font), .{ .font = .none, .pixel_size = 20 }, text, options);
     try testing.expectEqual(core.math.Vec2.init(40, 60), box);
     const bytes = try device.mapBuffer(readback);
     defer device.unmapBuffer(readback);
@@ -3144,7 +3190,7 @@ fn goFrame(gpa: Allocator, comptime size: u32, text: []const u8, pixel_size: u16
 
     try renderer.begin(.{ .camera = .{ .viewport = .init(0, 0, size, size) } });
     try renderer.setView(.screen);
-    try renderer.drawGlyphs(go.ref(), pixel_size, text, .{ .position = .init(8, 8), .tint = .white });
+    try renderer.drawGlyphs(&go.chain(), pixel_size, text, .{ .position = .init(8, 8), .tint = .white });
     try renderer.plan();
     const batches = renderer.batcher.batches.items;
     try testing.expectEqual(@as(usize, 1), batches.len);
@@ -3193,10 +3239,10 @@ test "large text is magnified from distance fields: one raster for every size, p
     try renderer.setView(.screen);
     // 72 pixels and below is coverage at its size; above it, and at any size when asked, the
     // one field at the base size.
-    try renderer.drawGlyphs(go.ref(), 72, "AV", .{ .position = .init(0, 0) });
-    try renderer.drawGlyphs(go.ref(), 96, "AV", .{ .position = .init(0, 100) });
-    try renderer.drawGlyphs(go.ref(), 200, "AV", .{ .position = .init(0, 200) });
-    try renderer.drawGlyphs(go.ref(), 24, "AV", .{ .position = .init(300, 0), .distance = true });
+    try renderer.drawGlyphs(&go.chain(), 72, "AV", .{ .position = .init(0, 0) });
+    try renderer.drawGlyphs(&go.chain(), 96, "AV", .{ .position = .init(0, 100) });
+    try renderer.drawGlyphs(&go.chain(), 200, "AV", .{ .position = .init(0, 200) });
+    try renderer.drawGlyphs(&go.chain(), 24, "AV", .{ .position = .init(300, 0), .distance = true });
     const cache = &renderer.glyph_pages.?.cache;
     // "A" and "V" at 72 by coverage, and once each as fields for the three other sizes.
     try testing.expectEqual(@as(u32, 4), cache.counters.rasterized);
@@ -3275,7 +3321,7 @@ test "a kerned two-line string reads back its pinned frame, inside its measured 
     const text = "AA\nC";
     try renderer.begin(.{ .camera = .{ .viewport = .init(0, 0, size, size) } });
     try renderer.setView(.screen);
-    try renderer.drawGlyphs(font.ref(), 20, text, options);
+    try renderer.drawGlyphs(&font.chain(), 20, text, options);
 
     const ctx = try device.beginFrame();
     const cmd = try device.beginCommandBuffer();
@@ -3305,7 +3351,7 @@ test "a kerned two-line string reads back its pinned frame, inside its measured 
     device.waitIdle();
 
     // The measured box: 24 wide (the first line's kerned advance), two 20-pixel lines.
-    const box = text_mod.measureFace(&font.font, .{ .font = .none, .pixel_size = 20 }, text, options);
+    const box = text_mod.measureFace(.one(&font.font), .{ .font = .none, .pixel_size = 20 }, text, options);
     try testing.expectEqual(core.math.Vec2.init(24, 40), box);
     const bytes = try device.mapBuffer(readback);
     defer device.unmapBuffer(readback);
@@ -3344,6 +3390,104 @@ test "a kerned two-line string reads back its pinned frame, inside its measured 
     const pin: ?u64 = switch (rhi.backend) {
         .metal => 0xd0cd82defcf10cf0,
         .vulkan => 0xcb5c44c3f6fc4bf9,
+        else => null,
+    };
+    if (pin) |hash| try testing.expectEqual(hash, std.hash.Wyhash.hash(0, bytes[0 .. size * size * 4]));
+}
+
+test "a mixed Latin and Georgian line takes Georgian from the fallback, and reads back its pinned frame" {
+    const gpa = testing.allocator;
+    var go = try GlyphTestFont.initTtf(asset.test_fonts.go_regular);
+    defer go.deinit();
+    var georgian = try GlyphTestFont.initSpec(asset.sfnt_fixture.georgian());
+    defer georgian.deinit();
+    // Go Regular has no Georgian, so ა and ბ fall to the fixture, keyed by its own handle.
+    var chain: ResolvedFace = .{};
+    chain.add(go.ref());
+    chain.add(.{ .id = 2, .revision = 0, .font = &georgian.font });
+    const size = 64;
+    const device = try rhi.Device.init(gpa, .{ .surface_size = .{ .width = size, .height = size } });
+    defer device.deinit();
+    var renderer = try Renderer.init(gpa, device, .{});
+    defer renderer.deinit();
+    const readback = try device.createBuffer(.{ .size = size * size * 4, .usage = .{ .copy_dst = true }, .memory = .readback });
+    defer device.destroyBuffer(readback);
+
+    const options: TextOptions = .{ .position = .init(4, 8), .tint = .white };
+    const text = "K\u{10D0}a\u{10D1}1";
+    try renderer.begin(.{ .camera = .{ .viewport = .init(0, 0, size, size) } });
+    try renderer.setView(.screen);
+    try renderer.drawGlyphs(&chain, 20, text, options);
+    // The pages hold the fallback's two glyphs under its handle, and no `.notdef` of either.
+    const cache = &renderer.glyph_pages.?.cache;
+    try testing.expect(cache.map.contains(.{ .id = 2, .revision = 0, .glyph = 2, .size = 20 }));
+    try testing.expect(cache.map.contains(.{ .id = 2, .revision = 0, .glyph = 3, .size = 20 }));
+    try testing.expect(!cache.map.contains(.{ .id = 1, .revision = 0, .glyph = 0, .size = 20 }));
+    try testing.expect(!cache.map.contains(.{ .id = 2, .revision = 0, .glyph = 0, .size = 20 }));
+
+    const ctx = try device.beginFrame();
+    const cmd = try device.beginCommandBuffer();
+    try renderer.prepare(cmd, ctx);
+    const pass = try cmd.beginRenderPass(.{
+        .label = "fallback frame",
+        .color = &.{.{
+            .texture = ctx.surface_texture,
+            .load = .{ .clear = .{ .color = .{ 0, 0, 0, 1 } } },
+            .store = .store,
+            .initial_state = .undefined,
+            .final_state = .present,
+        }},
+    });
+    try renderer.record(pass);
+    pass.end();
+    try cmd.textureBarrier(&.{.{ .texture = ctx.surface_texture, .from = .present, .to = .copy_src }});
+    try cmd.copyTextureToBuffer(.{ .src = ctx.surface_texture, .size = .{ .width = size, .height = size }, .dst = readback });
+    try cmd.textureBarrier(&.{.{ .texture = ctx.surface_texture, .from = .copy_src, .to = .present }});
+    try cmd.submit();
+    try device.endFrame();
+    try testing.expectEqual(@as(u32, 5), renderer.frameStats().glyphs);
+    if (rhi.backend == .null) {
+        try testing.expectEqual(@as(usize, 0), device.violationCount());
+        return;
+    }
+    device.waitIdle();
+
+    const box = text_mod.measureFace(chain.fonts(), .{ .font = .none, .pixel_size = 20 }, text, options);
+    const bytes = try device.mapBuffer(readback);
+    defer device.unmapBuffer(readback);
+    var max_x: usize = 0;
+    var min_x: usize = size;
+    for (0..size) |y| for (0..size) |x| {
+        const texel = bytes[(y * size + x) * 4 ..][0..4];
+        if (texel[0] == 0 and texel[1] == 0 and texel[2] == 0) continue;
+        min_x = @min(min_x, x);
+        max_x = @max(max_x, x);
+    };
+    // The ink is inside the measured width, which the walk drew.
+    try testing.expect(min_x >= 4 and @as(f32, @floatFromInt(max_x)) < 4 + box.x);
+    // Each Georgian glyph is the fixture's solid shape: its middle is fully lit.
+    var layout: text_mod.FaceLayout = .initIn(chain.fonts(), 20, text, options, .down);
+    var fallen: usize = 0;
+    while (layout.next()) |placed| {
+        if (placed.font != 1) continue;
+        fallen += 1;
+        const cx: usize = @intFromFloat(placed.position.x + placed.size.x / 2);
+        const cy: usize = @intFromFloat(placed.position.y + placed.size.y / 2);
+        try testing.expectEqual(@as(u8, 255), bytes[(cy * size + cx) * 4]);
+    }
+    try testing.expectEqual(@as(usize, 2), fallen);
+    // Every backend draws Metal's frame within 3/255 a channel (`localization.md` §11.2):
+    // `testdata/fallback_frame.gray` is its one channel, read back on Metal.
+    const reference = @embedFile("testdata/fallback_frame.gray");
+    var worst: u8 = 0;
+    for (0..size * size) |i| {
+        const texel = bytes[i * 4 ..][0..4];
+        for (texel[0..3]) |channel| worst = @max(worst, @max(channel, reference[i]) - @min(channel, reference[i]));
+    }
+    try testing.expect(worst <= 3);
+    // Metal's own frame, pinned; Vulkan's joins it on the Arc A750 in Step 8.
+    const pin: ?u64 = switch (rhi.backend) {
+        .metal => 0xc7c316ff267c86dd,
         else => null,
     };
     if (pin) |hash| try testing.expectEqual(hash, std.hash.Wyhash.hash(0, bytes[0 .. size * size * 4]));

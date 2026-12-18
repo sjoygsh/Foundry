@@ -1400,6 +1400,15 @@ pub fn EngineOf(comptime P: type, comptime G: type) type {
             return self.string_set.chosen();
         }
 
+        /// The fonts the chosen language names, after a theme's face (`localization.md` §7):
+        /// what a host hands `Theme.useFallbacks` whenever the string generation moves. Empty
+        /// when no language is chosen, or for the pseudo-locale, whose letters are Latin.
+        /// Borrowed until the content generation moves.
+        pub fn localeFonts(self: *const Self) []const core.ContentId {
+            const chosen = self.string_set.chosen() orelse return &.{};
+            return chosen.fonts();
+        }
+
         /// Every installed language and table, for lookup and formatting, and the installed
         /// languages a menu lists (`strings().locales`, in tag order). Borrowed until the
         /// content generation moves. Mutable only because a lookup counts what it misses.

@@ -153,6 +153,17 @@ const Stack = struct {
             defer gpa.free(ffnt);
             try self.writeFile("fonts/body.ffnt", ffnt);
         }
+        // A fallback with two Georgian letters, at its own em (`localization.md` §7).
+        {
+            const ttf = try asset.sfnt_fixture.build(gpa, asset.sfnt_fixture.georgian());
+            defer gpa.free(ttf);
+            var failure: asset.sfnt.ParseFailure = undefined;
+            var compiled = try asset.sfnt.compile(gpa, ttf, &failure);
+            defer compiled.deinit(gpa);
+            const ffnt = try asset.font.write(gpa, compiled.description());
+            defer gpa.free(ffnt);
+            try self.writeFile("fonts/georgian.ffnt", ffnt);
+        }
         return self;
     }
 
@@ -214,6 +225,7 @@ const textures =
     \\foundry:texture t:textures.atlas { source "textures/atlas.png" }
     \\foundry:texture t:textures.font  { source "textures/font.png" }
     \\foundry:font    t:fonts.body     { source "fonts/body.ffnt" }
+    \\foundry:font    t:fonts.georgian { source "fonts/georgian.ffnt" }
     \\
 ;
 
@@ -578,7 +590,7 @@ test "the kernel's widgets draw in a face, and the corpus measures as it draws" 
             // What the kernel measures is the walk the walker draws with, exactly.
             const kernel = theme.style.font.measure(text, text_scale);
             const placed = face.at(.zero, text_scale);
-            try testing.expectEqual(render2d.measureFace(font.font, placed.face, text, placed.options), kernel);
+            try testing.expectEqual(render2d.measureFace(.one(font.font), placed.face, text, placed.options), kernel);
 
             // And what the walker draws lies inside it.
             var list: ui.DrawList = .{};
@@ -608,7 +620,7 @@ test "the kernel's widgets draw in a face, and the corpus measures as it draws" 
                 .center => .center,
                 .right => .right,
             };
-            try testing.expectEqual(render2d.measureFace(font.font, placed.face, text, placed.options), kernel);
+            try testing.expectEqual(render2d.measureFace(.one(font.font), placed.face, text, placed.options), kernel);
 
             var list: ui.DrawList = .{};
             defer list.deinit(stack.gpa);
@@ -630,7 +642,7 @@ test "the kernel's widgets draw in a face, and the corpus measures as it draws" 
             placed.options.wrap_width = width * 2;
             while (true) {
                 const kernel = theme.style.font.lineAt(text, start, 1, width * 2);
-                const drawn = render2d.faceLineAt(font.font, placed.face, text, start, placed.options);
+                const drawn = render2d.faceLineAt(.one(font.font), placed.face, text, start, placed.options);
                 try testing.expectEqual(drawn.end, kernel.end);
                 try testing.expectEqual(drawn.next, kernel.next);
                 if (drawn.next >= text.len or drawn.next <= start) break;
@@ -656,4 +668,61 @@ test "the kernel's widgets draw in a face, and the corpus measures as it draws" 
         const measured = theme.style.font.measure("AA A", theme.style.text_scale);
         try testing.expectEqual(@round((theme.style.line_height - measured.y) / 2), at.y);
     }
+}
+
+test "a face draws a glyph it lacks from the language's fallbacks, and measures as it draws" {
+    const stack = try Stack.init();
+    defer stack.deinit();
+    const theme_source = try faceTheme(stack.gpa, "t:ui.face", "face { font t:fonts.body  size 20 }");
+    defer stack.gpa.free(theme_source);
+    try stack.loadPackage("t:content", textures);
+    try stack.loadPackage("t:faces", theme_source);
+    var theme = (try stack.resolveAt("t:ui.face", 1)).?;
+    defer theme.deinit(&stack.assets);
+    const face = theme.font.face;
+    const text = "A\u{10D0}A";
+
+    // Alone, the face draws ა as its `.notdef` (600 units, 12 pixels at 20; 'A' is 12.8).
+    const alone = theme.style.font.measure(text, 1);
+    // 12.8 + 12 + 12.8, rounded.
+    try testing.expectEqual(@as(f32, 38), alone.x);
+
+    // A missing font and a texture are said and skipped; the Georgian font is used.
+    const ids = [_]core.ContentId{
+        .fromString("t:fonts.nowhere"),
+        .fromString("t:textures.font"),
+        .fromString("t:fonts.georgian"),
+    };
+    theme.useFallbacks(stack.gpa, &stack.assets, &ids);
+    try testing.expectEqual(@as(u8, 1), theme.fallback_count);
+    try testing.expectEqual(@as(usize, 1), face.face.fallbacks.len);
+
+    // ა is now the fallback's, 10 pixels (12.8 + 10 + 12.8), and the kernel's measure is the
+    // chain's walk.
+    const placed = face.at(.zero, 1);
+    const fonts = render2d.resolveFace(&stack.assets, placed.face).?;
+    try testing.expectEqual(@as(u8, 2), fonts.len);
+    const kernel = theme.style.font.measure(text, 1);
+    try testing.expectEqual(render2d.measureFace(fonts.fonts(), placed.face, text, placed.options), kernel);
+    try testing.expectEqual(@as(f32, 36), kernel.x);
+    // The line height stays the face's.
+    try testing.expectEqual(alone.y, kernel.y);
+
+    // Drawn, the fallback's glyph is in the pages under its own handle, inside the measure.
+    var list: ui.DrawList = .{};
+    defer list.deinit(stack.gpa);
+    try list.addText(stack.gpa, .init(30, 40), text, .white, 1);
+    try stack.renderer.begin(.{ .camera = .{ .viewport = .init(0, 0, 1280, 720) } });
+    try app.drawUi(&list, &stack.renderer, theme.font, .screen, theme.drawOptions(0));
+    try testing.expectEqual(@as(usize, 3), stack.renderer.batcher.items.items.len);
+    const key: render2d.glyphs.Key = .{ .id = theme.fallback_slots[0].bits(), .revision = stack.assets.revisionOf(theme.fallback_slots[0]).?, .glyph = 2, .size = 20 };
+    try testing.expect(stack.renderer.glyph_pages.?.cache.map.contains(key));
+    for (stack.renderer.batcher.items.items) |item| {
+        try testing.expect(item.sprite.position.x >= 30 and item.sprite.position.x + item.sprite.size.x <= 30 + kernel.x + 1e-3);
+    }
+
+    // No fonts again: the chain is the face alone, and nothing stays held.
+    theme.useFallbacks(stack.gpa, &stack.assets, &.{});
+    try testing.expectEqual(@as(usize, 0), face.face.fallbacks.len);
+    try testing.expectEqual(alone, theme.style.font.measure(text, 1));
 }

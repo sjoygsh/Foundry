@@ -442,9 +442,65 @@ pub fn measure(font: BitmapFont, text: []const u8, options: TextOptions) Vec2 {
 /// A font at a size: a value, not a resource, so drawing at a new size needs no creation call
 /// (`text.md` §7). `font` is a `foundry:font` asset; `pixel_size` is its em in face pixels,
 /// drawn at `glyphs.min_pixel_size` to `glyphs.max_pixel_size`.
+///
+/// `fallbacks` are the fonts a codepoint the face lacks is drawn from, in order
+/// (`localization.md` §7, ADR-0100): borrowed, at most `max_fallbacks` of them, and a handle
+/// that does not resolve is skipped.
 pub const Face = struct {
     font: asset.AssetHandle,
     pixel_size: u16,
+    fallbacks: []const asset.AssetHandle = &.{},
+};
+
+/// The most fonts after a face's own. `foundry:locale` names at most four (`locale`'s
+/// `max_fonts`), and `app` checks that the two agree.
+pub const max_fallbacks = 4;
+
+/// A face's fonts, resolved: its own first, then its fallbacks in order. A glyph is drawn from
+/// the first font with a glyph other than `.notdef` for its codepoint, or from the first
+/// font's `.notdef` when none has one (ADR-0100). The line height and baseline are the first
+/// font's; each font's glyphs are scaled to the same pixel size by its own em; and no pair is
+/// kerned across two fonts, since a pair's adjustment is one font's.
+pub const Fonts = struct {
+    first: *const Font,
+    /// Borrowed, at most `max_fallbacks`; any past that are not consulted.
+    fallbacks: []const *const Font = &.{},
+
+    /// A chain of one font, which walks exactly as a lone font did before M46.
+    pub fn one(font: *const Font) Fonts {
+        return .{ .first = font };
+    }
+
+    /// The font at `index` in the chain: 0 is the face's own.
+    pub fn at(self: Fonts, index: u8) *const Font {
+        return if (index == 0) self.first else self.fallbacks[index - 1];
+    }
+
+    /// Which font draws `codepoint`, and its glyph there. A hit in the first font costs what a
+    /// lone font did; only a miss asks the fallbacks.
+    pub fn pick(self: Fonts, codepoint: u21) Pick {
+        const glyph = self.first.glyphFor(codepoint);
+        if (glyph != 0) return .{ .font = 0, .glyph = glyph };
+        const n = @min(self.fallbacks.len, max_fallbacks);
+        for (self.fallbacks[0..n], 1..) |f, i| {
+            const g = f.glyphFor(codepoint);
+            if (g != 0) return .{ .font = @intCast(i), .glyph = g };
+        }
+        return .{ .font = 0, .glyph = 0 };
+    }
+
+    /// Face pixels per font unit for the font at `index`, at `pixel_size`; `first` is the first
+    /// font's, already worked out.
+    fn units(self: Fonts, index: u8, pixel_size: u16, first: f32) f32 {
+        if (index == 0) return first;
+        return @as(f32, @floatFromInt(pixel_size)) / @as(f32, @floatFromInt(self.at(index).metrics.units_per_em));
+    }
+};
+
+/// A glyph and the font in the chain it is from.
+pub const Pick = struct {
+    font: u8,
+    glyph: u16,
 };
 
 /// A face's vertical measures, in whole face pixels, and its scale.
@@ -471,6 +527,8 @@ pub const FaceMetrics = struct {
 /// One glyph of scalable text, placed.
 pub const FacePlacement = struct {
     codepoint: u21,
+    /// The font in the chain the glyph is from (`Fonts.at`); 0 is the face's own.
+    font: u8 = 0,
     glyph: u16,
     /// Top-left of the glyph's coverage, in world units.
     position: Vec2,
@@ -487,10 +545,13 @@ pub const FacePlacement = struct {
 /// to a whole face pixel, so a glyph rasterized once at its origin draws the same everywhere.
 ///
 /// **Drawing and measuring share this** (`drawFaceText`, `measureFace`), as they do for bitmap
-/// text. A codepoint the font lacks draws its `.notdef`, glyph 0, the font's own answer to
-/// "missing"; malformed bytes are U+FFFD, which takes the same path unless the font has it.
+/// text. A codepoint no font in the chain has draws the first font's `.notdef`, glyph 0, its
+/// own answer to "missing"; malformed bytes are U+FFFD, which takes the same path unless a
+/// font has it. Kerning applies only between two glyphs of one font.
 pub const FaceLayout = struct {
-    font: *const Font,
+    fonts: Fonts,
+    pixel_size: u16,
+    /// The first font's: every line's height and baseline, whichever font a glyph is from.
     metrics: FaceMetrics,
     text: []const u8,
     options: TextOptions,
@@ -502,7 +563,7 @@ pub const FaceLayout = struct {
     column: u32 = 0,
     /// Face pixels from the line's start.
     pen: f32 = 0,
-    previous: ?u16 = null,
+    previous: ?Pick = null,
 
     /// The furthest right a line's advance has reached, relative to `position`, in world
     /// units. Final once `next` has returned null.
@@ -523,40 +584,54 @@ pub const FaceLayout = struct {
     /// A line's state, for `scanLine`: the pen, the glyph before it and the column, advanced
     /// exactly as `place` advances them.
     const Probe = struct {
-        font: *const Font,
+        fonts: Fonts,
+        pixel_size: u16,
         units: f32,
         scale: f32,
         letter_spacing: f32,
         pen: f32 = 0,
-        previous: ?u16 = null,
+        previous: ?Pick = null,
         column: u32 = 0,
 
         fn place(self: *Probe, codepoint: u21) f32 {
-            const glyph = self.font.glyphFor(codepoint);
-            if (self.previous) |left| self.pen += @as(f32, @floatFromInt(self.font.kerning(left, glyph))) * self.units;
-            self.pen += @as(f32, @floatFromInt(self.font.glyph(glyph).advance)) * self.units;
+            const chosen = self.fonts.pick(codepoint);
+            self.pen += advanceOf(self.fonts, self.pixel_size, self.units, self.previous, chosen).advance;
             const spacing = @as(f32, @floatFromInt(self.column)) * self.letter_spacing;
             self.column += 1;
-            self.previous = glyph;
+            self.previous = chosen;
             return @round(self.pen) * self.scale + spacing;
         }
     };
 
+    /// How far `chosen` moves the pen after `previous`, in face pixels: its kerning against the
+    /// glyph before, only when both are from one font, then its advance. `kern` is the first
+    /// part alone, so a caller can round the origin between them.
+    fn advanceOf(fonts: Fonts, pixel_size: u16, first_units: f32, previous: ?Pick, chosen: Pick) struct { kern: f32, advance: f32, units: f32 } {
+        const font = fonts.at(chosen.font);
+        const units = fonts.units(chosen.font, pixel_size, first_units);
+        var kern: f32 = 0;
+        if (previous) |left| {
+            if (left.font == chosen.font) kern = @as(f32, @floatFromInt(font.kerning(left.glyph, chosen.glyph))) * units;
+        }
+        return .{ .kern = kern, .advance = kern + @as(f32, @floatFromInt(font.glyph(chosen.glyph).advance)) * units, .units = units };
+    }
+
     fn probe(self: *const FaceLayout) Probe {
         return .{
-            .font = self.font,
+            .fonts = self.fonts,
+            .pixel_size = self.pixel_size,
             .units = self.metrics.scale,
             .scale = self.options.scale,
             .letter_spacing = self.options.letter_spacing,
         };
     }
 
-    pub fn init(font: *const Font, pixel_size: u16, text: []const u8, options: TextOptions) FaceLayout {
-        return .{ .font = font, .metrics = .of(font, pixel_size), .text = text, .options = options };
+    pub fn init(fonts: Fonts, pixel_size: u16, text: []const u8, options: TextOptions) FaceLayout {
+        return .{ .fonts = fonts, .pixel_size = pixel_size, .metrics = .of(fonts.first, pixel_size), .text = text, .options = options };
     }
 
-    pub fn initIn(font: *const Font, pixel_size: u16, text: []const u8, options: TextOptions, y_axis: YAxis) FaceLayout {
-        var layout: FaceLayout = .init(font, pixel_size, text, options);
+    pub fn initIn(fonts: Fonts, pixel_size: u16, text: []const u8, options: TextOptions, y_axis: YAxis) FaceLayout {
+        var layout: FaceLayout = .init(fonts, pixel_size, text, options);
         layout.y_axis = y_axis;
         return layout;
     }
@@ -605,19 +680,19 @@ pub const FaceLayout = struct {
                 .skipped => continue,
                 .codepoint => |c| c,
             };
-            const glyph = self.font.glyphFor(codepoint);
-            if (self.previous) |left| self.pen += @as(f32, @floatFromInt(self.font.kerning(left, glyph))) * m.scale;
-            const origin = @round(self.pen);
-            const metrics = self.font.glyph(glyph);
-            self.pen += @as(f32, @floatFromInt(metrics.advance)) * m.scale;
+            const chosen = self.fonts.pick(codepoint);
+            const moved = advanceOf(self.fonts, self.pixel_size, m.scale, self.previous, chosen);
+            const origin = @round(self.pen + moved.kern);
+            self.pen += moved.advance;
 
             const spacing = @as(f32, @floatFromInt(self.column)) * self.options.letter_spacing;
             self.column += 1;
-            self.previous = glyph;
+            self.previous = chosen;
             if (self.lines == 0) self.lines = 1;
             self.max_right = @max(self.max_right, @round(self.pen) * scale + spacing + self.offset);
-            if (self.measuring) return .{ .codepoint = codepoint, .glyph = glyph, .position = .zero, .size = .zero, .placement = .{} };
-            const placement = asset.raster.place(metrics, m.scale, 0, 0);
+            if (self.measuring) return .{ .codepoint = codepoint, .font = chosen.font, .glyph = chosen.glyph, .position = .zero, .size = .zero, .placement = .{} };
+            // Each font's coverage at its own em, set on the first font's baseline.
+            const placement = asset.raster.place(self.fonts.at(chosen.font).glyph(chosen.glyph), moved.units, 0, 0);
 
             const x = (origin + @as(f32, @floatFromInt(placement.left))) * scale + spacing + self.offset;
             // Down from the first line's top, in world units: whole lines, then the baseline,
@@ -626,7 +701,8 @@ pub const FaceLayout = struct {
                 (m.baseline + @as(f32, @floatFromInt(placement.top))) * scale;
             return .{
                 .codepoint = codepoint,
-                .glyph = glyph,
+                .font = chosen.font,
+                .glyph = chosen.glyph,
                 .position = .init(self.options.position.x + x, switch (self.y_axis) {
                     .up => self.options.position.y - down,
                     .down => self.options.position.y + down,
@@ -656,9 +732,9 @@ pub fn lineAt(font: BitmapFont, text: []const u8, start: usize, options: TextOpt
     return .{ .end = line.end, .next = line.next };
 }
 
-/// `lineAt` for a scalable face.
-pub fn faceLineAt(font: *const Font, face: Face, text: []const u8, start: usize, options: TextOptions) LineBreak {
-    const layout: FaceLayout = .init(font, face.pixel_size, text, options);
+/// `lineAt` for a scalable face, through its whole chain.
+pub fn faceLineAt(fonts: Fonts, face: Face, text: []const u8, start: usize, options: TextOptions) LineBreak {
+    const layout: FaceLayout = .init(fonts, face.pixel_size, text, options);
     const line = scanLine(FaceLayout.Probe, layout.probe(), text, @min(start, text.len), wrapOf(options));
     return .{ .end = line.end, .next = line.next };
 }
@@ -666,9 +742,9 @@ pub fn faceLineAt(font: *const Font, face: Face, text: []const u8, start: usize,
 /// The box scalable text occupies, in world units: the widest line's advance, and its lines'
 /// heights with `line_spacing` between them. Walks the same `FaceLayout` drawing does, so the
 /// two cannot disagree; empty text measures zero and a trailing newline counts as a line, as
-/// `measure` has it.
-pub fn measureFace(font: *const Font, face: Face, text: []const u8, options: TextOptions) Vec2 {
-    var layout: FaceLayout = .init(font, face.pixel_size, text, options);
+/// `measure` has it. Measures through the whole chain, as drawing draws through it.
+pub fn measureFace(fonts: Fonts, face: Face, text: []const u8, options: TextOptions) Vec2 {
+    var layout: FaceLayout = .init(fonts, face.pixel_size, text, options);
     layout.measuring = true;
     while (layout.next()) |_| {}
     if (layout.lines == 0) return .zero;
@@ -870,7 +946,7 @@ fn kernedFont() !Font {
 }
 
 fn facePlacements(font: *const Font, text: []const u8, options: TextOptions, y_axis: YAxis, out: []FacePlacement) []FacePlacement {
-    var layout: FaceLayout = .initIn(font, 20, text, options, y_axis);
+    var layout: FaceLayout = .initIn(.one(font), 20, text, options, y_axis);
     var n: usize = 0;
     while (layout.next()) |p| : (n += 1) out[n] = p;
     return out[0..n];
@@ -935,17 +1011,17 @@ test "a face's measurement is the layout's: widest advance, lines and spacing" {
     defer font.deinit(testing.allocator);
     const face: Face = .{ .font = .none, .pixel_size = 20 };
 
-    try testing.expectEqual(Vec2.init(24, 40), measureFace(&font, face, "AA\nA", .{ .position = .init(0, 0) }));
-    try testing.expectEqual(Vec2.zero, measureFace(&font, face, "", .{ .position = .init(0, 0) }));
+    try testing.expectEqual(Vec2.init(24, 40), measureFace(.one(&font), face, "AA\nA", .{ .position = .init(0, 0) }));
+    try testing.expectEqual(Vec2.zero, measureFace(.one(&font), face, "", .{ .position = .init(0, 0) }));
     // A trailing newline is a line.
-    try testing.expectEqual(Vec2.init(13, 40), measureFace(&font, face, "A\n", .{ .position = .init(0, 0) }));
+    try testing.expectEqual(Vec2.init(13, 40), measureFace(.one(&font), face, "A\n", .{ .position = .init(0, 0) }));
 
     // Two world units a face pixel, a unit between glyphs and three between lines: the first
     // line's right edge is 24 · 2 + 1, and its height 2 · 20 · 2 + 3.
     const options: TextOptions = .{ .position = .init(0, 0), .scale = 2, .letter_spacing = 1, .line_spacing = 3 };
-    try testing.expectEqual(Vec2.init(49, 83), measureFace(&font, face, "AA\nA", options));
+    try testing.expectEqual(Vec2.init(49, 83), measureFace(.one(&font), face, "AA\nA", options));
     var buf: [8]FacePlacement = undefined;
-    var layout: FaceLayout = .initIn(&font, 20, "AA\nA", options, .down);
+    var layout: FaceLayout = .initIn(.one(&font), 20, "AA\nA", options, .down);
     var n: usize = 0;
     while (layout.next()) |p| : (n += 1) buf[n] = p;
     try testing.expectEqual(Vec2.init(23, 2), buf[1].position);
@@ -1033,9 +1109,9 @@ test "wrapped scalable text breaks the same way, with no kerning across a break"
     // not kerned against the first, so it starts at the left.
     const placed = facePlacements(&font, "AA", .{ .position = .init(0, 0), .wrap_width = 23 }, .down, &buf);
     try testing.expectEqual(Vec2.init(0, 21), placed[1].position);
-    try testing.expectEqual(Vec2.init(13, 40), measureFace(&font, face, "AA", .{ .position = .init(0, 0), .wrap_width = 23 }));
+    try testing.expectEqual(Vec2.init(13, 40), measureFace(.one(&font), face, "AA", .{ .position = .init(0, 0), .wrap_width = 23 }));
     // At 24 they fit, kerned, exactly as unwrapped.
-    try testing.expectEqual(Vec2.init(24, 20), measureFace(&font, face, "AA", .{ .position = .init(0, 0), .wrap_width = 24 }));
+    try testing.expectEqual(Vec2.init(24, 20), measureFace(.one(&font), face, "AA", .{ .position = .init(0, 0), .wrap_width = 24 }));
 
     // A space breaks: "A A" at 20 is "A" then "A", the space consumed.
     const spaced = facePlacements(&font, "A A", .{ .position = .init(0, 0), .wrap_width = 20 }, .down, &buf);
@@ -1045,7 +1121,7 @@ test "wrapped scalable text breaks the same way, with no kerning across a break"
     // Centred in 40, the 13-wide line moves 13 face pixels (27 of room, rounded down).
     const centred = facePlacements(&font, "A", .{ .position = .init(0, 0), .wrap_width = 40, .alignment = .center }, .down, &buf);
     try testing.expectEqual(Vec2.init(13, 1), centred[0].position);
-    try testing.expectEqual(Vec2.init(40, 20), measureFace(&font, face, "A", .{ .position = .init(0, 0), .wrap_width = 40, .alignment = .center }));
+    try testing.expectEqual(Vec2.init(40, 20), measureFace(.one(&font), face, "A", .{ .position = .init(0, 0), .wrap_width = 40, .alignment = .center }));
 }
 
 test "a line found alone is the line the walk draws" {
@@ -1062,4 +1138,116 @@ test "a line found alone is the line the walk draws" {
     try testing.expectEqual(LineBreak{ .end = 14, .next = 14 }, lineAt(font, text, 11, .{ .position = .zero, .wrap_width = 32 }));
     // Without a width, a line is up to its newline.
     try testing.expectEqual(LineBreak{ .end = 16, .next = 17 }, lineAt(font, text, 0, .{ .position = .zero }));
+}
+
+// -- fallback fonts (`localization.md` §7) ------------------------------------------------
+
+/// `asset.sfnt_fixture.georgian()`, compiled: a fallback with its own em (2048 units), taller
+/// metrics than the face, an 'A', two Georgian letters (ა, ბ) and "აა" kerned by −205 units,
+/// −2 pixels at 20.
+fn georgianFont() !Font {
+    const gpa = testing.allocator;
+    const ttf = try asset.sfnt_fixture.build(gpa, asset.sfnt_fixture.georgian());
+    defer gpa.free(ttf);
+    var failure: asset.sfnt.ParseFailure = undefined;
+    var compiled = try asset.sfnt.compile(gpa, ttf, &failure);
+    defer compiled.deinit(gpa);
+    const bytes = try asset.font.write(gpa, compiled.description());
+    defer gpa.free(bytes);
+    return asset.font.read(gpa, bytes);
+}
+
+fn chainPlacements(fonts: Fonts, text: []const u8, options: TextOptions, out: []FacePlacement) []FacePlacement {
+    var layout: FaceLayout = .initIn(fonts, 20, text, options, .down);
+    var n: usize = 0;
+    while (layout.next()) |p| : (n += 1) out[n] = p;
+    return out[0..n];
+}
+
+test "a glyph the face lacks comes from the first fallback that has it, at its own em" {
+    var face_font = try kernedFont();
+    defer face_font.deinit(testing.allocator);
+    var georgian = try georgianFont();
+    defer georgian.deinit(testing.allocator);
+    const fallbacks = [_]*const Font{&georgian};
+    const fonts: Fonts = .{ .first = &face_font, .fallbacks = &fallbacks };
+    var buf: [8]FacePlacement = undefined;
+
+    // "Aა Z": 'A' is the face's even though the fallback has one; 'ა' is the fallback's glyph 2;
+    // the space is the face's; 'Z' is nobody's, so the face's `.notdef`.
+    const placed = chainPlacements(fonts, "A\u{10D0} Z", .{ .position = .zero }, &buf);
+    try testing.expectEqual(@as(usize, 4), placed.len);
+    try testing.expectEqual(Pick{ .font = 0, .glyph = 2 }, Pick{ .font = placed[0].font, .glyph = placed[0].glyph });
+    try testing.expectEqual(Pick{ .font = 1, .glyph = 2 }, Pick{ .font = placed[1].font, .glyph = placed[1].glyph });
+    try testing.expectEqual(Pick{ .font = 0, .glyph = 1 }, Pick{ .font = placed[2].font, .glyph = placed[2].glyph });
+    try testing.expectEqual(Pick{ .font = 0, .glyph = 0 }, Pick{ .font = placed[3].font, .glyph = placed[3].glyph });
+
+    // The fallback's coverage is at its own em, 20/2048 pixels a unit, and sits on the face's
+    // baseline (16), not the fallback's taller one.
+    const want = asset.raster.place(georgian.glyph(2), 20.0 / 2048.0, 0, 0);
+    try testing.expectEqual(want, placed[1].placement);
+    // 'A' advances 12.8 and nothing is kerned across the two fonts, though the face kerns its
+    // glyph 2 against glyph 2: the origin is round(12.8) = 13, not round(10.8) = 11.
+    try testing.expectEqual(Vec2.init(13 + @as(f32, @floatFromInt(want.left)), 16 + @as(f32, @floatFromInt(want.top))), placed[1].position);
+    // ა advances 1024 units, 10 pixels: the space starts at round(22.8) = 23.
+    try testing.expectEqual(@as(f32, 23), placed[2].position.x);
+}
+
+test "a fallback's pairs kern within it, and nothing is kerned across fonts" {
+    var face_font = try kernedFont();
+    defer face_font.deinit(testing.allocator);
+    var georgian = try georgianFont();
+    defer georgian.deinit(testing.allocator);
+    const fallbacks = [_]*const Font{&georgian};
+    const fonts: Fonts = .{ .first = &face_font, .fallbacks = &fallbacks };
+    var buf: [8]FacePlacement = undefined;
+
+    // "აა": the fallback's own pair, −2 pixels, so the second is at round(10 − 2) = 8.
+    const within = chainPlacements(fonts, "\u{10D0}\u{10D0}", .{ .position = .zero }, &buf);
+    try testing.expectEqual(@as(f32, 8), within[1].position.x - @as(f32, @floatFromInt(within[1].placement.left)));
+    // "აA": the face's 'A' after the fallback's glyph 2 is not kerned by the face's (2, 2) pair.
+    const across = chainPlacements(fonts, "\u{10D0}A", .{ .position = .zero }, &buf);
+    try testing.expectEqual(@as(f32, 10), across[1].position.x);
+    // "AA" in the face still kerns, chain or not.
+    const face_pair = chainPlacements(fonts, "AA", .{ .position = .zero }, &buf);
+    try testing.expectEqual(@as(f32, 11), face_pair[1].position.x);
+}
+
+test "a mixed line measures as it draws, on the face's line height, and breaks the same way" {
+    var face_font = try kernedFont();
+    defer face_font.deinit(testing.allocator);
+    var georgian = try georgianFont();
+    defer georgian.deinit(testing.allocator);
+    const fallbacks = [_]*const Font{&georgian};
+    const fonts: Fonts = .{ .first = &face_font, .fallbacks = &fallbacks };
+    const face: Face = .{ .font = .none, .pixel_size = 20 };
+    const text = "A\u{10D0}\u{10D1} \u{10D0}A\nA";
+
+    // The drawn walk's right edge is the measured width; the height is two of the face's
+    // 20-pixel lines, never the fallback's taller 24.
+    var layout: FaceLayout = .initIn(fonts, 20, text, .{ .position = .zero }, .down);
+    while (layout.next()) |_| {}
+    const measured = measureFace(fonts, face, text, .{ .position = .zero });
+    try testing.expectEqual(Vec2.init(layout.max_right, 40), measured);
+    // 12.8 + 10 + 10 + 6 + 10 + 12.8, nothing kerned across fonts: 61.6, so 62.
+    try testing.expectEqual(@as(f32, 62), measured.x);
+
+    // Wrapped at 40, the line breaks at the space by the same rule, through the chain.
+    const options: TextOptions = .{ .position = .zero, .wrap_width = 40 };
+    try testing.expectEqual(LineBreak{ .end = 7, .next = 8 }, faceLineAt(fonts, face, text, 0, options));
+    var buf: [8]FacePlacement = undefined;
+    const wrapped = chainPlacements(fonts, text, options, &buf);
+    try testing.expectEqual(@as(f32, 0), wrapped[3].position.x - @as(f32, @floatFromInt(wrapped[3].placement.left)));
+    try testing.expectEqual(Vec2.init(33, 60), measureFace(fonts, face, text, options));
+}
+
+test "a chain consults at most `max_fallbacks` fonts after the face" {
+    var face_font = try kernedFont();
+    defer face_font.deinit(testing.allocator);
+    var georgian = try georgianFont();
+    defer georgian.deinit(testing.allocator);
+    const lacking = [_]*const Font{ &face_font, &face_font, &face_font, &face_font, &georgian };
+    // The fifth fallback has ა, but only four are asked: the face's `.notdef` is drawn.
+    try testing.expectEqual(Pick{ .font = 0, .glyph = 0 }, (Fonts{ .first = &face_font, .fallbacks = &lacking }).pick(0x10D0));
+    try testing.expectEqual(Pick{ .font = 4, .glyph = 2 }, (Fonts{ .first = &face_font, .fallbacks = lacking[1..] }).pick(0x10D0));
 }

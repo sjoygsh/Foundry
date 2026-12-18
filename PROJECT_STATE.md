@@ -1,7 +1,24 @@
 # Foundry Project State
 
 **Last updated:** 2026-12-18
-**Current handoff: M46 Steps 1 to 4 are done: `.fdt` text blocks, the `locale` module, string tables with ICU messages, and the preferred locales with a live choice in `app`. Next is M46 Step 5: fallback fonts. Stop before it.** No font falls back yet, and no layout names a key. Everything through `m45` is pushed; `0f5800a`, `0d24a4f` and Steps 2–4 are not. The PC is in Windows.
+**Current handoff: M46 Steps 1 to 5 are done: `.fdt` text blocks, the `locale` module, string tables with ICU messages, the live locale choice, and fallback fonts. Next is M46 Step 6: layouts v2 (`#key` strings in `foundry:ui_layout`). Stop before it.** No layout names a key yet, and no sample hands a theme the language's fonts (the court does in Step 7). Everything through `m45` is pushed; `0f5800a`, `0d24a4f` and Steps 2–5 are not. The PC is in Windows.
+
+**M46 Step 5, fallback fonts (2026-12-18):**
+- **Built:**
+  - in `render2d`: `Fonts`, a face's chain of up to four fallbacks; `FaceLayout`, `measureFace` and `faceLineAt` take it; `Face.fallbacks`, `resolveFace`, and glyphs drawn from their own font's pages;
+  - in `app`: `UiFace` walks the chain, `Theme.useFallbacks` holds the fonts, and `Engine.localeFonts` names the chosen language's.
+- **Settled:**
+  - kerning only between two glyphs of one font, never by glyph index alone;
+  - each font scaled by its own em; the face's line height and baseline;
+  - a fallback that does not resolve is skipped;
+  - the theme holds the fonts, and the host hands them over when the string generation moves;
+  - the two-font budget is timed in the court in Step 7.
+- **Metal frame:** pinned, with its one channel kept for Step 8's Vulkan comparison.
+- **Bar:** null 3,493/3,503 (ten skips) and Metal 3,508/3,529 (21 skips). These also pass:
+  - `zig fmt`, all four `check` variants and `fdt-check`;
+  - the four samples' headless runs;
+  - `court-test` 104/106 and `integration-test` 182/190 on Metal;
+  - `editor-workflow` and `editor-smoke`.
 
 **M46 Step 4, the live choice (2026-12-18):**
 - **Built:**

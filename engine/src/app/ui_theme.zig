@@ -27,6 +27,13 @@ const ui = @import("ui");
 
 const ui_draw = @import("ui_draw.zig");
 
+const log = core.log.scoped(.ui_theme);
+
+comptime {
+    // Every font a language may name has a place in a face's chain.
+    std.debug.assert(@import("locale").schemas.max_fonts <= render2d.max_fallbacks);
+}
+
 const Allocator = std.mem.Allocator;
 const ContentId = core.ContentId;
 const schema = asset.ui_theme;
@@ -46,6 +53,13 @@ pub const Theme = struct {
     /// The walker's image table (`UiDrawOptions.images`). Its only entry is the atlas.
     images: [1]render2d.TextureHandle,
     held: [2]asset.AssetHandle,
+    /// The face, when the theme names one: what `useFallbacks` points at the chosen
+    /// language's fonts. In the arena, so it stays put when the theme moves.
+    face: ?*ui_draw.Face = null,
+    /// The fallback fonts held, in the arena for the same reason; `face.face.fallbacks`
+    /// borrows the first `fallback_count`.
+    fallback_slots: []asset.AssetHandle = &.{},
+    fallback_count: u8 = 0,
     /// The icons' names, and the icons themselves.
     arena: std.heap.ArenaAllocator,
 
@@ -55,9 +69,41 @@ pub const Theme = struct {
     /// Releases the textures. `self` must not move while the skin or the table is in use:
     /// both point into it.
     pub fn deinit(self: *Theme, assets: *asset.Registry) void {
+        self.releaseFallbacks(assets);
         for (self.held) |handle| assets.release(handle);
         self.arena.deinit();
         self.* = undefined;
+    }
+
+    /// Makes `fonts` the face's fallbacks (`localization.md` §7, ADR-0100): a glyph the face
+    /// lacks is drawn from the first of them that has it. The fonts held before are released.
+    /// A host passes the chosen language's (`Engine.localeFonts`) whenever the string
+    /// generation moves, and again after resolving a theme. A font that does not load is said
+    /// once and skipped, so the rest still draw; any past `render2d.max_fallbacks` are not
+    /// used. A theme with a bitmap font has no chain, and holds nothing.
+    pub fn useFallbacks(self: *Theme, gpa: Allocator, assets: *asset.Registry, fonts: []const ContentId) void {
+        self.releaseFallbacks(assets);
+        const face = self.face orelse return;
+        for (fonts[0..@min(fonts.len, self.fallback_slots.len)]) |id| {
+            const handle = assets.acquireOf(gpa, id, asset.schemas.font.id) catch |err| {
+                log.warn("fallback font {f} cannot be used ({s}); it is skipped", .{ id, @errorName(err) });
+                continue;
+            };
+            if (render2d.resolveFont(assets, handle) == null) {
+                log.warn("fallback font {f} is not loaded; it is skipped", .{id});
+                assets.release(handle);
+                continue;
+            }
+            self.fallback_slots[self.fallback_count] = handle;
+            self.fallback_count += 1;
+        }
+        face.face.fallbacks = self.fallback_slots[0..self.fallback_count];
+    }
+
+    fn releaseFallbacks(self: *Theme, assets: *asset.Registry) void {
+        if (self.face) |face| face.face.fallbacks = &.{};
+        for (self.fallback_slots[0..self.fallback_count]) |handle| assets.release(handle);
+        self.fallback_count = 0;
     }
 
     /// The walker's options for a screen drawn with this theme.
@@ -293,6 +339,8 @@ fn build(
         skin.icons = out;
     }
 
+    var face_out: ?*ui_draw.Face = null;
+    var fallback_slots: []asset.AssetHandle = &.{};
     const font: ui_draw.Font = if (has_font) .{ .bitmap = .{
         .font = .{
             .glyphs = render2d.Region.whole(font_texture, font_size),
@@ -313,6 +361,8 @@ fn build(
             .letter_spacing = face_numbers.letter_spacing,
             .line_spacing = face_numbers.line_spacing,
         };
+        face_out = face;
+        fallback_slots = try arena.allocator().alloc(asset.AssetHandle, render2d.max_fallbacks);
         break :blk .{ .face = face };
     };
     var style: ui.Style = .{
@@ -345,6 +395,8 @@ fn build(
         .pixel_scale = pixel_scale,
         .images = .{atlas_texture},
         .held = .{ atlas_handle, font_handle },
+        .face = face_out,
+        .fallback_slots = fallback_slots,
         .arena = arena,
     };
 }

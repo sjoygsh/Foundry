@@ -3411,7 +3411,7 @@ const SpriteField = struct {
                 .tint = .srgb8(236, 236, 240, 255),
                 .layer = std.math.maxInt(i16) - 1,
             };
-            const size = render2d.measureFace(font.font, face, lines[i], options);
+            const size = render2d.measureFace(.one(font.font), face, lines[i], options);
             y -= size.y + 4;
             var at = options;
             at.position = .init(16, @round(y));

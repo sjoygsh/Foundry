@@ -63,11 +63,16 @@ pub const TextOptions = text.TextOptions;
 pub const TextAlignment = text.Alignment;
 pub const Face = text.Face;
 pub const FaceLayout = text.FaceLayout;
+/// A face's fonts in order, the walk's chain (`localization.md` §7).
+pub const Fonts = text.Fonts;
+pub const max_fallbacks = text.max_fallbacks;
 pub const measureFace = text.measureFace;
 pub const LineBreak = text.LineBreak;
 pub const lineAt = text.lineAt;
 pub const faceLineAt = text.faceLineAt;
 pub const resolveFont = renderer.resolveFont;
+pub const ResolvedFace = renderer.ResolvedFace;
+pub const resolveFace = renderer.resolveFace;
 /// The bounding box a string would occupy. Runs the layout the drawing runs.
 pub const measureText = text.measure;
 /// One drawable plane of a map. See `Renderer.drawTilemap`.
