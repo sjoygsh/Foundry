@@ -1,6 +1,6 @@
 # ADR-0104: Mod components are saved by layout
 
-**Status:** Proposed 2026-12-18
+**Status:** Accepted 2026-12-19, when the owner asked to begin (proposed 2026-12-18)
 **Date:** 2026-12-18
 
 ## Context

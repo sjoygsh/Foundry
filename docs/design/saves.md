@@ -1,6 +1,6 @@
 # Design: M47 — Saves II: saved mod components, versioned migration, a mod's own storage and the package set per save
 
-**Status:** Proposed 2026-12-18; awaiting the owner's acceptance of §15. No step has begun.
+**Status:** Accepted 2026-12-19, when the owner asked to begin (proposed 2026-12-18). Step 1 is done; Steps 2–9 remain.
 **Date:** 2026-12-18
 **Baseline:** `78a9d6c`, tag `m46` (pushed). M0–M46 are complete. M45's headphone unplug is
 held for M48 and touches nothing here.
@@ -527,3 +527,78 @@ Then:
 | 15 | The runnable result is sandbox3d's orbiter and the 2D sandbox's encounter, on Metal and Windows/Vulkan, with a save portable between them | §1, §13 |
 
 Nothing blocks Step 1 once these are accepted.
+
+## Resolution — Step 1: `.fsav` v2 and migration (2026-12-19)
+
+The owner accepted §15 as written by asking to begin; ADR-0102 to ADR-0104 are Accepted and in
+`CLAUDE.md` §4.1.
+
+**What the step pinned:**
+- **`data.Migration`** lives in `engine/src/data/migration.zig` with `chainFrom` and `walk`,
+  re-exported as `data.Migration`. `app.settings.Migration` is now an alias for it, so the
+  court, room and sandbox lists compile unchanged and every settings test passes untouched.
+  `convert` keeps its `Allocator.Error!void` signature: a converter "fails" by leaving a
+  required field empty or answering in the wrong type, which the encoding against the next
+  schema refuses. A wider error set would have broken the samples' function pointers for
+  nothing a converter needs.
+- **The version 2 header** is version 1's 72 bytes plus `packages_offset/len` (72) and
+  `storage_offset/len` (80), 88 bytes in all. The two sections sit between the owners and
+  the fields. Their schemas go into the one declarations area after the type entries, and
+  their blocks into the one fields section after the world's, so a v2 world is exactly a
+  v1 world 16 bytes further on. A v1 file is still read (`header_size_v1`); a v2 header
+  cut short is `SaveCorrupt`, and versions past 2 are `SaveUnsupportedVersion`.
+- **The package set** is one block of `foundry:save_packages` v1, `packages: [{ id, name,
+  version: u32, native: bool }]`, its schema carried like a component's. The section is
+  `decl_offset, block_offset`, eight bytes; **empty means the writer gave no set**, which a
+  reader reports as `packages == null`, as it does for v1. That keeps "unknown" separate from
+  "no packages".
+- **Storage** entries are 32 bytes: package ID, schema ID, version, decl and block offsets, a
+  reserved zero. A host gives them as `Storage { package, schema, values }`, and the writer
+  sorts them into the package set's order, so two hosts listing the same records write the
+  same bytes. The 64 KiB bound is on the record's block (`max_storage_bytes`).
+- **The API:** `save.writeWith(world, gpa, Extras, out)` and `save.readWith(..., ?*Saved)`,
+  with `World.saveWith` and `World.loadWith`. `write` and `read` are those with no extras, so
+  every existing caller is untouched. `Saved` owns an arena holding the package list, the
+  storage values and a copy of the strings they borrow, so a host can keep an absent
+  package's storage after the file's bytes are gone.
+- **Named refusals,** shared by writer and reader as `ExtrasError`: `SavePackageListedTwice`,
+  `SavePackageIdMismatch` (the spelling is not an ID, or does not hash to it),
+  `SaveStorageUnlisted` (including storage with no set), `SaveStorageListedTwice` and
+  `SaveStorageInvalid` (past the bound, or values that do not fit their schema). The writer
+  checks before writing anything. A section outside the file, a ragged storage section or a
+  package section that is not one reference is `SaveCorrupt`, as v1's structural faults are.
+- **The chain walk** happens in pass one. A type registered at a later version than the
+  file's, whose `migrations` (new on `ComponentTypeInfo`, `Registration`, and derived from
+  `component_migrations`) chain from the file's version, is converted even when its shape
+  still agrees, since a unit change keeps the shape and moves the meaning. The file's schema
+  must agree with the chain's first `from`. Converted blocks are laid against this build's
+  schema in a separate `BlockWriter`, and pass two reads them from there.
+
+**Where implementation sharpened §4:**
+- **A converter at or after the file's version, with no chain from it, is a gap.** Without
+  this rule, a v1 file whose shape agreed additively would be read straight into v3 past a
+  v2-to-v3 converter, skipping a change of meaning. Such a type is unmigrated, not read
+  additively.
+- **`Summary`** gains `migrated_types` beside `unmigrated_types`, so a log can say what was
+  converted as well as what was not.
+
+**Guards broken and seen to fail:**
+- the chain walk (two tests);
+- the gap rule;
+- the reader's duplicate-package check;
+- the copy of the strings that storage keeps;
+- the storage ordering.
+
+**Tests (scene and data):**
+- a v2 round trip, re-saved byte for byte, and in either storage order;
+- a v1 file (the v2 bytes with the shorter header) reading, and re-saving as v2;
+- every writer refusal and every reader refusal by name;
+- every single-byte change to a v2 file with extras refused or loading cleanly, and re-saving;
+- a two-step chain (rename, then a unit change into two fields);
+- a gap, no chain, and a converter answering in the wrong type, each unmigrated with the rest
+  of the world loaded;
+- `data.migration`'s chain search.
+
+sandbox3d's M34 pacer fixture, a real v1 file, still carries on in its thirty-frame run.
+
+**Bar:** see `PROJECT_STATE.md`'s Step 1 paragraph for the counts.

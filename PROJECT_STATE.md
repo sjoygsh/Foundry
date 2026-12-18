@@ -1,7 +1,15 @@
 # Foundry Project State
 
-**Last updated:** 2026-12-18
-**Current handoff: M47's design is proposed ([`saves.md`](docs/design/saves.md), ADR-0102 to ADR-0104); awaiting the owner's acceptance of its §15. Stop before Step 1.** M46, Localization, is complete (2026-12-18, tag `m46`), and it and everything before it are pushed. The PC holds no Foundry checkout.
+**Last updated:** 2026-12-19
+**Current handoff: M47 Step 1 of 9 is complete (`.fsav` v2 and migration). Stop before Step 2** (`scene`, `asset`: native layouts and record components, `foundry:component_type`). No layout, record component, storage registration, package report or v9 call exists yet. The owner accepted the design on 2026-12-19 by asking to begin. M46 and everything before it are pushed. The PC holds no Foundry checkout.
+
+**M47 Step 1, `.fsav` v2 and migration (2026-12-19):**
+- **`data.Migration`** moved from `app.settings` into `data/migration.zig` (`chainFrom`, `walk`). Settings alias it, unchanged.
+- **The v2 header** is 88 bytes: v1's sections plus the package set (one `foundry:save_packages` block, empty meaning "not given") and storage entries. v1 is still read. `World.saveWith`/`loadWith` take and return `Extras`/`Saved`.
+- **Refusals by name:** `SavePackageListedTwice`, `SavePackageIdMismatch`, `SaveStorageUnlisted`, `SaveStorageListedTwice` and `SaveStorageInvalid` (64 KiB), from both the writer and the reader.
+- **Migration:** a component's converter chain is walked in pass one. A gap, no chain, or a converter that doesn't fit is counted in `unmigrated_types`, and a converted type in `migrated_types`. A converter at or after the file's version with no chain from it is a gap, never an additive read.
+- **Five guards** were each broken and seen to fail: the chain walk, the gap rule, the duplicate-package check, the storage strings copy and the storage order.
+- **Bar (Mac):** `zig build test` 3,517/3,527 (ten skips), and null 3,499/3,509. These also pass: `zig fmt`, `check` native and on the Linux and Windows cross targets, the four samples' thirty-frame runs (sandbox3d's M34 v1 pacer save carries on), and `fdt-check`. `check -Drhi=metal` passes once the Metal Toolchain was reinstalled for Xcode 27.3 (the owner agreed 2026-12-19).
 
 **M47 design (2026-12-18):** saves gain the package set and load order they were written under, each mod's own storage, component migration through converters, native components saved by an `offsetof` layout, and record components a script can use, published as `FoundryApi_v9` (M48 becomes v10). Settings migrations are recorded as answered by M14, and `f64` stays. Nine steps: format and migration, layouts, storage and the report, v9, scripts, sandbox3d's orbiter, the 2D encounter, Windows/Vulkan, close.
 

@@ -292,6 +292,7 @@ pub const World = struct {
             .destruct = info.destruct,
             .deserialize = info.deserialize,
             .serialize = info.serialize,
+            .migrations = info.migrations,
         });
         self.by_schema.putAssumeCapacity(info.schema.id.hash, handle);
         // Nothing is ever unregistered, so `handle.index` is the next position and the
@@ -886,10 +887,22 @@ pub const World = struct {
         return save_mod.write(self, self.gpa, out);
     }
 
+    /// Writes this world with the package set and storage a host gives (`saves.md` §3). See
+    /// `save.writeWith`.
+    pub fn saveWith(self: *World, extras: save_mod.Extras, out: *std.ArrayList(u8)) save_mod.WriteError!void {
+        return save_mod.writeWith(self, self.gpa, extras, out);
+    }
+
     /// Loads an `.fsav` into this world, which must be fresh and must already have its
     /// component types registered. See `save.read`.
     pub fn load(self: *World, bytes: []const u8, limits: data.Limits) save_mod.ReadError!save_mod.Summary {
         return save_mod.read(self, self.gpa, bytes, limits);
+    }
+
+    /// `load`, also handing back what the save carried besides the world. See
+    /// `save.readWith`.
+    pub fn loadWith(self: *World, bytes: []const u8, limits: data.Limits, saved: *save_mod.Saved) save_mod.ReadError!save_mod.Summary {
+        return save_mod.readWith(self, self.gpa, bytes, limits, saved);
     }
 
     pub fn queryOf(self: *World, comptime types: anytype) query_mod.TypedQuery(types) {

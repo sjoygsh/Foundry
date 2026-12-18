@@ -45,9 +45,13 @@ const log = core.log.scoped(.scene);
 pub const magic = "FSAV";
 
 /// Bumped when the layout below changes. In a field, not in the magic, so a save from a
-/// future Foundry reports "save format 3, this build understands 1" rather than "not a
+/// future Foundry reports "save format 3, this build understands 2" rather than "not a
 /// save" — the practical value of I8 at a file boundary.
-pub const format_version: u32 = 1;
+///
+/// Version 2 (M47, `saves.md` §3) is version 1's world exactly, with two sections added at
+/// the end of the header: the package set the save was written under, and each package's
+/// own storage. Version 1 files (M4 to M46) are still read, and report no package set.
+pub const format_version: u32 = 2;
 
 /// ```
 /// 0   magic            [4]u8   "FSAV"
@@ -68,8 +72,72 @@ pub const format_version: u32 = 1;
 /// 60  fields_len       u32
 /// 64  strings_offset   u32     schema and field names
 /// 68  strings_len      u32
+/// --- version 2 ---
+/// 72  packages_offset  u32     empty when the writer gave no package set, else one
+/// 76  packages_len     u32       decl_offset u32 and block_offset u32: a block of
+///                                `foundry:save_packages`, its schema carried like a type's
+/// 80  storage_offset   u32     storage entries, in the package set's order
+/// 84  storage_len      u32
 /// ```
-pub const header_size = 72;
+pub const header_size = 88;
+/// Version 1's header, which stops before the package set.
+pub const header_size_v1 = 72;
+
+/// ```
+/// 0   package          u64     the owning package's content ID, listed in the set
+/// 8   schema_id        u64
+/// 16  version          u32
+/// 20  decl_offset      u32     into the declarations after the type entries
+/// 24  block_offset     u32     into the fields section
+/// 28  reserved         u32     must be zero
+/// ```
+const storage_entry_size = 32;
+
+/// A package's storage is one record of at most this many bytes of block (`saves.md` §7),
+/// so a mod's state cannot bloat every save.
+pub const max_storage_bytes: u32 = 64 * 1024;
+
+/// One package the save was written under. Only what a manifest already publishes: no path,
+/// and nothing about where the package was found (`saves.md` §8).
+pub const Package = struct {
+    id: core.ContentId,
+    /// The ID's spelling, `namespace:name`. A reader checks that it hashes to `id`.
+    name: []const u8,
+    version: u32,
+    /// Whether the package carried a native library.
+    native: bool = false,
+};
+
+/// A package's own storage: one record, laid against a schema the package declares.
+pub const Storage = struct {
+    /// Must be listed in the package set.
+    package: core.ContentId,
+    schema: data.Schema,
+    /// One slot per field of `schema`.
+    values: []const ?data.Value,
+};
+
+/// What a host gives a save besides the world (`saves.md` §3). `scene` encodes it and
+/// interprets none of it: it knows no mods.
+pub const Extras = struct {
+    /// In load order, base first. Null writes a save with no package set, which a reader
+    /// reports as unknown, as it does for version 1.
+    packages: ?[]const Package = null,
+    /// Written in the package set's order, whatever order it is given in.
+    storage: []const Storage = &.{},
+};
+
+/// The engine's schema for the package set, carried in each save like a component's so a
+/// later version may append fields under the ordinary rule.
+pub const packages_schema_name = "foundry:save_packages";
+const package_fields = [_]Field{
+    .{ .name = "id", .type = .id },
+    .{ .name = "name", .type = .string },
+    .{ .name = "version", .type = .u32 },
+    .{ .name = "native", .type = .bool },
+};
+const package_entry_type: data.FieldType = .{ .nested = &package_fields };
+const packages_fields = [_]Field{.{ .name = "packages", .type = .{ .list = &package_entry_type } }};
 
 /// ```
 /// 0   schema_id        u64
@@ -95,7 +163,7 @@ const section_align = 8;
 
 /// The format version of `bytes`, or null if it is not a save at all.
 pub fn versionOf(bytes: []const u8) ?u32 {
-    if (bytes.len < header_size) return null;
+    if (bytes.len < header_size_v1) return null;
     if (!std.mem.eql(u8, bytes[0..4], magic)) return null;
     return std.mem.readInt(u32, bytes[4..8], .little);
 }
@@ -110,7 +178,22 @@ pub const WriteError = error{
     /// A component type's `serialize` disagreed with its own schema, which is a
     /// registration bug rather than a data one.
     ComponentNotSerializable,
-} || Allocator.Error;
+} || ExtrasError || Allocator.Error;
+
+/// The package set or storage disagreeing with itself. A writer refuses to produce it and a
+/// reader refuses to load it, under the same names (`saves.md` §12).
+pub const ExtrasError = error{
+    /// One package appears twice in the set.
+    SavePackageListedTwice,
+    /// A package's ID is not the hash of its spelling, or the spelling is not an ID.
+    SavePackageIdMismatch,
+    /// Storage for a package the set does not list, or storage with no set at all.
+    SaveStorageUnlisted,
+    /// Two storage records for one package.
+    SaveStorageListedTwice,
+    /// A storage block past `max_storage_bytes`, or values that do not fit their schema.
+    SaveStorageInvalid,
+};
 
 /// Writes `world` into `out`.
 ///
@@ -122,6 +205,20 @@ pub const WriteError = error{
 /// A component type without both halves of its codec is **left out**, and so are its
 /// components. `Registration.savable` is the rule and it is the type's own decision.
 pub fn write(world: *World, gpa: Allocator, out: *std.ArrayList(u8)) WriteError!void {
+    return writeWith(world, gpa, .{}, out);
+}
+
+/// Writes `world` with the package set and storage a host gives (`saves.md` §3). The world's
+/// sections are exactly `write`'s; the package block and storage blocks follow its blocks.
+/// `extras` is checked first, so a host's mistake is refused rather than written.
+pub fn writeWith(world: *World, gpa: Allocator, extras: Extras, out: *std.ArrayList(u8)) WriteError!void {
+    try checkExtras(extras);
+    return writeUnchecked(world, gpa, extras, out);
+}
+
+/// `writeWith` without the check, so the reader's refusals can be tested against files only
+/// a careless writer would produce.
+fn writeUnchecked(world: *World, gpa: Allocator, extras: Extras, out: *std.ArrayList(u8)) WriteError!void {
     var b: Builder = .{ .gpa = gpa, .blocks = .{ .gpa = gpa }, .schemas = undefined };
     b.schemas = .{ .gpa = gpa, .blocks = &b.blocks };
     defer b.deinit();
@@ -144,7 +241,51 @@ pub fn write(world: *World, gpa: Allocator, out: *std.ArrayList(u8)) WriteError!
     var free = world.entities.freeSlots();
     while (free.next()) |index| try appendU32(gpa, &b.free, index);
 
+    if (extras.packages) |packages| {
+        try b.addPackages(packages);
+    }
+    // Load order, whatever order the host listed its storage in, so two hosts holding the
+    // same records write the same bytes. (A checked write has nothing unlisted.)
+    const order = try gpa.alloc(u32, extras.storage.len);
+    defer gpa.free(order);
+    for (order, 0..) |*o, i| o.* = @intCast(i);
+    std.sort.insertion(u32, order, extras, struct {
+        fn lessThan(x: Extras, a: u32, c: u32) bool {
+            return positionOf(x, x.storage[a].package) < positionOf(x, x.storage[c].package);
+        }
+    }.lessThan);
+    for (order) |i| try b.addStorage(extras.storage[i]);
+
     try b.assemble(slot, out);
+}
+
+/// Where a package sits in the set, or past its end when it is not listed.
+fn positionOf(extras: Extras, package: core.ContentId) usize {
+    const packages = extras.packages orelse return std.math.maxInt(usize);
+    for (packages, 0..) |p, i| if (p.id.eql(package)) return i;
+    return std.math.maxInt(usize);
+}
+
+fn checkExtras(extras: Extras) ExtrasError!void {
+    const packages = extras.packages orelse {
+        if (extras.storage.len != 0) return error.SaveStorageUnlisted;
+        return;
+    };
+    for (packages, 0..) |p, i| {
+        const spelled = data.id.contentId(p.name) catch return error.SavePackageIdMismatch;
+        if (!spelled.eql(p.id)) return error.SavePackageIdMismatch;
+        for (packages[0..i]) |q| if (q.id.eql(p.id)) return error.SavePackageListedTwice;
+    }
+    for (extras.storage, 0..) |st, i| {
+        for (packages) |p| {
+            if (p.id.eql(st.package)) break;
+        } else return error.SaveStorageUnlisted;
+        for (extras.storage[0..i]) |other| {
+            if (other.package.eql(st.package)) return error.SaveStorageListedTwice;
+        }
+        if (st.values.len != st.schema.fields.len) return error.SaveStorageInvalid;
+        if (data.fpk.blockSize(st.schema.fields) > max_storage_bytes) return error.SaveStorageInvalid;
+    }
 }
 
 const Builder = struct {
@@ -155,6 +296,9 @@ const Builder = struct {
     slots: std.ArrayList(u8) = .empty,
     free: std.ArrayList(u8) = .empty,
     owners: std.ArrayList(u8) = .empty,
+    /// Empty when no package set was given, which is how a reader tells "unknown".
+    packages: std.ArrayList(u8) = .empty,
+    storage: std.ArrayList(u8) = .empty,
     type_count: u32 = 0,
     free_count: u32 = 0,
 
@@ -165,7 +309,46 @@ const Builder = struct {
         self.slots.deinit(self.gpa);
         self.free.deinit(self.gpa);
         self.owners.deinit(self.gpa);
+        self.packages.deinit(self.gpa);
+        self.storage.deinit(self.gpa);
         self.* = undefined;
+    }
+
+    fn addPackages(self: *Builder, packages: []const Package) WriteError!void {
+        const decl_offset = self.schemas.add(&packages_fields) catch |err| return mapExtras(err);
+        // Built as values, so the block goes through the same writer a record's does.
+        const entries = try self.gpa.alloc(data.Value, packages.len);
+        defer self.gpa.free(entries);
+        const named = try self.gpa.alloc([4]data.NamedValue, packages.len);
+        defer self.gpa.free(named);
+        for (packages, entries, named) |p, *entry, *n| {
+            n.* = .{
+                .{ .name = "id", .value = .{ .id = p.id } },
+                .{ .name = "name", .value = .{ .string = p.name } },
+                .{ .name = "version", .value = .{ .int = p.version } },
+                .{ .name = "native", .value = .{ .bool = p.native } },
+            };
+            entry.* = .{ .nested = n };
+        }
+        const block = self.blocks.begin(&packages_fields) catch |err| return mapExtras(err);
+        block.set(0, .{ .list = entries }) catch |err| return mapExtras(err);
+        try appendU32(self.gpa, &self.packages, decl_offset);
+        try appendU32(self.gpa, &self.packages, block.base);
+    }
+
+    fn addStorage(self: *Builder, st: Storage) WriteError!void {
+        const decl_offset = self.schemas.add(st.schema.fields) catch |err| return mapExtras(err);
+        const block = self.blocks.begin(st.schema.fields) catch |err| return mapExtras(err);
+        for (st.values, 0..) |slot, i| {
+            const v = slot orelse continue;
+            block.set(i, v) catch |err| return mapExtras(err);
+        }
+        try appendU64(self.gpa, &self.storage, st.package.hash);
+        try appendU64(self.gpa, &self.storage, st.schema.id.hash);
+        try appendU32(self.gpa, &self.storage, st.schema.version);
+        try appendU32(self.gpa, &self.storage, decl_offset);
+        try appendU32(self.gpa, &self.storage, block.base);
+        try appendU32(self.gpa, &self.storage, 0); // reserved
     }
 
     fn addType(
@@ -209,6 +392,8 @@ const Builder = struct {
         const slots_len = try cast32(self.slots.items.len);
         const free_len = try cast32(self.free.items.len);
         const owners_len = try cast32(self.owners.items.len);
+        const packages_len = try cast32(self.packages.items.len);
+        const storage_len = try cast32(self.storage.items.len);
         const fields_len = try cast32(self.blocks.fields.items.len);
         const strings_len = try cast32(self.blocks.strings.items.len);
 
@@ -216,7 +401,9 @@ const Builder = struct {
         const slots_offset = alignUp(try addU32(types_offset, types_len));
         const free_offset = alignUp(try addU32(slots_offset, slots_len));
         const owners_offset = alignUp(try addU32(free_offset, free_len));
-        const fields_offset = alignUp(try addU32(owners_offset, owners_len));
+        const packages_offset = alignUp(try addU32(owners_offset, owners_len));
+        const storage_offset = alignUp(try addU32(packages_offset, packages_len));
+        const fields_offset = alignUp(try addU32(storage_offset, storage_len));
         const strings_offset = alignUp(try addU32(fields_offset, fields_len));
         const total = try addU32(strings_offset, strings_len);
 
@@ -242,6 +429,10 @@ const Builder = struct {
         std.mem.writeInt(u32, header[60..64], fields_len, .little);
         std.mem.writeInt(u32, header[64..68], strings_offset, .little);
         std.mem.writeInt(u32, header[68..72], strings_len, .little);
+        std.mem.writeInt(u32, header[72..76], packages_offset, .little);
+        std.mem.writeInt(u32, header[76..80], packages_len, .little);
+        std.mem.writeInt(u32, header[80..84], storage_offset, .little);
+        std.mem.writeInt(u32, header[84..88], storage_len, .little);
         try out.appendSlice(self.gpa, &header);
 
         try out.appendSlice(self.gpa, self.entries.items);
@@ -252,6 +443,10 @@ const Builder = struct {
         try out.appendSlice(self.gpa, self.free.items);
         try padTo(self.gpa, out, start, owners_offset);
         try out.appendSlice(self.gpa, self.owners.items);
+        try padTo(self.gpa, out, start, packages_offset);
+        try out.appendSlice(self.gpa, self.packages.items);
+        try padTo(self.gpa, out, start, storage_offset);
+        try out.appendSlice(self.gpa, self.storage.items);
         try padTo(self.gpa, out, start, fields_offset);
         try out.appendSlice(self.gpa, self.blocks.fields.items);
         try padTo(self.gpa, out, start, strings_offset);
@@ -272,6 +467,16 @@ fn mapBlock(err: data.fpk.BlockError, name: []const u8) WriteError {
             log.warn("component type '{s}' cannot serialize against its own schema", .{name});
             return error.ComponentNotSerializable;
         },
+    };
+}
+
+/// A package or storage block that will not encode: a storage value of the wrong type for
+/// its own schema is the host's mistake, named as such.
+fn mapExtras(err: data.fpk.BlockError) WriteError {
+    return switch (err) {
+        error.OutOfMemory => error.OutOfMemory,
+        error.TooLarge => error.SaveTooLarge,
+        error.ValueTypeMismatch => error.SaveStorageInvalid,
     };
 }
 
@@ -324,7 +529,7 @@ pub const ReadError = error{
     /// file — a save carries absolute handles, so merging it into a populated world is a
     /// different operation with different rules (§9, and §13's fifth open question).
     WorldNotEmpty,
-} || Allocator.Error;
+} || ExtrasError || Allocator.Error;
 
 /// What a load found, and what it left out.
 pub const Summary = struct {
@@ -336,6 +541,38 @@ pub const Summary = struct {
     /// one. Their components are absent from the loaded world, which is the point — a save
     /// from a session with a mod loaded opens without it.
     skipped_types: u32 = 0,
+    /// Component types read at an older version and converted through their registered
+    /// chain (`saves.md` §4). Counted in `components` too.
+    migrated_types: u32 = 0,
+    /// Component types this build knows, written at an older version it has no way across
+    /// from: no chain, a gap in it, or a converter whose result does not fit the schema.
+    /// Skipped like `skipped_types` and counted apart, because "unknown" and "known but no
+    /// way across" are different reports and a mod author needs the second.
+    unmigrated_types: u32 = 0,
+};
+
+/// What a save carried besides the world, owned by its own arena so it outlives the bytes
+/// it was read from (a host keeps an absent package's storage for the next save, §7).
+pub const Saved = struct {
+    arena: std.heap.ArenaAllocator,
+    format_version: u32 = 0,
+    /// Null when the save does not say: version 1, or a writer that gave none.
+    packages: ?[]const Package = null,
+    storage: []const Storage = &.{},
+
+    pub fn init(gpa: Allocator) Saved {
+        return .{ .arena = .init(gpa) };
+    }
+
+    pub fn deinit(self: *Saved) void {
+        self.arena.deinit();
+        self.* = undefined;
+    }
+
+    /// The same values, ready to hand back to `writeWith`.
+    pub fn extras(self: *const Saved) Extras {
+        return .{ .packages = self.packages, .storage = self.storage };
+    }
 };
 
 /// Loads a save into a **fresh** world whose component types are already registered.
@@ -351,12 +588,26 @@ pub fn read(
     bytes: []const u8,
     limits: data.Limits,
 ) ReadError!Summary {
+    return readWith(world, gpa, bytes, limits, null);
+}
+
+/// `read`, also handing back the package set and storage in `saved`, which the caller owns
+/// and must `deinit` whether or not the read succeeded. They are validated in the first
+/// pass with everything else, so a refused file leaves the world untouched and `saved`
+/// empty.
+pub fn readWith(
+    world: *World,
+    gpa: Allocator,
+    bytes: []const u8,
+    limits: data.Limits,
+    saved: ?*Saved,
+) ReadError!Summary {
     if (world.entities.capacity() != 0) return error.WorldNotEmpty;
-    if (bytes.len < header_size) return error.NotASave;
+    if (bytes.len < header_size_v1) return error.NotASave;
     if (!std.mem.eql(u8, bytes[0..4], magic)) return error.NotASave;
-    if (std.mem.readInt(u32, bytes[4..8], .little) != format_version) {
-        return error.SaveUnsupportedVersion;
-    }
+    const version = std.mem.readInt(u32, bytes[4..8], .little);
+    if (version != 1 and version != format_version) return error.SaveUnsupportedVersion;
+    if (version >= 2 and bytes.len < header_size) return error.SaveCorrupt;
     if (std.mem.readInt(u32, bytes[8..12], .little) != 0) return error.SaveUnsupportedFlags;
 
     const type_count = std.mem.readInt(u32, bytes[12..16], .little);
@@ -406,6 +657,11 @@ pub fn read(
     };
     const decls = types_section[type_count * type_entry_size ..];
 
+    // Blocks converted by a migration chain, laid against this build's schemas. Its
+    // buffers settle only once every type is planned, so pass two takes the view.
+    var migrated: data.BlockWriter = .{ .gpa = gpa };
+    defer migrated.deinit();
+
     const plans = try arena.allocator().alloc(Plan, type_count);
     // Two entries for one component type would try to give an entity the same component
     // twice. Caught here rather than by the second `addComponent`, so it costs nothing
@@ -417,8 +673,35 @@ pub fn read(
         if (std.mem.readInt(u32, e[36..40], .little) != 0) return error.SaveCorrupt;
         const id = std.mem.readInt(u64, e[0..8], .little);
         if ((try seen.fetchPut(arena.allocator(), id, {})) != null) return error.SaveCorrupt;
-        plan.* = try planFor(world, &arena, e, decls, strings_section, owners_section, blocks, limits, pool);
-        if (plan.fields == null) summary.skipped_types += 1;
+        plan.* = try planFor(world, &arena, e, decls, strings_section, owners_section, blocks, limits, pool, &migrated);
+        if (plan.unmigrated) {
+            summary.unmigrated_types += 1;
+        } else if (plan.fields == null) {
+            summary.skipped_types += 1;
+        } else if (plan.migrated) {
+            summary.migrated_types += 1;
+        }
+    }
+    const migrated_blocks: data.Blocks = .{
+        .fields = migrated.fields.items,
+        .strings = migrated.strings.items,
+        .max_list_elements = limits.max_list_elements,
+    };
+
+    // --- pass one: the package set and storage (version 2) ------------------
+    // Validated whether or not the caller wants them: a file whose extras are wrong is
+    // refused, not half-trusted.
+    var found: Found = .{};
+    if (version >= 2) {
+        const keep = if (saved) |sv| sv.arena.allocator() else arena.allocator();
+        // Names and string values borrow from the strings section, so a caller keeping
+        // them gets a copy that outlives `bytes`.
+        const strings = if (saved != null) try keep.dupe(u8, strings_section) else strings_section;
+        found = try readExtras(keep, bytes, decls, .{
+            .fields = fields_section,
+            .strings = strings,
+            .max_list_elements = limits.max_list_elements,
+        }, limits);
     }
 
     // --- pass two: apply ---------------------------------------------------
@@ -430,11 +713,12 @@ pub fn read(
 
     for (plans) |plan| {
         const fields = plan.fields orelse continue;
+        const source = if (plan.migrated) migrated_blocks else blocks;
         var dense: u32 = 0;
         while (dense < plan.count) : (dense += 1) {
             const owner = plan.ownerAt(owners_section, dense);
             // Both were checked in pass one, which is why neither can fail here.
-            const view = blocks.blockInArray(plan.blocks_offset, fields, dense).?;
+            const view = source.blockInArray(plan.blocks_offset, fields, dense).?;
             const bytes_out = world.addComponent(owner, plan.type, null) catch |err| switch (err) {
                 error.OutOfMemory => return error.OutOfMemory,
                 // Every one of these was ruled out in pass one, and reaching one means the
@@ -447,7 +731,105 @@ pub fn read(
             summary.components += 1;
         }
     }
+    if (saved) |sv| {
+        sv.format_version = version;
+        sv.packages = found.packages;
+        sv.storage = found.storage;
+    }
     return summary;
+}
+
+const Found = struct {
+    packages: ?[]const Package = null,
+    storage: []const Storage = &.{},
+};
+
+/// The package set and storage of a version 2 file, validated against each other.
+fn readExtras(
+    arena: Allocator,
+    bytes: []const u8,
+    decls: []const u8,
+    blocks: data.Blocks,
+    limits: data.Limits,
+) ReadError!Found {
+    const packages_section = sectionAt(bytes, 72) orelse return error.SaveCorrupt;
+    const storage_section = sectionAt(bytes, 80) orelse return error.SaveCorrupt;
+    if (storage_section.len % storage_entry_size != 0) return error.SaveCorrupt;
+    const storage_count = storage_section.len / storage_entry_size;
+
+    if (packages_section.len == 0) {
+        if (storage_count != 0) return error.SaveStorageUnlisted;
+        return .{};
+    }
+    if (packages_section.len != 8) return error.SaveCorrupt;
+
+    const fields = try schemaAt(arena, decls, std.mem.readInt(u32, packages_section[0..4], .little), blocks.strings, limits);
+    if (fields.len < packages_fields.len or !prefixAgrees(fields, &packages_fields)) return error.SaveCorrupt;
+    const block = blocks.blockAt(std.mem.readInt(u32, packages_section[4..8], .little), fields) orelse return error.SaveCorrupt;
+    const list = (block.listAt(0) catch return error.SaveCorrupt) orelse return error.SaveCorrupt;
+
+    const packages = try arena.alloc(Package, list.len);
+    for (packages, 0..) |*p, i| {
+        const entry = (list.nestedAt(@intCast(i)) catch return error.SaveCorrupt) orelse return error.SaveCorrupt;
+        const id = (entry.idAt(0) catch return error.SaveCorrupt) orelse return error.SaveCorrupt;
+        const name = (entry.stringAt(1) catch return error.SaveCorrupt) orelse return error.SaveCorrupt;
+        const ver = (entry.intAt(2) catch return error.SaveCorrupt) orelse return error.SaveCorrupt;
+        const native = (entry.boolAt(3) catch return error.SaveCorrupt) orelse return error.SaveCorrupt;
+        const spelled = data.id.contentId(name) catch return error.SavePackageIdMismatch;
+        if (!spelled.eql(id)) return error.SavePackageIdMismatch;
+        for (packages[0..i]) |q| if (q.id.eql(id)) return error.SavePackageListedTwice;
+        p.* = .{ .id = id, .name = name, .version = std.math.cast(u32, ver) orelse return error.SaveCorrupt, .native = native };
+    }
+
+    // One record per package at most, so a count past the set is wrong before it is read.
+    if (storage_count > packages.len) return error.SaveStorageListedTwice;
+    const storage = try arena.alloc(Storage, storage_count);
+    for (storage, 0..) |*st, i| {
+        const e = storage_section[i * storage_entry_size ..][0..storage_entry_size];
+        if (std.mem.readInt(u32, e[28..32], .little) != 0) return error.SaveCorrupt;
+        const package: core.ContentId = .{ .hash = std.mem.readInt(u64, e[0..8], .little) };
+        for (packages) |p| {
+            if (p.id.eql(package)) break;
+        } else return error.SaveStorageUnlisted;
+        for (storage[0..i]) |other| {
+            if (other.package.eql(package)) return error.SaveStorageListedTwice;
+        }
+        const schema_id: data.SchemaId = .{ .hash = std.mem.readInt(u64, e[8..16], .little) };
+        const schema_version = std.mem.readInt(u32, e[16..20], .little);
+        if (schema_version == 0) return error.SaveCorrupt;
+        const st_fields = try schemaAt(arena, decls, std.mem.readInt(u32, e[20..24], .little), blocks.strings, limits);
+        if (data.fpk.blockSize(st_fields) > max_storage_bytes) return error.SaveStorageInvalid;
+        const view = blocks.blockAt(std.mem.readInt(u32, e[24..28], .little), st_fields) orelse return error.SaveCorrupt;
+        const values = try arena.alloc(?data.Value, st_fields.len);
+        for (values, 0..) |*v, f| {
+            v.* = view.valueAt(arena, @intCast(f)) catch |err| switch (err) {
+                error.OutOfMemory => return error.OutOfMemory,
+                else => return error.SaveCorrupt,
+            };
+        }
+        st.* = .{
+            .package = package,
+            .schema = .{ .id = schema_id, .version = schema_version, .fields = st_fields },
+            .values = values,
+        };
+    }
+    return .{ .packages = packages, .storage = storage };
+}
+
+/// A schema carried in the declarations, decoded under a package's limits.
+fn schemaAt(arena: Allocator, decls: []const u8, offset: u32, strings: []const u8, limits: data.Limits) ReadError![]const Field {
+    if (offset > decls.len) return error.SaveCorrupt;
+    var decoder: data.SchemaDecoder = .{
+        .bytes = decls,
+        .pos = offset,
+        .arena = arena,
+        .strings = strings,
+        .limits = limits,
+    };
+    return decoder.readFields() catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => return error.SaveCorrupt,
+    };
 }
 
 /// One component type's entry, resolved against this build. `fields` is null for a type
@@ -462,6 +844,11 @@ const Plan = struct {
     count: u32 = 0,
     owners_offset: u32 = 0,
     blocks_offset: u32 = 0,
+    /// The blocks were converted through a chain and live in the migration writer, laid
+    /// against this build's schema rather than the file's.
+    migrated: bool = false,
+    /// Skipped because no chain reaches this build's version (`Summary.unmigrated_types`).
+    unmigrated: bool = false,
 
     fn ownerAt(self: Plan, owners: []const u8, dense: u32) Entity {
         return Entity.fromBits(std.mem.readInt(u64, owners[self.owners_offset + dense * 8 ..][0..8], .little));
@@ -478,6 +865,7 @@ fn planFor(
     blocks: data.Blocks,
     limits: data.Limits,
     pool: []const core.HandlePool(Entities, void).Snapshot,
+    migrated: *data.BlockWriter,
 ) ReadError!Plan {
     const schema_id: data.SchemaId = .{ .hash = std.mem.readInt(u64, entry[0..8], .little) };
     const version = std.mem.readInt(u32, entry[8..12], .little);
@@ -532,7 +920,50 @@ fn planFor(
     // read one field's bytes into another and report success. Same rule as a package's
     // schema agreement, and the same refusal.
     const registered = world.schemas.get(reg.schema) orelse return .{};
+
+    // An older version with a chain is converted even when its shape still agrees: a unit
+    // change keeps the shape and moves the meaning, and that is the case a chain is for.
+    if (version < registered.version) {
+        if (data.migration.chainFrom(reg.migrations, registered.*, version)) |chain| {
+            const base = migrate(arena.allocator(), migrated, chain, registered.*, fields, blocks, blocks_offset, count) catch |err| switch (err) {
+                error.OutOfMemory => return error.OutOfMemory,
+                error.SaveCorrupt => return error.SaveCorrupt,
+                error.DoesNotFit => {
+                    log.warn("component type '{s}' v{d} did not convert to v{d}; skipping {d}", .{ name, version, registered.version, count });
+                    return .{ .unmigrated = true };
+                },
+            };
+            log.debug("component type '{s}' converted from v{d} to v{d} ({d})", .{ name, version, registered.version, count });
+            return .{
+                .type = handle,
+                .ctx = reg.ctx,
+                .deserialize = deserialize,
+                .fields = registered.fields,
+                .count = count,
+                .owners_offset = owners_offset,
+                .blocks_offset = base,
+                .migrated = true,
+            };
+        }
+    }
+
+    // A converter registered at or after the file's version means the meaning changed
+    // somewhere on the way, so reading the old block additively would be wrong even where
+    // the shape agrees. With no chain to walk, the type is unmigrated.
+    if (version < registered.version) {
+        for (reg.migrations) |m| {
+            if (m.from.version >= version) {
+                log.warn("component type '{s}' is at v{d} in the save, and its chain to v{d} has a gap; skipping {d}", .{ name, version, registered.version, count });
+                return .{ .unmigrated = true };
+            }
+        }
+    }
+
     if (!prefixAgrees(fields, registered.fields)) {
+        if (version < registered.version) {
+            log.warn("component type '{s}' is at v{d} in the save, and nothing converts it to v{d}; skipping {d}", .{ name, version, registered.version, count });
+            return .{ .unmigrated = true };
+        }
         log.warn("component type '{s}' in the save disagrees with the registered schema; skipping {d}", .{ name, count });
         return .{};
     }
@@ -546,6 +977,55 @@ fn planFor(
         .owners_offset = owners_offset,
         .blocks_offset = blocks_offset,
     };
+}
+
+/// Converts `count` blocks read against `fields`, the file's schema, through `chain` into
+/// blocks of `target` in `out`, and returns where the run starts.
+///
+/// `DoesNotFit` when the file's schema is not the chain's starting shape, or a converter
+/// leaves a required field empty or fills one with the wrong type. Nothing is applied
+/// either way: this is pass one.
+fn migrate(
+    arena: Allocator,
+    out: *data.BlockWriter,
+    chain: []const data.Migration,
+    target: data.Schema,
+    fields: []const Field,
+    blocks: data.Blocks,
+    blocks_offset: u32,
+    count: u32,
+) (error{ DoesNotFit, SaveCorrupt } || Allocator.Error)!u32 {
+    const from = chain[0].from;
+    if (!prefixAgrees(fields, from.fields)) return error.DoesNotFit;
+    const base = out.beginArray(target.fields, count) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => return error.DoesNotFit,
+    };
+    const old = try arena.alloc(?data.Value, from.fields.len);
+    var dense: u32 = 0;
+    while (dense < count) : (dense += 1) {
+        // In bounds: `planFor` checked every block before asking.
+        const view = blocks.blockInArray(blocks_offset, fields, dense).?;
+        for (old, 0..) |*slot, i| {
+            slot.* = view.valueAt(arena, @intCast(i)) catch |err| switch (err) {
+                error.OutOfMemory => return error.OutOfMemory,
+                else => return error.SaveCorrupt,
+            };
+        }
+        const new = try data.migration.walk(arena, chain, target, old);
+        const block = out.blockIn(base, target.fields, dense);
+        for (target.fields, new, 0..) |field, slot, i| {
+            const v = slot orelse {
+                if (field.presence == .required) return error.DoesNotFit;
+                continue;
+            };
+            block.set(i, v) catch |err| switch (err) {
+                error.OutOfMemory => return error.OutOfMemory,
+                else => return error.DoesNotFit,
+            };
+        }
+    }
+    return base;
 }
 
 /// Whether two field lists agree everywhere they overlap.
@@ -983,4 +1463,521 @@ test "clear leaves the world usable and the old handles stale" {
     const fresh = try f.world.create();
     try testing.expect(!fresh.eql(e.a));
     try testing.expect(f.world.contains(fresh));
+}
+
+// -- version 2: the package set and storage (`saves.md` §3, §7) ------------------------
+
+const test_counter_fields = [_]Field{
+    .{ .name = "launches", .type = .u32 },
+    .{ .name = "motto", .type = .string },
+};
+
+fn testPackages() ![3]Package {
+    return .{
+        .{ .id = try data.id.contentId("foundry:core"), .name = "foundry:core", .version = 1 },
+        .{ .id = try data.id.contentId("test:content"), .name = "test:content", .version = 4 },
+        .{ .id = try data.id.contentId("orbiter:content"), .name = "orbiter:content", .version = 1, .native = true },
+    };
+}
+
+fn testStorage(package: []const u8, launches: u32, motto: []const u8) !Storage {
+    const S = struct {
+        var values: [8][2]?data.Value = undefined;
+        var next: usize = 0;
+    };
+    const slot = &S.values[S.next % S.values.len];
+    S.next += 1;
+    slot.* = .{ .{ .int = launches }, .{ .string = motto } };
+    return .{
+        .package = try data.id.contentId(package),
+        .schema = .{ .id = try data.SchemaId.parse("test:counter"), .version = 1, .fields = &test_counter_fields },
+        .values = slot,
+    };
+}
+
+fn saveWithExtras(f: *Fixture, extras: Extras) !std.ArrayList(u8) {
+    var bytes: std.ArrayList(u8) = .empty;
+    errdefer bytes.deinit(f.gpa);
+    try f.world.saveWith(extras, &bytes);
+    return bytes;
+}
+
+fn writeCareless(f: *Fixture, extras: Extras) !std.ArrayList(u8) {
+    var bytes: std.ArrayList(u8) = .empty;
+    errdefer bytes.deinit(f.gpa);
+    try writeUnchecked(&f.world, f.gpa, extras, &bytes);
+    return bytes;
+}
+
+/// The same world as a version 1 file, as M4 to M46 wrote it: version 2 with no package set
+/// is version 1's sections behind a header 16 bytes longer, both new sections empty.
+fn downgrade(gpa: Allocator, v2: []const u8) !std.ArrayList(u8) {
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(gpa);
+    try out.appendSlice(gpa, v2[0..header_size_v1]);
+    try out.appendSlice(gpa, v2[header_size..]);
+    std.mem.writeInt(u32, out.items[4..8], 1, .little);
+    var at: usize = 24;
+    while (at < header_size_v1) : (at += 8) {
+        const offset = std.mem.readInt(u32, out.items[at..][0..4], .little);
+        std.mem.writeInt(u32, out.items[at..][0..4], offset - (header_size - header_size_v1), .little);
+    }
+    return out;
+}
+
+test "a version 2 save carries its package set and storage, and re-saves byte for byte" {
+    const gpa = testing.allocator;
+    const f = try Fixture.init(gpa);
+    defer f.deinit();
+    const e = try populate(f);
+
+    const packages = try testPackages();
+    const storage = [_]Storage{
+        try testStorage("orbiter:content", 7, "round and round"),
+        try testStorage("test:content", 2, ""),
+    };
+    var bytes = try saveWithExtras(f, .{ .packages = &packages, .storage = &storage });
+    defer bytes.deinit(gpa);
+    try testing.expectEqual(@as(?u32, 2), versionOf(bytes.items));
+
+    const g = try Fixture.init(gpa);
+    defer g.deinit();
+    var saved: Saved = .init(gpa);
+    defer saved.deinit();
+    const summary = try g.world.loadWith(bytes.items, .default, &saved);
+    try testing.expectEqual(@as(u32, 3), summary.entities);
+    try testing.expectEqual(@as(u32, 6), summary.components);
+    try testing.expect(g.world.contains(e.b));
+
+    try testing.expectEqual(@as(u32, 2), saved.format_version);
+    const back = saved.packages.?;
+    try testing.expectEqual(@as(usize, 3), back.len);
+    try testing.expectEqualStrings("orbiter:content", back[2].name);
+    try testing.expect(back[2].native);
+    try testing.expectEqual(@as(u32, 4), back[1].version);
+    try testing.expect(!back[1].native);
+
+    // Storage comes back in load order, whatever order it was given in.
+    try testing.expectEqual(@as(usize, 2), saved.storage.len);
+    try testing.expect(saved.storage[0].package.eql(packages[1].id));
+    try testing.expect(saved.storage[1].package.eql(packages[2].id));
+    try testing.expectEqual(@as(i128, 7), saved.storage[1].values[0].?.int);
+
+    // Kept past the bytes it was read from, as a host keeps an absent package's storage.
+    var copy = try bytes.clone(gpa);
+    defer copy.deinit(gpa);
+    @memset(bytes.items, 0);
+    try testing.expectEqualStrings("round and round", saved.storage[1].values[1].?.string);
+
+    // Save, load and save is the same file.
+    var again = try saveWithExtras(g, saved.extras());
+    defer again.deinit(gpa);
+    try testing.expectEqualSlices(u8, copy.items, again.items);
+
+    // And two hosts listing the same storage in different orders write the same bytes.
+    const reversed = [_]Storage{ storage[1], storage[0] };
+    var other = try saveWithExtras(f, .{ .packages = &packages, .storage = &reversed });
+    defer other.deinit(gpa);
+    try testing.expectEqualSlices(u8, copy.items, other.items);
+}
+
+test "a save with no package set says so, and a version 1 file still reads" {
+    const gpa = testing.allocator;
+    const f = try Fixture.init(gpa);
+    defer f.deinit();
+    const e = try populate(f);
+
+    var bytes = try saveOf(f);
+    defer bytes.deinit(gpa);
+    var v1 = try downgrade(gpa, bytes.items);
+    defer v1.deinit(gpa);
+    try testing.expectEqual(@as(?u32, 1), versionOf(v1.items));
+
+    for ([_][]const u8{ bytes.items, v1.items }, [_]u32{ 2, 1 }) |file, version| {
+        const g = try Fixture.init(gpa);
+        defer g.deinit();
+        var saved: Saved = .init(gpa);
+        defer saved.deinit();
+        const summary = try g.world.loadWith(file, .default, &saved);
+        try testing.expectEqual(@as(u32, 3), summary.entities);
+        try testing.expectEqual(@as(u32, 6), summary.components);
+        try testing.expect(g.get(Link, e.b, g.link).?.other.eql(e.a));
+        try testing.expectEqual(version, saved.format_version);
+        try testing.expect(saved.packages == null);
+        try testing.expectEqual(@as(usize, 0), saved.storage.len);
+
+        // A version 1 file re-saves as version 2 with the same world.
+        var resaved = try saveOf(g);
+        defer resaved.deinit(gpa);
+        try testing.expectEqualSlices(u8, bytes.items, resaved.items);
+    }
+
+    // A version 2 header cut short is corrupt, not a version 1 file.
+    const g = try Fixture.init(gpa);
+    defer g.deinit();
+    try testing.expectError(error.SaveCorrupt, g.world.load(bytes.items[0..80], .default));
+}
+
+test "a writer refuses a package set or storage that disagrees with itself" {
+    const gpa = testing.allocator;
+    const f = try Fixture.init(gpa);
+    defer f.deinit();
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(gpa);
+
+    var packages = try testPackages();
+    const twice = [_]Package{ packages[0], packages[1], packages[0] };
+    try testing.expectError(error.SavePackageListedTwice, f.world.saveWith(.{ .packages = &twice }, &out));
+
+    var wrong = packages;
+    wrong[1].name = "test:other";
+    try testing.expectError(error.SavePackageIdMismatch, f.world.saveWith(.{ .packages = &wrong }, &out));
+    wrong[1].name = "not an id";
+    try testing.expectError(error.SavePackageIdMismatch, f.world.saveWith(.{ .packages = &wrong }, &out));
+
+    const unlisted = [_]Storage{try testStorage("test:elsewhere", 1, "")};
+    try testing.expectError(error.SaveStorageUnlisted, f.world.saveWith(.{ .packages = &packages, .storage = &unlisted }, &out));
+    try testing.expectError(error.SaveStorageUnlisted, f.world.saveWith(.{ .storage = &unlisted }, &out));
+
+    const doubled = [_]Storage{ try testStorage("test:content", 1, ""), try testStorage("test:content", 2, "") };
+    try testing.expectError(error.SaveStorageListedTwice, f.world.saveWith(.{ .packages = &packages, .storage = &doubled }, &out));
+
+    var mistyped = try testStorage("test:content", 1, "");
+    const bad_values = [_]?data.Value{ .{ .string = "seven" }, null };
+    mistyped.values = &bad_values;
+    try testing.expectError(error.SaveStorageInvalid, f.world.saveWith(.{ .packages = &packages, .storage = &.{mistyped} }, &out));
+
+    var big = try testStorage("test:content", 1, "");
+    big.schema.fields = &huge_fields;
+    big.values = &(.{null} ** huge_fields.len);
+    try testing.expectError(error.SaveStorageInvalid, f.world.saveWith(.{ .packages = &packages, .storage = &.{big} }, &out));
+    try testing.expectEqual(@as(usize, 0), out.items.len);
+    packages[0].version = 2; // still a valid set
+    try f.world.saveWith(.{ .packages = &packages }, &out);
+}
+
+/// A storage schema past `max_storage_bytes`: three inline structs of 3,000 `u64`s.
+const huge_row = [_]Field{.{ .name = "n", .type = .u64 }} ** 3000;
+const huge_fields = [_]Field{.{ .name = "row", .type = .{ .nested = &huge_row } }} ** 3;
+
+test "a reader refuses a package set or storage that disagrees with itself" {
+    const gpa = testing.allocator;
+    const f = try Fixture.init(gpa);
+    defer f.deinit();
+    _ = try populate(f);
+    const g = try Fixture.init(gpa);
+    defer g.deinit();
+
+    const packages = try testPackages();
+    {
+        const twice = [_]Package{ packages[0], packages[1], packages[0] };
+        var bytes = try writeCareless(f, .{ .packages = &twice });
+        defer bytes.deinit(gpa);
+        try testing.expectError(error.SavePackageListedTwice, g.world.load(bytes.items, .default));
+    }
+    {
+        var wrong = packages;
+        wrong[1].name = "test:other";
+        var bytes = try writeCareless(f, .{ .packages = &wrong });
+        defer bytes.deinit(gpa);
+        try testing.expectError(error.SavePackageIdMismatch, g.world.load(bytes.items, .default));
+    }
+    {
+        const unlisted = [_]Storage{try testStorage("test:elsewhere", 1, "")};
+        var bytes = try writeCareless(f, .{ .packages = &packages, .storage = &unlisted });
+        defer bytes.deinit(gpa);
+        try testing.expectError(error.SaveStorageUnlisted, g.world.load(bytes.items, .default));
+        var bare = try writeCareless(f, .{ .storage = &unlisted });
+        defer bare.deinit(gpa);
+        try testing.expectError(error.SaveStorageUnlisted, g.world.load(bare.items, .default));
+    }
+    {
+        const doubled = [_]Storage{ try testStorage("test:content", 1, ""), try testStorage("test:content", 2, "") };
+        var bytes = try writeCareless(f, .{ .packages = &packages, .storage = &doubled });
+        defer bytes.deinit(gpa);
+        try testing.expectError(error.SaveStorageListedTwice, g.world.load(bytes.items, .default));
+    }
+    {
+        var big = try testStorage("test:content", 1, "");
+        big.schema.fields = &huge_fields;
+        big.values = &(.{null} ** huge_fields.len);
+        var bytes = try writeCareless(f, .{ .packages = &packages, .storage = &.{big} });
+        defer bytes.deinit(gpa);
+        try testing.expectError(error.SaveStorageInvalid, g.world.load(bytes.items, .default));
+    }
+    {
+        const storage = [_]Storage{try testStorage("test:content", 1, "")};
+        var bytes = try saveWithExtras(f, .{ .packages = &packages, .storage = &storage });
+        defer bytes.deinit(gpa);
+        // A section outside the file.
+        var past = try bytes.clone(gpa);
+        defer past.deinit(gpa);
+        std.mem.writeInt(u32, past.items[72..76], @intCast(alignUp(@intCast(past.items.len))), .little);
+        try testing.expectError(error.SaveCorrupt, g.world.load(past.items, .default));
+        // Storage that is not whole entries.
+        var ragged = try bytes.clone(gpa);
+        defer ragged.deinit(gpa);
+        std.mem.writeInt(u32, ragged.items[84..88], storage_entry_size - 1, .little);
+        try testing.expectError(error.SaveCorrupt, g.world.load(ragged.items, .default));
+        // A package section that is not one reference.
+        var long = try bytes.clone(gpa);
+        defer long.deinit(gpa);
+        std.mem.writeInt(u32, long.items[76..80], 16, .little);
+        try testing.expectError(error.SaveCorrupt, g.world.load(long.items, .default));
+        // None of it touched the world.
+        try testing.expectEqual(@as(u32, 0), g.world.entityCount());
+        _ = try g.world.load(bytes.items, .default);
+    }
+}
+
+test "one changed byte in a version 2 save is refused or loads cleanly" {
+    const gpa = testing.allocator;
+    const f = try Fixture.init(gpa);
+    defer f.deinit();
+    _ = try populate(f);
+
+    const packages = try testPackages();
+    const storage = [_]Storage{try testStorage("orbiter:content", 3, "spin")};
+    var bytes = try saveWithExtras(f, .{ .packages = &packages, .storage = &storage });
+    defer bytes.deinit(gpa);
+
+    for (0..bytes.items.len) |i| {
+        for ([_]u8{ 0x00, 0x01, 0x7f, 0x80, 0xff }) |patch| {
+            const original = bytes.items[i];
+            if (original == patch) continue;
+            bytes.items[i] = patch;
+            defer bytes.items[i] = original;
+
+            const g = try Fixture.init(gpa);
+            defer g.deinit();
+            var saved: Saved = .init(gpa);
+            defer saved.deinit();
+            const summary = g.world.loadWith(bytes.items, .default, &saved) catch {
+                // Refused means nothing came back.
+                try testing.expect(saved.packages == null);
+                continue;
+            };
+            try testing.expectEqual(summary.entities, g.world.entityCount());
+            // Whatever survived still satisfies the rules a writer enforces, so it re-saves.
+            var resaved: std.ArrayList(u8) = .empty;
+            defer resaved.deinit(gpa);
+            g.world.saveWith(saved.extras(), &resaved) catch |err| switch (err) {
+                // A patched schema can describe a storage block the values do not fill.
+                error.SaveStorageInvalid => {},
+                else => return err,
+            };
+        }
+    }
+}
+
+// -- migration (`saves.md` §4, ADR-0103) -----------------------------------------------
+
+/// `test:meter` at version 1: an integer hit-point count.
+const MeterV1 = struct {
+    pub const component = "test:meter";
+    hp: i32 = 0,
+};
+
+const meter_v1_fields = [_]Field{.{ .name = "hp", .type = .i32 }};
+const meter_v2_fields = [_]Field{.{ .name = "health", .type = .i32 }};
+
+fn meterSchema(version: u32, fields: []const Field) data.Schema {
+    return .{ .id = data.SchemaId.parse("test:meter") catch unreachable, .version = version, .fields = fields };
+}
+
+/// v1 to v2 renamed the field; v2 to v3 made it a fraction of a maximum, a unit change.
+fn meterRename(_: Allocator, old: []const ?data.Value, new: []?data.Value) Allocator.Error!void {
+    new[0] = old[0];
+}
+
+fn meterToFraction(_: Allocator, old: []const ?data.Value, new: []?data.Value) Allocator.Error!void {
+    const hp: f64 = @floatFromInt(old[0].?.int);
+    new[0] = .{ .float = hp / 200 };
+    new[1] = .{ .float = 200 };
+}
+
+/// A converter that answers in the wrong type, as a buggy one would.
+fn meterWrong(_: Allocator, _: []const ?data.Value, new: []?data.Value) Allocator.Error!void {
+    new[0] = .{ .string = "full" };
+    new[1] = .{ .float = 200 };
+}
+
+const meter_history = [_]data.Migration{
+    .{ .from = meterSchema(1, &meter_v1_fields), .convert = meterRename },
+    .{ .from = meterSchema(2, &meter_v2_fields), .convert = meterToFraction },
+};
+
+const MeterV3 = struct {
+    pub const component = "test:meter";
+    pub const component_version: u32 = 3;
+    pub const component_migrations: []const data.Migration = &meter_history;
+    health: f32 = 0,
+    max: f32 = 0,
+};
+
+/// A world at version 1 of `test:meter` with `Pos` beside it, saved.
+fn meterSave(gpa: Allocator) !struct { bytes: std.ArrayList(u8), a: Entity, b: Entity } {
+    var registry: data.Registry = .init(gpa, .default);
+    defer registry.deinit(gpa);
+    var world: World = .init(gpa, &registry, .default);
+    defer world.deinit();
+    const meter = try world.registerComponent(derive.componentType(MeterV1));
+    const pos = try world.registerComponent(derive.componentType(Pos));
+    const a = try world.create();
+    const b = try world.create();
+    _ = try world.addComponent(a, meter, std.mem.asBytes(&MeterV1{ .hp = 150 }));
+    _ = try world.addComponent(b, meter, std.mem.asBytes(&MeterV1{ .hp = 50 }));
+    _ = try world.addComponent(b, pos, std.mem.asBytes(&Pos{ .x = 1, .y = 2 }));
+    var bytes: std.ArrayList(u8) = .empty;
+    errdefer bytes.deinit(gpa);
+    try world.save(&bytes);
+    return .{ .bytes = bytes, .a = a, .b = b };
+}
+
+/// Loads `bytes` into a world whose `test:meter` is `info`.
+fn meterLoad(gpa: Allocator, bytes: []const u8, info: component.ComponentTypeInfo, check: anytype) !void {
+    var registry: data.Registry = .init(gpa, .default);
+    defer registry.deinit(gpa);
+    var world: World = .init(gpa, &registry, .default);
+    defer world.deinit();
+    const meter = try world.registerComponent(info);
+    const pos = try world.registerComponent(derive.componentType(Pos));
+    const summary = try world.load(bytes, .default);
+    try check.run(&world, meter, pos, summary);
+}
+
+test "a two-step chain converts an old component to the current version" {
+    const gpa = testing.allocator;
+    var old = try meterSave(gpa);
+    defer old.bytes.deinit(gpa);
+    const a = old.a;
+    const b = old.b;
+    try meterLoad(gpa, old.bytes.items, derive.componentType(MeterV3), struct {
+        a: Entity,
+        b: Entity,
+        fn run(self: @This(), world: *World, meter: component.ComponentType, pos: component.ComponentType, summary: Summary) !void {
+            try testing.expectEqual(@as(u32, 1), summary.migrated_types);
+            try testing.expectEqual(@as(u32, 0), summary.unmigrated_types);
+            try testing.expectEqual(@as(u32, 0), summary.skipped_types);
+            try testing.expectEqual(@as(u32, 3), summary.components);
+            var got: MeterV3 = undefined;
+            @memcpy(std.mem.asBytes(&got), world.getComponent(self.a, meter).?);
+            try testing.expectEqual(@as(f32, 0.75), got.health);
+            try testing.expectEqual(@as(f32, 200), got.max);
+            @memcpy(std.mem.asBytes(&got), world.getComponent(self.b, meter).?);
+            try testing.expectEqual(@as(f32, 0.25), got.health);
+            try testing.expect(world.getComponent(self.b, pos) != null);
+        }
+    }{ .a = a, .b = b });
+
+    // A converted world saves at the current version, and reads back with nothing to do.
+    var registry: data.Registry = .init(gpa, .default);
+    defer registry.deinit(gpa);
+    var world: World = .init(gpa, &registry, .default);
+    defer world.deinit();
+    _ = try world.registerComponent(derive.componentType(MeterV3));
+    _ = try world.registerComponent(derive.componentType(Pos));
+    _ = try world.load(old.bytes.items, .default);
+    var current: std.ArrayList(u8) = .empty;
+    defer current.deinit(gpa);
+    try world.save(&current);
+    try meterLoad(gpa, current.items, derive.componentType(MeterV3), struct {
+        fn run(_: @This(), _: *World, _: component.ComponentType, _: component.ComponentType, summary: Summary) !void {
+            try testing.expectEqual(@as(u32, 0), summary.migrated_types);
+            try testing.expectEqual(@as(u32, 3), summary.components);
+        }
+    }{});
+}
+
+test "a gap in the chain, or a converter that does not fit, skips the type and is counted apart" {
+    const gpa = testing.allocator;
+    var old = try meterSave(gpa);
+    defer old.bytes.deinit(gpa);
+
+    const Unmigrated = struct {
+        fn run(_: @This(), world: *World, meter: component.ComponentType, pos: component.ComponentType, summary: Summary) !void {
+            try testing.expectEqual(@as(u32, 1), summary.unmigrated_types);
+            try testing.expectEqual(@as(u32, 0), summary.skipped_types);
+            try testing.expectEqual(@as(u32, 0), summary.migrated_types);
+            // The type is absent and everything else loaded, as the first pass found it.
+            try testing.expectEqual(@as(u32, 0), world.componentCount(meter));
+            try testing.expectEqual(@as(u32, 1), world.componentCount(pos));
+            try testing.expectEqual(@as(u32, 2), world.entityCount());
+        }
+    };
+
+    // Version 2's step alone: nothing starts at version 1.
+    var gap = derive.componentType(MeterV3);
+    gap.migrations = meter_history[1..];
+    try meterLoad(gpa, old.bytes.items, gap, Unmigrated{});
+
+    // No chain at all, and a shape that no longer agrees.
+    var none = derive.componentType(MeterV3);
+    none.migrations = &.{};
+    try meterLoad(gpa, old.bytes.items, none, Unmigrated{});
+
+    // A converter whose answer is the wrong type for the schema.
+    const wrong = [_]data.Migration{
+        meter_history[0],
+        .{ .from = meterSchema(2, &meter_v2_fields), .convert = meterWrong },
+    };
+    var broken = derive.componentType(MeterV3);
+    broken.migrations = &wrong;
+    try meterLoad(gpa, old.bytes.items, broken, Unmigrated{});
+}
+
+test "a converter after the file's version stops an additive read" {
+    const gpa = testing.allocator;
+    var old = try meterSave(gpa);
+    defer old.bytes.deinit(gpa);
+
+    // Version 2 appended a defaulted field, which needs no converter; version 3 halved the
+    // unit and kept the shape, which does. A version 1 file with only version 2's step
+    // registered has a gap, and must not be read as though nothing changed.
+    const MeterAppended = struct {
+        pub const component = "test:meter";
+        pub const component_version: u32 = 3;
+        pub const component_since = .{ .max = 2 };
+        hp: i32 = 0,
+        max: i32 = 100,
+    };
+    const v2_appended = [_]Field{ .{ .name = "hp", .type = .i32 }, .{ .name = "max", .type = .i32, .presence = .{ .default = .{ .int = 100 } }, .since = 2 } };
+    const halve = struct {
+        fn convert(_: Allocator, o: []const ?data.Value, n: []?data.Value) Allocator.Error!void {
+            n[0] = .{ .int = @divTrunc(o[0].?.int, 2) };
+            n[1] = o[1];
+        }
+    }.convert;
+    const only_two = [_]data.Migration{.{ .from = meterSchema(2, &v2_appended), .convert = halve }};
+    var info = derive.componentType(MeterAppended);
+    info.migrations = &only_two;
+    try meterLoad(gpa, old.bytes.items, info, struct {
+        fn run(_: @This(), world: *World, meter: component.ComponentType, _: component.ComponentType, summary: Summary) !void {
+            try testing.expectEqual(@as(u32, 1), summary.unmigrated_types);
+            try testing.expectEqual(@as(u32, 0), world.componentCount(meter));
+        }
+    }{});
+
+    // With the shape-keeping version 1 step present too, the chain is walked even though
+    // version 1's block would have read additively.
+    const keep = struct {
+        fn convert(_: Allocator, o: []const ?data.Value, n: []?data.Value) Allocator.Error!void {
+            n[0] = o[0];
+        }
+    }.convert;
+    const both = [_]data.Migration{
+        .{ .from = meterSchema(1, &meter_v1_fields), .convert = keep },
+        only_two[0],
+    };
+    info.migrations = &both;
+    const a = old.a;
+    try meterLoad(gpa, old.bytes.items, info, struct {
+        a: Entity,
+        fn run(self: @This(), world: *World, meter: component.ComponentType, _: component.ComponentType, summary: Summary) !void {
+            try testing.expectEqual(@as(u32, 1), summary.migrated_types);
+            const got = std.mem.bytesToValue(MeterAppended, world.getComponent(self.a, meter).?);
+            try testing.expectEqual(@as(i32, 75), got.hp);
+            try testing.expectEqual(@as(i32, 100), got.max);
+        }
+    }{ .a = a });
 }

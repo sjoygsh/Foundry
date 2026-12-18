@@ -343,39 +343,14 @@ fn checkDecoded(v: data.Value, limits: Limits) DecodeError!void {
 // ---------------------------------------------------------------------------
 
 /// One step of a settings schema's history: how a file at `from.version` becomes a file at
-/// the next version.
-///
-/// **Ordinary code over the old version's values** (`mod-management.md` §6). There is no
-/// generic schema diff: a framework guessing at intent would guess wrong exactly when a
-/// field changed meaning rather than shape, and that is when a migration matters.
+/// the next version. The shape is `data`'s since M47, shared with a save's components
+/// (`saves.md` §4); the rules here are unchanged.
 ///
 /// An application lists one per older version, oldest first, ending at the version before
 /// its current one. A file at an older version is converted in memory when it is loaded,
 /// and nothing is written until the application saves; before the first save at the new
 /// version, the old file is copied once to `<leaf>.v<old>`.
-pub const Migration = struct {
-    /// The schema a file at this step was written against, exactly as it was.
-    from: data.Schema,
-    /// Fills `new`, one slot per field of the next version and all null on entry, from
-    /// `old`, one slot per field of `from`. Anything it allocates comes from `arena`, which
-    /// lives as long as the values do.
-    convert: *const fn (arena: Allocator, old: []const ?data.Value, new: []?data.Value) Allocator.Error!void,
-};
-
-/// The chain from `version` to `schema`, or null when `migrations` cannot make that walk:
-/// no step starts there, a step is missing, or a step names another schema.
-fn chainFrom(migrations: []const Migration, schema: data.Schema, version: u32) ?[]const Migration {
-    const start = for (migrations, 0..) |m, i| {
-        if (m.from.version == version) break i;
-    } else return null;
-    const chain = migrations[start..];
-    for (chain, 0..) |m, i| {
-        if (!m.from.id.eql(schema.id)) return null;
-        if (m.from.version != version + i) return null;
-    }
-    if (chain[chain.len - 1].from.version + 1 != schema.version) return null;
-    return chain;
-}
+pub const Migration = data.Migration;
 
 /// A file's values, one optional per field, copied into `arena`.
 fn valuesOf(arena: Allocator, fields: data.fpk.Fields, count: usize) DecodeError![]?data.Value {
@@ -398,19 +373,13 @@ fn migrate(
     migrations: []const Migration,
     limits: Limits,
 ) (DecodeError || EncodeError)!?[]u8 {
-    const chain = chainFrom(migrations, schema, readU32(bytes, 16)) orelse return null;
+    const chain = data.migration.chainFrom(migrations, schema, readU32(bytes, 16)) orelse return null;
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
 
     const fields = try decode(gpa, bytes, chain[0].from, limits);
-    var values = try valuesOf(arena.allocator(), fields, chain[0].from.fields.len);
-    for (chain, 0..) |step, i| {
-        const next = if (i + 1 < chain.len) chain[i + 1].from else schema;
-        const converted = try arena.allocator().alloc(?data.Value, next.fields.len);
-        @memset(converted, null);
-        try step.convert(arena.allocator(), values, converted);
-        values = converted;
-    }
+    const old = try valuesOf(arena.allocator(), fields, chain[0].from.fields.len);
+    const values = try data.migration.walk(arena.allocator(), chain, schema, old);
 
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(gpa);

@@ -58,6 +58,9 @@ pub const SerializeError = component.SerializeError;
 /// `pub const component_since` names the version each appended field arrived in, as a struct
 /// literal of field names, `.{ .regen = 2 }`; a field it does not name is version 1's. Only a
 /// component's own fields take one, since a nested type's shape is fixed at every version.
+///
+/// `pub const component_migrations: []const data.Migration` converts saves written at a
+/// version whose change was not additive (`saves.md` §4); it defaults to none.
 pub fn componentType(comptime T: type) ComponentTypeInfo {
     return Info(T).value;
 }
@@ -86,6 +89,7 @@ fn Info(comptime T: type) type {
             .construct = if (allDefaulted(T)) &Codec(T).construct else null,
             .deserialize = &Codec(T).deserialize,
             .serialize = &Codec(T).serialize,
+            .migrations = if (@hasDecl(T, "component_migrations")) T.component_migrations else &.{},
         };
     };
 }

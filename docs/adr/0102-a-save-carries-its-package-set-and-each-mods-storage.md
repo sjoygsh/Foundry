@@ -1,6 +1,6 @@
 # ADR-0102: A save carries its package set and each mod's storage
 
-**Status:** Proposed 2026-12-18
+**Status:** Accepted 2026-12-19, when the owner asked to begin (proposed 2026-12-18)
 **Date:** 2026-12-18
 
 ## Context

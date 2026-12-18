@@ -113,6 +113,11 @@ pub const ComponentTypeInfo = struct {
     /// a derived cache or a frame-local marker, and it is a decision the type makes rather
     /// than one the save format makes for it.
     serialize: ?SerializeFn = null,
+    /// The schema's history, oldest first, for versions whose change was not additive
+    /// (`data.Migration`, `saves.md` §4). A save holding components at one of those versions
+    /// is converted through the chain before `deserialize` sees it. Borrowed for the
+    /// world's life; a derived type's is a `comptime` constant.
+    migrations: []const data.Migration = &.{},
 };
 
 /// A component type as the world holds it, after registration.
@@ -138,6 +143,8 @@ pub const Registration = struct {
     destruct: ?*const fn (ctx: ?*anyopaque, component: [*]u8) void,
     deserialize: ?DeserializeFn,
     serialize: ?SerializeFn,
+    /// Borrowed, as `ComponentTypeInfo.migrations` is.
+    migrations: []const data.Migration = &.{},
 
     /// Whether a save carries this type. Both halves are required: a type that can be
     /// written and not read back would produce a file this build cannot open, which is a
