@@ -1,0 +1,529 @@
+# Design: M47 — Saves II: saved mod components, versioned migration, a mod's own storage and the package set per save
+
+**Status:** Proposed 2026-12-18; awaiting the owner's acceptance of §15. No step has begun.
+**Date:** 2026-12-18
+**Baseline:** `78a9d6c`, tag `m46` (pushed). M0–M46 are complete. M45's headphone unplug is
+held for M48 and touches nothing here.
+**Decisions:**
+- **Constraining it:**
+  - I1, I2, I6, I8 and I9; ADR-0005 (handles and content IDs) and ADR-0010 (type-erased
+    components with runtime-registered types);
+  - ADR-0004, ADR-0026 and ADR-0090 (one public table, published by version);
+  - ADR-0027 and ADR-0040 (mods are packages; a player's selection is a profile applied at the
+    next start);
+  - ADR-0028 and ADR-0029 (restricted Lua, reached only through the table);
+  - ADR-0031 (settings are not content), and `entity-storage.md` §9 (`.fsav`).
+- **Proposed:**
+  - [ADR-0102](../adr/0102-a-save-carries-its-package-set-and-each-mods-storage.md): a save
+    is a world plus the package set it was written under and each mod's own storage, in `.fsav`
+    version 2. A load reports how the set differs and loads what this build can.
+  - [ADR-0103](../adr/0103-a-component-migrates-by-registered-converters.md): a component
+    type whose schema changed in a non-additive way migrates through converters registered per
+    old version, walked in order. Zig types convert values with the settings' converter shape,
+    moved into `data`. A native mod converts into its own struct, and a script in Lua.
+  - [ADR-0104](../adr/0104-mod-components-are-saved-by-layout.md): a native mod's component
+    is saved through a field layout it registers, offsets into its raw C storage. A script's
+    component is a **record component**, declared in content, whose layout the engine computes.
+    Both are published in a new `FoundryApi_v9`, so M48's table becomes v10.
+
+## 1. Purpose and boundary
+
+The roadmap's row is the contract:
+
+> M47 | Saves II | Saving component types registered by native mods; versioned migration; also
+> script-defined components and saves, a mod's own storage, the package set and load order kept
+> per save, settings migrations, and whether `f64` stays a field type
+
+**What exists to save.** M4 built `.fsav`: a world on disk, its schemas carried with it, its
+entity handles kept exactly, and a reader that trusts nothing (`entity-storage.md` §9). It has
+four gaps, and each is a line of this row.
+- **A mod's components are not saved.** A type a native mod registers is raw C storage, and the
+  table says so: `world_component_type_savable` answers false, "raw C storage has no serialized
+  form the engine could invent for it". A script cannot register a component at all.
+- **A changed component cannot be read.** Appending a defaulted field works, since the reader
+  lays the old block against the schema it was written with. Renaming, retyping or splitting a
+  field makes the type "disagree with the save", and its components are skipped.
+- **A mod keeps nothing.** A native mod has nowhere to put a counter that is not on an entity. A
+  script's state table survives a reload but not a restart: "the snapshot is not a save format"
+  (`scripting.md` §11).
+- **A save does not know what it was written under.** It names component schemas, never the
+  packages. A save loaded with a mod missing silently loses that mod's components, and nothing
+  can say why.
+
+**The runnable result:**
+- **sandbox3d, F5 and F9:** the orbiter, the consented C99 mod, now on v9, saves its spinning
+  body's component and a storage record of its own, and both come back after a restart.
+- **The package set is kept with each save:** with the orbiter disabled, F9 says the save was
+  written with `orbiter:content` 1, which is missing now. It loads the rest, keeps the
+  orbiter's storage for a later save, and says what it dropped.
+- **Migration, both ways:** an orbiter save written at the component's first version (a
+  committed fixture) loads into its second, through the mod's own converter. The M34 pacer save,
+  `.fsav` version 1, still loads.
+- **The 2D sandbox, F5 and F9:** the scripted encounter keeps a record component on each beacon
+  it lit, and its state table, across a restart.
+
+**The exit:**
+- the orbiter's component and storage round-trip on macOS/Metal and Windows/Vulkan;
+- a save written on the Mac loads on Windows and re-saves byte for byte;
+- the fixtures migrate;
+- a save with a missing package reports the difference and loads;
+- the encounter's component and state round-trip;
+- every refusal of §12 is named and tested.
+
+**In:**
+- `.fsav` version 2: sections for the world, the package set and each package's storage;
+  version 1 still read;
+- component migrations, and `data.Migration` shared with settings;
+- layout-described components: a native layout, and record components declared in content;
+- a mod's own storage;
+- the package set and load order per save, with the difference reported;
+- script components, and a script's state saved;
+- `FoundryApi_v9` and the Lua binding over it;
+- the answers to "settings migrations" and "whether `f64` stays".
+
+**Not in, each with its owner (rule 17):**
+- **Merging a save into a live world** (`entity-storage.md` §13, question 5): M103, Prefabs,
+  which instantiates nested scenes into a populated world. That is the same remap.
+- **Applying a save's package set as a profile,** "load with this save's mods": M50, which
+  brings the mod screen and profiles to a 3D sample. M47 reports the difference, and a profile is
+  already the way a set changes (ADR-0040).
+- **Save slots, thumbnails and a save screen:** M50's save game.
+- **Cloud and platform saves:** M147, Services.
+- **Saves through the network authority:** a server's world is the authority's, and a saved
+  session is M55's question if it ever arises. Nothing here assumes a single player.
+
+## 2. What exists
+
+- **`scene/save.zig`, `.fsav` version 1** (986 lines):
+  - a 72-byte header with nine sections: types, slots, free list, owners, fields and strings;
+  - writes in a fixed order (types by handle index, components in dense order), so two saves
+    of one world are byte-identical;
+  - reads in two passes, everything validated before anything is applied;
+  - a type the build lacks, has no deserializer for, or whose schema disagrees, is skipped and
+    counted (`Summary.skipped_types`).
+  - Version 1 is the only version: any other is `SaveUnsupportedVersion`.
+- **`scene/component.zig`:** a `ComponentTypeInfo` with `size`, `alignment`, optional
+  `construct`/`destruct`, and an optional `serialize`/`deserialize` pair. `savable` needs both.
+  `derive.zig` generates the pair for a Zig struct, and `World.registerSchemaType` takes a
+  schema's info.
+- **The public table:**
+  - `world_register_component` takes a `FoundryComponentDesc`: schema, name, size, alignment,
+    construct and destruct;
+  - `world_component_bytes` hands the registering mod its raw storage;
+  - `world_read_component` reads a savable component as a record, and refuses a native one.
+  - v8 has 275 calls and is frozen.
+- **The orbiter** (`samples/sandbox3d/testdata/mods/orbiter/orbiter.c`) is a consented C99 v8
+  mod: instances, a hierarchy, a light, a solid body and a spin action. It registers no
+  component. sandbox3d's F5 and F9 save and load its world (`orrery.zig`), logging a hash.
+- **The script host** (`engine/src/script/`) reaches the engine only through the table. A
+  package's `state_version`, `init`, `update` and `migrate` carry a bounded value tree across a
+  reload (`scripting.md` §11). The 2D sandbox's `encounter.lua` lights beacons, and keeps
+  `next_tick`, `lit` and `owned` in its state.
+- **Settings migrate already.** M14 Step 3 gave `app.settings` a chain of
+  `Migration { from: Schema, convert }` over field values, with old-file fixtures and the old
+  file kept once (`distribution.md` §6's note). The court walks three of them, v1 to v4.
+  `bindings.fset` and the profiles use the same envelope at version 1.
+- **`f64`** is a field type in `data`, `FOUNDRY_FIELD_F64` in the header since v1, and a
+  `derive.zig` mapping. No package in the repository uses it.
+
+## 3. The save, version 2 (`scene`, ADR-0102)
+
+**One file, three kinds of section.** Version 2 keeps version 1's world exactly: the same
+header fields and sections, laid out and validated the same way. It adds two sections at the end
+of the header, so a world inside a v2 file is a v1 world plus what surrounds it.
+- **The package set:** a field block of the engine schema `foundry:save_packages`. It lists each
+  package in load order, base first: its content ID, its spelling, its version, whether it was
+  a native mod, and its storage, if any.
+- **The storage:** each package's own storage (§7), in load order: a version, a schema ID and a
+  field block laid against the schema carried with it.
+
+**`scene` writes them, and knows no mods.** `scene` sits at L3 with no `mod` below it. So
+`World.save` takes the package set as plain values, given by the host, which knows its packages
+(`app`). An `Extras` value carries the list and the storage. `scene` encodes what it is given and
+interprets none of it. On read, it hands the same values back with the world.
+
+**Why one file, not a world beside a manifest.** A save is copied, mailed and attached to bug
+reports. Two files that must travel together are a save that gets separated. The package set is
+small, and a section costs nothing.
+
+**Reading:**
+- **Version 1** files (M4 to M46) read as before. They report an unknown package set, and no
+  storage.
+- **Version 2** files read their sections with the version 1 rules: bounded counts, offsets
+  inside the file, UTF-8 strings, the package list's IDs matching their spellings, no package
+  twice, and storage only for a listed package.
+- **A future version** is `SaveUnsupportedVersion`, and `versionOf` still says which.
+
+**Writing** is deterministic, as version 1 is: packages in the load order given, storage in the
+same order, and the world as before. Two saves of the same world and extras are byte-identical,
+on any machine, which Step 8 proves across the Mac and the PC.
+
+## 4. Migration (`data`, `scene`, ADR-0103)
+
+**What needs no migration stays that way.** The registry already allows a schema to grow
+additively: new fields, each optional or defaulted. The reader lays an old block against the
+schema the file carries, and a field it lacks takes its default. That covers most changes, and
+it costs a mod nothing.
+
+**What does need one:** a rename, a retype, a split, a unit change, or a field whose meaning
+moved. The schema's `version` says so: a type registered at version 3 that finds version 1
+components in a file asks for converters.
+
+**A converter is registered per old version, and the chain is walked.** `data.Migration`, moved
+from `app.settings`, keeps its shape: `{ from: Schema, convert }`, where `convert` turns the old
+schema's values into the next schema's. A component type registers its list, oldest first. The
+reader decodes each old block into values against the file's schema, walks the chain from the
+file's version to the build's, and encodes the result against the build's schema before the
+type's own deserializer sees it. Settings keep using the same type, so one migration shape
+serves preferences and saves alike.
+
+**Who converts:**
+- **The engine's own types,** in Zig, over values. `foundry:animator` v1 to v2 already happened
+  additively (M35), and nothing needs a converter today. The mechanism is tested with test types.
+- **A native mod** registers a converter that receives the old component as a `FoundryRecord`,
+  readable by the record calls it already has, and writes the new component's raw struct
+  directly (§5). A mod knows its struct, and building a record through the table would be a
+  second struct for no gain.
+- **A script** converts in Lua: a `migrate` per component type receives the old fields as a table
+  and returns the new ones (§6).
+
+**What a missing converter means.** A type whose chain cannot reach the build's version from the
+file's is skipped, as today, and counted apart as `unmigrated_types`. "Unknown" and "known but no
+way across" are different reports, and a mod author needs to see the second.
+
+**A converter cannot reach the world.** It receives one component and returns one. It cannot see
+another entity, spawn, or read the clock, so migration stays a pure function of the file (I9). A
+converter that fails, or returns a value that does not fit the schema, skips that type and is
+counted. It never half-applies, because the reader's two passes validate first.
+
+## 5. Native components, saved by layout (`scene`, `abi`, ADR-0104)
+
+**The mod describes its struct.** A native component is raw C storage, and the engine cannot
+guess which bytes mean what. So a mod that wants its type saved registers a **layout**: for each
+field of the schema its package declares, the offset of that field in its struct.
+
+```c
+static const FoundryFieldLayout spin_layout[] = {
+    { FOUNDRY_STR("speed"), offsetof(OrbiterSpin, speed) },
+    { FOUNDRY_STR("turns"), offsetof(OrbiterSpin, turns) },
+};
+```
+
+`world_register_saved_component` takes the v8 descriptor plus that array, and an optional
+converter list (§4).
+
+**Only fixed-size fields have an offset.** A C struct holds `BOOL` (one byte, 0 or 1), the
+integer and float types, `ID` (a `u64` content ID), and `NESTED` blocks of those. `STRING` and
+`LIST` need storage the struct does not own, so a layout naming one is refused. An entity is a
+`U64` field holding `FoundryEntity`'s bits, and it stays correct across a load because handles
+are kept exactly (`entity-storage.md` §9). This is a design limit, not a deferral: variable data
+a mod keeps belongs in its storage (§7), or in content its component names by ID.
+
+**Registration validates, because the mod is untrusted:**
+- every field of the schema has exactly one entry, and no entry names a field the schema lacks;
+- every offset plus its field's size fits in `size`, and is aligned to the field's alignment;
+- no two fields overlap;
+- the schema is the one the mod's package declared, which the v8 call already checks.
+
+Each refusal is a named result (§12), and the type is not registered.
+
+**The engine serializes it.** From a layout, `scene` builds the `serialize`/`deserialize` pair a
+Zig type gets from `derive.zig`. It reads each field at its offset into a field block, and writes
+it back the same way. The mod's code never runs during a save or a load. Its bytes are read
+under the layout it declared and checked as any untrusted value is: a `BOOL` that is not 0 or 1,
+or a non-finite float, refuses the save with `ComponentNotSerializable`. Its converter runs only
+for a migration.
+
+**What this gives the table for free.** `world_component_type_savable` now answers true for a
+layout type, and `world_read_component` reads it as a record. A tool or another mod can inspect a
+native mod's component without its header, as any savable type allows.
+
+## 6. Script components and a script's saves (`scene`, `script`)
+
+**A record component is declared in content.** A script cannot hand the engine a C struct, and
+the restricted runtime should not have to. So a package declares a component type as a record:
+
+```
+@schema sandbox:lit { lit_at i64  colour id }
+foundry:component_type sandbox:lit { schema sandbox:lit }
+```
+
+`scene` registers each `foundry:component_type` it finds in a world's store, with a layout it
+computes: fields in schema order, each at its natural alignment, with the same fixed-size limit
+as §5. Its storage is that packed struct, so it is iterated, queried and saved like any other
+type. No code registers it, which makes it the first component type a package can add with no
+code at all (I6).
+
+**Reached through the table, by field.** v9 adds `world_component_get_*` and
+`world_component_set_*` by field index for any layout type, so a script, a native mod or a tool
+reads and writes one field without the struct. The record calls' index rules hold. The Lua
+binding wraps them: `foundry.component_set(entity, type, "lit_at", tick)`. A script still owns
+only the entities it created, which binding 1 already enforces.
+
+**A script's state is saved as its storage.** At a save, the host asks the script manager for
+each running package's state, the bounded value tree §11 already copies out for a reload. That
+tree, written in a canonical encoding, becomes the package's storage (§7), under its
+`state_version`.
+- **At a load,** the manager hands each package its saved state. When the version differs, the
+  package's own `migrate` runs, as at a reload. A package whose state was never saved starts
+  from `init`.
+- **The encoding** is §11's tree written depth-first, keys in §9's order, and it is versioned
+  as a storage schema of its own, `foundry:script_state`. This revises §11's "the snapshot is not
+  a save format", deliberately.
+
+**A script's component migrations** are a `migrations` table in the script's returned module,
+keyed by component type and old version. Each entry is a pure function from the old fields to
+the new ones, run in the restricted environment with §9's quotas.
+
+## 7. A mod's own storage (`scene`, `abi`)
+
+**One record per package, of a schema the package declares.** A mod that wants state not tied to
+an entity (a launch count, a quest log's flags, a seed) declares a storage schema in its package
+and registers it, with a layout, as it registers a component. The engine keeps one instance per
+package.
+- `mod_storage_register(self, schema, layout, converters)` registers it;
+- `mod_storage_bytes(self, …)` hands the mod its raw struct, as `world_component_bytes` does.
+
+The save writes it in the package's section, and a load fills it before the mod's next update.
+It migrates as a component does, and it is bounded: 64 KiB of struct per package, so a mod's
+storage cannot bloat every save.
+
+**Storage of a package that is absent is kept.** When a save written with the orbiter loads
+without it, the orbiter's storage section is kept as bytes, schema and version, untouched, and
+written into the next save. A player who disables a mod for an evening and saves does not lose
+that mod's progress for good. Its *components* are not kept: they belong to entities, and an
+entity whose type is unknown cannot be carried without a remap. That loss is reported (§8).
+
+**A script's storage is its state** (§6). A script that wants more structure keeps it in its
+state table, which is already versioned.
+
+## 8. The package set and load order per save (`scene`, `app`)
+
+**The host gives the set; the engine compares it.** `app` knows the loaded packages in load
+order, with their versions and whether each was a native mod. `Engine.packageSet()` returns that
+list, and a host passes it to `World.save`. At a load, `scene.save.compare(saved, current)`
+returns a `PackageReport`:
+- **missing:** in the save, not loaded now;
+- **added:** loaded now, not in the save;
+- **changed version:** present in both, at different versions;
+- **reordered:** the common packages appear in a different order. Load order decides overrides,
+  so a reorder can change content even when the set is the same.
+
+**Loading goes ahead; the report says what that means.**
+- A missing package's components are skipped, as today, and counted against that package by
+  schema namespace. Its storage is kept (§7).
+- Content a save names by ID that this set does not have resolves to nothing, as a stale ID
+  always has.
+
+The engine refuses nothing for a difference. Whether a game warns, asks or refuses is the game's
+policy. sandbox3d logs the report and loads, and M50 brings the screen that offers to switch
+profiles.
+
+**What the report never contains:** paths, user names, or anything about where a package was
+found. A save is shared, and its package list carries only what a manifest already publishes.
+
+## 9. Settings migrations, and `f64`
+
+**Settings migrations: answered by M14.** The row's item came from `distribution.md` §12's
+deferred list, "settings migrations once a second schema exists". M14 Step 3 built them before
+this milestone was numbered: a chain of converters over field values, old-file fixtures, and the
+original kept once. The court has walked three of them since. M47's only change is to move
+`Migration` from `app.settings` into `data`, so settings and saves share one converter shape
+(§4). `app.settings` re-exports it, and no caller changes. The close records the item as
+answered, with the dates.
+
+**`f64` stays.** `content-schemas.md` §13's second question asked whether `f64` earns its place,
+"cheap to remove now, impossible once a package uses it".
+- **No package uses it, but it is published.** `FOUNDRY_FIELD_F64` has been in the header since
+  v1. A compiled mod may switch on it, and removing a published constant breaks the one
+  compatibility promise the table makes.
+- **It has honest uses:** a tool's accumulated time, a large world's coordinate, a statistic
+  that must not lose precision across a long save. I9 asks for no fast-math and no wall clock,
+  not for `f32` alone.
+- **It costs nothing:** the layout, the codec, `derive.zig` and the save already handle it, and
+  §5's layouts accept it.
+
+So the question closes as "kept", with this reasoning written into `content-schemas.md`.
+
+## 10. The public table: `FoundryApi_v9`
+
+**M47 publishes its calls itself, as M27 and M45 did.** Saving a native mod's component is
+reachable only through the table, so the milestone that builds it must publish it. v9 is v8
+unchanged followed by M47's calls, frozen at M47's close. The renumbering follows ADR-0090's
+precedent: M48 becomes "Public API v10", and M49 binds "v6 to v10".
+
+**The calls,** about fourteen, each validating as every call does:
+- `world_register_saved_component`: a v8 descriptor, a layout and converters;
+- `world_component_get_bool/i64/u64/f64/id` and `world_component_set_*`, by field index, for any
+  layout type. Integers are widened to 64 bits at the boundary, as the record calls do;
+- `mod_storage_register` and `mod_storage_bytes`;
+- `save_package_report`, the last load's report, as counts and a cursor over its entries.
+
+**What does not enter:** writing or reading a save file. That is the host's act, with its own
+user-data root and policy. A mod is told a load happened through its storage and its components,
+not handed the file.
+
+## 11. Platform assessment
+
+- **Nothing here is platform code.** Saves are bytes written in a fixed order with
+  little-endian integers. The only platform question is whether the bytes are the same
+  everywhere, and that is what Step 8 proves.
+- **Windows/Vulkan:** the orbiter is a DLL there, built by `zig cc`. A C struct's layout under
+  MSVC's ABI and the Mac's could differ in padding, which is exactly why the layout is the mod's
+  `offsetof`, never an assumption. Step 8 runs the orbiter's save on the PC and loads the Mac's.
+- **Linux:** nothing differs from Windows (the same `zig cc` and C ABI rules), and 3d.md §10.2's
+  triggers are not met. No Linux run is needed.
+
+## 12. Verification
+
+**Tests:**
+- **The format:**
+  - v2 round-trips byte for byte, and v1 fixtures (the M34 pacer save) still read;
+  - every single-byte change to a v2 file is a test, as for v1;
+  - each refusal is named: a package listed twice, an ID that does not match its spelling,
+    storage for an unlisted package, a storage block past its bound, and a section outside the
+    file.
+- **Migration:**
+  - a chain of two converters walks v1 to v3;
+  - a gap in the chain counts `unmigrated_types`;
+  - a converter's failure skips its type and leaves the world as the first pass found it;
+  - settings still migrate through the moved type, and the court's fixtures still load.
+- **Layouts:**
+  - each refusal: a missing field, an extra entry, an offset past the size, misalignment, an
+    overlap, and a `STRING` or `LIST` field;
+  - a layout type serializes as a derived Zig type of the same shape does, byte for byte;
+  - a `BOOL` that is not 0 or 1, or a non-finite float, refuses the save.
+- **Record components:** registered from content, queried, saved and loaded; a
+  `foundry:component_type` naming a schema with a string is refused at its line by `fpack`.
+- **Storage:** round-trips; an absent package's storage is kept across a re-save; the bound
+  refuses.
+- **The package report:** each difference, alone and together; a v1 file reports "unknown".
+- **The table:** each new call in `abi-test`, including untrusted input (bad indices, a type of
+  another mod, a layout that lies), and a C99 consumer that sees only `foundry.h`.
+- **The script binding:** a component set and read; state saved and restored; `migrate` run on a
+  version change; quotas holding in a component migration.
+
+**Determinism:** two saves of one world and extras are byte-identical; a save, load and save is
+byte-identical; and the Mac's save re-saves on Windows unchanged.
+
+**Guards, each broken once and seen to fail:** the layout's checks, the chain walk, the
+storage keep, the package comparison, and the BOOL check.
+
+**Runs:**
+- sandbox3d's F5/F9, scripted with `FOUNDRY_SANDBOX3D_KEYS`, with the orbiter, without it, and
+  from the fixture;
+- the 2D sandbox's F5/F9 with the encounter;
+- each on Metal, and the orbiter's on Windows/Vulkan.
+
+**Budgets (ReleaseSafe):** saving and loading sandbox3d's world with the orbiter within 2 ms on
+the M5, which is a few times today's world-only save. A save is not a frame's work, but a
+quicksave that hitches is a bug a player sees.
+
+## 13. Implementation order — nine steps
+
+Each step ends with a Resolution here, an updated `PROJECT_STATE.md`, the bar and a commit.
+There is no automatic chaining.
+
+### Step 1 — `data`, `scene`: `.fsav` v2 and migration
+§3 and §4: the v2 sections (the package set and storage as values a host gives), v1 still read,
+and `data.Migration`, moved and re-exported. The reader walks converter chains and counts
+`unmigrated_types`.
+
+**Exit:** v2 round-trips byte for byte, v1 fixtures read, a two-step chain migrates, and
+settings tests pass unchanged.
+
+### Step 2 — `scene`, `asset`: layouts and record components
+§5's layout, its checks and the generated serializer; §6's `foundry:component_type`, its
+computed layout, and `fpack`'s refusal of a variable-size field.
+
+**Exit:** a layout type and a record component save and load, and each refusal is named.
+
+### Step 3 — `scene`, `app`: storage and the package report
+§7's per-package storage, kept when its package is absent; §8's `Engine.packageSet` and
+`compare`.
+
+**Exit:** storage round-trips and survives an absent package, and each package difference is
+reported.
+
+### Step 4 — `abi`: `FoundryApi_v9`
+§10's calls, the header, `abi-test`, and a C99 consumer.
+
+**Exit:** a native test mod registers a layout component, a storage record and a converter, and
+all three round-trip through a save, the consumer seeing only `foundry.h`.
+
+### Step 5 — `script`: script components and saved state
+§6's binding over v9, state saved as storage in `foundry:script_state`, and component
+migrations in Lua.
+
+**Exit:** a script's component and state survive a save and load, and its `migrate` runs on a
+version change.
+
+### Step 6 — sandbox3d: the orbiter's save, on Metal
+The orbiter on v9 with a component, a converter and storage; F5/F9 carrying the package set; the
+report with the orbiter disabled; a committed v1-component fixture and the M34 pacer save.
+
+**Exit:** §1's sandbox3d runs pass on Metal within the budget.
+
+### Step 7 — the 2D sandbox: the encounter's save, on Metal
+F5/F9 in the sandbox; `encounter.lua` with `sandbox:lit` on its beacons and its state saved.
+
+**Exit:** a lit beacon's component and the encounter's state survive a restart, scripted, on
+Metal.
+
+### Step 8 — Windows/Vulkan
+On the PC: the orbiter's DLL saving and loading under validation; the Mac's save loading and
+re-saving byte for byte; the bar's Windows suites; `scripts/m47/` in M46's shape.
+
+**Exit:** the save is the same bytes on both machines, and every windowed run is clean.
+
+### Step 9 — Close M47
+Resolve every discrepancy, each by a dated note:
+- **`entity-storage.md`:** §9 (v2), §11 (native components saved), and §13's fifth question,
+  now owned by M103;
+- **`scripting.md` §11:** the snapshot is now a save format;
+- **`content-schemas.md` §13:** the `f64` question, answered;
+- **`distribution.md` §12:** settings migrations, answered by M14;
+- **`public-abi.md`:** v9;
+- **ADR-0090:** the renumbering, M48 as v10.
+
+Then:
+- **Records:** ADR-0102 to ADR-0104 to Accepted and into `CLAUDE.md` §4.1, and §9's row.
+- **The roadmap:** M47 complete; M48 renamed "Public API v10"; M49 "v6 to v10"; M50, M55, M103
+  and M147 gain their items from §1.
+- **Indexes and state:** `AGENTS.md`'s runs, the design index and `PROJECT_STATE.md`.
+- **Cleanup and tag:** clean the PC and the Mac's scratch, and tag `m47`. Push when asked.
+
+**Exit:** every document names M47 complete, and nothing names a contract the code does not have.
+
+## 14. What stays open, deliberately
+
+- **Merging a save into a live world:** M103 (§1).
+- **A save's package set applied as a profile, and a save screen:** M50.
+- **Cloud saves:** M147.
+- **Variable-size fields in a layout component:** not planned (§5). A component holds what a
+  struct holds. Its trigger would be a mod that cannot express its state as fixed fields plus
+  storage plus content IDs, and that is a new ADR, not a quiet extension.
+- **Compressing saves:** not planned until a save is measured past a megabyte. The format
+  leaves a flag bit free for it.
+
+## 15. Decisions acceptance fixes
+
+| # | Choice | Where |
+| --- | --- | --- |
+| 1 | A save is one `.fsav` v2 file carrying the world, the package set and each package's storage; v1 still reads | §3, ADR-0102 |
+| 2 | `scene` encodes the package set as values a host gives, and knows no mods | §3 |
+| 3 | Non-additive schema changes migrate through converters registered per old version and walked in order; a gap is counted as `unmigrated_types` | §4, ADR-0103 |
+| 4 | `Migration` moves from `app.settings` to `data`, so settings and saves share one shape | §4, §9 |
+| 5 | A native converter reads the old record and writes its new raw struct; a script's converts tables in Lua | §4 |
+| 6 | A native component is saved through a field layout of `offsetof`s; only fixed-size fields; validated at registration; the mod's code never runs in a save | §5, ADR-0104 |
+| 7 | A record component is declared in content (`foundry:component_type`) with an engine-computed layout, the first code-free component type | §6, ADR-0104 |
+| 8 | A script's state is saved as its package's storage, in a canonical `foundry:script_state` encoding, revising `scripting.md` §11 | §6 |
+| 9 | A mod's storage is one record per package, at most 64 KiB, with a layout; an absent package's storage is kept across re-saves, its components are not | §7 |
+| 10 | The engine reports missing, added, changed and reordered packages, and refuses nothing for a difference; policy is the game's | §8 |
+| 11 | Settings migrations are recorded as answered by M14 | §9 |
+| 12 | `f64` stays a field type | §9 |
+| 13 | M47 publishes `FoundryApi_v9` (about fourteen calls, frozen at its close); M48 becomes v10 and M49 binds v6 to v10, correcting ADR-0090's numbering by its own precedent | §10 |
+| 14 | Merging into a live world is M103's; a save's set as a profile and save screens are M50's; cloud saves are M147's | §1, §14 |
+| 15 | The runnable result is sandbox3d's orbiter and the 2D sandbox's encounter, on Metal and Windows/Vulkan, with a save portable between them | §1, §13 |
+
+Nothing blocks Step 1 once these are accepted.

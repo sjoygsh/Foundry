@@ -406,7 +406,8 @@ integers, finite doubles, byte strings, tables keyed by integer/string, content 
 schema IDs, unsigned-value userdata, explicit RNG state, and this package's owned entity handles.
 Reject cycles, repeated table references (no alias preservation), functions, arbitrary
 userdata and excessive depth/size. Serialize keys in §9 order. Read the old state directly
-without invoking old script code or metamethods. The snapshot is not a save format.
+without invoking old script code or metamethods. The snapshot is not a save format. *M47's
+proposed design ([`saves.md`](saves.md) §6, 2026-12-18) makes it one.*
 
 Entity handle migration preserves generation and manager ownership; rewrap it in the new
 VM. Stale owned handles remain detectably stale, never rebound to another entity. The

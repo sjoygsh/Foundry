@@ -568,7 +568,7 @@ Each item names the roadmap milestone that owns it (CLAUDE.md §2, rule 17; revi
 | An animation component saved with a world | **Done in M34** (2026-11-06, [`animation-logic.md`](animation-logic.md)): `foundry:animator`, saved by the sandbox's pacer. The court still saves no pose, and its warden plays through `anim.Player` |
 | A third-person player body | **M50**, the second 3D sample |
 | A sky, image-based lighting | **M41**, Environment ([`environment.md`](environment.md)), done 2026-11-17 |
-| A save game | **M47**, Saves II, proved in M50's sample |
+| A save game | **M47**, Saves II ([`saves.md`](saves.md), proposed 2026-12-18), proved in M50's sample |
 | A mod screen and profiles in a 3D sample | **M50**, the second 3D sample |
 | A Linux release artifact | **M137**, Linux releases |
 | A published pre-release of the court | **M50**: asked at Step 13 (2026-10-18), the owner chose not to publish the court; M50 publishes the second sample's instead |

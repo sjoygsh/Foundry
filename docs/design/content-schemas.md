@@ -615,7 +615,8 @@ a habit.
    quoting scheme before knowing whether prose lives in `.fdt` at all would be inventing.
    Due when the first content that wants a paragraph appears.
 2. **Whether `f64` earns its place.** I9 makes `f32` the simulation type; `f64` may be pure
-   surface area. Cheap to remove now, impossible once a package uses it.
+   surface area. Cheap to remove now, impossible once a package uses it. *M47's proposed
+   design ([`saves.md`](saves.md) §9, 2026-12-18) keeps it.*
 3. ~~**Schema extension across packages.**~~ **Answered 2026-09-07 by
    [`public-abi.md`](public-abi.md) §11.3**, at the milestone this entry named: **yes,
    additively and only additively** — new fields, all optional or defaulted, nothing removed,

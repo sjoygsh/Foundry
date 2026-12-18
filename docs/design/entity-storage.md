@@ -566,7 +566,7 @@ Recorded rather than resolved, each with what would force it.
    *Forced by:* profiling showing sparse-set iteration is the bottleneck at the entity counts a
    real game needs.
 5. **Merging a save into a live world** (§9). *Forced by:* streaming, or an editor that loads a
-   fragment.
+   fragment. *M47's proposed design ([`saves.md`](saves.md), 2026-12-18) gives it to M103.*
 6. **Whether a world holds its own `data.Registry` or borrows the engine's.** Borrowing is
    simpler and matches how `asset` takes a store; owning makes a world self-contained, which a
    tool loading two worlds at once would want. M4 borrows. *Forced by:* the first tool that

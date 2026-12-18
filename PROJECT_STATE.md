@@ -1,7 +1,9 @@
 # Foundry Project State
 
 **Last updated:** 2026-12-18
-**Current handoff: M46, Localization, is complete (2026-12-18, tag `m46`, not pushed). The court plays in English, Polish and Georgian (`kartuli`, a content-only mod), chosen live, on macOS/Metal and Windows/Vulkan. Next is M47's design. Stop before it.** Everything through `m45` is pushed; `0f5800a`, `0d24a4f`, M46 Steps 2–9 and the tag are not. The PC holds no Foundry checkout.
+**Current handoff: M47's design is proposed ([`saves.md`](docs/design/saves.md), ADR-0102 to ADR-0104); awaiting the owner's acceptance of its §15. Stop before Step 1.** M46, Localization, is complete (2026-12-18, tag `m46`), and it and everything before it are pushed. The PC holds no Foundry checkout.
+
+**M47 design (2026-12-18):** saves gain the package set and load order they were written under, each mod's own storage, component migration through converters, native components saved by an `offsetof` layout, and record components a script can use, published as `FoundryApi_v9` (M48 becomes v10). Settings migrations are recorded as answered by M14, and `f64` stays. Nine steps: format and migration, layouts, storage and the report, v9, scripts, sandbox3d's orbiter, the 2D encounter, Windows/Vulkan, close.
 
 **M46 Step 9, the close (2026-12-18):**
 - dated notes in `content-schemas.md`, ADR-0020, `game-ui.md` §9.4, `text.md` §14 and `playable3d.md` §5.5;
