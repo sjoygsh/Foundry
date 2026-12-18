@@ -47,7 +47,7 @@ pub const UiTheme = ui_theme.Theme;
 pub const resolveUiTheme = ui_theme.resolve;
 pub const resolveUiThemeAt = ui_theme.resolveAt;
 /// A `foundry:ui_layout` record resolved into a `ui.Layout`, or one warning and nothing to draw
-/// (ADR-0096); `UiLayoutHeld` resolves it again when content changes.
+/// (ADR-0096); `UiLayoutHeld` resolves it again when content or the chosen language changes.
 pub const ui_layout = @import("ui_layout.zig");
 pub const UiLayout = ui_layout.Layout;
 pub const UiLayoutHeld = ui_layout.Held;

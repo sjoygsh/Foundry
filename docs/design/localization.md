@@ -1,6 +1,6 @@
 # Design: M46 — Localization: string tables, plural rules, locale selection, fallback fonts and multi-line strings
 
-**Status:** Accepted 2026-12-06, §13 as written (the owner: "begin adr for next step"). Steps 1 to 5 are done; Step 6 is next.
+**Status:** Accepted 2026-12-06, §13 as written (the owner: "begin adr for next step"). Steps 1 to 6 are done; Step 7 is next.
 **Date:** 2026-11-21
 **Baseline:** `6b845bc`. M0–M44 are complete (tag `m44`). M45 is open, but only for items the
 owner holds: its Step 10 Linux runs and its headphone unplug. Its Step 11 records are done, and
@@ -892,3 +892,66 @@ and `check` were run again on that.
 
 `zig fmt` first failed on the new fixture's alignment; that was whitespace only, and it passes
 now.
+
+## Resolution — Step 6, layouts v2 (2026-12-18)
+
+**What was built:**
+- **`foundry:ui_layout` v2, in `asset`:**
+  - `strings`, an optional content ID naming the domain, written like a table's `domain`;
+  - `#key` text and tooltips, and `##` for a literal `#`;
+  - two refusals: a key with no `strings`, and a key that is not a table key's shape.
+  - `ui_layout_v1` is kept, so a package compiled before keeps `#` literal. The version is
+    read from the record's own fields: a v1 record has no `strings` field.
+- **`ui`:** `Layout.unresolved`, the words a layout's builder could not find. `Screen.report`
+  adds it to `missing` once a frame.
+- **`locale`:** `Strings.formatFound`, which formats a message `find` returned and gives back
+  how many of its arguments were missing.
+- **`app`:**
+  - `resolveUiLayout` takes the strings, and replaces each key with its message in the chosen
+    language, so the kernel still sees only literals and bindings.
+  - `UiLayoutHeld.get` resolves again when the content generation or the string generation
+    moves.
+- **`author`:** a key whose message in the domain's base table takes arguments is refused at
+  the layout's line. The base may be in the package or a dependency.
+- **The court:** its two callers pass the engine's strings and string generation. Its layouts
+  name no key yet; that is Step 7's.
+
+**Where the design was sharpened:**
+- **`strings` is a content ID, like a table's `domain`.** A compiled ID keeps only its hash, so
+  a layout's missing key is drawn `⟦#key⟧`, in the layout's own spelling, rather than
+  `⟦domain/key⟧`. It also counts in the domain's `missing`, as any lookup does.
+- **A message that wants arguments at load** (a mod overrode the base after the layout
+  compiled) draws its arguments as `⟦name⟧`, and counts as unresolved.
+- **A key no base in view has is not refused by `author`.** A table may come from a mod the
+  compiler never sees, so it is counted where it resolves, at load.
+- **Where a missing key is counted:** in the layout's report, once a frame, beside missing
+  bindings. Any scripted run that requires zero missing therefore fails on one. The court's
+  scripted plays gain keys in Step 7.
+- **Recompiling a layout makes it v2,** so text starting with `#` would then be a key. No
+  layout in the repository starts with `#`.
+
+**Tests:**
+- **The record:** `#key`, `##` and v1's literal `#`; each refusal, naming its node and field.
+- **`app`:** keys in the base and in Polish, with a missing Polish tooltip falling back to the
+  base. A missing key and a message wanting arguments are drawn as such and counted. With no
+  strings, every key is missing. A held layout is re-worded when the string generation moves,
+  and not before. A v1 package, loaded by an engine that knows v2, keeps its `#` literal.
+- **`ui`:** unresolved words count once a frame in the screen's report.
+- **`author`:** a key with arguments is refused at its line. A key without arguments compiles,
+  and so does one no base in view has. A key with no domain is the checker's refusal.
+
+**Guards broken and seen to fail:**
+- **`#` read as a key in a v1 record:** failed the record's parse test, its refusal test, and
+  `app`'s v1 test.
+- **The report ignoring unresolved words:** failed the screen test.
+- **`author` skipping the argument check:** failed its test.
+- **The held layout ignoring the string generation:** failed the re-wording test.
+- **A missing key not counted:** failed the missing-key test.
+- **A key allowed with no domain:** failed the record's refusal test and `author`'s.
+- **`##` not escaping:** failed the parse test and `app`'s key test.
+
+**Bar:** null 3,501/3,511 (ten skips) and Metal 3,516/3,537 (21 skips). These also pass:
+- `zig fmt`, all four `check` variants and `fdt-check`;
+- the four samples' headless runs;
+- `court-test` 104/106 and `integration-test` 182/190 on Metal;
+- `editor-workflow` and `editor-smoke`.

@@ -59,7 +59,7 @@ test "court: every menu screen's layout resolves, and names every row the court 
     defer l.deinit(gpa);
     for (std.enums.values(menus_mod.Screen)) |s| {
         const name = s.layout() orelse continue;
-        var resolved = (try app.resolveUiLayout(gpa, &l.store, .fromString(name), &l.diags)).?;
+        var resolved = (try app.resolveUiLayout(gpa, &l.store, null, .fromString(name), &l.diags)).?;
         defer resolved.deinit();
         const layout = &resolved.layout;
         // The court's contract with a layout: each command row by its name, a button.
@@ -81,7 +81,7 @@ test "court: the options layout's sliders carry the options' own bounds and step
     const gpa = t.allocator;
     const l = try Loaded.init(gpa, false);
     defer l.deinit(gpa);
-    var resolved = (try app.resolveUiLayout(gpa, &l.store, .fromString("court:layouts.options"), &l.diags)).?;
+    var resolved = (try app.resolveUiLayout(gpa, &l.store, null, .fromString("court:layouts.options"), &l.diags)).?;
     defer resolved.deinit();
     const layout = &resolved.layout;
     const O = menus_mod.Options;
@@ -124,7 +124,7 @@ fn testStyle() ui.Style {
 /// The options screen as the court describes it over `l`'s layout: what it reported, and its
 /// focus stops in order, by node name.
 fn runOptions(gpa: std.mem.Allocator, l: *Loaded, stops: *[16][]const u8) !struct { report: ui.ScreenReport, count: usize } {
-    var resolved = (try app.resolveUiLayout(gpa, &l.store, .fromString("court:layouts.options"), &l.diags)).?;
+    var resolved = (try app.resolveUiLayout(gpa, &l.store, null, .fromString("court:layouts.options"), &l.diags)).?;
     defer resolved.deinit();
     const text = text_mod.Text.read(&l.store);
     const controls_text = text_mod.ControlsText.read(&l.store);
@@ -171,7 +171,7 @@ test "court: compact puts the options in two columns with no code, and every bin
     const modded = try Loaded.init(gpa, true);
     defer modded.deinit(gpa);
     // `compact`'s record wins, by the later package (I3): its two columns are there.
-    var resolved = (try app.resolveUiLayout(gpa, &modded.store, .fromString("court:layouts.options"), &modded.diags)).?;
+    var resolved = (try app.resolveUiLayout(gpa, &modded.store, null, .fromString("court:layouts.options"), &modded.diags)).?;
     defer resolved.deinit();
     try t.expect(resolved.layout.find("left") != null and resolved.layout.find("right") != null);
     const left = resolved.layout.find("left").?;
@@ -191,7 +191,7 @@ test "court: the controls layout repeats a row per rebindable action" {
     const gpa = t.allocator;
     const l = try Loaded.init(gpa, false);
     defer l.deinit(gpa);
-    var resolved = (try app.resolveUiLayout(gpa, &l.store, .fromString("court:layouts.controls"), &l.diags)).?;
+    var resolved = (try app.resolveUiLayout(gpa, &l.store, null, .fromString("court:layouts.controls"), &l.diags)).?;
     defer resolved.deinit();
     const layout = &resolved.layout;
     const rows = layout.find("rows").?;

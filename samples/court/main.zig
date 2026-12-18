@@ -610,7 +610,7 @@ fn run(gpa: std.mem.Allocator, env: []const platform.os.EnvVar, options: Options
         if (showing == .controls) table.fill(&bindings_screen, engine.inputMap(), &controls_text, labels, source_names, pad_in_use);
         var layout_diags: data.Diagnostics = .init(gpa, .default);
         defer layout_diags.deinit(gpa);
-        const layout: ?*const ui.Layout = if (layouts.getPtr(showing).*) |*held| try held.get(gpa, &engine.store, engine.contentGeneration(), &layout_diags) else null;
+        const layout: ?*const ui.Layout = if (layouts.getPtr(showing).*) |*held| try held.get(gpa, &engine.store, engine.strings(), engine.contentGeneration(), engine.stringGeneration(), &layout_diags) else null;
         for (layout_diags.items.items) |d| log.warn("{s}", .{d.message});
         // The kernel's intents: a person's menu actions, or a script's presses. While Controls
         // listens for a binding, the keys are the capture's and the kernel takes none.

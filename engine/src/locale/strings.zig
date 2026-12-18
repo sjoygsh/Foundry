@@ -464,6 +464,14 @@ pub const Strings = struct {
         const found = self.find(domain, key) orelse {
             return writer.print("\u{27e6}{s}/{s}\u{27e7}", .{ domain.name, key });
         };
+        _ = try self.formatFound(writer, found, args);
+    }
+
+    /// Writes a message `find` returned, formatted with `args` in its own table's language;
+    /// arguments missing or of the wrong kind are written `⟦name⟧` and counted. For a caller
+    /// that writes a missing key its own way, as a layout does (`localization.md` §8). Returns
+    /// how many arguments were written that way.
+    pub fn formatFound(self: *Strings, writer: *Writer, found: Found, args: []const message.Arg) Writer.Error!u32 {
         var ctx: message.Context = .{
             .symbols = symbolsOf(found.locale),
             .cardinal = &found.locale.cardinal,
@@ -473,6 +481,7 @@ pub const Strings = struct {
         };
         try message.format(writer, found.text, &ctx);
         self.arguments +|= ctx.problems;
+        return ctx.problems;
     }
 
     pub fn report(self: *const Strings) Report {

@@ -1,7 +1,24 @@
 # Foundry Project State
 
 **Last updated:** 2026-12-18
-**Current handoff: M46 Steps 1 to 5 are done: `.fdt` text blocks, the `locale` module, string tables with ICU messages, the live locale choice, and fallback fonts. Next is M46 Step 6: layouts v2 (`#key` strings in `foundry:ui_layout`). Stop before it.** No layout names a key yet, and no sample hands a theme the language's fonts (the court does in Step 7). Everything through `m45` is pushed; `0f5800a`, `0d24a4f` and Steps 2–5 are not. The PC is in Windows.
+**Current handoff: M46 Steps 1 to 6 are done: `.fdt` text blocks, the `locale` module, string tables with ICU messages, the live locale choice, fallback fonts, and layouts v2 (`#key`). Next is M46 Step 7: the court and `kartuli` on Metal (its tables, HUD messages, Language dropdown, preferences v4, the pseudo-locale run, DejaVu Sans, and plays in four locales, one by the owner in Polish). Stop before it.** The court's layouts name no key yet, and no sample hands a theme the language's fonts. Everything through `m45` is pushed; `0f5800a`, `0d24a4f` and Steps 2–6 are not. The PC is in Windows.
+
+**M46 Step 6, layouts v2 (2026-12-18):**
+- **Built:**
+  - `foundry:ui_layout` v2: `strings` (a domain's content ID), `#key` text and tooltips, `##` for a literal `#`; v1 kept, its `#` literal;
+  - `ui.Layout.unresolved`, added to a screen's `missing`;
+  - `locale.Strings.formatFound`;
+  - `app.resolveUiLayout` resolves keys into literals in the chosen language, and `UiLayoutHeld` resolves again on a string generation;
+  - `author` refuses a key whose base message takes arguments, at the layout's line.
+- **Settled:**
+  - a missing key draws `⟦#key⟧` (a compiled ID keeps only its hash);
+  - a key no base in view has is counted at load, not refused;
+  - a message wanting arguments at load counts as unresolved.
+- **Bar:** null 3,501/3,511 (ten skips) and Metal 3,516/3,537 (21 skips). These also pass:
+  - `zig fmt`, all four `check` variants and `fdt-check`;
+  - the four samples' headless runs;
+  - `court-test` 104/106 and `integration-test` 182/190 on Metal;
+  - `editor-workflow` and `editor-smoke`.
 
 **M46 Step 5, fallback fonts (2026-12-18):**
 - **Built:**

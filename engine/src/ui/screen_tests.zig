@@ -316,3 +316,25 @@ test "a label or paragraph is drawn in its tone, and a skin's tone falls back to
     // The paragraph's tone did not leak into the style.
     try testing.expectEqual(style.text, ctx.style.text);
 }
+
+test "words a layout's builder could not find count as missing in the screen's report" {
+    var nodes = [_]Node{
+        .{ .name = "panel", .kind = .stack },
+        .{ .name = "title", .kind = .label, .parent = 0, .text = .{ .literal = "\u{27e6}#menu.title\u{27e7}" } },
+    };
+    tree.link(&nodes);
+    var layout: tree.Layout = .{ .nodes = &nodes, .root = 0, .unresolved = 1 };
+    var ctx: Context = .init(testing.allocator, testStyle());
+    defer ctx.deinit();
+    var f: Frame = .init(&ctx);
+    defer f.deinit();
+    const Nothing = struct {
+        fn bind(_: @This(), _: *Screen) !void {}
+    };
+    // Drawn as spelled, and counted once a frame, not once a draw.
+    const s = try f.run(framed(away, .up, 1), &layout, Nothing{});
+    try testing.expect(drewText(&ctx, "\u{27e6}#menu.title\u{27e7}"));
+    try testing.expectEqual(@as(u32, 1), s.report().missing);
+    layout.unresolved = 0;
+    try testing.expectEqual(@as(u32, 0), (try f.run(framed(away, .up, 2), &layout, Nothing{})).report().missing);
+}

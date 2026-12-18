@@ -23,7 +23,10 @@
 //! with a `weight` (1 by default) shares what is left. A size and a fill on one axis is refused.
 //!
 //! **Text is a literal or `@name`,** a binding the game fills by name (§9.4); `@@` begins a
-//! literal that starts with `@`. M46's string tables add a third spelling to the same field.
+//! literal that starts with `@`. **Since version 2, `#key`** is the message `key` in the domain
+//! the record's `strings` names, in the language chosen now (`localization.md` §8); `##` begins
+//! a literal that starts with `#`. In a version 1 record a `#` is still literal, which is why
+//! this is a version and not an addition (I8).
 //!
 //! **`check` is what one record can show,** and `fpack` runs it so a package is refused where the
 //! engine would refuse it; `app` runs it again at load, because content may come from a mod. Every
@@ -39,6 +42,7 @@
 //! fields, the kinds and every word a field takes.
 
 const std = @import("std");
+const core = @import("core");
 const data = @import("data");
 
 const Allocator = std.mem.Allocator;
@@ -63,6 +67,9 @@ pub const max_text = 4096;
 /// How many columns a grid may have, and how many rows an area may show.
 pub const max_columns = 64;
 pub const max_rows = 256;
+/// How long a `#key` may be: `locale`'s bound on a string table's keys, which `app` checks
+/// agrees.
+pub const max_key = 64;
 
 /// What a node is: a container, or a widget of `game-ui.md` §7.
 pub const Kind = enum {
@@ -215,27 +222,50 @@ const node_type: FieldType = .{ .nested = &node_fields };
 
 pub const ui_layout: Schema = .{
     .id = SchemaId.fromStringUnchecked(name),
+    .version = 2,
+    .fields = &v2_fields,
+};
+
+/// Version 2 is version 1 and `strings`, the domain a `#key` is looked up in (M46).
+const v2_fields = v1_fields ++ [_]Field{
+    .{ .name = "strings", .type = .id, .presence = .optional, .since = 2 },
+};
+
+/// Version 1, as M44 compiled it: what an older package was written against, in which `#` is
+/// literal.
+pub const ui_layout_v1: Schema = .{
+    .id = ui_layout.id,
     .version = 1,
-    .fields = &.{
-        .{ .name = "root", .type = .string },
-        .{ .name = "focus", .type = .string, .presence = .optional },
-        .{ .name = "enter", .type = .string, .presence = .optional },
-        .{ .name = "nodes", .type = .{ .list = &node_type } },
-    },
+    .fields = &v1_fields,
+};
+
+const v1_fields = [_]Field{
+    .{ .name = "root", .type = .string },
+    .{ .name = "focus", .type = .string, .presence = .optional },
+    .{ .name = "enter", .type = .string, .presence = .optional },
+    .{ .name = "nodes", .type = .{ .list = &node_type } },
 };
 
 pub fn registerAll(gpa: Allocator, registry: *Registry) (data.schema.RegisterError || Allocator.Error)!void {
     _ = try registry.register(gpa, ui_layout);
 }
 
-/// A text field read: absent, a literal, or a binding the game fills by name.
+/// A text field read: absent, a literal, a binding the game fills by name, or (since version 2)
+/// a key in the record's string domain.
 pub const Text = union(enum) {
     none,
     literal: []const u8,
     binding: []const u8,
+    key: []const u8,
 
-    /// `@name` is a binding and `@@...` a literal starting with `@`; anything else is a literal.
-    pub fn parse(raw: []const u8) Text {
+    /// `@name` is a binding and `@@...` a literal starting with `@`. When `keys` (a version 2
+    /// record), `#key` is a key and `##...` a literal starting with `#`. Anything else is a
+    /// literal.
+    pub fn parse(raw: []const u8, keys: bool) Text {
+        if (keys and raw.len != 0 and raw[0] == '#') {
+            if (raw.len >= 2 and raw[1] == '#') return .{ .literal = raw[1..] };
+            return .{ .key = raw[1..] };
+        }
         if (raw.len == 0 or raw[0] != '@') return .{ .literal = raw };
         if (raw.len >= 2 and raw[1] == '@') return .{ .literal = raw[1..] };
         return .{ .binding = raw[1..] };
@@ -283,6 +313,10 @@ pub const Header = struct {
     focus: ?[]const u8,
     enter: Enter,
     nodes: List,
+    /// Whether `#` begins a key: the record was compiled against version 2 or later.
+    keys: bool,
+    /// The domain its keys are looked up in, when it names one.
+    strings: ?core.ContentId,
 };
 
 pub const DecodeError = error{
@@ -312,6 +346,8 @@ pub const DecodeError = error{
     InvalidRange,
     EmptyBinding,
     TextTooLong,
+    KeyWithoutStrings,
+    InvalidKey,
 };
 
 /// Where in a record a refusal was found, for a message that points at it.
@@ -353,6 +389,8 @@ pub fn describe(err: DecodeError) []const u8 {
         error.InvalidRange => "has a slider whose min is not below its max",
         error.EmptyBinding => "has a text binding with no name",
         error.TextTooLong => "has a text, tooltip or image longer than 4096 bytes",
+        error.KeyWithoutStrings => "has a #key but names no strings domain",
+        error.InvalidKey => "has a #key that is not a dotted lowercase name (a-z, 0-9, _ and .) of 1 to 64 bytes",
     };
 }
 
@@ -377,12 +415,16 @@ pub fn header(fields: Fields) DecodeError!Header {
     const index = indexOf(fields, "nodes") orelse return error.Unreadable;
     const nodes = (fields.listAt(index) catch return error.Unreadable) orelse return error.Unreadable;
     if (nodes.len > max_nodes) return error.TooManyNodes;
-    return .{ .root = root, .focus = focus, .enter = enter, .nodes = nodes };
+    const strings_at = indexOf(fields, "strings");
+    const strings = if (strings_at) |i| fields.idAt(i) catch return error.Unreadable else null;
+    return .{ .root = root, .focus = focus, .enter = enter, .nodes = nodes, .keys = strings_at != null, .strings = strings };
 }
 
-/// Reads node `i` and checks what it can show alone: its kind, its words, its numbers and that
-/// every field it carries is one its kind takes. Where it sits in the tree is `check`'s.
-pub fn node(list: List, i: u32, fault: *Fault) DecodeError!Node {
+/// Reads node `i` of `head` and checks what it can show alone: its kind, its words, its numbers
+/// and that every field it carries is one its kind takes. Where it sits in the tree is
+/// `check`'s.
+pub fn node(head: Header, i: u32, fault: *Fault) DecodeError!Node {
+    const list = head.nodes;
     fault.* = .{ .node = i };
     const fields = (list.nestedAt(i) catch return error.Unreadable) orelse return error.Unreadable;
 
@@ -489,8 +531,12 @@ pub fn node(list: List, i: u32, fault: *Fault) DecodeError!Node {
         fault.field = @field(NodeField, field);
         if (try stringOf(fields, field)) |raw| {
             if (raw.len > max_text) return error.TextTooLong;
-            const text = Text.parse(raw);
+            const text = Text.parse(raw, head.keys);
             if (text == .binding and text.binding.len == 0) return error.EmptyBinding;
+            if (text == .key) {
+                if (head.strings == null) return error.KeyWithoutStrings;
+                if (!validKey(text.key)) return error.InvalidKey;
+            }
             @field(out, field) = text;
         }
     }
@@ -532,7 +578,7 @@ pub fn check(fields: Fields, fault: *Fault) DecodeError!void {
 
     var i: u32 = 0;
     while (i < count) : (i += 1) {
-        const n = try node(head.nodes, i, fault);
+        const n = try node(head, i, fault);
         fault.* = .{ .node = i, .node_name = n.name };
         for (names[0..i]) |seen| if (std.mem.eql(u8, seen, n.name)) return error.DuplicateName;
         names[i] = n.name;
@@ -593,6 +639,16 @@ fn laterIndex(list: List, from: u32, wanted: []const u8) DecodeError!bool {
     return false;
 }
 
+/// `locale`'s rule for a string table's key: `[a-z0-9_.]`, 1 to `max_key` bytes.
+pub fn validKey(key: []const u8) bool {
+    if (key.len == 0 or key.len > max_key) return false;
+    for (key) |c| switch (c) {
+        'a'...'z', '0'...'9', '_', '.' => {},
+        else => return false,
+    };
+    return true;
+}
+
 fn indexOf(fields: Fields, field: []const u8) ?u32 {
     for (fields.fields, 0..) |f, i| if (std.mem.eql(u8, f.name, field)) return @intCast(i);
     return null;
@@ -633,10 +689,15 @@ var fault_name: [max_name]u8 = undefined;
 
 /// Compiles `source` and checks its one layout, returning the refusal or null.
 fn refusal(source: []const u8, fault: *Fault) !?DecodeError {
+    return refusalAgainst(ui_layout, source, fault);
+}
+
+/// `refusal`, compiled against `schema`: version 1 for an older package.
+fn refusalAgainst(schema: Schema, source: []const u8, fault: *Fault) !?DecodeError {
     const gpa = testing.allocator;
     var registry: Registry = .init(gpa, .default);
     defer registry.deinit(gpa);
-    try registerAll(gpa, &registry);
+    _ = try registry.register(gpa, schema);
     var diags: data.Diagnostics = .init(gpa, .default);
     defer diags.deinit(gpa);
     var doc = try data.parser.parse(gpa, "layouts.fdt", source, .{ .namespace = "t" }, &diags);
@@ -780,10 +841,51 @@ test "what one node shows alone: words, numbers, fills, anchors, bindings and th
 }
 
 test "text is a literal, a binding, or a literal escaped with @@" {
-    try testing.expectEqualStrings("plain", Text.parse("plain").literal);
-    try testing.expectEqualStrings("options", Text.parse("@options").binding);
-    try testing.expectEqualStrings("@home", Text.parse("@@home").literal);
-    try testing.expectEqualStrings("", Text.parse("").literal);
+    for ([_]bool{ false, true }) |keys| {
+        try testing.expectEqualStrings("plain", Text.parse("plain", keys).literal);
+        try testing.expectEqualStrings("options", Text.parse("@options", keys).binding);
+        try testing.expectEqualStrings("@home", Text.parse("@@home", keys).literal);
+        try testing.expectEqualStrings("", Text.parse("", keys).literal);
+    }
+}
+
+test "since version 2, #key is a key and ## a literal #; in version 1 both are literal" {
+    try testing.expectEqualStrings("menu.play", Text.parse("#menu.play", true).key);
+    try testing.expectEqualStrings("#1 seed", Text.parse("##1 seed", true).literal);
+    try testing.expectEqualStrings("", Text.parse("#", true).key);
+    try testing.expectEqualStrings("#menu.play", Text.parse("#menu.play", false).literal);
+    try testing.expectEqualStrings("##1 seed", Text.parse("##1 seed", false).literal);
+}
+
+test "a #key needs a strings domain and a key's shape; a version 1 record reads it as words" {
+    const head = "root \"panel\" strings t:strings";
+    const cases = [_]struct { head: []const u8 = head, nodes: []const u8, err: ?DecodeError }{
+        .{ .nodes = panel ++ " { name \"a\" parent \"panel\" kind \"label\" text \"#menu.play\" tooltip \"#menu.play_tip\" }", .err = null },
+        .{ .nodes = panel ++ " { name \"a\" parent \"panel\" kind \"label\" text \"##1 seed\" }", .err = null },
+        .{ .head = "root \"panel\"", .nodes = panel ++ " { name \"a\" parent \"panel\" kind \"label\" text \"#menu.play\" }", .err = error.KeyWithoutStrings },
+        .{ .nodes = panel ++ " { name \"a\" parent \"panel\" kind \"label\" text \"#\" }", .err = error.InvalidKey },
+        .{ .nodes = panel ++ " { name \"a\" parent \"panel\" kind \"label\" text \"#Menu Play\" }", .err = error.InvalidKey },
+        .{ .nodes = panel ++ " { name \"a\" parent \"panel\" kind \"button\" tooltip \"#a123456789a123456789a123456789a123456789a123456789a123456789abcde\" }", .err = error.InvalidKey },
+    };
+    for (cases) |case| {
+        var fault: Fault = .{};
+        const source = try std.mem.concat(testing.allocator, u8, &.{ "foundry:ui_layout t:layout { ", case.head, " nodes [ ", case.nodes, " ] }" });
+        defer testing.allocator.free(source);
+        testing.expectEqual(case.err, try refusal(source, &fault)) catch |err| {
+            std.debug.print("for: {s}\n", .{case.nodes});
+            return err;
+        };
+    }
+    // The node and field are named.
+    var fault: Fault = .{};
+    _ = try refusal(layout("root \"panel\" strings t:strings", panel ++ " { name \"a\" parent \"panel\" kind \"label\" text \"#Bad\" }"), &fault);
+    var buf: [192]u8 = undefined;
+    try testing.expectEqualStrings(
+        "has a #key that is not a dotted lowercase name (a-z, 0-9, _ and .) of 1 to 64 bytes (node 'a', field 'text')",
+        describeAt(error.InvalidKey, fault, &buf),
+    );
+    // Compiled against version 1, `#Menu Play` is words and needs no domain.
+    try testing.expectEqual(@as(?DecodeError, null), try refusalAgainst(ui_layout_v1, layout("root \"panel\"", panel ++ " { name \"a\" parent \"panel\" kind \"label\" text \"#Menu Play\" }"), &fault));
 }
 
 test "a refusal says where it was found" {

@@ -8,15 +8,23 @@
 //! game, told so, may show the error itself. Never a failed frame, the theme's rule (ADR-0041
 //! decision 3).
 //!
-//! **Resolve again whenever content changes.** `Held` keeps one layout for a content generation
-//! and resolves it again when the generation moves, which is how a reload re-lays a running
-//! screen; a reload that breaks it warns once and draws nothing until the next.
+//! **Resolve again whenever content or the words change.** `Held` keeps one layout for a content
+//! generation and a string generation, and resolves it again when either moves, which is how a
+//! reload re-lays a running screen and a new language re-words it; a reload that breaks it warns
+//! once and draws nothing until the next.
+//!
+//! **A `#key` becomes a literal here** (`localization.md` §8), the message in the record's
+//! `strings` domain formatted for the chosen language, so the kernel still sees literals and
+//! bindings and nothing else. A key no table has is drawn `⟦#key⟧`, and a message that wanted
+//! arguments shows them `⟦name⟧`; both count in `ui.Layout.unresolved`, which a screen's report
+//! adds to its missing words.
 
 const std = @import("std");
 const core = @import("core");
 const data = @import("data");
 const asset = @import("asset");
 const ui = @import("ui");
+const locale = @import("locale");
 
 const Allocator = std.mem.Allocator;
 const ContentId = core.ContentId;
@@ -33,13 +41,19 @@ pub const Layout = struct {
     }
 };
 
-/// Resolves layout `id` against the content loaded now, or returns null and adds exactly one
-/// warning to `diags`, naming the layout and the first thing wrong with it.
-pub fn resolve(gpa: Allocator, store: *const data.Store, id: ContentId, diags: *data.Diagnostics) Allocator.Error!?Layout {
+comptime {
+    // A layout's key and a table's key are one shape.
+    std.debug.assert(schema.max_key == locale.schemas.max_key_len);
+}
+
+/// Resolves layout `id` against the content loaded now, its keys in `strings`' chosen language
+/// (every key missing when it is null), or returns null and adds exactly one warning to
+/// `diags`, naming the layout and the first thing wrong with it.
+pub fn resolve(gpa: Allocator, store: *const data.Store, strings: ?*locale.Strings, id: ContentId, diags: *data.Diagnostics) Allocator.Error!?Layout {
     var why_buf: [192]u8 = undefined;
     var why: []const u8 = "";
     var label: []const u8 = "";
-    return build(gpa, store, id, &why, &why_buf, &label) catch |err| switch (err) {
+    return build(gpa, store, strings, id, &why, &why_buf, &label) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         error.Refused => {
             if (label.len != 0) {
@@ -55,6 +69,7 @@ pub fn resolve(gpa: Allocator, store: *const data.Store, id: ContentId, diags: *
 fn build(
     gpa: Allocator,
     store: *const data.Store,
+    strings: ?*locale.Strings,
     id: ContentId,
     why: *[]const u8,
     why_buf: []u8,
@@ -85,12 +100,13 @@ fn build(
     errdefer arena.deinit();
     const a = arena.allocator();
     const nodes = try a.alloc(ui.LayoutNode, head.nodes.len);
+    var words: Words = .{ .strings = strings, .domain = head.strings };
     for (nodes, 0..) |*out, i| {
-        const n = schema.node(head.nodes, @intCast(i), &fault) catch |err| {
+        const n = schema.node(head, @intCast(i), &fault) catch |err| {
             why.* = schema.describeAt(err, fault, why_buf);
             return error.Refused;
         };
-        out.* = try nodeOf(a, n);
+        out.* = try nodeOf(a, n, &words);
         if (n.parent) |p| out.parent = indexIn(nodes[0..i], p);
     }
     ui.tree.link(nodes);
@@ -107,6 +123,7 @@ fn build(
                 .fade => .fade,
                 .slide_up => .slide_up,
             },
+            .unresolved = words.unresolved,
         },
         .arena = arena,
     };
@@ -125,7 +142,7 @@ comptime {
     for (a, b) |x, y| if (!std.mem.eql(u8, @tagName(x), @tagName(y))) @compileError("asset.ui_layout.Kind and ui.LayoutKind differ");
 }
 
-fn nodeOf(a: Allocator, n: schema.Node) Allocator.Error!ui.LayoutNode {
+fn nodeOf(a: Allocator, n: schema.Node, words: *Words) Allocator.Error!ui.LayoutNode {
     const kind: ui.LayoutKind = @enumFromInt(@intFromEnum(n.kind));
     var out: ui.LayoutNode = .{
         .name = try a.dupe(u8, n.name),
@@ -142,8 +159,8 @@ fn nodeOf(a: Allocator, n: schema.Node) Allocator.Error!ui.LayoutNode {
         .offset = .init(n.offset_x, n.offset_y),
         .visible = n.visible,
         .enabled = n.enabled,
-        .text = try textOf(a, n.text),
-        .tooltip = try textOf(a, n.tooltip),
+        .text = try textOf(a, n.text, words),
+        .tooltip = try textOf(a, n.tooltip, words),
         .image = if (n.image) |s| try a.dupe(u8, s) else null,
         .icon = if (n.icon) |s| try a.dupe(u8, s) else null,
         .scale = n.scale orelse 1,
@@ -186,18 +203,47 @@ fn sizeOf(points: ?f32, fill: bool, weight: f32) ui.LayoutSize {
     return .fit;
 }
 
-fn textOf(a: Allocator, text: schema.Text) Allocator.Error!ui.LayoutText {
+fn textOf(a: Allocator, text: schema.Text, words: *Words) Allocator.Error!ui.LayoutText {
     return switch (text) {
         .none => .none,
         .literal => |s| .{ .literal = try a.dupe(u8, s) },
         .binding => |s| .{ .binding = try a.dupe(u8, s) },
+        .key => |k| .{ .literal = try words.resolve(a, k) },
     };
 }
 
-/// One layout kept for a content generation, resolved again when the generation moves.
+/// Where a layout's keys are found, and how many were not.
+const Words = struct {
+    strings: ?*locale.Strings,
+    /// The record's `strings`; the checker refused a key without one.
+    domain: ?ContentId,
+    unresolved: u32 = 0,
+
+    /// `key`'s message, formatted with no arguments, or `⟦#key⟧` when no table has it.
+    fn resolve(self: *Words, a: Allocator, key: []const u8) Allocator.Error![]const u8 {
+        if (self.strings) |strings| {
+            // Only the ID is looked up; the spelling is for `format`'s missing text, which a
+            // layout writes its own way.
+            if (strings.find(.{ .id = self.domain.?, .name = "" }, key)) |found| {
+                var out: std.Io.Writer.Allocating = .init(a);
+                const problems = strings.formatFound(&out.writer, found, &.{}) catch return error.OutOfMemory;
+                // A message that takes arguments (`author` refuses one, but a mod may override
+                // the table after): its arguments show as `⟦name⟧`, and it counts.
+                if (problems != 0) self.unresolved +|= 1;
+                return out.written();
+            }
+        }
+        self.unresolved +|= 1;
+        return std.mem.concat(a, u8, &.{ "\u{27e6}#", key, "\u{27e7}" });
+    }
+};
+
+/// One layout kept for a content generation and a string generation, resolved again when
+/// either moves.
 pub const Held = struct {
     id: ContentId,
     generation: ?u64 = null,
+    string_generation: u64 = 0,
     resolved: ?Layout = null,
 
     pub fn init(id: ContentId) Held {
@@ -209,14 +255,17 @@ pub const Held = struct {
         self.* = undefined;
     }
 
-    /// The layout for content generation `generation`, resolved on first use and again when it
-    /// differs from the last; null, with one warning per generation, when it cannot be used.
-    pub fn get(self: *Held, gpa: Allocator, store: *const data.Store, generation: u64, diags: *data.Diagnostics) Allocator.Error!?*const ui.Layout {
-        if (self.generation == null or self.generation.? != generation) {
-            const next = try resolve(gpa, store, self.id, diags);
+    /// The layout for content generation `generation` with its keys in `strings` at
+    /// `string_generation` (`Engine.strings`, `Engine.stringGeneration`), resolved on first use
+    /// and again when either differs from the last; null, with one warning per resolution, when
+    /// it cannot be used.
+    pub fn get(self: *Held, gpa: Allocator, store: *const data.Store, strings: ?*locale.Strings, generation: u64, string_generation: u64, diags: *data.Diagnostics) Allocator.Error!?*const ui.Layout {
+        if (self.generation == null or self.generation.? != generation or self.string_generation != string_generation) {
+            const next = try resolve(gpa, store, strings, self.id, diags);
             if (self.resolved) |*r| r.deinit();
             self.resolved = next;
             self.generation = generation;
+            self.string_generation = string_generation;
         }
         return if (self.resolved) |*r| &r.layout else null;
     }
@@ -237,6 +286,7 @@ const Loaded = struct {
         const gpa = testing.allocator;
         self.* = .{ .registry = .init(gpa, .default), .diags = .init(gpa, .default), .store = .init(gpa, .default) };
         try schema.registerAll(gpa, &self.registry);
+        try locale.schemas.registerAll(gpa, &self.registry);
         var doc = try data.parser.parse(gpa, "layouts.fdt", source, .{ .namespace = "t" }, &self.diags);
         defer doc.deinit(gpa);
         var package = try data.check.Package.init(gpa, "t:content", 1, .default);
@@ -271,7 +321,7 @@ test "a layout resolves into the kernel's value, every field mapped" {
     var l: Loaded = undefined;
     try l.init(good);
     defer l.deinit();
-    var resolved = (try resolve(testing.allocator, &l.store, .fromString("t:options"), &l.diags)).?;
+    var resolved = (try resolve(testing.allocator, &l.store, null, .fromString("t:options"), &l.diags)).?;
     defer resolved.deinit();
     const layout = &resolved.layout;
 
@@ -316,8 +366,8 @@ test "a layout that is wrong, missing or of another kind warns once and resolves
         \\foundry:ui_layout t:bad { root "panel" nodes [ { name "panel" kind "stack" } { name "x" parent "panel" kind "button" padding 4 } ] }
     );
     defer l.deinit();
-    try testing.expectEqual(@as(?Layout, null), try resolve(testing.allocator, &l.store, .fromString("t:bad"), &l.diags));
-    try testing.expectEqual(@as(?Layout, null), try resolve(testing.allocator, &l.store, .fromString("t:absent"), &l.diags));
+    try testing.expectEqual(@as(?Layout, null), try resolve(testing.allocator, &l.store, null, .fromString("t:bad"), &l.diags));
+    try testing.expectEqual(@as(?Layout, null), try resolve(testing.allocator, &l.store, null, .fromString("t:absent"), &l.diags));
     try testing.expectEqual(@as(usize, 2), l.diags.items.items.len);
     try testing.expect(std.mem.indexOf(u8, l.diags.items.items[0].message, "ui layout 't:bad' has a field on a node whose kind takes none (node 'x', field 'padding')") != null);
     try testing.expect(std.mem.indexOf(u8, l.diags.items.items[1].message, "is not loaded") != null);
@@ -336,19 +386,19 @@ test "held, a layout resolves once a generation and again when content changes" 
 
     var held: Held = .init(.fromString("t:options"));
     defer held.deinit();
-    const a = (try held.get(testing.allocator, &first.store, 1, &first.diags)).?;
+    const a = (try held.get(testing.allocator, &first.store, null, 1, 0, &first.diags)).?;
     try testing.expectEqual(@as(usize, 4), a.nodes.len);
     // Same generation: the same value, not resolved again.
-    try testing.expectEqual(a, (try held.get(testing.allocator, &first.store, 1, &first.diags)).?);
-    const b = (try held.get(testing.allocator, &second.store, 2, &second.diags)).?;
+    try testing.expectEqual(a, (try held.get(testing.allocator, &first.store, null, 1, 0, &first.diags)).?);
+    const b = (try held.get(testing.allocator, &second.store, null, 2, 0, &second.diags)).?;
     try testing.expectEqual(@as(usize, 3), b.nodes.len);
     try testing.expectEqualStrings("quit", b.nodes[1].name);
     // A generation whose record is gone draws nothing, and warns once.
     var empty: Loaded = undefined;
     try empty.init("");
     defer empty.deinit();
-    try testing.expectEqual(@as(?*const ui.Layout, null), try held.get(testing.allocator, &empty.store, 3, &empty.diags));
-    try testing.expectEqual(@as(?*const ui.Layout, null), try held.get(testing.allocator, &empty.store, 3, &empty.diags));
+    try testing.expectEqual(@as(?*const ui.Layout, null), try held.get(testing.allocator, &empty.store, null, 3, 0, &empty.diags));
+    try testing.expectEqual(@as(?*const ui.Layout, null), try held.get(testing.allocator, &empty.store, null, 3, 0, &empty.diags));
     try testing.expectEqual(@as(usize, 1), empty.diags.items.items.len);
 }
 
@@ -391,7 +441,7 @@ test "at load, every refusal of §9.2 is one warning that names it" {
         var l: Loaded = undefined;
         try l.init(source);
         defer l.deinit();
-        try testing.expectEqual(@as(?Layout, null), try resolve(gpa, &l.store, .fromString("t:layout"), &l.diags));
+        try testing.expectEqual(@as(?Layout, null), try resolve(gpa, &l.store, null, .fromString("t:layout"), &l.diags));
         try testing.expectEqual(@as(usize, 1), l.diags.count());
         testing.expect(std.mem.indexOf(u8, l.diags.items.items[0].message, case.says) != null) catch |err| {
             std.debug.print("wanted '{s}' in '{s}'\n", .{ case.says, l.diags.items.items[0].message });
@@ -404,7 +454,127 @@ test "at load, every refusal of §9.2 is one warning that names it" {
         var l: Loaded = undefined;
         try l.init(source);
         defer l.deinit();
-        try testing.expectEqual(@as(?Layout, null), try resolve(gpa, &l.store, .fromString("t:layout"), &l.diags));
+        try testing.expectEqual(@as(?Layout, null), try resolve(gpa, &l.store, null, .fromString("t:layout"), &l.diags));
         try testing.expect(std.mem.indexOf(u8, l.diags.items.items[0].message, says) != null);
     }
+}
+
+const worded =
+    \\foundry:locale t:locale.en { tag "en" name "English" decimal "." group "," plural [ { category "one" rule "i = 1 and v = 0" } ] }
+    \\foundry:locale t:locale.pl { tag "pl" name "Polski" decimal "," group " " }
+    \\foundry:string_table t:strings.en {
+    \\    domain t:strings locale "en" base true
+    \\    messages [ { key "menu.play" text "Play" } { key "menu.tip" text "Start a game" } { key "menu.score" text "{n, plural, one {# point} other {# points}}" } ]
+    \\}
+    \\foundry:string_table t:strings.pl { domain t:strings locale "pl" messages [ { key "menu.play" text "Graj" } ] }
+    \\foundry:ui_layout t:menu {
+    \\    root "panel" strings t:strings
+    \\    nodes [
+    \\        { name "panel" kind "stack" }
+    \\        { name "play" parent "panel" kind "button" text "#menu.play" tooltip "#menu.tip" }
+    \\        { name "seed" parent "panel" kind "label" text "##1 seed" }
+    \\        { name "name" parent "panel" kind "label" text "@name" }
+    \\    ]
+    \\}
+    \\foundry:ui_layout t:broken {
+    \\    root "panel" strings t:strings
+    \\    nodes [
+    \\        { name "panel" kind "stack" }
+    \\        { name "gone" parent "panel" kind "label" text "#menu.credits" }
+    \\        { name "score" parent "panel" kind "label" text "#menu.score" }
+    \\    ]
+    \\}
+;
+
+test "a v2 layout's keys are its domain's messages in the chosen language, and ## is a literal #" {
+    const gpa = testing.allocator;
+    var l: Loaded = undefined;
+    try l.init(worded);
+    defer l.deinit();
+    var strings = try locale.Strings.build(gpa, &l.store);
+    defer strings.deinit(gpa);
+
+    // No language chosen: every domain's base, English.
+    var en = (try resolve(gpa, &l.store, &strings, .fromString("t:menu"), &l.diags)).?;
+    defer en.deinit();
+    try testing.expectEqualStrings("Play", en.layout.nodes[1].text.literal);
+    try testing.expectEqualStrings("Start a game", en.layout.nodes[1].tooltip.literal);
+    try testing.expectEqualStrings("#1 seed", en.layout.nodes[2].text.literal);
+    try testing.expectEqualStrings("name", en.layout.nodes[3].text.binding);
+    try testing.expectEqual(@as(u32, 0), en.layout.unresolved);
+
+    // Polish: its own word, and the tooltip it lacks falls back to the base.
+    strings.choose(.negotiate(&strings, &.{"pl"}));
+    var pl = (try resolve(gpa, &l.store, &strings, .fromString("t:menu"), &l.diags)).?;
+    defer pl.deinit();
+    try testing.expectEqualStrings("Graj", pl.layout.nodes[1].text.literal);
+    try testing.expectEqualStrings("Start a game", pl.layout.nodes[1].tooltip.literal);
+    try testing.expectEqual(@as(u32, 0), pl.layout.unresolved);
+    try testing.expectEqual(@as(u32, 0), l.diags.count());
+}
+
+test "a missing key and a message wanting arguments are drawn as such and counted" {
+    const gpa = testing.allocator;
+    var l: Loaded = undefined;
+    try l.init(worded);
+    defer l.deinit();
+    var strings = try locale.Strings.build(gpa, &l.store);
+    defer strings.deinit(gpa);
+
+    var broken = (try resolve(gpa, &l.store, &strings, .fromString("t:broken"), &l.diags)).?;
+    defer broken.deinit();
+    try testing.expectEqualStrings("\u{27e6}#menu.credits\u{27e7}", broken.layout.nodes[1].text.literal);
+    // A plural without its count writes the argument alone.
+    try testing.expectEqualStrings("\u{27e6}n\u{27e7}", broken.layout.nodes[2].text.literal);
+    try testing.expectEqual(@as(u32, 2), broken.layout.unresolved);
+    // The missing key is in the strings' report too, where a scripted run looks.
+    try testing.expectEqual(@as(u32, 1), strings.report().missing);
+
+    // With no strings at all, every key is missing.
+    var bare = (try resolve(gpa, &l.store, null, .fromString("t:menu"), &l.diags)).?;
+    defer bare.deinit();
+    try testing.expectEqualStrings("\u{27e6}#menu.play\u{27e7}", bare.layout.nodes[1].text.literal);
+    try testing.expectEqual(@as(u32, 2), bare.layout.unresolved);
+}
+
+test "held, a layout is re-worded when the string generation moves, with no reload" {
+    const gpa = testing.allocator;
+    var l: Loaded = undefined;
+    try l.init(worded);
+    defer l.deinit();
+    var strings = try locale.Strings.build(gpa, &l.store);
+    defer strings.deinit(gpa);
+    var held: Held = .init(.fromString("t:menu"));
+    defer held.deinit();
+
+    const first = (try held.get(gpa, &l.store, &strings, 1, 1, &l.diags)).?;
+    try testing.expectEqualStrings("Play", first.nodes[1].text.literal);
+    // Choosing a language without moving the string generation is not seen.
+    strings.choose(.negotiate(&strings, &.{"pl"}));
+    try testing.expectEqualStrings("Play", (try held.get(gpa, &l.store, &strings, 1, 1, &l.diags)).?.nodes[1].text.literal);
+    // Moving it re-words the same content generation.
+    try testing.expectEqualStrings("Graj", (try held.get(gpa, &l.store, &strings, 1, 2, &l.diags)).?.nodes[1].text.literal);
+}
+
+test "a version 1 layout's # is literal, and it needs no strings" {
+    const gpa = testing.allocator;
+    var l: Loaded = undefined;
+    l = .{ .registry = .init(gpa, .default), .diags = .init(gpa, .default), .store = .init(gpa, .default) };
+    defer l.deinit();
+    _ = try l.registry.register(gpa, schema.ui_layout_v1);
+    var doc = try data.parser.parse(gpa, "layouts.fdt",
+        \\foundry:ui_layout t:old { root "panel" nodes [ { name "panel" kind "stack" } { name "a" parent "panel" kind "label" text "#menu.play" } ] }
+    , .{ .namespace = "t" }, &l.diags);
+    defer doc.deinit(gpa);
+    var package = try data.check.Package.init(gpa, "t:content", 1, .default);
+    defer package.deinit(gpa);
+    try package.addDocument(gpa, &doc, &l.registry, &l.diags);
+    try data.fpk.write(gpa, &package, &l.registry, &l.bytes);
+    // Loaded by an engine that knows version 2, as a shipped package is.
+    try schema.registerAll(gpa, &l.registry);
+    _ = try l.store.add(gpa, "t:content", l.bytes.items, &l.registry, &l.diags);
+    var old = (try resolve(gpa, &l.store, null, .fromString("t:old"), &l.diags)).?;
+    defer old.deinit();
+    try testing.expectEqualStrings("#menu.play", old.layout.nodes[1].text.literal);
+    try testing.expectEqual(@as(u32, 0), old.layout.unresolved);
 }

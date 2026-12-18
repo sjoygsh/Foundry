@@ -101,7 +101,7 @@ pub const Driver = struct {
     pub fn step(self: *Driver, phase: game_mod.Phase, keys: menus_mod.Keys, input: ?ui.Input) !Step {
         self.frame += 1;
         const screen = self.menus.screen(phase);
-        const layout: ?*const ui.Layout = if (self.layouts.getPtr(screen).*) |*held| try held.get(self.gpa, &self.store, 1, &self.diags) else null;
+        const layout: ?*const ui.Layout = if (self.layouts.getPtr(screen).*) |*held| try held.get(self.gpa, &self.store, null, 1, 0, &self.diags) else null;
         var in: ui.Input = input orelse .{ .pointer = .init(-1, -1) };
         if (input == null) in.nav = controls.keysNav(keys);
         in.frame = self.frame;

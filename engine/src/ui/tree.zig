@@ -125,6 +125,10 @@ pub const Layout = struct {
     /// The node focused when the screen opens.
     focus: ?Index = null,
     enter: popup.Enter = .none,
+    /// Words its builder could not find (a layout's `#key` missing from every table), already
+    /// spelled into the nodes as literals. A screen's report counts them as missing, beside
+    /// its bindings, so a game's check covers both.
+    unresolved: u32 = 0,
 
     /// The node named `name`, or null.
     pub fn find(self: *const Layout, name: []const u8) ?Index {

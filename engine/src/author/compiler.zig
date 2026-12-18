@@ -316,6 +316,14 @@ pub fn compile(
         return error.ContentInvalid;
     }
 
+    // 6. A layout's keys against their domain's base table, in this package or a dependency:
+    //    a layout names only messages without arguments (`localization.md` §8). A key no base
+    //    in view has is counted where it resolves, at load, since a table may come from a mod.
+    if (!try checkLayoutKeys(gpa, out.items[written_from..], docs.items, dir, options.limits, options.dependencies, diags)) {
+        out.shrinkRetainingCapacity(written_from);
+        return error.ContentInvalid;
+    }
+
     return identity;
 }
 
@@ -407,6 +415,85 @@ fn checkMeanings(
         }
     }
     return ok;
+}
+
+/// Whether every `#key` of every version 2 `foundry:ui_layout` names a message without
+/// arguments, where its domain's base table is in view. A refusal names the layout, its node
+/// and the key, at the line that declared the layout.
+fn checkLayoutKeys(
+    gpa: Allocator,
+    bytes: []const u8,
+    docs: []const Document,
+    dir: []const u8,
+    limits: data.Limits,
+    dependencies: ?*const dependency.Set,
+    diags: *Diagnostics,
+) Error!bool {
+    var reader = data.fpk.Reader.open(gpa, bytes, limits) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        // The writer produced these bytes, and `checkMeanings` reopened them.
+        else => unreachable,
+    };
+    defer reader.deinit();
+    var ok = true;
+    var i: u32 = 0;
+    while (reader.record(i)) |view| : (i += 1) {
+        if (!view.schema_id.eql(asset.ui_layout.ui_layout.id)) continue;
+        const fields = reader.fieldsOf(view, reader.schemaFor(view.schema_id).?.*);
+        // Checked whole by `checkMeanings`, so these reads succeed.
+        const head = asset.ui_layout.header(fields) catch continue;
+        const domain = head.strings orelse continue;
+        var n: u32 = 0;
+        while (n < head.nodes.len) : (n += 1) {
+            var fault: asset.ui_layout.Fault = .{};
+            const node = asset.ui_layout.node(head, n, &fault) catch continue;
+            for ([_]asset.ui_layout.Text{ node.text, node.tooltip }, [_][]const u8{ "text", "tooltip" }) |text, field| {
+                if (text != .key) continue;
+                const message = baseMessage(&reader, dependencies, domain, text.key) orelse continue;
+                var names: locale.message.Names = .{};
+                var offset: usize = 0;
+                // A malformed message is the table's refusal, made where it is checked.
+                locale.message.check(message, &names, &offset) catch continue;
+                if (names.count == 0) continue;
+                ok = false;
+                const origin: ?data.parser.Origin = declarationOf(docs, view.id);
+                const fmt = "ui layout '{s}' names #{s} (node '{s}', field '{s}'), whose message takes arguments; a layout names only messages without them, and words with values are bindings the game formats";
+                const args = .{ view.name, text.key, node.name, field };
+                if (origin) |o| {
+                    try diags.addFmt(gpa, .err, o.location(), o.length, o.line_text, fmt, args);
+                } else {
+                    try diags.addFmt(gpa, .err, .whole(dir), 1, "", fmt, args);
+                }
+            }
+        }
+    }
+    return ok;
+}
+
+/// The text of `key` in `domain`'s base table, in this package or a dependency, or null when
+/// no base in view has it.
+fn baseMessage(own: *const data.fpk.Reader, dependencies: ?*const dependency.Set, domain: core.ContentId, key: []const u8) ?[]const u8 {
+    if (baseMessageIn(own, domain, key)) |text| return text;
+    const set = dependencies orelse return null;
+    for (set.items()) |*package| if (baseMessageIn(&package.reader, domain, key)) |text| return text;
+    return null;
+}
+
+fn baseMessageIn(reader: *const data.fpk.Reader, domain: core.ContentId, key: []const u8) ?[]const u8 {
+    var i: u32 = 0;
+    while (reader.record(i)) |view| : (i += 1) {
+        if (!view.schema_id.eql(locale.schemas.table_schema.id)) continue;
+        const schema = reader.schemaFor(view.schema_id) orelse continue;
+        var fault: locale.schemas.Fault = .{};
+        const table = locale.schemas.decodeTable(reader.fieldsOf(view, schema.*), &fault) catch continue;
+        if (!table.base or !table.domain.eql(domain)) continue;
+        var m: u16 = 0;
+        while (m < table.len()) : (m += 1) {
+            const entry = table.at(m);
+            if (std.mem.eql(u8, entry.key, key)) return entry.text;
+        }
+    }
+    return null;
 }
 
 /// Where record `id` was defined in this package's sources, if it was.
@@ -3848,6 +3935,64 @@ test "a malformed ui layout is refused at its line, naming the node and what is 
             \\
         );
         try f.compileIt("demo:content");
+    }
+}
+
+test "a layout's #key naming a message with arguments is refused at the layout's line" {
+    const table =
+        \\foundry:string_table demo:strings.en {
+        \\    domain demo:strings locale "en" base true
+        \\    messages [ { key "menu.play" text "Play" } { key "hud.lit" text "{n, number} lit" } ]
+        \\}
+        \\
+    ;
+    {
+        var f = try Fixture.init();
+        defer f.deinit();
+        try f.write("strings.fdt", table);
+        try f.write("layouts.fdt",
+            \\# the menu
+            \\foundry:ui_layout demo:layouts.menu {
+            \\    root "panel" strings demo:strings
+            \\    nodes [ { name "panel" kind "stack" } { name "lit" parent "panel" kind "label" text "#hud.lit" } ]
+            \\}
+            \\
+        );
+        try testing.expectError(error.ContentInvalid, f.compileIt("demo:content"));
+        var buf: [1024]u8 = undefined;
+        const text = try f.rendered(&buf);
+        try testing.expect(std.mem.indexOf(u8, text, "layouts.fdt:2") != null);
+        try testing.expect(std.mem.indexOf(u8, text, "ui layout 'demo:layouts.menu' names #hud.lit (node 'lit', field 'text'), whose message takes arguments") != null);
+    }
+    {
+        // A key without arguments compiles, and so does one no base in view has: that is
+        // counted where it resolves.
+        var f = try Fixture.init();
+        defer f.deinit();
+        try f.write("strings.fdt", table);
+        try f.write("layouts.fdt",
+            \\foundry:ui_layout demo:layouts.menu {
+            \\    root "panel" strings demo:strings
+            \\    nodes [ { name "panel" kind "stack" } { name "play" parent "panel" kind "button" text "#menu.play" tooltip "#menu.unwritten" } ]
+            \\}
+            \\
+        );
+        try f.compileIt("demo:content");
+    }
+    {
+        // A key with no strings domain is the checker's refusal, at its line.
+        var f = try Fixture.init();
+        defer f.deinit();
+        try f.write("layouts.fdt",
+            \\
+            \\foundry:ui_layout demo:layouts.menu { root "panel" nodes [ { name "panel" kind "stack" } { name "play" parent "panel" kind "button" text "#menu.play" } ] }
+            \\
+        );
+        try testing.expectError(error.ContentInvalid, f.compileIt("demo:content"));
+        var buf: [1024]u8 = undefined;
+        const text = try f.rendered(&buf);
+        try testing.expect(std.mem.indexOf(u8, text, "layouts.fdt:2") != null);
+        try testing.expect(std.mem.indexOf(u8, text, "has a #key but names no strings domain (node 'play', field 'text')") != null);
     }
 }
 

@@ -62,7 +62,8 @@ pub const Value = union(enum) {
 /// What a frame's run left unbound, for a game's tests.
 pub const Report = struct {
     /// Nodes that needed a binding and were not given one: a word, a value, a repeat's count
-    /// or a theme image the skin lacks. Counted per item drawn.
+    /// or a theme image the skin lacks. Counted per item drawn. Words the layout's builder
+    /// could not find (`Layout.unresolved`) are added once a frame.
     missing: u32 = 0,
     /// Bindings no node used: a word nothing names, or a value, count, visibility or
     /// enablement for a node the layout lacks or one of another kind.
@@ -229,7 +230,7 @@ pub const Screen = struct {
     }
 
     pub fn report(self: *const Screen) Report {
-        return .{ .missing = self.missing, .unused = self.unused };
+        return .{ .missing = self.missing +| self.layout.unresolved, .unused = self.unused };
     }
 
     /// The rectangle `node` was placed at this frame (item 0's, under a repeat).
