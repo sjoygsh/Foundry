@@ -1,7 +1,22 @@
 # Foundry Project State
 
 **Last updated:** 2026-12-18
-**Current handoff: M46 Steps 1 to 3 are done: `.fdt` text blocks, the `locale` module with `foundry:locale` and CLDR plural rules, and string tables with ICU messages, number formatting, lookup chains and the pseudo-locale. Next is M46 Step 4: the preferred locales and the live choice. Stop before it.** Nothing in `app` or `platform` reads a locale yet. Everything through `m45` is pushed; `0f5800a`, `0d24a4f` and Steps 2–3 are not. The PC is in Windows.
+**Current handoff: M46 Steps 1 to 4 are done: `.fdt` text blocks, the `locale` module, string tables with ICU messages, and the preferred locales with a live choice in `app`. Next is M46 Step 5: fallback fonts. Stop before it.** No font falls back yet, and no layout names a key. Everything through `m45` is pushed; `0f5800a`, `0d24a4f` and Steps 2–4 are not. The PC is in Windows.
+
+**M46 Step 4, the live choice (2026-12-18):**
+- **Built:**
+  - `platform.preferredLocales` (SDL3's `SDL_GetPreferredLocales`; the null backend's scripted) and the `locales_changed` event;
+  - in `app`: `Config.locale`, `setLocale`, `chosenLocale`, `strings()`, `stringGeneration` and `formatString`, with `locale.Strings` rebuilt for each content generation.
+- **Settled:**
+  - a preference nothing installed matches is kept, said once, and skipped;
+  - an OS change is followed live;
+  - a choice moves `stringGeneration`, never `contentGeneration`.
+- **Checked on the Mac:** a Metal sandbox run logged `language: en` from the system's list.
+- **Bar:** null 3,487/3,497 (ten skips) and Metal 3,502/3,523 (21 skips). These also pass:
+  - `zig fmt`, all four `check` variants and both `check -Drhi=vulkan` cross-targets;
+  - `fdt-check` and the four samples' headless runs;
+  - `court-test` 104/106 and `integration-test` 181/189 on Metal;
+  - `editor-workflow` and `editor-smoke`.
 
 **M46 Step 3, string tables and messages (2026-12-18):**
 - **Built, in `locale`:**

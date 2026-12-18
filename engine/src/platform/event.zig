@@ -184,6 +184,10 @@ pub const Event = union(enum) {
     audio_outputs_changed,
     /// A device's chosen output disappeared, and the device fell back to following the default.
     audio_output_lost: AudioOutputLost,
+
+    /// The user's preferred languages changed in the OS; a consumer reads them again
+    /// (`preferredLocales`). `app` does, for a game following the system's language.
+    locales_changed,
 };
 
 // -- tests -------------------------------------------------------------------------

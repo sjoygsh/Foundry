@@ -27,6 +27,7 @@ const gamepad = @import("../gamepad.zig");
 const input = @import("../input.zig");
 const interface = @import("../interface.zig");
 const key = @import("../key.zig");
+const locales = @import("../locales.zig");
 const win = @import("../window.zig");
 
 const Allocator = std.mem.Allocator;
@@ -455,6 +456,27 @@ pub const Platform = struct {
         }
     }
 
+    /// SDL's list of the user's languages, best first (`SDL_GetPreferredLocales`): on macOS the
+    /// system's language list, on Windows the user's display languages, on Linux `LANGUAGE`
+    /// and `LANG`. An entry `Tag` refuses is skipped; a failure is an empty list, which leaves
+    /// every domain's base.
+    pub fn preferredLocales(self: *Platform, out: []locales.Tag) usize {
+        _ = self;
+        var count: c_int = 0;
+        const list = c.SDL_GetPreferredLocales(&count) orelse return 0;
+        defer c.SDL_free(@ptrCast(list));
+        var n: usize = 0;
+        for (list[0..@intCast(@max(count, 0))]) |maybe| {
+            if (n == out.len) break;
+            const entry = maybe orelse continue;
+            const language: []const u8 = if (entry.*.language) |l| std.mem.span(l) else continue;
+            const region: []const u8 = if (entry.*.country) |r| std.mem.span(r) else "";
+            out[n] = locales.Tag.fromParts(language, region) orelse continue;
+            n += 1;
+        }
+        return n;
+    }
+
     /// The layout's own character for a physical key: the keycode the current layout puts on
     /// its scancode, with no modifiers held, then SDL's name for that keycode (an engraving such
     /// as `A` or `É`, or a word such as `Left Shift`). A key the layout gives no name falls
@@ -701,6 +723,8 @@ pub const Platform = struct {
                     .delta = .init(raw.wheel.x * sign, raw.wheel.y * sign),
                 } });
             },
+
+            c.SDL_EVENT_LOCALE_CHANGED => self.emit(.locales_changed),
 
             c.SDL_EVENT_GAMEPAD_ADDED => self.gamepadAdded(raw.gdevice.which),
             c.SDL_EVENT_GAMEPAD_REMOVED => self.gamepadRemoved(raw.gdevice.which),

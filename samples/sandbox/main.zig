@@ -3678,6 +3678,8 @@ fn report(ev: platform.Event) void {
         // Outputs by count, never by name: a name is often a person's (`input.md` §5).
         .audio_outputs_changed => log.info("audio outputs changed", .{}),
         .audio_output_lost => log.info("audio output lost; following the default", .{}),
+        // The engine reads them again itself (`app.Engine.setLocale`).
+        .locales_changed => log.info("preferred languages changed", .{}),
     }
 }
 

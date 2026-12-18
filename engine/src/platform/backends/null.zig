@@ -31,6 +31,7 @@ const gamepad = @import("../gamepad.zig");
 const input = @import("../input.zig");
 const interface = @import("../interface.zig");
 const key = @import("../key.zig");
+const locales = @import("../locales.zig");
 const win = @import("../window.zig");
 
 const Allocator = std.mem.Allocator;
@@ -129,6 +130,11 @@ pub const Platform = struct {
     /// there itself with `setClipboard`.
     clipboard: [interface.max_clipboard_bytes]u8 = undefined,
     clipboard_len: usize = 0,
+
+    /// The "user's" languages, best first, as a test scripts them (`setPreferredLocales`).
+    /// None by default, so a headless run takes every domain's base unless told otherwise.
+    preferred: [locales.max_preferred]locales.Tag = undefined,
+    preferred_count: usize = 0,
 
     clock_ns: i64 = 0,
     clock_step_ns: i64 = std.time.ns_per_ms,
@@ -390,6 +396,26 @@ pub const Platform = struct {
     pub fn setAudioPaused(self: *Platform, device: audio.AudioDeviceHandle, paused: bool) void {
         const state = self.audio_devices.get(device) orelse return;
         state.paused = paused;
+    }
+
+    pub fn preferredLocales(self: *Platform, out: []locales.Tag) usize {
+        const n = @min(out.len, self.preferred_count);
+        @memcpy(out[0..n], self.preferred[0..n]);
+        return n;
+    }
+
+    /// Sets the "user's" languages, as the OS's settings would, and queues `locales_changed`.
+    /// A tag `Tag.init` refuses is skipped, as a backend skips one the OS spells wrongly; past
+    /// `max_preferred`, the rest are not read.
+    pub fn setPreferredLocales(self: *Platform, tags: []const []const u8) Allocator.Error!void {
+        try self.incoming.ensureUnusedCapacity(self.gpa, 1);
+        self.preferred_count = 0;
+        for (tags) |text| {
+            if (self.preferred_count == locales.max_preferred) break;
+            self.preferred[self.preferred_count] = locales.Tag.init(text) orelse continue;
+            self.preferred_count += 1;
+        }
+        self.incoming.appendAssumeCapacity(.locales_changed);
     }
 
     pub fn audioOutputs(self: *Platform, out: []audio.OutputInfo) usize {

@@ -1,6 +1,6 @@
 # Design: M46 — Localization: string tables, plural rules, locale selection, fallback fonts and multi-line strings
 
-**Status:** Accepted 2026-12-06, §13 as written (the owner: "begin adr for next step"). Steps 1 to 3 are done; Step 4 is next.
+**Status:** Accepted 2026-12-06, §13 as written (the owner: "begin adr for next step"). Steps 1 to 4 are done; Step 5 is next.
 **Date:** 2026-11-21
 **Baseline:** `6b845bc`. M0–M44 are complete (tag `m44`). M45 is open, but only for items the
 owner holds: its Step 10 Linux runs and its headphone unplug. Its Step 11 records are done, and
@@ -750,3 +750,62 @@ keeps one. A line of nothing but blanks is an empty line, whatever its indentati
 - `fdt-check` and the four samples' headless runs;
 - `court-test` 104/106 and `integration-test` 181/189 on Metal;
 - `editor-workflow` and `editor-smoke`.
+
+## Resolution — Step 4, the preferred locales and the live choice (2026-12-18)
+
+**What was built:**
+- **`platform.preferredLocales(out) usize`**, in the interface's check (23 calls). Each entry is
+  a `platform.LocaleTag`, a bounded value. `platform` checks only a tag's spelling: ASCII
+  letters, digits and `-`, with SDL's `_` read as `-`, and SDL's language and region joined.
+  Whether a tag names an installed language is `locale`'s question, which `platform` cannot
+  see.
+  - **SDL3** reads `SDL_GetPreferredLocales`. A 30-frame Metal sandbox run on the Mac logged
+    `language: en` from the system's list, through package zero's two locales.
+  - **The null backend** lists none until a test calls `setPreferredLocales`, so a headless run
+    takes every domain's base.
+- **`app`:**
+  - `Config.locale`, the preference at start;
+  - `setLocale`, `localePreference`, `chosenLocale`, `strings()`, `stringGeneration` and
+    `formatString`;
+  - `locale.Strings`, built in `readAll` with each content generation and swapped in by
+    `adopt`, which chooses again against the new content.
+
+**Where the design was sharpened:**
+- **A new event, `locales_changed`** (SDL's `SDL_EVENT_LOCALE_CHANGED`). The engine chooses
+  again on the frame it hears it, so a game following the system's language follows an OS
+  change live. Without it the system's choice would go stale until a restart, a limit this step
+  would otherwise have left open.
+- **The order of a choice:**
+  1. the preference, only if it alone matches (exactly, through its parents, or by its
+     language);
+  2. otherwise the preference is kept, said once, and skipped; then the OS's list;
+  3. then every domain's base.
+- **The two generations stay apart.** `stringGeneration` moves on a choice, an OS change or a
+  reload. `contentGeneration` does not move on a choice, which is what "no reload" means and
+  what the tests check.
+- **A configured locale that is not a tag's shape** came from a file, so it is said once and
+  read as empty, never asserted on. `setLocale` refuses one (`InvalidLocale`) and changes
+  nothing.
+- **`init` stores the preference without choosing,** because there is no content to choose from
+  until `loadContent`; choosing earlier warned that every language was missing.
+- **Problems with string content are warnings at load,** naming the record, as `input`'s are.
+- **Not here:** the court's preference file (v4) and its Language dropdown are Step 7's.
+  Windows' list is read and logged in Step 8.
+
+**Guards broken and seen to fail:**
+- following an OS change;
+- choosing again on a reload;
+- the tag check;
+- the string generation;
+- the preference coming first;
+- the null backend's event.
+
+**Bar:** null 3,487/3,497 (ten skips) and Metal 3,502/3,523 (21 skips). These also pass:
+- `zig fmt`, all four `check` variants, and `check -Drhi=vulkan` for Windows and Linux, which
+  compile SDL3's new call;
+- `fdt-check` and the four samples' headless runs;
+- `court-test` 104/106 and `integration-test` 181/189 on Metal;
+- `editor-workflow` and `editor-smoke`.
+
+The warning's wording changed after the bar (it now names the record); `zig fmt`, `app-test`
+and `check` were run again on that.

@@ -169,6 +169,12 @@ pub const Config = struct {
     /// Actions and the player's bindings (`docs/design/input.md` §9).
     input: InputConfig = .{},
 
+    /// The language chosen at start (`docs/design/localization.md` §3.5): a BCP 47 tag, the
+    /// pseudo-locale `qps-ploc`, or empty for the system's. A game passes its preference file's
+    /// value here, or calls `setLocale` later. Borrowed for `init` only. A value that is not a
+    /// tag's shape came from a file, so it is said once and read as empty, never asserted on.
+    locale: []const u8 = "",
+
     /// How captured mouse motion is reported, forwarded to the platform at start (ADR-0089):
     /// the device's own counts where the platform can deliver them, `motion_unit` saying which
     /// arrived.
@@ -443,6 +449,19 @@ pub fn EngineOf(comptime P: type, comptime G: type) type {
         /// The bindings file as read or last written: what a save merges against. Owned.
         bindings_file: input_bindings.Contents,
         bindings_store: ?input_bindings.Store = null,
+
+        // -- strings ---------------------------------------------------------------------
+
+        /// Every language and string table in `store`, and the chain the preference chooses
+        /// (`docs/design/localization.md` §3.3). Built again with each content generation, since
+        /// it borrows the store's packages. Presentation only (I9): nothing in a step reads it.
+        string_set: locale.Strings = .empty,
+        /// The preference: a tag, or empty for the system's. Kept as set even when nothing
+        /// installed matches it, so removing a mod and adding it back brings its language back.
+        locale_pref: [platform.locales.max_tag_len]u8 = undefined,
+        locale_pref_len: u8 = 0,
+        /// Moves whenever the words may differ: a language chosen, or content changed.
+        string_generation: u64 = 1,
         bindings_problem: ?input_bindings.Problem = null,
 
         pub fn init(gpa: Allocator, config: Config) InitError!*Self {
@@ -607,6 +626,8 @@ pub fn EngineOf(comptime P: type, comptime G: type) type {
             self.actions = .init(&self.input_map);
             // Before content, whose map is built with the player's overrides applied.
             if (config.input.enabled) try self.openBindings(config.input.persist_bindings);
+            // Before content, whose load chooses the language.
+            self.keepLocale(config.locale) catch log.warn("the configured locale is not a language tag; following the system's", .{});
             try self.loadContent();
             if (config.hot_reload) self.startWatching();
 
@@ -684,6 +705,7 @@ pub fn EngineOf(comptime P: type, comptime G: type) type {
             self.input_map.deinit(gpa);
             self.input_base.deinit(gpa);
             self.input_overrides.deinit(gpa);
+            self.string_set.deinit(gpa);
             self.bindings_file.deinit();
             if (self.bindings_store) |*store| store.deinit(gpa);
             self.profile.deinit(gpa);
@@ -720,8 +742,11 @@ pub fn EngineOf(comptime P: type, comptime G: type) type {
             /// here, so a reload that cannot build them is a reload that does not happen.
             input_base: input.Map = .empty,
             input_map: input.Map = .empty,
+            /// The new content's languages and tables, with no language chosen yet.
+            strings: locale.Strings = .empty,
 
             fn deinit(self: *Loaded, gpa: Allocator) void {
+                self.strings.deinit(gpa);
                 self.input_map.deinit(gpa);
                 self.input_base.deinit(gpa);
                 self.store.deinit(gpa);
@@ -874,6 +899,14 @@ pub fn EngineOf(comptime P: type, comptime G: type) type {
                 out.input_base = try input.Map.build(gpa, &out.store);
                 out.input_map = try out.input_base.apply(gpa, &self.input_overrides);
             }
+            out.strings = try locale.Strings.build(gpa, &out.store);
+            for (out.strings.warnings) |w| {
+                const name = if (out.store.lookup(w.record)) |r| r.name else "?";
+                if (w.message) |m| {
+                    log.warn("strings: '{s}' {s} (message {d})", .{ name, locale.strings.describe(w.problem), m });
+                } else log.warn("strings: '{s}' {s}", .{ name, locale.strings.describe(w.problem) });
+            }
+            if (out.strings.warnings_dropped > 0) log.warn("strings: {d} more problem(s) not listed", .{out.strings.warnings_dropped});
             return out;
         }
 
@@ -944,7 +977,11 @@ pub fn EngineOf(comptime P: type, comptime G: type) type {
             self.input_map = loaded.input_map;
             self.actions.setMap(&self.input_map);
             old_map.deinit(gpa);
+            // The preference is chosen again against what the new content installs.
+            self.string_set.deinit(gpa);
+            self.string_set = loaded.strings;
             loaded.* = undefined;
+            self.applyLocale();
 
             const order = self.store.loadOrder();
             std.debug.assert(order.len == self.content.len);
@@ -1265,6 +1302,9 @@ pub fn EngineOf(comptime P: type, comptime G: type) type {
                         .height = e.pixel_size.height,
                     }) catch |err| log.err("surface resize failed: {t}", .{err});
                 },
+                // The user's languages changed in the OS: chosen again on this frame, so a game
+                // following the system's language follows it live.
+                .locales_changed => self.applyLocale(),
                 else => {},
             }
         }
@@ -1323,6 +1363,92 @@ pub fn EngineOf(comptime P: type, comptime G: type) type {
         fn labelOf(ctx: *anyopaque, key: platform.Key, buf: *[platform.key.label_capacity]u8) []const u8 {
             const self: *Self = @ptrCast(@alignCast(ctx));
             return self.platform.keyLabel(key, buf);
+        }
+
+        pub const SetLocaleError = error{
+            /// Not empty, and not a BCP 47 tag's shape.
+            InvalidLocale,
+        };
+
+        /// Makes `tag` the preferred language, or empty for the system's, and chooses again now
+        /// (`docs/design/localization.md` §3.5): the next frame's words are the new language's,
+        /// with no reload, and `stringGeneration` has moved so anything holding resolved words
+        /// resolves them again. A tag nothing installed matches is kept, said once, and skipped:
+        /// the system's list decides until content brings it back. `qps-ploc` chooses the
+        /// pseudo-locale. An error changes nothing.
+        pub fn setLocale(self: *Self, tag: []const u8) SetLocaleError!void {
+            try self.keepLocale(tag);
+            self.applyLocale();
+        }
+
+        /// Stores the preference without choosing: `init`'s, before there is content to choose
+        /// from.
+        fn keepLocale(self: *Self, tag: []const u8) SetLocaleError!void {
+            if (tag.len > 0 and !locale.tag.valid(tag)) return error.InvalidLocale;
+            @memcpy(self.locale_pref[0..tag.len], tag);
+            self.locale_pref_len = @intCast(tag.len);
+        }
+
+        /// The preference as set: a tag, or empty for the system's.
+        pub fn localePreference(self: *const Self) []const u8 {
+            return self.locale_pref[0..self.locale_pref_len];
+        }
+
+        /// The language words are drawn in, or null for every domain's base (no match, or the
+        /// pseudo-locale).
+        pub fn chosenLocale(self: *const Self) ?*const locale.Locale {
+            return self.string_set.chosen();
+        }
+
+        /// Every installed language and table, for lookup and formatting, and the installed
+        /// languages a menu lists (`strings().locales`, in tag order). Borrowed until the
+        /// content generation moves. Mutable only because a lookup counts what it misses.
+        pub fn strings(self: *Self) *locale.Strings {
+            return &self.string_set;
+        }
+
+        /// Moves whenever the words may differ: a language chosen, the OS's list changed, or
+        /// content reloaded. Compare it with what you saw last frame and resolve again.
+        pub fn stringGeneration(self: *const Self) u64 {
+            return self.string_generation;
+        }
+
+        /// Writes the message for `key` in `domain`, formatted for the chosen language
+        /// (`locale.Strings.format`).
+        pub fn formatString(self: *Self, writer: *std.Io.Writer, domain: locale.Domain, key: []const u8, args: []const locale.Arg) std.Io.Writer.Error!void {
+            return self.string_set.format(writer, domain, key, args);
+        }
+
+        /// Chooses the language again: the preference first, then the OS's list, then each
+        /// domain's base. Presentation only: no step reads the answer (I9).
+        fn applyLocale(self: *Self) void {
+            var os_tags: [platform.locales.max_preferred]platform.LocaleTag = undefined;
+            const os_count = self.platform.preferredLocales(&os_tags);
+            var wanted: [1 + platform.locales.max_preferred][]const u8 = undefined;
+            var count: usize = 0;
+            const pref = self.localePreference();
+            if (pref.len > 0) {
+                const alone = locale.Chain.negotiate(&self.string_set, &.{pref});
+                if (alone.len == 0 and !alone.pseudo) {
+                    log.warn("locale '{s}' is not installed; it is kept, and the system's languages are used", .{pref});
+                } else {
+                    wanted[0] = pref;
+                    count = 1;
+                }
+            }
+            for (os_tags[0..os_count]) |*t| {
+                wanted[count] = t.slice();
+                count += 1;
+            }
+            self.string_set.choose(.negotiate(&self.string_set, wanted[0..count]));
+            self.string_generation +%= 1;
+            if (self.string_set.chain.pseudo) {
+                log.info("language: the pseudo-locale", .{});
+            } else if (self.string_set.chosen()) |l| {
+                log.info("language: {s}", .{l.tag});
+            } else if (self.string_set.locales.len > 0) {
+                log.info("language: each domain's base", .{});
+            }
         }
 
         /// The map `actions` reads: the content's actions with the player's overrides applied.
@@ -2163,6 +2289,7 @@ const ContentFixture = struct {
         // The engine's own asset kinds, as `readAll` registers them, so a fixture can name one.
         try asset.schemas.registerAll(gpa, &registry);
         try input.schemas.registerAll(gpa, &registry);
+        try locale.schemas.registerAll(gpa, &registry);
         var diags: data.Diagnostics = .init(gpa, .default);
         defer diags.deinit(gpa);
 
@@ -2199,6 +2326,7 @@ const ContentFixture = struct {
         // The engine's own asset kinds, as `readAll` registers them, so a fixture can name one.
         try asset.schemas.registerAll(gpa, &registry);
         try input.schemas.registerAll(gpa, &registry);
+        try locale.schemas.registerAll(gpa, &registry);
         var diags: data.Diagnostics = .init(gpa, .default);
         defer diags.deinit(gpa);
 
@@ -3799,6 +3927,132 @@ test "an output added or lost reaches the game through nextEvent" {
     try testing.expect(engine.nextEvent().? == .audio_outputs_changed);
     try testing.expect(engine.nextEvent() == null);
     engine.endFrame();
+}
+
+const strings_source =
+    \\foundry:locale foundry:locale.en { tag "en" name "English" decimal "." group "," plural [ { category "one" rule "i = 1 and v = 0" } ] }
+    \\foundry:locale foundry:locale.pl {
+    \\    tag "pl" name "Polski" decimal "," group "\u{a0}" group_min 2
+    \\    plural [ { category "one" rule "i = 1 and v = 0" } { category "few" rule "v = 0 and i % 10 = 2..4 and i % 100 != 12..14" } ]
+    \\}
+    \\foundry:string_table foundry:strings.en {
+    \\    domain foundry:words locale "en" base true
+    \\    messages [ { key "menu.play" text "Play" } { key "hud.lit" text "{n, plural, one {# beacon} other {# beacons}}" } ]
+    \\}
+    \\foundry:string_table foundry:strings.pl {
+    \\    domain foundry:words locale "pl"
+    \\    messages [ { key "menu.play" text "Graj" } { key "hud.lit" text "{n, plural, one {# latarnia} few {# latarnie} other {# latarni}}" } ]
+    \\}
+;
+
+/// `strings_source` with a Georgian language added, as a mod would bring it.
+const strings_with_georgian = strings_source ++
+    \\
+    \\foundry:locale foundry:locale.ka { tag "ka" name "ქართული" decimal "," group "\u{a0}" plural [ { category "one" rule "n = 1" } ] }
+    \\foundry:string_table foundry:strings.ka { domain foundry:words locale "ka" messages [ { key "menu.play" text "თამაში" } ] }
+;
+
+const words: locale.Domain = .of("foundry:words");
+
+fn word(engine: *TestEngine, buf: []u8, key: []const u8, args: []const locale.Arg) ![]const u8 {
+    var w: std.Io.Writer = .fixed(buf);
+    try engine.formatString(&w, words, key, args);
+    return w.buffered();
+}
+
+test "with no preference the system's languages choose, and with neither every base" {
+    var fx = try ContentFixture.init(strings_source);
+    defer fx.deinit();
+    const engine = try testEngine(.{ .content_dir = fx.dir, .content = &.{.{ .file = "core.fpk", .root = "." }} });
+    defer engine.deinit();
+    var buf: [64]u8 = undefined;
+
+    // The null platform lists no language until a test scripts one.
+    try testing.expect(engine.chosenLocale() == null);
+    try testing.expectEqualStrings("Play", try word(engine, &buf, "menu.play", &.{}));
+    try testing.expectEqual(@as(usize, 2), engine.strings().locales.len);
+
+    // The OS's list changes: the engine reads it again on the frame it hears, and the words
+    // are Polish in that frame, with no reload.
+    const content = engine.contentGeneration();
+    const before = engine.stringGeneration();
+    try engine.platform.setPreferredLocales(&.{ "de-DE", "pl-PL", "en-US" });
+    engine.beginFrame();
+    try testing.expect(engine.nextEvent().? == .locales_changed);
+    try testing.expectEqualStrings("pl", engine.chosenLocale().?.tag);
+    try testing.expectEqualStrings("Graj", try word(engine, &buf, "menu.play", &.{}));
+    try testing.expectEqualStrings("3 latarnie", try word(engine, &buf, "hud.lit", &.{.int("n", 3)}));
+    engine.endFrame();
+    try testing.expect(engine.stringGeneration() != before);
+    try testing.expectEqual(content, engine.contentGeneration());
+}
+
+test "a chosen language overrides the system's, live, and empty returns to it" {
+    var fx = try ContentFixture.init(strings_source);
+    defer fx.deinit();
+    const engine = try testEngine(.{ .content_dir = fx.dir, .content = &.{.{ .file = "core.fpk", .root = "." }}, .locale = "en" });
+    defer engine.deinit();
+    try engine.platform.setPreferredLocales(&.{"pl"});
+    engine.beginFrame();
+    engine.endFrame();
+    var buf: [64]u8 = undefined;
+    // The preference given at start wins over the system's list.
+    try testing.expectEqualStrings("en", engine.chosenLocale().?.tag);
+    try testing.expectEqualStrings("1 beacon", try word(engine, &buf, "hud.lit", &.{.int("n", 1)}));
+
+    const content = engine.contentGeneration();
+    const before = engine.stringGeneration();
+    try engine.setLocale("");
+    try testing.expectEqualStrings("", engine.localePreference());
+    try testing.expectEqualStrings("Graj", try word(engine, &buf, "menu.play", &.{}));
+    try testing.expect(engine.stringGeneration() != before);
+    try testing.expectEqual(content, engine.contentGeneration());
+
+    try engine.setLocale("EN");
+    try testing.expectEqualStrings("en", engine.chosenLocale().?.tag);
+
+    // Not a tag: refused, and nothing changes.
+    try testing.expectError(error.InvalidLocale, engine.setLocale("English please"));
+    try testing.expectEqualStrings("EN", engine.localePreference());
+
+    try engine.setLocale("qps-ploc");
+    try testing.expect(engine.chosenLocale() == null);
+    try testing.expectEqualStrings("[PĺåýPĺ]", try word(engine, &buf, "menu.play", &.{}));
+}
+
+test "a language its mod took away is kept but skipped, and comes back with the mod" {
+    var fx = try ContentFixture.init(strings_with_georgian);
+    defer fx.deinit();
+    const engine = try testEngine(.{ .content_dir = fx.dir, .content = &.{.{ .file = "core.fpk", .root = "." }}, .locale = "ka" });
+    defer engine.deinit();
+    try engine.platform.setPreferredLocales(&.{"pl"});
+    engine.beginFrame();
+    engine.endFrame();
+    var buf: [64]u8 = undefined;
+    try testing.expectEqualStrings("თამაში", try word(engine, &buf, "menu.play", &.{}));
+
+    // The mod goes: the preference stays as set, and the system's list decides.
+    try fx.rewrite(strings_source);
+    engine.reloadContent();
+    try testing.expectEqualStrings("ka", engine.localePreference());
+    try testing.expectEqualStrings("pl", engine.chosenLocale().?.tag);
+    try testing.expectEqualStrings("Graj", try word(engine, &buf, "menu.play", &.{}));
+
+    // It comes back: so does its language, with no word from the game.
+    const before = engine.stringGeneration();
+    try fx.rewrite(strings_with_georgian);
+    engine.reloadContent();
+    try testing.expectEqualStrings("ka", engine.chosenLocale().?.tag);
+    try testing.expect(engine.stringGeneration() != before);
+}
+
+test "a configured locale that is not a tag is read as the system's" {
+    var fx = try ContentFixture.init(strings_source);
+    defer fx.deinit();
+    const engine = try testEngine(.{ .content_dir = fx.dir, .content = &.{.{ .file = "core.fpk", .root = "." }}, .locale = "pl_PL!" });
+    defer engine.deinit();
+    try testing.expectEqualStrings("", engine.localePreference());
+    try testing.expect(engine.chosenLocale() == null);
 }
 
 /// A user data directory of a test's own, for the bindings file.

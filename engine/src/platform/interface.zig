@@ -28,6 +28,7 @@ const event = @import("event.zig");
 const gamepad = @import("gamepad.zig");
 const input = @import("input.zig");
 const key = @import("key.zig");
+const locales = @import("locales.zig");
 const window = @import("window.zig");
 
 pub const InitError = error{
@@ -214,6 +215,11 @@ pub fn check(comptime Impl: type, comptime label: []const u8) void {
         expectFn(P, label, "getClipboard", &.{ *P, []u8 }, []const u8);
         expectFn(P, label, "setClipboard", &.{ *P, []const u8 }, ClipboardError!void);
 
+        // The user's languages, best first, into the caller's buffer; how many were written
+        // (`localization.md` §3.3). Read when a language is chosen, and again on
+        // `locales_changed`. Presentation only; nothing in simulation reads one.
+        expectFn(P, label, "preferredLocales", &.{ *P, []locales.Tag }, usize);
+
         // Rumble on a seated pad: two motor strengths in [0, 1] for up to ten seconds, zeros to
         // stop. Output and presentation: nothing in simulation reads it (`input.md` §4.3).
         expectFn(P, label, "setGamepadRumble", &.{ *P, gamepad.GamepadHandle, f32, f32, u32 }, GamepadRumbleError!void);
@@ -371,6 +377,11 @@ test "the check accepts a conforming implementation" {
                 _ = text;
                 return error.Unavailable;
             }
+            pub fn preferredLocales(self: *@This(), out: []locales.Tag) usize {
+                _ = self;
+                _ = out;
+                return 0;
+            }
             pub fn setGamepadRumble(self: *@This(), pad: gamepad.GamepadHandle, low: f32, high: f32, duration_ms: u32) GamepadRumbleError!void {
                 _ = self;
                 _ = pad;
@@ -444,7 +455,7 @@ test "the interface names every call a frame makes" {
         "captureInput",      "now",           "setWindowSize",    "openAudio",
         "closeAudio",        "audioInfo",     "setAudioPaused",   "setPointerCapture",
         "setCapturedMotion", "keyLabel",      "setGamepadRumble", "audioOutputs",
-        "setAudioOutput",    "audioOutput",
+        "setAudioOutput",    "audioOutput",   "preferredLocales",
     };
-    try testing.expectEqual(@as(usize, 22), required.len);
+    try testing.expectEqual(@as(usize, 23), required.len);
 }
