@@ -1,7 +1,24 @@
 # Foundry Project State
 
 **Last updated:** 2026-12-18
-**Current handoff: M46 Steps 1 to 7 are done; Step 7, the court and `kartuli` on Metal, closed with the owner's play in Polish. Next is M46 Step 8, Windows/Vulkan: the fallback frame's Vulkan pin within 3/255 of Metal's, and the court's runs on the PC. Stop before it.** Everything through `m45` is pushed; `0f5800a`, `0d24a4f` and Steps 2–7 are not. The PC is in Windows.
+**Current handoff: M46 Steps 1 to 8 are done. Step 8 ran on Windows/Vulkan: the Georgian frame is pinned on Vulkan within 3/255 of Metal's, and the court's ten windowed runs (five languages and layouts, with and without validation) passed from a relocated read-only install. Next is M46 Step 9, the close. Stop before it.** Everything through `m45` is pushed; `0f5800a`, `0d24a4f` and Steps 2–8 are not. The PC holds `src\Foundry-m46` and `m46\` (two installs, `out` and `out2`) for the close to clean.
+
+**M46 Step 8, Windows/Vulkan (2026-12-18):**
+- **Built:**
+  - the fallback frame's Vulkan pin, `0x6b871ab69f7c3fed`;
+  - the system's language list in the engine's `language:` log;
+  - the most cut node named in `ui.Screen.Report` and the court's log;
+  - `scripts/m46/`.
+- **Found:** a 45-character Windows audio device name cut the 240-point output dropdown in every language. The court's dropdown is now 400 points, and `compact`'s sits under its name at full width.
+- **PC (Arc A750):**
+  - null 3,480/3,499, Vulkan under validation 3,782/3,812, ReleaseSafe 331/336;
+  - ten windowed `menus` runs clean: 0 missing, 0 overflowing, replay matched;
+  - budgets: `hud.lines` p95 ≤ 0.0109 ms, two-font measure 1.013.
+- **Bar (Mac):** null 3,507/3,517 (ten skips) and Metal 3,522/3,543 (21 skips). These also pass:
+  - `zig fmt`, all four `check` variants and `fdt-check`;
+  - the four samples' headless runs;
+  - `court-test` 109/111 and `integration-test` 182/190 on Metal;
+  - `editor-workflow` and `editor-smoke`.
 
 **M46 Step 7, the court and `kartuli` (2026-12-18):**
 - **Built:**

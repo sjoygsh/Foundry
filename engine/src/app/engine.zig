@@ -1451,12 +1451,18 @@ pub fn EngineOf(comptime P: type, comptime G: type) type {
             }
             self.string_set.choose(.negotiate(&self.string_set, wanted[0..count]));
             self.string_generation +%= 1;
+            // The OS's list, as `platform` read it: the proof that each platform's is read
+            // (`localization.md` Step 8). Tags only, in the OS's order.
+            var listed: [platform.locales.max_preferred * (platform.locales.max_tag_len + 2)]u8 = undefined;
+            var list: std.Io.Writer = .fixed(&listed);
+            for (os_tags[0..os_count], 0..) |*t, i| list.print("{s}{s}", .{ if (i == 0) "" else ", ", t.slice() }) catch break;
+            const system = if (os_count == 0) "none" else list.buffered();
             if (self.string_set.chain.pseudo) {
-                log.info("language: the pseudo-locale", .{});
+                log.info("language: the pseudo-locale (the system's: {s})", .{system});
             } else if (self.string_set.chosen()) |l| {
-                log.info("language: {s}", .{l.tag});
+                log.info("language: {s} (the system's: {s})", .{ l.tag, system });
             } else if (self.string_set.locales.len > 0) {
-                log.info("language: each domain's base", .{});
+                log.info("language: each domain's base (the system's: {s})", .{system});
             }
         }
 

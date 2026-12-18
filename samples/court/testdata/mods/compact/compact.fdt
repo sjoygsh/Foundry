@@ -4,7 +4,8 @@
 # follows this description order, the audio column before the look.
 #
 # Its dropdowns are wider than its sliders: at 180 points, Polish's "Domyślne systemowe" is cut,
-# which the court's runs count and fail on (M46).
+# which the court's runs count and fail on (M46). The output's is the column's whole width, under
+# its name: its options are the OS's device names, which on Windows run past 40 characters.
 
 foundry:ui_layout court:layouts.options {
     root  "screen"
@@ -28,9 +29,9 @@ foundry:ui_layout court:layouts.options {
         { name "effects_row"   parent "left"  kind "stack"  axis "horizontal"  align "center"  padding 0 }
         { name "effects_name"  parent "effects_row"  kind "label"  text "#options.effects_volume"  fill "width" }
         { name "effects"       parent "effects_row"  kind "slider"  text "@effects_value"  width 180  min 0 max 1 step 0.05 }
-        { name "output_row"    parent "left"  kind "stack"  axis "horizontal"  align "center"  padding 0 }
-        { name "output_name"   parent "output_row"  kind "label"  text "#options.output"  fill "width" }
-        { name "output"        parent "output_row"  kind "dropdown"  width 220  tooltip "#options.output_tip" }
+        { name "output_row"    parent "left"  kind "stack"  gap 2  align "stretch"  padding 0 }
+        { name "output_name"   parent "output_row"  kind "label"  text "#options.output" }
+        { name "output"        parent "output_row"  kind "dropdown"  tooltip "#options.output_tip" }
         { name "language_row"  parent "left"  kind "stack"  axis "horizontal"  align "center"  padding 0 }
         { name "language_name" parent "language_row"  kind "label"  text "#options.language"  fill "width" }
         { name "language"      parent "language_row"  kind "dropdown"  width 220  tooltip "#options.language_tip" }

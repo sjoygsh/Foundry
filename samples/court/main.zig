@@ -616,6 +616,7 @@ fn run(gpa: std.mem.Allocator, env: []const platform.os.EnvVar, options: Options
     for (std.enums.values(menus_mod.Screen)) |s| if (s.layout()) |name| layouts.set(s, .init(core.ContentId.fromString(name)));
     defer for (&layouts.values) |*h| if (h.*) |*held| held.deinit();
     var reports: std.EnumArray(menus_mod.Screen, ?ui.ScreenReport) = .initFill(null);
+    var widest = [_]struct { name: [64]u8 = undefined, len: usize = 0, by: f32 = 0 }{.{}} ** std.enums.values(menus_mod.Screen).len;
     var screen_arena: std.heap.ArenaAllocator = .init(gpa);
     defer screen_arena.deinit();
     var last_frame_ns: u64 = 0;
@@ -776,6 +777,13 @@ fn run(gpa: std.mem.Allocator, env: []const platform.os.EnvVar, options: Options
                 .unused = @max(seen.unused, shown.report.unused),
                 .overflowing = @max(seen.overflowing, shown.report.overflowing),
             });
+            // The node cut the most, kept by name past the frame that borrowed it.
+            if (shown.report.widest) |name| if (shown.report.widest_by > widest[@intFromEnum(showing)].by) {
+                const w = &widest[@intFromEnum(showing)];
+                w.len = @min(name.len, w.name.len);
+                @memcpy(w.name[0..w.len], name[0..w.len]);
+                w.by = shown.report.widest_by;
+            };
         }
         if (shown.opened) menus.confirm_opened = true;
 
@@ -967,6 +975,8 @@ fn run(gpa: std.mem.Allocator, env: []const platform.os.EnvVar, options: Options
     var overflowing: u32 = 0;
     for (std.enums.values(menus_mod.Screen)) |s| if (reports.get(s)) |r| {
         log.info("layout {s}: {d} missing, {d} unused, {d} overflowing", .{ s.layout().?, r.missing, r.unused, r.overflowing });
+        const w = &widest[@intFromEnum(s)];
+        if (w.by > 0) log.info("layout {s}: its node '{s}' is the most cut, by {d:.1} points", .{ s.layout().?, w.name[0..w.len], w.by });
         unbound += r.missing;
         overflowing += r.overflowing;
     };

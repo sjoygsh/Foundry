@@ -3485,9 +3485,10 @@ test "a mixed Latin and Georgian line takes Georgian from the fallback, and read
         for (texel[0..3]) |channel| worst = @max(worst, @max(channel, reference[i]) - @min(channel, reference[i]));
     }
     try testing.expect(worst <= 3);
-    // Metal's own frame, pinned; Vulkan's joins it on the Arc A750 in Step 8.
+    // And each backend's own frame, pinned: Vulkan's on the Arc A750 (Step 8).
     const pin: ?u64 = switch (rhi.backend) {
         .metal => 0xc7c316ff267c86dd,
+        .vulkan => 0x6b871ab69f7c3fed,
         else => null,
     };
     if (pin) |hash| try testing.expectEqual(hash, std.hash.Wyhash.hash(0, bytes[0 .. size * size * 4]));

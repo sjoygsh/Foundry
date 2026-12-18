@@ -360,5 +360,11 @@ test "words wider than their box count as overflowing, and a paragraph that wrap
         }
     };
     const s = try f.run(framed(away, .up, 1), &layout, Hide{});
-    try testing.expectEqual(@import("screen.zig").Report{ .overflowing = 1 }, s.report());
+    const report = s.report();
+    try testing.expectEqual(@as(u32, 0), report.missing);
+    try testing.expectEqual(@as(u32, 0), report.unused);
+    try testing.expectEqual(@as(u32, 1), report.overflowing);
+    // Named, and by how much: the button's words and padding against its 120 points.
+    try testing.expectEqualStrings("cut", report.widest.?);
+    try testing.expect(report.widest_by > 0);
 }

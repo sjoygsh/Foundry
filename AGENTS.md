@@ -653,6 +653,13 @@ Run them when `anim`, `scene.animation`, `asset.Rigs`, a machine or either sampl
     paced loop's cold cache reads it as 21–23 µs at p95 in Polish.
   - `kartuli` is the content-only Georgian mod, with DejaVu Sans as its font; `noon` carries a
     whole English table, which is what overriding one string costs until M103's `@patch`.
+  - **The engine's `language:` line names the system's list too,** as `platform` read it
+    (`(the system's: en-US, pl)`), so each platform's reading is seen in any run.
+  - `scripts/m46/windows.ps1` runs them on the PC. `pins` reads the Georgian fallback frame's
+    Vulkan hash, and `build` runs the suites under validation, the frame within 3/255 of Metal's.
+    `desktop`, through `m46-launch.ps1`, plays `menus` from a relocated read-only install in
+    `en`, `pl`, `ka` with `kartuli`, `qps-ploc`, and `pl` with `compact`, each with and without
+    validation.
 
 On the Windows target, `scripts/m31/windows.ps1` runs M30's and M31's, with M31's court runs,
 `scripts/m32/windows.ps1` runs M32's, with both samples' navigation runs,

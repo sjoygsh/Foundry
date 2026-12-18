@@ -1,6 +1,6 @@
 # Design: M46 — Localization: string tables, plural rules, locale selection, fallback fonts and multi-line strings
 
-**Status:** Accepted 2026-12-06, §13 as written (the owner: "begin adr for next step"). Steps 1 to 6 are done. Steps 1 to 7 are done; Step 8 is next.
+**Status:** Accepted 2026-12-06, §13 as written (the owner: "begin adr for next step"). Steps 1 to 8 are done; Step 9, the close, is next.
 **Date:** 2026-11-21
 **Baseline:** `6b845bc`. M0–M44 are complete (tag `m44`). M45 is open, but only for items the
 owner holds: its Step 10 Linux runs and its headphone unplug. Its Step 11 records are done, and
@@ -1075,3 +1075,62 @@ installed. They won once, were caught three times, and returned to the title. Th
 Polish, and otherwise the court played as it does in English (the owner's words). The log had 0
 missing, 0 overflowing and no warnings. `hud.lines` read 0.0245 ms p95 over 3,064
 frames. Step 7 is done.
+
+## Resolution — Step 8, Windows/Vulkan (2026-12-18)
+
+**What was done:**
+- **The Georgian frame on Vulkan.** On the Arc A750 it is within 3/255 of Metal's, and Vulkan's
+  own frame is pinned at `0x6b871ab69f7c3fed`. The comparison already ran on every backend, so
+  only the pin is new.
+- **The system's languages are logged.** The engine's `language:` line now names the list
+  `platform` read, so every run shows it. Windows gave `en-US`, which is the Step 4 note's
+  "Windows' list is read and logged in Step 8".
+- **The kernel's report names the node cut the most,** and by how many points. The court logs it
+  at exit beside each layout's counts, so an overflow on another machine says what to widen.
+- **`scripts/m46/`, in M44's shape:**
+  - `m46-setup.ps1` checks out a commit from a bundle, with an overlay;
+  - `windows.ps1` has three modes: `pins`, `build` and `desktop`;
+  - `m46-launch.ps1` runs `desktop` from a scheduled task, `-Install` naming the install.
+
+**Found on the PC, and the answer:**
+- **The first desktop runs all failed, in every language,** on one overflowing node on Options.
+  It was the output dropdown, sized by its widest option, the OS's audio device names. The PC
+  has one of 45 characters, about 340 points in the court's face, against a 240-point box. A
+  player there sees it cut, so the check was right and the layouts change:
+  - the court's output dropdown is 400 points;
+  - `compact` puts it under its name, at the column's whole width.
+
+  No language or translation was at fault. Every language and both layouts still fit, on the Mac
+  and the PC. A machine with longer names than these will fail its scripted run, which is the
+  intended answer: the run says what a player there would see cut.
+- **The release tests were stopped partway** at the owner's word, then resumed. After the
+  layouts changed, the whole `build` ran again from scratch into a fresh directory, since the
+  first install is read-only.
+
+**Runs on the Arc A750 (Windows 11, Vulkan, the SDK 1.4.357.0 validation layer):**
+- **`build`:**
+  - null suite 3,480/3,499 (19 skips);
+  - Vulkan suite under validation, synchronization included, 3,782/3,812 (30 skips);
+  - `court-test`, `locale-test` and `integration-test` at ReleaseSafe, 331/336 (5 skips);
+  - a relocated, read-only ReleaseSafe install.
+- **`desktop`, windowed, from that install:** `menus` in `en`, `pl`, `ka` with `kartuli`,
+  `qps-ploc`, and `pl` with `compact`, each under validation and without, ten runs.
+  - Every run passed. Validation was clean.
+  - Every layout had 0 missing, 0 unused and 0 overflowing.
+  - The strings had 0 missing; `ka` fell back on 106 keys, the rest on none.
+  - The replay matched, and 0 glyphs were dropped.
+  - Each run switched language and back.
+  - The install was unchanged, and no preferences were written.
+- **Budgets, on the i3-10105F:**
+  - `hud.lines` p95 0.0079–0.0109 ms (budget 0.03);
+  - the two-font measure 1.013 of one font (budget 1.050);
+  - `ui.options` p95 0.080–0.101 ms (the A750's budget 0.5).
+
+**Guard broken and seen to fail:** narrowing `compact`'s output dropdown to 100 points failed its
+run, naming `output`, cut by 53.0 points.
+
+**Bar (Mac):** null 3,507/3,517 (ten skips) and Metal 3,522/3,543 (21 skips). These also pass:
+- `zig fmt`, all four `check` variants and `fdt-check`;
+- the four samples' headless runs;
+- `court-test` 109/111 and `integration-test` 182/190 on Metal;
+- `editor-workflow` and `editor-smoke`.

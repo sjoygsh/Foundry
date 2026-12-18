@@ -72,6 +72,10 @@ pub const Report = struct {
     /// label, a button or a control. A longer language shows here first. A paragraph wraps
     /// instead, and is never counted; a repeat's node is counted once, by its widest item.
     overflowing: u32 = 0,
+    /// The overflowing node that is cut the most, by name, borrowed from the layout for the
+    /// frame, and by how many points: what to widen first.
+    widest: ?[]const u8 = null,
+    widest_by: f32 = 0,
 };
 
 const TextBinding = struct { name: []const u8, item: ?u32, text: []const u8, used: bool = false };
@@ -96,6 +100,8 @@ pub const Screen = struct {
     unused: u32 = 0,
     missing: u32 = 0,
     overflowing: u32 = 0,
+    widest: ?[]const u8 = null,
+    widest_by: f32 = 0,
 
     /// Starts a frame's run of `layout`, its bindings and results in `arena`, which must
     /// outlive the frame's queries.
@@ -235,7 +241,7 @@ pub const Screen = struct {
     }
 
     pub fn report(self: *const Screen) Report {
-        return .{ .missing = self.missing +| self.layout.unresolved, .unused = self.unused, .overflowing = self.overflowing };
+        return .{ .missing = self.missing +| self.layout.unresolved, .unused = self.unused, .overflowing = self.overflowing, .widest = self.widest, .widest_by = self.widest_by };
     }
 
     /// The rectangle `node` was placed at this frame (item 0's, under a repeat).
@@ -268,7 +274,13 @@ pub const Screen = struct {
         for (l.nodes, self.leaves, self.placed) |n, leaf, p| {
             if (!p.visible or !cuts(n.kind)) continue;
             // Half a unit of slack, for a width that is the sum of rounded parts.
-            if (leaf.natural.x > p.rect.w + 0.5) self.overflowing += 1;
+            if (leaf.natural.x > p.rect.w + 0.5) {
+                self.overflowing += 1;
+                if (leaf.natural.x - p.rect.w > self.widest_by) {
+                    self.widest_by = leaf.natural.x - p.rect.w;
+                    self.widest = n.name;
+                }
+            }
         }
 
         // Once per opening: a screen not described on the frame before this one is opening,
