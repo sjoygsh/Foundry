@@ -1,7 +1,7 @@
 # Foundry Project State
 
 **Last updated:** 2026-12-18
-**Current handoff: M46 Steps 1 to 6 are done, and Step 7's runs pass: the court and `kartuli` on Metal. One thing remains before Step 7 closes: the owner's play in Polish. The owner raised the HUD lines' budget to 0.03 ms. Then stop before Step 8, Windows/Vulkan.** Everything through `m45` is pushed; `0f5800a`, `0d24a4f` and Steps 2–7 are not. The PC is in Windows.
+**Current handoff: M46 Steps 1 to 7 are done; Step 7, the court and `kartuli` on Metal, closed with the owner's play in Polish. Next is M46 Step 8, Windows/Vulkan: the fallback frame's Vulkan pin within 3/255 of Metal's, and the court's runs on the PC. Stop before it.** Everything through `m45` is pushed; `0f5800a`, `0d24a4f` and Steps 2–7 are not. The PC is in Windows.
 
 **M46 Step 7, the court and `kartuli` (2026-12-18):**
 - **Built:**
@@ -27,6 +27,7 @@
   - the four samples' headless runs;
   - `court-test` 109/111 and `integration-test` 182/190 on Metal;
   - `editor-workflow`, `editor-smoke`, and the court's `dist`.
+- **The owner played it** in Polish on Metal: one win, three catches, 0 missing, 0 overflowing.
 
 **M46 Step 6, layouts v2 (2026-12-18):**
 - **Built:**

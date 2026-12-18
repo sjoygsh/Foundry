@@ -1,6 +1,6 @@
 # Design: M46 — Localization: string tables, plural rules, locale selection, fallback fonts and multi-line strings
 
-**Status:** Accepted 2026-12-06, §13 as written (the owner: "begin adr for next step"). Steps 1 to 6 are done. Step 7's runs pass; the owner's play in Polish remains.
+**Status:** Accepted 2026-12-06, §13 as written (the owner: "begin adr for next step"). Steps 1 to 6 are done. Steps 1 to 7 are done; Step 8 is next.
 **Date:** 2026-11-21
 **Baseline:** `6b845bc`. M0–M44 are complete (tag `m44`). M45 is open, but only for items the
 owner holds: its Step 10 Linux runs and its headphone unplug. Its Step 11 records are done, and
@@ -1070,4 +1070,7 @@ now.
 - `editor-workflow` and `editor-smoke`;
 - the court's `dist` staging, whose notices list DejaVu Fonts.
 
-**Still open before Step 8:** the owner's play in Polish.
+**The owner's play (2026-12-18):** in Polish, from the ReleaseSafe Metal build with `kartuli`
+installed. They won once, were caught three times, and returned to the title. The screens were in
+Polish, with 0 missing, 0 overflowing and no warnings. `hud.lines` read 0.0245 ms p95 over 3,064
+frames. Step 7 is done.
