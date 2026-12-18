@@ -849,11 +849,12 @@ pub fn EngineOf(comptime P: type, comptime G: type) type {
                     return error.ContentUnavailable;
                 },
             };
-            // `foundry:locale` (ADR-0099): a language is content, and package zero ships two.
+            // `foundry:locale` and `foundry:string_table` (ADR-0099): languages and their words
+            // are content, and package zero ships two languages.
             locale.schemas.registerAll(gpa, &out.schemas) catch |err| switch (err) {
                 error.OutOfMemory => return error.OutOfMemory,
                 else => {
-                    log.warn("the engine's own locale schema was refused: {t}", .{err});
+                    log.warn("the engine's own locale schemas were refused: {t}", .{err});
                     return error.ContentUnavailable;
                 },
             };
@@ -2440,6 +2441,7 @@ test "the engine's own asset schemas are registered before any package is" {
     try testing.expect(engine.schemas.lookup(input.schemas.action.id) != null);
     try testing.expect(engine.schemas.lookup(input.schemas.context.id) != null);
     try testing.expect(engine.schemas.lookup(locale.schemas.schema.id) != null);
+    try testing.expect(engine.schemas.lookup(locale.schemas.table_schema.id) != null);
 }
 
 test "a package that is not there stops startup and says which one" {

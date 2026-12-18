@@ -1,4 +1,6 @@
-//! `foundry:locale` — one language as data (`docs/design/localization.md` §3.2, ADR-0099).
+//! The `locale` module's two records (`docs/design/localization.md` §3.2, ADR-0099):
+//! `foundry:locale`, one language as data, and `foundry:string_table`, one domain's messages
+//! in one language.
 //!
 //! ```fdt
 //! foundry:locale foundry:locale.pl {
@@ -22,6 +24,22 @@
 //! }
 //! ```
 //!
+//! ```fdt
+//! foundry:string_table court:strings.pl {
+//!     domain   court:strings              # the name tables of one set of keys share
+//!     locale   "pl"
+//!     base     false                      # true on the one table every language falls back to
+//!     messages [
+//!         { key "menu.play" text "Graj" }
+//!         { key "hud.beacons" text "{lit, plural, one {# latarnia} few {# latarnie} other {# latarni}}" }
+//!     ]
+//! }
+//! ```
+//!
+//! A table is checked alone here: its tag, its keys, and each message's syntax (`message.zig`).
+//! What needs every table at once (two tables for one domain and language, a translation's
+//! argument its base lacks) is `strings.zig`'s, at load.
+//!
 //! **Mechanism, not content** (I5): the record type is the engine's, registered through the
 //! call a mod's `@schema` uses (I6); `content/core` ships `en` and `pl`, and a mod adds a
 //! language with a record of its own.
@@ -36,6 +54,7 @@
 const std = @import("std");
 const core = @import("core");
 const data = @import("data");
+const message = @import("message.zig");
 const plural = @import("plural.zig");
 const tag_mod = @import("tag.zig");
 
@@ -48,6 +67,7 @@ const SchemaId = data.SchemaId;
 const Category = plural.Category;
 
 pub const name = "foundry:locale";
+pub const table_name = "foundry:string_table";
 
 /// Bounds (§3.2). A record past one is refused whole.
 pub const max_fonts: usize = 4;
@@ -56,6 +76,9 @@ pub const max_samples: usize = 16;
 pub const max_name_len: usize = 64;
 pub const max_symbol_len: usize = 8;
 pub const max_sample_len: usize = 512;
+/// A table's bounds.
+pub const max_messages: usize = 1024;
+pub const max_key_len: usize = 64;
 
 pub const rule_fields = [_]data.Field{
     .{ .name = "category", .type = .string },
@@ -69,7 +92,13 @@ pub const sample_fields = [_]data.Field{
     .{ .name = "decimals", .type = .string, .presence = .optional },
 };
 
+pub const message_fields = [_]data.Field{
+    .{ .name = "key", .type = .string },
+    .{ .name = "text", .type = .string },
+};
+
 const rule_type: data.FieldType = .{ .nested = &rule_fields };
+const message_type: data.FieldType = .{ .nested = &message_fields };
 const sample_type: data.FieldType = .{ .nested = &sample_fields };
 
 /// Version 1.
@@ -92,9 +121,22 @@ pub const schema: Schema = .{
     },
 };
 
-/// Registers the record type. Registering twice agrees, as every engine schema does.
+/// `foundry:string_table` version 1.
+pub const table_schema: Schema = .{
+    .id = SchemaId.fromStringUnchecked(table_name),
+    .version = 1,
+    .fields = &.{
+        .{ .name = "domain", .type = .id },
+        .{ .name = "locale", .type = .string },
+        .{ .name = "base", .type = .bool, .presence = .{ .default = .{ .bool = false } } },
+        .{ .name = "messages", .type = .{ .list = &message_type } },
+    },
+};
+
+/// Registers both record types. Registering twice agrees, as every engine schema does.
 pub fn registerAll(gpa: Allocator, registry: *Registry) (data.schema.RegisterError || Allocator.Error)!void {
     _ = try registry.register(gpa, schema);
+    _ = try registry.register(gpa, table_schema);
 }
 
 /// A decoded locale. Its strings borrow the package the record was read from.
@@ -133,13 +175,20 @@ pub const DecodeError = error{
     TooManySamples,
     EmptySample,
     SampleDisagrees,
-} || plural.ParseError || plural.Rules.AddError || plural.SampleError;
+    // A string table's.
+    InvalidLocale,
+    TooManyMessages,
+    InvalidKey,
+    DuplicateKey,
+} || plural.ParseError || plural.Rules.AddError || plural.SampleError || message.Error;
 
 /// Where in a record a refusal was found, for a message that points at it.
 pub const Fault = struct {
-    pub const List = enum { plural, ordinal, samples };
+    pub const List = enum { plural, ordinal, samples, messages };
     list: ?List = null,
-    index: ?u8 = null,
+    index: ?u16 = null,
+    /// For a message's syntax: the byte of its text where the refusal was found.
+    offset: ?u16 = null,
     /// For `SampleDisagrees`: the sample, and what it selected.
     sample: plural.Operands = .{},
     selected: Category = .other,
@@ -172,6 +221,17 @@ pub fn describe(err: DecodeError) []const u8 {
         error.MalformedSample => "has a sample that is not CLDR's sample syntax, or an integer with a fraction",
         error.SampleRangeTooLong => "has a sample range of more than 1000 numbers",
         error.SampleDisagrees => "has a sample its rules do not select",
+        error.InvalidLocale => "has a locale that is not a BCP 47 language tag",
+        error.TooManyMessages => "has more than 1024 messages",
+        error.InvalidKey => "has a key that is not dotted lowercase names of a-z, 0-9 and _, at most 64 bytes",
+        error.DuplicateKey => "has one key twice",
+        else => |e| messagePhrase(@errorCast(e)),
+    };
+}
+
+fn messagePhrase(err: message.Error) []const u8 {
+    return switch (err) {
+        inline else => |e| "has a message that " ++ comptime message.describe(e),
     };
 }
 
@@ -183,20 +243,102 @@ pub fn describeAt(err: DecodeError, fault: Fault, buf: []u8) []const u8 {
     if (err == error.SampleDisagrees) {
         return std.fmt.bufPrint(buf, "{s} ({t} {d}: {f} selects {t})", .{ phrase, list, index, fault.sample, fault.selected }) catch phrase;
     }
+    if (fault.offset) |offset| {
+        return std.fmt.bufPrint(buf, "{s} ({t} {d}, byte {d})", .{ phrase, list, index, offset }) catch phrase;
+    }
     return std.fmt.bufPrint(buf, "{s} ({t} {d})", .{ phrase, list, index }) catch phrase;
 }
 
-/// The record's noun for a message, or null for a schema that is not this one.
+/// The record's noun for a message, or null for a schema that is not one of these.
 pub fn noun(schema_id: SchemaId) ?[]const u8 {
-    return if (schema_id.eql(schema.id)) "locale" else null;
+    if (schema_id.eql(schema.id)) return "locale";
+    if (schema_id.eql(table_schema.id)) return "string table";
+    return null;
 }
 
-/// Decodes a record of this schema and discards the value, or null for another schema: the
+/// Decodes a record of either schema and discards the value, or null for another schema: the
 /// compiler's check, so a package is refused where an engine would refuse it.
 pub fn check(schema_id: SchemaId, fields: Fields, fault: *Fault) ?DecodeError!void {
-    if (!schema_id.eql(schema.id)) return null;
-    _ = decode(fields, fault) catch |err| return err;
-    return {};
+    if (schema_id.eql(schema.id)) {
+        _ = decode(fields, fault) catch |err| return err;
+        return {};
+    }
+    if (schema_id.eql(table_schema.id)) {
+        const table = decodeTable(fields, fault) catch |err| return err;
+        for (0..table.len()) |i| {
+            var names: message.Names = .{};
+            checkMessage(table, @intCast(i), &names, fault) catch |err| return err;
+        }
+        fault.* = .{};
+        return {};
+    }
+    return null;
+}
+
+/// A decoded string table. Its strings borrow the package the record was read from.
+pub const Table = struct {
+    domain: ContentId,
+    locale: []const u8,
+    base: bool,
+    messages: data.fpk.List,
+
+    pub fn len(self: Table) usize {
+        return self.messages.len;
+    }
+
+    /// Message `index`'s key and text. The table was decoded, so both are readable.
+    pub fn at(self: Table, index: u16) struct { key: []const u8, text: []const u8 } {
+        const entry = (self.messages.nestedAt(index) catch unreachable).?;
+        return .{
+            .key = (stringOf(entry, "key") catch unreachable).?,
+            .text = (stringOf(entry, "text") catch unreachable).?,
+        };
+    }
+};
+
+/// Reads a string table and checks its tag and keys. Its messages' syntax is `checkMessage`'s,
+/// one at a time, so a load can keep a table's other messages when one is refused (§5.1).
+pub fn decodeTable(fields: Fields, fault: *Fault) DecodeError!Table {
+    fault.* = .{};
+    const domain = (fields.idAt(indexOf(fields, "domain") orelse return error.Unreadable) catch return error.Unreadable) orelse return error.Unreadable;
+    const locale = try stringOf(fields, "locale") orelse return error.Unreadable;
+    if (!tag_mod.valid(locale)) return error.InvalidLocale;
+    const base = try boolOf(fields, "base") orelse false;
+    const list = try listOf(fields, "messages") orelse return error.Unreadable;
+    if (list.len > max_messages) return error.TooManyMessages;
+    const table: Table = .{ .domain = domain, .locale = locale, .base = base, .messages = list };
+    for (0..list.len) |i| {
+        fault.* = .{ .list = .messages, .index = @intCast(i) };
+        const entry = (list.nestedAt(@intCast(i)) catch return error.Unreadable) orelse return error.Unreadable;
+        const key = try stringOf(entry, "key") orelse return error.Unreadable;
+        _ = try stringOf(entry, "text") orelse return error.Unreadable;
+        if (!validKey(key)) return error.InvalidKey;
+        for (0..i) |j| if (std.mem.eql(u8, table.at(@intCast(j)).key, key)) return error.DuplicateKey;
+    }
+    fault.* = .{};
+    return table;
+}
+
+/// Checks message `index`'s syntax and gives its argument names; on a refusal `fault` names
+/// the message and the byte.
+pub fn checkMessage(table: Table, index: u16, names: *message.Names, fault: *Fault) DecodeError!void {
+    var offset: usize = 0;
+    message.check(table.at(index).text, names, &offset) catch |err| {
+        fault.* = .{ .list = .messages, .index = index, .offset = @intCast(@min(offset, std.math.maxInt(u16))) };
+        return err;
+    };
+}
+
+/// Dotted lowercase names: `menu.play`, `hud.beacons_lit`. No empty name, so no leading,
+/// trailing or doubled dot.
+pub fn validKey(key: []const u8) bool {
+    if (key.len == 0 or key.len > max_key_len) return false;
+    var it = std.mem.splitScalar(u8, key, '.');
+    while (it.next()) |part| {
+        if (part.len == 0) return false;
+        for (part) |c| if (!(std.ascii.isLower(c) or std.ascii.isDigit(c) or c == '_')) return false;
+    }
+    return true;
 }
 
 /// Reads and validates a locale laid out against this schema, and checks its samples against
@@ -368,7 +510,9 @@ test "the schema registers, twice, and agrees" {
     try registerAll(t_gpa, &registry);
     try registerAll(t_gpa, &registry);
     try testing.expect(registry.find(schema.id) != null);
+    try testing.expect(registry.find(table_schema.id) != null);
     try testing.expectEqualStrings("locale", noun(schema.id).?);
+    try testing.expectEqualStrings("string table", noun(table_schema.id).?);
     try testing.expect(noun(SchemaId.fromStringUnchecked("foundry:texture")) == null);
 }
 
@@ -410,7 +554,7 @@ test "a locale decodes with every default in place" {
 
 test "every field's refusal is named, with the entry it was found in" {
     const head = "foundry:locale t:l { tag \"xx\" name \"X\" decimal \".\" group \",\" ";
-    const Case = struct { text: []const u8, err: DecodeError, list: ?Fault.List = null, index: ?u8 = null };
+    const Case = struct { text: []const u8, err: DecodeError, list: ?Fault.List = null, index: ?u16 = null };
     const cases = [_]Case{
         .{ .text = "foundry:locale t:l { tag \"en_GB\" name \"X\" decimal \".\" group \",\" }", .err = error.InvalidTag },
         .{ .text = "foundry:locale t:l { tag \"xx\" name \"\" decimal \".\" group \",\" }", .err = error.InvalidName },
@@ -486,4 +630,75 @@ test "check answers for its schema and for no other" {
     const view = c.reader.record(0).?;
     try testing.expectError(error.InvalidTag, check(view.schema_id, c.fields(), &fault).?);
     try testing.expect(check(SchemaId.fromStringUnchecked("foundry:texture"), c.fields(), &fault) == null);
+}
+
+fn checkText(source: []const u8, fault: *Fault) !?DecodeError!void {
+    var c: Compiled = undefined;
+    try c.init(source);
+    defer c.deinit();
+    const view = c.reader.record(0).?;
+    return check(view.schema_id, c.fields(), fault);
+}
+
+test "a string table decodes, its messages read in order" {
+    var c: Compiled = undefined;
+    try c.init(
+        \\foundry:string_table t:strings.pl {
+        \\    domain t:strings locale "pl"
+        \\    messages [ { key "menu.play" text "Graj" } { key "hud.beacons_2" text "{n, plural, one {#} other {#}}" } ]
+        \\}
+    );
+    defer c.deinit();
+    var fault: Fault = .{};
+    const table = try decodeTable(c.fields(), &fault);
+    try testing.expect(table.domain.eql(ContentId.fromString("t:strings")));
+    try testing.expectEqualStrings("pl", table.locale);
+    try testing.expect(!table.base);
+    try testing.expectEqual(@as(usize, 2), table.len());
+    try testing.expectEqualStrings("hud.beacons_2", table.at(1).key);
+    var names: message.Names = .{};
+    try checkMessage(table, 1, &names, &fault);
+    try testing.expect(names.has("n"));
+    try (check(c.reader.record(0).?.schema_id, c.fields(), &fault).?);
+}
+
+test "a string table's refusals are named, with the message and the byte" {
+    const head = "foundry:string_table t:s { domain t:d locale \"en\" messages [ ";
+    const Case = struct { text: []const u8, err: DecodeError, index: ?u16 = null, offset: ?u16 = null };
+    const cases = [_]Case{
+        .{ .text = "foundry:string_table t:s { domain t:d locale \"en_GB\" messages [ ] }", .err = error.InvalidLocale },
+        .{ .text = head ++ "{ key \"Menu.play\" text \"x\" } ] }", .err = error.InvalidKey, .index = 0 },
+        .{ .text = head ++ "{ key \"a\" text \"x\" } { key \"menu.\" text \"x\" } ] }", .err = error.InvalidKey, .index = 1 },
+        .{ .text = head ++ "{ key \"a..b\" text \"x\" } ] }", .err = error.InvalidKey, .index = 0 },
+        .{ .text = head ++ "{ key \"menu play\" text \"x\" } ] }", .err = error.InvalidKey, .index = 0 },
+        .{ .text = head ++ "{ key \"a\" text \"x\" } { key \"b\" text \"y\" } { key \"a\" text \"z\" } ] }", .err = error.DuplicateKey, .index = 2 },
+        .{ .text = head ++ "{ key \"a\" text \"ok\" } { key \"b\" text \"x {n, plural, one {#}}\" } ] }", .err = error.PluralWithoutOther, .index = 1, .offset = 22 },
+        .{ .text = head ++ "{ key \"a\" text \"{n, date}\" } ] }", .err = error.UnknownArgumentType, .index = 0, .offset = 8 },
+        .{ .text = head ++ "{ key \"a\" text \"{n\" } ] }", .err = error.UnbalancedBraces, .index = 0, .offset = 2 },
+    };
+    for (cases) |case| {
+        var fault: Fault = .{};
+        const result = (try checkText(case.text, &fault)).?;
+        testing.expectError(case.err, result) catch |err| {
+            std.debug.print("record: {s}\n", .{case.text});
+            return err;
+        };
+        try testing.expectEqual(case.index, fault.index);
+        try testing.expectEqual(case.offset, fault.offset);
+    }
+
+    var many: std.ArrayList(u8) = .empty;
+    defer many.deinit(t_gpa);
+    try many.appendSlice(t_gpa, head);
+    for (0..max_messages + 1) |i| try many.print(t_gpa, "{{ key \"k{d}\" text \"x\" }} ", .{i});
+    try many.appendSlice(t_gpa, "] }");
+    var fault: Fault = .{};
+    try testing.expectError(error.TooManyMessages, (try checkText(many.items, &fault)).?);
+
+    var buf: [192]u8 = undefined;
+    try testing.expectEqualStrings(
+        "has a message that has a plural without an other case (messages 1, byte 22)",
+        describeAt(error.PluralWithoutOther, .{ .list = .messages, .index = 1, .offset = 22 }, &buf),
+    );
+    try testing.expectEqualStrings("has one key twice (messages 2)", describeAt(error.DuplicateKey, .{ .list = .messages, .index = 2 }, &buf));
 }

@@ -1,6 +1,6 @@
 # Design: M46 — Localization: string tables, plural rules, locale selection, fallback fonts and multi-line strings
 
-**Status:** Accepted 2026-12-06, §13 as written (the owner: "begin adr for next step"). Steps 1 and 2 are done; Step 3 is next.
+**Status:** Accepted 2026-12-06, §13 as written (the owner: "begin adr for next step"). Steps 1 to 3 are done; Step 4 is next.
 **Date:** 2026-11-21
 **Baseline:** `6b845bc`. M0–M44 are complete (tag `m44`). M45 is open, but only for items the
 owner holds: its Step 10 Linux runs and its headphone unplug. Its Step 11 records are done, and
@@ -675,3 +675,78 @@ keeps one. A line of nothing but blanks is an empty line, whatever its indentati
 - `court-test` 104/106 and `integration-test` 181/189 on Metal;
 - `editor-workflow` and `editor-smoke`;
 - `dist` for the room and the court, with the CLDR notice in each release's attribution.
+
+## Resolution — Step 3, string tables, messages and formatting (2026-12-18)
+
+**What was built, all in `locale`:**
+- **`foundry:string_table` v1**, in `schemas.zig` beside `foundry:locale`: `domain` (a content
+  ID), `locale`, `base` (default false) and `messages`. `check` answers for both records, so
+  `author`'s existing branch refuses a bad table at its line, naming the message and the byte of
+  its text. Keys are dotted names of `a-z`, `0-9` and `_`, no empty name, at most 64 bytes;
+  a table holds at most 1,024 messages.
+- **`message.zig`:** the ICU subset of §5.1, one walk that checks at load and formats at draw.
+  It never allocates, and a missing or mistyped argument is written `⟦name⟧` and counted.
+- **`number.zig`:** a number becomes its digits first, so what is written and its plural
+  operands come from the same digits. `number` gives up to three fraction digits, half to even,
+  trimmed; `integer` and `percent` round half to even.
+- **`strings.zig`:** `Strings.build` over the merged store, `Chain.negotiate`, `Strings.choose`,
+  `find`, `format` and `report`. The pseudo-locale is chosen as the tag `qps-ploc`.
+
+**Where the design was sharpened:**
+- **ICU's own spellings are accepted too:** `{n, number, integer}` and `{n, number, percent}`,
+  beside §5.1's `{n, integer}` and `{n, percent}`. A translator's tool that checks ICU syntax
+  flags the short forms, so both must work. Every other style or skeleton is
+  `UnsupportedStyle`, and so is a plural `offset:`.
+- **Quoting is ICU's (apostrophe mode "double optional"):** `''` is an apostrophe; `'` before
+  `{`, `}`, `|`, or `#` in a plural, quotes to the next lone `'`; any other apostrophe is
+  literal, so "don't" needs no doubling. An unterminated quote is refused
+  (`UnterminatedQuote`), where ICU would quote to the end.
+- **`#` is the innermost plural's.** A select inside a plural case writes `#` as itself, as ICU
+  does.
+- **An exact case (`=N`) beats a category wherever it is written.** `N` is a whole,
+  non-negative number, and matches a value written as exactly that.
+- **Kinds are strict:** a plural or number needs an integer or a float, a select a string.
+  Anything else is written `⟦name⟧` and counted.
+- **Bounds:** a message is at most 2,048 bytes, nests 4 deep, and has 16 arguments and 16 cases
+  in one; a name is at most 32 bytes. `Strings` holds 64 locales, 256 tables and 64 domains,
+  and a chain holds 8 languages before the base. Past a bound, the records last in content-ID
+  order are left out.
+- **A message is formatted in its own table's language**, its plural rules and its symbols,
+  because its cases are written for that language. A message fallen back to English in a Polish
+  game shows English numbers. A table whose language is not installed is formatted with `root`:
+  no plural rules, `.` and `,`.
+- **The percent sign is `%` directly after the number, and the minus `-`,** as both are in every
+  shipped locale. A locale's own percent pattern (French's spaced `%`) joins M147 with
+  secondary grouping.
+- **What the report counts:**
+  - `missing` is lookups of keys found nowhere since the language was chosen;
+  - `fallen_back` is the base's keys that the chosen language's own table lacks;
+  - `arguments` is values written `⟦name⟧`.
+
+  `choose` resets them and bumps `Strings.generation`, which Step 4's live choice uses.
+- **A domain is passed by its spelling,** `Domain.of("court:strings")`. A `.id` field keeps no
+  spelling, and `⟦domain/key⟧` needs one.
+- **Installed locales are listed in tag order,** for a menu, never in load order. A second
+  locale with one tag is refused and the first in load order kept, as tables are.
+- **A translation's key its base lacks is kept and not checked.** No fallback ever reaches it,
+  and there is no base message to compare its arguments with.
+- **`negotiate` treats `qps-ploc` as the pseudo-locale wherever it appears in the list.**
+  Keeping it to the environment is Step 4's and Step 7's choice of what to pass.
+- **The 20 µs budget** is measured on the court's HUD lines in Step 7, where they exist.
+
+**Guards broken and seen to fail:**
+- the foreign-argument check;
+- the duplicate table, base and key refusals;
+- the missing and fallen-back counts;
+- plural without other;
+- the exact case winning;
+- the pseudo-locale's padding;
+- a select's value;
+- half-to-even rounding;
+- `group_min`.
+
+**Bar:** null 3,482/3,492 (ten skips) and Metal 3,497/3,518 (21 skips). These also pass:
+- `zig fmt` and all four `check` variants;
+- `fdt-check` and the four samples' headless runs;
+- `court-test` 104/106 and `integration-test` 181/189 on Metal;
+- `editor-workflow` and `editor-smoke`.

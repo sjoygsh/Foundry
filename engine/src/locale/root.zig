@@ -16,22 +16,38 @@
 //! - `plural` (Step 2): CLDR's rule syntax, parsed and evaluated, the operands of a number as
 //!   written, and CLDR's sample lists;
 //! - `tag` (Step 2): BCP 47 tags, checked for shape;
-//! - `schemas` (Step 2): `foundry:locale`, decoded and checked against its own samples.
+//! - `schemas`: `foundry:locale`, decoded and checked against its own samples (Step 2), and
+//!   `foundry:string_table`, its tag, keys and messages checked (Step 3);
+//! - `number` (Step 3): numbers in a locale's symbols, and their operands from their digits;
+//! - `message` (Step 3): the ICU MessageFormat subset, checked and formatted with no
+//!   allocation, and the pseudo-locale's transform;
+//! - `strings` (Step 3): every language and table in the merged store, the chain a choice of
+//!   language makes of them, lookup, formatting and the report.
 //!
-//! String tables, messages and formatting are Step 3's.
+//! Choosing a language from a preference and the OS's list is `app`'s (Step 4).
 
+pub const message = @import("message.zig");
+pub const number = @import("number.zig");
 pub const plural = @import("plural.zig");
 pub const schemas = @import("schemas.zig");
+pub const strings = @import("strings.zig");
 pub const tag = @import("tag.zig");
 
+pub const Arg = message.Arg;
 pub const Category = plural.Category;
+pub const Chain = strings.Chain;
+pub const Domain = strings.Domain;
 pub const Locale = schemas.Locale;
 pub const Operands = plural.Operands;
 pub const Rule = plural.Rule;
 pub const Rules = plural.Rules;
+pub const Strings = strings.Strings;
 
 test {
+    _ = message;
+    _ = number;
     _ = plural;
     _ = schemas;
+    _ = strings;
     _ = tag;
 }

@@ -540,7 +540,7 @@ pub fn registerAvailableSchemas(
     locale.schemas.registerAll(gpa, registry) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         else => {
-            try diags.addFmt(gpa, .err, .whole("<engine>"), 1, "", "the engine's locale schema did not register: {s}", .{data.schema.describeRegisterError(err)});
+            try diags.addFmt(gpa, .err, .whole("<engine>"), 1, "", "the engine's locale schemas did not register: {s}", .{data.schema.describeRegisterError(err)});
             return error.ContentInvalid;
         },
     };
@@ -601,6 +601,7 @@ pub const engine_schema_names = [_][]const u8{
     input.schemas.action_name,
     input.schemas.context_name,
     locale.schemas.name,
+    locale.schemas.table_name,
 };
 
 /// Reads `mod.fdt` and takes the package's id and version from the manifest record in it.
@@ -2857,6 +2858,48 @@ test "a locale compiles, and a bad rule or a sample its rules miss is refused at
     try testing.expect(std.mem.containsAtLeast(u8, text, 1, "locale 'demo:locale.cy' has a rule using within, is, in or not, which CLDR replaced with = and != (plural 1)"));
     try testing.expect(std.mem.containsAtLeast(u8, text, 1, "locales.fdt:3:"));
     try testing.expect(std.mem.containsAtLeast(u8, text, 1, "locale 'demo:locale.xx' has a sample its rules do not select (samples 0: 11 selects other)"));
+}
+
+test "a string table compiles, and a malformed message is refused at its line" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    try f.write("strings.fdt",
+        \\foundry:string_table demo:strings.en {
+        \\    domain demo:strings locale "en" base true
+        \\    messages [
+        \\        { key "hud.beacons" text "{lit, plural, one {# beacon} other {# beacons}}" }
+        \\        { key "title.detail" text """
+        \\            Walk through the gate to leave.
+        \\            Keep clear of the warden.
+        \\            """ }
+        \\    ]
+        \\}
+    );
+    try f.compileIt("demo:content");
+    var reader = try f.open();
+    defer reader.deinit();
+    const view = recordNamed(&reader, "demo:strings.en").?;
+    var fault: locale.schemas.Fault = .{};
+    const table = try locale.schemas.decodeTable(reader.fieldsOf(view, reader.schemaFor(view.schema_id).?.*), &fault);
+    try testing.expectEqualStrings("Walk through the gate to leave.\nKeep clear of the warden.", table.at(1).text);
+
+    try f.write("strings.fdt",
+        \\foundry:string_table demo:strings.en { domain demo:strings locale "en" base true messages [ { key "a" text "ok" } ] }
+        \\
+        \\foundry:string_table demo:strings.pl {
+        \\    domain demo:strings locale "pl"
+        \\    messages [ { key "a" text "{n, plural, one {#}}" } ]
+        \\}
+        \\foundry:string_table demo:strings.de { domain demo:strings locale "de" messages [ { key "a" text "{when, date}" } { key "a" text "x" } ] }
+    );
+    try testing.expectError(error.ContentInvalid, f.compileIt("demo:content"));
+    try testing.expectEqual(@as(usize, 0), f.bytes.items.len);
+    var buf: [2048]u8 = undefined;
+    const text = try f.rendered(&buf);
+    try testing.expect(std.mem.containsAtLeast(u8, text, 1, "strings.fdt:3:"));
+    try testing.expect(std.mem.containsAtLeast(u8, text, 1, "string table 'demo:strings.pl' has a message that has a plural without an other case (messages 0, byte 20)"));
+    try testing.expect(std.mem.containsAtLeast(u8, text, 1, "strings.fdt:7:"));
+    try testing.expect(std.mem.containsAtLeast(u8, text, 1, "string table 'demo:strings.de' has one key twice (messages 1)"));
 }
 
 test "every schema the engine registers has a spelling an author can write" {
