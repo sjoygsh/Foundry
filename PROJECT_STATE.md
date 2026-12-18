@@ -1,7 +1,7 @@
 # Foundry Project State
 
 **Last updated:** 2026-12-18
-**Current handoff: M46 Steps 1 to 6 are done, and Step 7's runs pass: the court and `kartuli` on Metal. Two things remain before Step 7 closes: the owner's play in Polish, and their answer on the HUD lines' budget, which Polish misses by up to 3 µs at p95. Then stop before Step 8, Windows/Vulkan.** Everything through `m45` is pushed; `0f5800a`, `0d24a4f` and Steps 2–7 are not. The PC is in Windows.
+**Current handoff: M46 Steps 1 to 6 are done, and Step 7's runs pass: the court and `kartuli` on Metal. One thing remains before Step 7 closes: the owner's play in Polish. The owner raised the HUD lines' budget to 0.03 ms. Then stop before Step 8, Windows/Vulkan.** Everything through `m45` is pushed; `0f5800a`, `0d24a4f` and Steps 2–7 are not. The PC is in Windows.
 
 **M46 Step 7, the court and `kartuli` (2026-12-18):**
 - **Built:**
@@ -21,7 +21,7 @@
   - the replay matched, with a language switch mid-run.
 - **Budgets:**
   - the two-font measure is 1.011 of one font (budget 1.05);
-  - `hud.lines` p95 is 0.0196 ms in en, but 0.0214–0.0231 ms in pl, against 0.02 ms. The warm cost is 0.9 µs; the rest is a cold cache.
+  - `hud.lines` p95 is 0.0196 ms in en, but 0.0214–0.0231 ms in pl, against §11.2's 0.02 ms, which the owner raised to 0.03 ms. The warm cost is 0.9 µs; the rest is a cold cache.
 - **Bar:** null 3,507/3,517 (ten skips) and Metal 3,522/3,543 (21 skips). These also pass:
   - `zig fmt`, all four `check` variants and `fdt-check`;
   - the four samples' headless runs;

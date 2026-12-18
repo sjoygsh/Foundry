@@ -648,7 +648,9 @@ Run them when `anim`, `scene.animation`, `asset.Rigs`, a machine or either sampl
     on a node whose words are wider than its box. `ka` falls back on 106 keys and says so;
     `en`, `pl` and `qps-ploc` on none. The script switches language on the Options screen and
     back, so every run also re-words its screens live.
-  - **The HUD's lines,** `cost hud.lines …; budget 0.02ms`, are read paced.
+  - **The HUD's lines,** `cost hud.lines …; budget 0.03ms`, are read paced. The
+    budget was §11.2's 0.02 ms, raised by the owner in Step 7: the work is 0.9 µs warm, and the
+    paced loop's cold cache reads it as 21–23 µs at p95 in Polish.
   - `kartuli` is the content-only Georgian mod, with DejaVu Sans as its font; `noon` carries a
     whole English table, which is what overriding one string costs until M103's `@patch`.
 

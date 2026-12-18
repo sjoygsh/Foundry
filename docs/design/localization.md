@@ -1,6 +1,6 @@
 # Design: M46 — Localization: string tables, plural rules, locale selection, fallback fonts and multi-line strings
 
-**Status:** Accepted 2026-12-06, §13 as written (the owner: "begin adr for next step"). Steps 1 to 6 are done. Step 7's runs pass; the owner's play in Polish and the HUD budget's answer remain.
+**Status:** Accepted 2026-12-06, §13 as written (the owner: "begin adr for next step"). Steps 1 to 6 are done. Step 7's runs pass; the owner's play in Polish remains.
 **Date:** 2026-11-21
 **Baseline:** `6b845bc`. M0–M44 are complete (tag `m44`). M45 is open, but only for items the
 owner holds: its Step 10 Linux runs and its headphone unplug. Its Step 11 records are done, and
@@ -1039,7 +1039,8 @@ now.
     the frame's sleep, as M44 Step 10 found for the options screen.
   - One growth-free writer and one shared buffer were each tried and changed nothing, and both
     were reverted.
-  - **Polish is over by up to 3 µs at p95.** How to answer that is the owner's call.
+  - **Polish is over by up to 3 µs at p95.** The owner raised the budget to 0.03 ms (2026-12-18),
+    as M44 Step 10 did for `ui.options`. Every run above is within it.
 
 **Tests:**
 - `ui`: words wider than their box count as overflowing, and a wrapping paragraph does not.
@@ -1069,4 +1070,4 @@ now.
 - `editor-workflow` and `editor-smoke`;
 - the court's `dist` staging, whose notices list DejaVu Fonts.
 
-**Still open before Step 8:** the owner's play in Polish, and their answer on the HUD's budget.
+**Still open before Step 8:** the owner's play in Polish.

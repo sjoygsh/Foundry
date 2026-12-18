@@ -113,7 +113,7 @@ pub const Costs = struct {
             .{ .name = "input.pump (the OS's events, measured and not budgeted; input.md \u{a7}13)", .values = self.pump[0..self.len], .budget = null },
             .{ .name = "input.actions (the snapshot and the court's actions; input.md \u{a7}13)", .values = self.input[0..self.len], .budget = 0.05 },
             .{ .name = "ui.options (the options screen measured, placed and run; game-ui.md \u{a7}13.2)", .values = self.options[0..self.options_len], .budget = 0.25 },
-            .{ .name = "hud.lines (the HUD's counted lines formatted; localization.md \u{a7}5.2)", .values = self.lines[0..self.lines_len], .budget = 0.02 },
+            .{ .name = "hud.lines (the HUD's counted lines formatted; localization.md \u{a7}5.2)", .values = self.lines[0..self.lines_len], .budget = 0.03 },
         }) |metric| {
             const summary = core.profile.summarise(metric.values, &self.scratch);
             if (metric.budget) |budget| log.info("cost {s}: {d} frames, median {d:.4}ms p95 {d:.4}ms; budget {d:.2}ms", .{
