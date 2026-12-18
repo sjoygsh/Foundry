@@ -1,7 +1,14 @@
 # Foundry Project State
 
 **Last updated:** 2026-12-19
-**Current handoff: M47 Step 1 of 9 is complete (`.fsav` v2 and migration). Stop before Step 2** (`scene`, `asset`: native layouts and record components, `foundry:component_type`). No layout, record component, storage registration, package report or v9 call exists yet. The owner accepted the design on 2026-12-19 by asking to begin. M46 and everything before it are pushed. The PC holds no Foundry checkout.
+**Current handoff: M47 Steps 1–2 of 9 are complete (`.fsav` v2 and migration; layouts and record components). Stop before Step 3** (`scene`, `app`: a mod's storage and the package report). No storage registration, `Engine.packageSet`, `compare` or v9 call exists yet. The owner accepted the design on 2026-12-19 by asking to begin. M46 and everything before it are pushed. The PC holds no Foundry checkout.
+
+**M47 Step 2, layouts and record components (2026-12-19):**
+- **`scene/layout.zig`:** native `FieldLayout`s validated, with seven named refusals: missing, unknown, twice, out of bounds, misaligned, overlap and variable size. There is also C's natural layout, and a codec that makes any type savable under a layout while forwarding the mod's own `ctx`, `construct` and `destruct`. A nested field takes C's natural layout inside its offset.
+- **Save-time checks:** a `bool` byte other than 0 or 1, or a non-finite float, refuses the save (`ComponentNotSerializable`).
+- **`foundry:component_type`** (in `scene`, since `asset` cannot register components): one record component per record whose ID is its schema's, from `registerFromStore`. `fpack` refuses a string or list field, a foreign schema or an unknown one at the record's line.
+- **Seven guards** were each broken and seen to fail.
+- **Bar (Mac):** `zig build test` 3,524/3,534 (ten skips), and null 3,506/3,516. These also pass: `zig fmt`, all four `check` variants (Metal included), the four samples' thirty-frame runs, and `fdt-check`.
 
 **M47 Step 1, `.fsav` v2 and migration (2026-12-19):**
 - **`data.Migration`** moved from `app.settings` into `data/migration.zig` (`chainFrom`, `walk`). Settings alias it, unchanged.

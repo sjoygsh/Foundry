@@ -311,7 +311,7 @@ pub fn compile(
 
     // 5. Records whose meaning a schema's types cannot say, decoded from the package as
     //    written by the decoder the engine runs, so fpack, the editor and a load refuse alike.
-    if (!try checkMeanings(gpa, out.items[written_from..], docs.items, dir, options.limits, diags)) {
+    if (!try checkMeanings(gpa, out.items[written_from..], docs.items, dir, options.limits, registry, diags)) {
         out.shrinkRetainingCapacity(written_from);
         return error.ContentInvalid;
     }
@@ -327,7 +327,7 @@ pub fn compile(
     return identity;
 }
 
-/// Whether every `foundry:light`, `foundry:environment`, `foundry:particle_emitter`, `foundry:ui_layout`, `foundry:music_playlist`, `foundry:music_stinger`,
+/// Whether every `foundry:light`, `foundry:component_type`, `foundry:environment`, `foundry:particle_emitter`, `foundry:ui_layout`, `foundry:music_playlist`, `foundry:music_stinger`,
 /// mixing record and `foundry:sound` in a written package decodes (ADR-0064, ADR-0066, ADR-0067,
 /// ADR-0068). A refusal names the record and its field, at the line that declared it when one
 /// did. IDs resolve across packages, so whether a playlist's tracks are sounds, or a bus's
@@ -339,6 +339,7 @@ fn checkMeanings(
     docs: []const Document,
     dir: []const u8,
     limits: data.Limits,
+    registry: *Registry,
     diags: *Diagnostics,
 ) Error!bool {
     var reader = data.fpk.Reader.open(gpa, bytes, limits) catch |err| switch (err) {
@@ -396,6 +397,11 @@ fn checkMeanings(
             continue;
         } else if (view.schema_id.eql(asset.animation_machine.schema.id)) blk: {
             asset.animation_machine.check(fields) catch |err| break :blk .{ "animation machine", asset.animation_machine.describe(err) };
+            continue;
+        } else if (view.schema_id.eql(scene.record_component.schema.id)) blk: {
+            // The schema it names may be a dependency's, so it is found in the registry the
+            // package was checked against, not in the package alone.
+            _ = scene.record_component.check(view.id, fields, registry) catch |err| break :blk .{ "component type", scene.record_component.describe(err) };
             continue;
         } else if (view.schema_id.eql(asset.ui_layout.ui_layout.id)) blk: {
             asset.ui_layout.check(fields, &layout_fault) catch |err| break :blk .{ "ui layout", asset.ui_layout.describeAt(err, layout_fault, &layout_why) };
@@ -685,6 +691,7 @@ pub const engine_schema_names = [_][]const u8{
     scene.schemas.scene_name,
     scene.hierarchy.transform_name,
     scene.animation.animator_name,
+    scene.record_component.name,
     input.schemas.action_name,
     input.schemas.context_name,
     locale.schemas.name,
@@ -2856,6 +2863,43 @@ test "a particle emitter compiles, and one whose field is out of range is refuse
     const text = try f.rendered(&buf);
     try testing.expect(std.mem.containsAtLeast(u8, text, 1, "fx.fdt:3:"));
     try testing.expect(std.mem.containsAtLeast(u8, text, 1, "particle emitter 'demo:fire' has a sheet"));
+}
+
+test "a component type compiles, and one naming a string field is refused at its line" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    try f.write("types.fdt",
+        \\@schema demo:lit { on bool  lit_at i64  colour id }
+        \\foundry:component_type demo:lit { schema demo:lit }
+    );
+    try f.compileIt("demo:content");
+    var reader = try f.open();
+    defer reader.deinit();
+    try testing.expect(recordNamed(&reader, "demo:lit") != null);
+
+    try f.write("types.fdt",
+        \\@schema demo:label { text string }
+        \\
+        \\foundry:component_type demo:label { schema demo:label }
+    );
+    try testing.expectError(error.ContentInvalid, f.compileIt("demo:content"));
+    try testing.expectEqual(@as(usize, 0), f.bytes.items.len);
+    var buf: [2048]u8 = undefined;
+    const text = try f.rendered(&buf);
+    try testing.expect(std.mem.containsAtLeast(u8, text, 1, "types.fdt:3:"));
+    try testing.expect(std.mem.containsAtLeast(u8, text, 1, "component type 'demo:label' names a schema with a string or list field"));
+
+    // And one that names a schema other than its own ID, in a fresh fixture, since a failed
+    // compile's diagnostics stay failed.
+    var g = try Fixture.init();
+    defer g.deinit();
+    try g.write("types.fdt",
+        \\@schema demo:lit { on bool }
+        \\foundry:component_type demo:glow { schema demo:lit }
+    );
+    try testing.expectError(error.ContentInvalid, g.compileIt("demo:content"));
+    const again = try g.rendered(&buf);
+    try testing.expect(std.mem.containsAtLeast(u8, again, 1, "component type 'demo:glow' names a schema other than its own ID"));
 }
 
 test "an unknown particle facing is refused by name, as the engine would refuse it" {

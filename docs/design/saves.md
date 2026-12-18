@@ -1,6 +1,6 @@
 # Design: M47 — Saves II: saved mod components, versioned migration, a mod's own storage and the package set per save
 
-**Status:** Accepted 2026-12-19, when the owner asked to begin (proposed 2026-12-18). Step 1 is done; Steps 2–9 remain.
+**Status:** Accepted 2026-12-19, when the owner asked to begin (proposed 2026-12-18). Steps 1–2 are done; Steps 3–9 remain.
 **Date:** 2026-12-18
 **Baseline:** `78a9d6c`, tag `m46` (pushed). M0–M46 are complete. M45's headphone unplug is
 held for M48 and touches nothing here.
@@ -602,3 +602,58 @@ The owner accepted §15 as written by asking to begin; ADR-0102 to ADR-0104 are 
 sandbox3d's M34 pacer fixture, a real v1 file, still carries on in its thirty-frame run.
 
 **Bar:** see `PROJECT_STATE.md`'s Step 1 paragraph for the counts.
+
+## Resolution — Step 2: layouts and record components (2026-12-19)
+
+**What the step pinned:**
+- **`scene/layout.zig`** holds `FieldLayout { name, offset }` and `build`, which validates a
+  native layout against the schema and a size. It also holds `natural`, the layout a C
+  compiler gives a struct of the schema's fields, and `componentType`, which makes any
+  `ComponentTypeInfo` savable under a layout.
+- **The refusals are named:** `LayoutMissingField`, `LayoutUnknownField`, `LayoutFieldTwice`,
+  `LayoutOutOfBounds`, `LayoutMisaligned`, `LayoutOverlap` and `LayoutVariableSize`. The last
+  covers a `string` or `list` anywhere, including inside a nested field.
+- **A nested field's own fields take C's natural layout** inside the top-level offset the mod
+  gives. §5 left this open; it is what C does for a struct of these types, so a mod writes an
+  ordinary nested struct, and the layout stays one entry per top-level field.
+- **The codec forwards the registration's own `ctx`, `construct` and `destruct`.** A layout
+  type's `ctx` must point at its layout, but a native mod's hooks still need their own context,
+  so the codec keeps both. A type with no `construct` is zero-filled, as before.
+- **Reads are unaligned-safe** (`readInt` over bytes), so even a layout whose struct alignment
+  is below a field's never makes a misaligned access.
+- **Save-time checks:** a `bool` byte other than 0 or 1, or a non-finite `f32` or `f64`,
+  refuses the save as `ComponentNotSerializable`, through the existing `ValueTypeMismatch`
+  mapping.
+- **`foundry:component_type`** (v1, `schema: id`) lives in `scene/record_component.zig`, not
+  `asset`. `asset` sits below `scene` and cannot register a component, while `author` sees
+  `scene`. It is in `scene.schemas.all`, which `fpack` registers. `app` needs nothing, since
+  a package carries its schemas.
+- **The record's ID must be its schema's** (`SchemaNotOwnId`). A component type is identified
+  by its schema (ADR-0010), and `registerComponent` requires the name to spell it. The field
+  stays, so the rule is checked rather than assumed.
+- **`registerFromStore(world, store, schemas)`** registers one type per record, in merge
+  order. It is checked against the content registry the store was loaded with, so a schema
+  from a dependency is found. A record that cannot become a type is logged and skipped. The
+  schema is first registered into the world's own registry, whose copy the codec borrows for
+  the world's life.
+- **`fpack` refuses at the record's line,** in `checkMeanings`, which now receives the
+  registry. Three refusals: a variable-size field, a schema that is not the record's own ID,
+  and an unknown schema.
+
+**Guards broken and seen to fail:**
+- overlap, alignment and bounds;
+- the `bool` check and the finite check;
+- the own-ID rule and the variable-size rule.
+
+**Tests:**
+- each layout refusal;
+- the natural layout against a C `extern struct` (offsets, size, alignment);
+- a layout type saving byte for byte as a derived Zig type of the same schema, and loading
+  back into the C struct;
+- `bool` 2, NaN and infinity each refusing the save;
+- a record component registered from content, saved, loaded, and its save equal to a derived
+  type's;
+- each record refusal by name;
+- `fpack` refusing a string field and a foreign schema at the line.
+
+**Bar:** see `PROJECT_STATE.md`'s Step 2 paragraph.
