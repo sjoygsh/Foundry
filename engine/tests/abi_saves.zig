@@ -123,6 +123,14 @@ const BumpFn = *const fn () callconv(.c) i32;
 
 /// A session with the client loaded: its schemas at version 2, `bytes` loaded, then `body`.
 fn session(bytes: []const u8, body: anytype) !void {
+    return sessionOn(.engine, bytes, body);
+}
+
+/// Whose registry the world borrows: the engine's, as most hosts do, or one of its own, as
+/// sandbox3d's orrery does. Either way the client's schemas are its package's, in the engine's.
+const Registry = enum { engine, own };
+
+fn sessionOn(registry: Registry, bytes: []const u8, body: anytype) !void {
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     var path_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
@@ -148,7 +156,9 @@ fn session(bytes: []const u8, body: anytype) !void {
     _ = try engine.schemas.register(gpa, .{ .id = sid("t:named"), .version = 1, .fields = &named });
     _ = try engine.schemas.register(gpa, .{ .id = sid("t:plain"), .version = 1, .fields = &plain });
 
-    var world: scene.World = .init(gpa, &engine.schemas, .default);
+    var own: data.Registry = .init(gpa, .default);
+    defer own.deinit(gpa);
+    var world: scene.World = .init(gpa, if (registry == .own) &own else &engine.schemas, .default);
     defer world.deinit();
     var storages: scene.Storages = .init(gpa);
     defer storages.deinit();
@@ -246,4 +256,16 @@ test "a C client's layout component, storage and converters round-trip through t
             try testing.expectEqualSlices(u8, self.loaded, again.items);
         }
     }{ .loaded = second.items });
+}
+
+test "a world with a registry of its own still finds the client's schemas in its package" {
+    var first = try writeVersionOne();
+    defer first.deinit(gpa);
+    try sessionOn(.own, first.items, struct {
+        fn run(_: @This(), s: Session) !void {
+            try testing.expectEqual(@as(u32, 1), s.summary.migrated_types);
+            try testing.expectEqual(@as(u32, 1), s.restored.migrated);
+            try testing.expectEqual(@as(i32, 0), s.check(7, 41));
+        }
+    }{});
 }

@@ -1,7 +1,21 @@
 # Foundry Project State
 
 **Last updated:** 2026-12-22
-**Current handoff: M47 Steps 1–5 of 9 are complete (`.fsav` v2 and migration; layouts and record components; storage and the package report; `FoundryApi_v9`; script components and saved state). Stop before Step 6** (sandbox3d: the orbiter's save, on Metal). No sample saves through any of this yet. The owner accepted the design on 2026-12-19 by asking to begin. M46 and everything before it are pushed; M47's steps are not. The PC holds no Foundry checkout.
+**Current handoff: M47 Steps 1–6 of 9 are complete (`.fsav` v2 and migration; layouts and record components; storage and the package report; `FoundryApi_v9`; script components and saved state; the orbiter's save in sandbox3d). Stop before Step 7** (the 2D sandbox: the encounter's save, on Metal). The 2D sandbox has no F5/F9 yet, and nothing has run on Windows. The owner accepted the design on 2026-12-19 by asking to begin. M46 and everything before it are pushed; M47's steps are not. The PC holds no Foundry checkout.
+
+**M47 Step 6, the orbiter's save (2026-12-22):**
+- **The orbiter is a v9 mod** at package version 2:
+  - **Its turn:** a saved `orbiter:spin` component (`turns i64`, `spun u32`) on the parent it makes, laid out by `offsetof`, with a converter from version 1.
+  - **Its storage:** `orbiter:memory`, holding the pair's handles and how many pairs it has made.
+  - **Its pair** is made on its first tick whenever storage holds none alive.
+- **F5** writes the package set and each package's storage. **F9** loads over the live world, fills storage, and logs how the packages differ, the storage counts and the time taken.
+- **`World.loadOver`:** a load over a world that has had entities. It validates the whole file first, then destroys every entity and puts the save's slots in place, keeping types and systems. Without it, a native mod's registrations could not survive F9.
+- **Native mods load before the orrery is populated**, since a component type comes before any entity. The orrery keeps its M46 handles, so the M34 pacer save still holds.
+- **Schema lookup:** registration (v1's and v9's) falls back from the world's registry to the engine's, which holds every package's schemas (`calls_scene.packageSchema`).
+- **`testdata/saves/orbiter_v1.fsav`** is the version 1 fixture. The sample wrote it from a temporary orbiter build whose spin held only `turn`.
+- **Metal runs (M5, ReleaseSafe):** with the orbiter; a restart that loads; without it (reported missing, storage kept); and from the fixture (migrated). A save took at most 0.29 ms and a load at most 0.39 ms, against 2 ms.
+- **Three guards** were each broken and seen to fail.
+- **Bar (Mac):** `zig build test` 3,570/3,580 (ten skips), and null 3,552/3,562. These also pass: `zig fmt`, all four `check` variants (Metal included), the four samples' thirty-frame runs, `fdt-check`, `zig build`, and the orbiter as C99 on three targets.
 
 **M47 Step 5, script components and saved state (2026-12-22):**
 - **Binding 2** is binding 1 unchanged, plus `foundry.component_get`/`component_set` by field name and a module `migrations` table. A write needs an update and an entity in the package's ledger. Migrations are registered once per type, before the package's system exists, and run as converters on whichever VM the slot holds.

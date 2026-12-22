@@ -19,7 +19,9 @@
 //! draws it; the cube's pose is an entity's too. The debug overlay inspects the world live:
 //! - **F1** shows or hides it, with the entity tree, the profiler and the log;
 //! - **F5** saves the world to the user data directory and **F9** loads it back, logging a hash
-//!   of every world pose on both sides so a person can see they are the same;
+//!   of every world pose on both sides so a person can see they are the same. The save carries
+//!   the packages it was written under and each one's storage, and F9 says how they differ from
+//!   this run's (`saves.md` §8, M47);
 //! - **F6** moves the orbiting crate between the riding crate and the cube, keeping its world
 //!   pose, and logs how far it did not move;
 //! - **F7** tries the same for the sheared child, which is refused as `NotRepresentable`.
@@ -90,9 +92,12 @@
 //!
 //! **M25 Step 5's is a consented native orbiter** (`public3d.md` §10). Select its package
 //! with PACKAGES and consent separately with `FOUNDRY_SANDBOX3D_NATIVE=orbiter:content`.
-//! Its C99 library sees only v6, retains an instance/light and moves matching collision from
-//! its fixed-tick hierarchy system. The host submits them after its own draws. F9 refuses
-//! rebuilding a world containing native registrations; restart to load without native code.
+//! Its C99 library sees only `foundry.h`, retains an instance/light and moves matching collision
+//! from its fixed-tick hierarchy system. The host submits them after its own draws. Since M47
+//! (`saves.md` §1) it is a v9 mod: its turn is a saved `orbiter:spin` on the parent it makes on
+//! its first tick, its pair's handles are its own storage, and F9 loads over the live world so
+//! its registrations stay. Native mods load before the orrery is populated, since a component
+//! type comes before any entity.
 //! `FOUNDRY_SANDBOX3D_INSTANCES=1024` selects the plinth cost run; NATIVE_TRACE names a
 //! developer proof output for the fresh-process driver in `scripts/m25/tour.py`.
 //!
@@ -217,13 +222,13 @@ const PacerProof = struct {
 
         /// A fresh world from `bytes`, its figure stood in `walk`. A save from before machines
         /// becomes one with the pacer's at `refresh`.
-        fn load(gpa: std.mem.Allocator, bytes: []const u8, roles: anytype, store: *const data.Store, jobs: core.Jobs, walk: *@import("physics3d").World, content: *render3d.Content, rigs: *asset.Rigs, delta: core.time.Duration) !Run {
+        fn load(gpa: std.mem.Allocator, bytes: []const u8, roles: anytype, jobs: core.Jobs, walk: *@import("physics3d").World, content: *render3d.Content, rigs: *asset.Rigs, delta: core.time.Duration) !Run {
             const orrery = try gpa.create(Orrery);
             errdefer gpa.destroy(orrery);
             try orrery.init(gpa, jobs);
             errdefer orrery.deinit();
             orrery.roles = roles;
-            _ = orrery.load(bytes, store) orelse return error.PacerTourFailed;
+            _ = orrery.load(bytes, null) orelse return error.PacerTourFailed;
             const figure = try gpa.create(pacer_mod.Figure);
             errdefer gpa.destroy(figure);
             figure.* = .{};
@@ -256,9 +261,9 @@ const PacerProof = struct {
         }
     };
 
-    fn prove(self: *PacerProof, gpa: std.mem.Allocator, orrery: *const Orrery, store: *const data.Store, jobs: core.Jobs, walk: *@import("physics3d").World, content: *render3d.Content, rigs: *asset.Rigs, delta: core.time.Duration) !void {
+    fn prove(self: *PacerProof, gpa: std.mem.Allocator, orrery: *const Orrery, jobs: core.Jobs, walk: *@import("physics3d").World, content: *render3d.Content, rigs: *asset.Rigs, delta: core.time.Duration) !void {
         const expected = self.expected orelse return error.PacerTourFailed;
-        var live = try Run.load(gpa, self.bytes.items, orrery.roles, store, jobs, walk, content, rigs, delta);
+        var live = try Run.load(gpa, self.bytes.items, orrery.roles, jobs, walk, content, rigs, delta);
         defer live.deinit();
         for (0..ticks) |_| try live.tick();
         if (live.figure.hash != expected or live.corners() < corners) {
@@ -280,7 +285,7 @@ const PacerProof = struct {
         live.figure.hash = pacer_mod.Figure.hash_seed;
         const at = live.corners();
         for (0..ticks) |_| try live.tick();
-        var turned = try Run.load(gpa, turning.items, orrery.roles, store, jobs, walk, content, rigs, delta);
+        var turned = try Run.load(gpa, turning.items, orrery.roles, jobs, walk, content, rigs, delta);
         defer turned.deinit();
         for (0..ticks) |_| try turned.tick();
         if (turned.figure.hash != live.figure.hash or turned.corners() <= at) {
@@ -290,7 +295,7 @@ const PacerProof = struct {
         log.info("tour: pacer mid-turn pass ({d} ticks across the turn's end and its fade, {d} bytes, replay {x:0>16})", .{ ticks, turning.items.len, turned.figure.hash });
 
         // M34's save: no machine in it, and the head held still so the pose is the body's alone.
-        var old = try Run.load(gpa, m34_save, orrery.roles, store, jobs, walk, content, rigs, delta);
+        var old = try Run.load(gpa, m34_save, orrery.roles, jobs, walk, content, rigs, delta);
         defer old.deinit();
         try anim.machine.set(old.stack(), old.figure.machineOf(rigs).?.*, anim.clipName("look"), 0);
         for (0..ticks) |_| try old.tick();
@@ -476,6 +481,7 @@ fn run(gpa: std.mem.Allocator, env: []const platform.os.EnvVar, options: Options
         break :blk native_mod.Consent{};
     };
     try native.load(mods.loaded().?.order, consent, &diags);
+    sample.populate(engine);
     if (os.envVar("FOUNDRY_SANDBOX3D_INSTANCES")) |count| {
         if (!std.mem.eql(u8, count, "1024")) return error.InvalidInstanceCount;
         try native.fillStress();
@@ -642,7 +648,7 @@ fn run(gpa: std.mem.Allocator, env: []const platform.os.EnvVar, options: Options
         }
         if (!replay_walker.proofPassed() or replay_walker.hash != walker.hash) return error.WalkerReplayFailed;
         log.info("tour: walker pass ({d} ticks, {d} waypoints, idle/walk/cross-fade, replay {x:0>16}); player hash {x:0>16}", .{ walker.tick, walker.reached, walker.hash, tour.hash });
-        try sample.pacer_proof.prove(gpa, sample.orrery, &engine.store, engine.jobs(), &replay.world, &sample.content.?, &sample.rigs, engine.step_delta);
+        try sample.pacer_proof.prove(gpa, sample.orrery, engine.jobs(), &replay.world, &sample.content.?, &sample.rigs, engine.step_delta);
         try proveCorner(gpa, engine, &sample, &replay, &second);
         try proveYard(gpa, engine, &sample, &replay);
     }
@@ -865,6 +871,20 @@ fn report(gpa: std.mem.Allocator, engine: *app.Engine, sample: *Sample, skipped_
             recorder.nameOf(m.name), ms(m.median_ns), m.frames, recorder.frameCount(),
         });
     }
+}
+
+/// Says how the packages a save was written under differ from this run's (`saves.md` §8). The
+/// engine refuses nothing for a difference; what to do about one is the player's to decide.
+fn reportPackages(differs: scene.PackageReport) void {
+    if (!differs.known) return log.info("f9: the save does not say which packages it was written under", .{});
+    if (differs.same()) return log.info("f9: the save was written under exactly this run's packages", .{});
+    for (differs.missing) |m| log.info("f9: the save was written with {s} {d}, which is missing now; {d} of its component types ({d} components) were left out, and its storage is kept for the next save", .{
+        m.package.name, m.package.version, m.types, m.components,
+    });
+    for (differs.added) |p| log.info("f9: {s} {d} is loaded now and was not in the save", .{ p.name, p.version });
+    for (differs.changed) |c| log.info("f9: {s} was version {d} in the save and is {d} now", .{ c.package.name, c.saved_version, c.package.version });
+    for (differs.carried) |p| log.info("f9: {s}'s storage is carried again, as the save kept it", .{p.name});
+    if (differs.reordered) log.info("f9: the save's packages were loaded in another order", .{});
 }
 
 fn ms(ns: i64) f64 {
@@ -1290,8 +1310,6 @@ const Sample = struct {
             self.effects = effects;
         }
 
-        self.orrery.populate(&engine.store);
-        self.refreshPacer(engine);
         self.save_dir = saveDir(self.gpa, engine);
         // The entity tree and the log, which says what each key did, with the sheared child
         // selected, so opening the overlay shows 3d.md §7.1's distinction without a click.
@@ -1300,9 +1318,17 @@ const Sample = struct {
         self.panels.toggle("profiler");
         self.panels.toggle("entities");
         self.panels.toggle("log");
-        self.panels.entities.selected = self.orrery.role(.sheared);
         self.panels_open = engine.os.envVar("FOUNDRY_SANDBOX3D_PANELS") != null;
         log.info("keys: WASD walk, arrows/right mouse look, f4 capture the pointer to look, f3 walk/orbit, f1 overlay, f5 save, f9 load, f6 move the orbiting crate, f7 try the sheared one, g load or release the gallery, t go to the generated corner, c clear its canvas, p face the effects, b fire the sparks, n show the navigation mesh, m slide the crate, l go to the M37 corner, y go to the M38 yard, h tint the shadow cascades, j switch local shadows, space jump, r reload content, escape quit", .{});
+    }
+
+    /// Fills the orrery, once native mods have registered their component types: a type is
+    /// registered before the world's first entity (`entity-storage.md` §6), so a mod's must be
+    /// too, and the orbiter makes its own entities on its first tick (`saves.md`, Step 6).
+    fn populate(self: *Sample, engine: *app.Engine) void {
+        self.orrery.populate(&engine.store);
+        self.refreshPacer(engine);
+        self.panels.entities.selected = self.orrery.role(.sheared);
     }
 
     /// The user data directory, made if it is not there yet. The file beneath it is opened
@@ -1771,10 +1797,22 @@ const Sample = struct {
         const dir = self.save_dir orelse return;
         var bytes: std.ArrayList(u8) = .empty;
         defer bytes.deinit(self.gpa);
-        const hash = self.orrery.save(&bytes) catch |err| {
+        var arena: std.heap.ArenaAllocator = .init(self.gpa);
+        defer arena.deinit();
+        const started = engine.os.monotonicNanos(); // Measurement only.
+        // The package set and each package's storage go with the world (`saves.md` §3).
+        const extras: scene.save.Extras = if (self.native) |native| native.extras(arena.allocator(), engine) catch |err| {
+            log.warn("f5: the package set could not be gathered ({t})", .{err});
+            return;
+        } else .{ .packages = engine.packageSet(arena.allocator()) catch |err| {
+            log.warn("f5: the package set could not be gathered ({t})", .{err});
+            return;
+        } };
+        const hash = self.orrery.saveWith(extras, &bytes) catch |err| {
             log.warn("f5: the world could not be saved ({t})", .{err});
             return;
         };
+        const took = engine.os.monotonicNanos() - started;
         _ = engine.os.replaceFileConfined(dir, save_name, bytes.items, orrery_mod.max_save_bytes) catch |err| {
             log.warn("f5: the save could not be written ({t})", .{err});
             return;
@@ -1782,32 +1820,44 @@ const Sample = struct {
         self.saved_hash = hash;
         // The path is the user's home directory, and a log is something people paste.
         log.info("f5: the pacer stands at {d:.4},{d:.4},{d:.4}", .{ self.pacer.feet.x, self.pacer.feet.y, self.pacer.feet.z });
-        log.info("f5: saved {d} entities ({d} bytes) to the user data directory; poses {x:0>16}", .{
-            self.orrery.world.entityCount(), bytes.items.len, hash,
+        log.info("f5: saved {d} entities, {d} packages and {d} storage records ({d} bytes, made in {d:.3} ms) to the user data directory; poses {x:0>16}", .{
+            self.orrery.world.entityCount(), if (extras.packages) |p| p.len else 0, extras.storage.len, bytes.items.len, ms(@intCast(took)), hash,
         });
     }
 
     fn loadWorld(self: *Sample, engine: *app.Engine) void {
-        if (self.native) |native| if (!native.canLoadWorld()) {
-            log.warn("f9: native registrations cannot survive a world rebuild; restart without native code to load a save", .{});
-            return;
-        };
         const dir = self.save_dir orelse return;
         const read = engine.os.readFileConfined(self.gpa, dir, save_name, orrery_mod.max_save_bytes) catch |err| {
             log.warn("f9: no save to load ({t})", .{err});
             return;
         };
         defer self.gpa.free(read.bytes);
-        const hash = self.orrery.load(read.bytes, &engine.store) orelse {
+        var saved: scene.save.Saved = .init(self.gpa);
+        defer saved.deinit();
+        const started = engine.os.monotonicNanos(); // Measurement only.
+        // Over the live world: a native mod's types and systems stay registered.
+        const hash = self.orrery.load(read.bytes, &saved) orelse {
             self.refreshPacer(engine);
             return;
         };
+        if (self.native) |native| {
+            const after = native.loaded(engine, &saved) catch |err| {
+                log.warn("f9: the save's package set could not be compared ({t})", .{err});
+                return;
+            };
+            const took = engine.os.monotonicNanos() - started;
+            log.info("f9: loaded in {d:.3} ms, storage included", .{ms(@intCast(took))});
+            reportPackages(after.report.*);
+            const r = after.restored;
+            if (r.filled + r.migrated + r.unmigrated + r.reset + r.kept != 0)
+                log.info("f9: storage: {d} filled, {d} migrated, {d} with no way across, {d} started empty, {d} kept for packages not loaded", .{ r.filled, r.migrated, r.unmigrated, r.reset, r.kept });
+        }
         // Its character is in the walk world, which no save holds.
         self.refreshPacer(engine);
         log.info("f9: the pacer stands at {d:.4},{d:.4},{d:.4}", .{ self.pacer.feet.x, self.pacer.feet.y, self.pacer.feet.z });
         // The selection was the old world's handle; the save carried the same one.
         self.panels.entities.selected = self.orrery.role(.sheared);
-        const same = if (self.saved_hash) |saved| (if (saved == hash) ", the same as this run's save" else ", not this run's save") else "";
+        const same = if (self.saved_hash) |saved_hash| (if (saved_hash == hash) ", the same as this run's save" else ", not this run's save") else "";
         log.info("f9: poses {x:0>16}{s}", .{ hash, same });
     }
 

@@ -13,6 +13,7 @@ const scene = @import("scene");
 
 const save_types = @import("save_types.zig");
 const types = @import("types.zig");
+const packageSchema = @import("calls_scene.zig").packageSchema;
 
 const Bool = types.Bool;
 const ComponentDesc = types.ComponentDesc;
@@ -58,7 +59,7 @@ pub fn Of(comptime H: type) type {
             if (name.len == 0) return .invalid_argument;
             if (supplied.alignment == 0 or !std.math.isPowerOfTwo(supplied.alignment)) return .invalid_argument;
 
-            const schema = world.schemas.lookup(supplied.schema) orelse return .not_found;
+            const schema = packageSchema(h, world, supplied.schema) orelse return .not_found;
             // The world's arena, as every registration's name is: the codec and the layout
             // live as long as the type does.
             const arena = world.arena.allocator();
@@ -255,7 +256,7 @@ pub fn Of(comptime H: type) type {
             const package = h.modId(self) orelse return .invalid_handle;
             if (h.caller()) |caller| if (!caller.eql(self)) return .refused;
 
-            const schema = world.schemas.lookup(schema_id) orelse return .not_found;
+            const schema = packageSchema(h, world, schema_id) orelse return .not_found;
             const arena = storages.arena.allocator();
             const entries = fieldLayouts(arena, layout, layout_count) catch |err| return argumentFailure(err);
             const given = converterSlice(converters, converter_count, schema.version) orelse return .invalid_argument;

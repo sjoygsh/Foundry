@@ -46,6 +46,13 @@ pub const Native = struct {
     /// The engine's input, lent to the table (`input.md` §10): what `orbiter` reads its action
     /// and the keyboard from. Here, at the native host's final address, so the host can point at it.
     input: app.InputSources = undefined,
+    /// Each package's own storage (`saves.md` §7), lent to the table and carried by F5 and F9
+    /// whether or not any native code was consented: a package absent now keeps what it saved.
+    storages: scene.Storages = undefined,
+    /// How the last loaded save's package set differs from this run's, lent to the table, and
+    /// the arena its lists live in until the next load.
+    report: scene.PackageReport = .{ .known = false },
+    report_arena: std.heap.ArenaAllocator = undefined,
     orbiter_owner: ?u64 = null,
     ticks: usize = 0,
     hash: u64 = 0xcbf29ce484222325,
@@ -60,7 +67,9 @@ pub const Native = struct {
         self.* = .{};
         self.instances = try .init(engine.gpa, .default);
         self.input = engine.inputSources();
-        self.host = .{ .engine = engine, .world = world, .render3d_content = content, .render3d_instances = &self.instances, .collision3d = collision, .collision3d_allocator = engine.gpa, .input = &self.input };
+        self.storages = .init(engine.gpa);
+        self.report_arena = .init(engine.gpa);
+        self.host = .{ .engine = engine, .world = world, .render3d_content = content, .render3d_instances = &self.instances, .collision3d = collision, .collision3d_allocator = engine.gpa, .input = &self.input, .storages = &self.storages };
         self.host.bind();
         self.loader = .init(engine.gpa, &self.host);
     }
@@ -84,6 +93,28 @@ pub const Native = struct {
         self.loader.deinit(); // shutdown with content, world and host still live
         self.host.unbind(); // also sweeps acquisitions left by a failed or dishonest shutdown
         self.instances.deinit(self.host.render3d_content.?);
+        self.storages.deinit();
+        self.report_arena.deinit();
+    }
+
+    /// What F5 writes besides the world: this run's packages in load order, and each one's
+    /// storage, a package absent now carried as it was loaded. Allocated in `arena`.
+    pub fn extras(self: *const Native, arena: std.mem.Allocator, engine: *const app.Engine) !scene.save.Extras {
+        return self.storages.extras(arena, try engine.packageSet(arena));
+    }
+
+    /// After F9's world: compares the save's package set with this run's, publishes the report
+    /// to the table, and fills each package's storage from the save, which `saved` hands over.
+    pub fn loaded(self: *Native, engine: *const app.Engine, saved: *scene.save.Saved) !struct { report: *const scene.PackageReport, restored: scene.storage.Restored } {
+        self.host.package_report = null;
+        _ = self.report_arena.reset(.retain_capacity);
+        const arena = self.report_arena.allocator();
+        // The report borrows from the save it compares, which `restore` keeps as `last`.
+        const current = try engine.packageSet(arena);
+        const restored = self.storages.restore(saved);
+        self.report = try scene.save.compare(arena, self.storages.lastRestored(), current);
+        self.host.package_report = &self.report;
+        return .{ .report = &self.report, .restored = restored };
     }
 
     pub fn fillStress(self: *Native) !void {
@@ -92,10 +123,6 @@ pub const Native = struct {
             const position: Vec3 = .init(5 + @as(f32, @floatFromInt(i % 32)), 0, @as(f32, @floatFromInt(i / 32)));
             _ = try self.instances.create(self.host.render3d_content.?, 0, .fromString("plinth:models.plinth"), Mat4.translation(position));
         }
-    }
-
-    pub fn canLoadWorld(self: *const Native) bool {
-        return self.loader.loaded.items.len == 0;
     }
 
     pub fn submit(self: *Native, content: *render3d.Content, renderer: *render3d.Renderer) !void {

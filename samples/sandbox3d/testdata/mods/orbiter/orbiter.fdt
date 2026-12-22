@@ -23,3 +23,20 @@ foundry:input_action orbiter:action.spin {
     contexts [ sandbox3d:context.play ]
     bindings [ { source "key.o" } { source "pad.north" } ]
 }
+
+# What the orbiter saves (`saves.md` §1). Its turn is a component on the parent it makes, laid
+# out by its own `offsetof`s: where the turn is, in ticks of the ordinary rate, and how many
+# ticks spin has been held. Version 1 kept only `turn`, the place within one revolution; the
+# orbiter's converter brings a version 1 save across.
+@schema spin {
+    turns i64 (since 2) (default 0)
+    spun  u32 (since 2) (default 0)
+}
+
+# Its own storage, one per package: the pair's handles, which a save keeps exactly, and how many
+# pairs it has made. A save with no orbiter in it zeroes this, and the orbiter makes a new pair.
+@schema memory {
+    parent u64
+    child  u64
+    made   u32
+}

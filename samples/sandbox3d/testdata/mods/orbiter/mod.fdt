@@ -1,9 +1,9 @@
 foundry:mod orbiter:content {
     name "Native orbiter"
-    version 1
+    version 2
     license "Apache-2.0"
-    summary "Consented C99 v8 instances, hierarchy, light, solid body and a spin action."
+    summary "Consented C99 v9 instances, hierarchy, light, solid body, a spin action, and a saved turn and storage."
     requires [ { id sandbox3d:content } ]
     native "orbiter"
-    abi { min 8 max 8 }
+    abi { min 9 max 9 }
 }

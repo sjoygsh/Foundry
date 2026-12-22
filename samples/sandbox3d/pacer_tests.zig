@@ -237,7 +237,7 @@ test "pacer: saved in mid-stride, mid-turn and mid-fade, a load does the same th
         try fresh.init(gpa, core.jobs.serial);
         defer fresh.deinit();
         fresh.roles = f.orrery.roles;
-        try testing.expect(fresh.load(bytes.items, &f.engine.store) != null);
+        try testing.expect(fresh.load(bytes.items, null) != null);
         const figure = try gpa.create(Figure);
         defer gpa.destroy(figure);
         figure.* = .{};
@@ -377,7 +377,7 @@ test "pacer: an M34 save, from before machines, carries on to the bit, and the h
         try fresh.init(gpa, core.jobs.serial);
         defer fresh.deinit();
         fresh.roles = f.orrery.roles;
-        try testing.expect(fresh.load(m34, &f.engine.store) != null);
+        try testing.expect(fresh.load(m34, null) != null);
         const animator = scene.animation.animatorOf(&fresh.world, fresh.role(.pacer).?).?;
         try testing.expect(animator.machine.isNone());
         const before = animator.player().*;

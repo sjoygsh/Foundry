@@ -615,7 +615,41 @@ pub fn readWith(
     limits: data.Limits,
     saved: ?*Saved,
 ) ReadError!Summary {
-    if (world.entities.capacity() != 0) return error.WorldNotEmpty;
+    return readInto(world, gpa, bytes, limits, saved, .fresh);
+}
+
+/// `readWith` over a world that has had entities (`saves.md`, Step 6's resolution). The whole
+/// file is validated first, exactly as for a fresh world, so a refused save leaves every
+/// entity where it was. Only then is every entity destroyed through the ordinary path, so a
+/// `destruct` runs, and the save's slots replace the pool's.
+///
+/// Registered types and systems stay. That is the point: a native mod registers at startup
+/// and cannot register again, so a world that had to be rebuilt to load would lose it. A
+/// handle held from before the load means whatever the save says it means, which is what a
+/// save promises (handles survive exactly); a holder that wants the old world's meaning has
+/// none to keep. An allocation failure in the second pass leaves a world to discard, as it
+/// does for `readWith`.
+pub fn readOver(
+    world: *World,
+    gpa: Allocator,
+    bytes: []const u8,
+    limits: data.Limits,
+    saved: ?*Saved,
+) ReadError!Summary {
+    return readInto(world, gpa, bytes, limits, saved, .replace);
+}
+
+const Into = enum { fresh, replace };
+
+fn readInto(
+    world: *World,
+    gpa: Allocator,
+    bytes: []const u8,
+    limits: data.Limits,
+    saved: ?*Saved,
+    into: Into,
+) ReadError!Summary {
+    if (into == .fresh and world.entities.capacity() != 0) return error.WorldNotEmpty;
     if (bytes.len < header_size_v1) return error.NotASave;
     if (!std.mem.eql(u8, bytes[0..4], magic)) return error.NotASave;
     const version = std.mem.readInt(u32, bytes[4..8], .little);
@@ -728,6 +762,10 @@ pub fn readWith(
     }
 
     // --- pass two: apply ---------------------------------------------------
+    if (into == .replace) {
+        world.clear();
+        world.entities.deinit(gpa);
+    }
     world.entities.restore(gpa, pool, free_list) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         error.InvalidSnapshot => return error.SaveCorrupt,
@@ -1473,6 +1511,45 @@ test "loading into a world that already has entities is refused" {
     defer g.deinit();
     _ = try g.world.create();
     try testing.expectError(error.WorldNotEmpty, g.world.load(bytes.items, .default));
+}
+
+test "a load over a live world replaces its entities, and a refused one leaves them" {
+    const gpa = testing.allocator;
+    const f = try Fixture.init(gpa);
+    defer f.deinit();
+    const e = try populate(f);
+    var bytes = try saveOf(f);
+    defer bytes.deinit(gpa);
+
+    const g = try Fixture.init(gpa);
+    defer g.deinit();
+    const mine = try g.world.create();
+    try g.add(mine, g.pos, Pos{ .x = 7, .y = 7 });
+    const other = try g.world.create();
+    try g.add(other, g.health, Health{ .hp = 1, .alive = true });
+
+    // Refused files first: each one leaves both entities exactly as they were.
+    try testing.expectError(error.NotASave, g.world.loadOver("not a save", .default, null));
+    var corrupt = try bytes.clone(gpa);
+    defer corrupt.deinit(gpa);
+    std.mem.writeInt(u32, corrupt.items[16..20], 999, .little); // a slot count past its section
+    try testing.expectError(error.SaveCorrupt, g.world.loadOver(corrupt.items, .default, null));
+    try testing.expectEqual(@as(u32, 2), g.world.entityCount());
+    try testing.expectEqual(@as(f32, 7), g.get(Pos, mine, g.pos).?.x);
+
+    const summary = try g.world.loadOver(bytes.items, .default, null);
+    try testing.expectEqual(@as(u32, 3), summary.entities);
+    try testing.expectEqual(@as(u32, 3), g.world.entityCount());
+    // The save's handles, exactly, and nothing of what the world held before.
+    try testing.expectEqual(@as(f32, 1.5), g.get(Pos, e.a, g.pos).?.x);
+    try testing.expect(g.world.contains(e.c));
+    try testing.expect(!g.world.contains(e.gone));
+    try testing.expectEqual(@as(u32, 1), g.world.componentCount(g.health)); // `a`'s, not `other`'s
+
+    // And it saves as the world it came from.
+    var again = try saveOf(g);
+    defer again.deinit(gpa);
+    try testing.expectEqualSlices(u8, bytes.items, again.items);
 }
 
 test "a save is recognised by its own magic and version" {

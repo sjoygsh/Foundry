@@ -1,6 +1,6 @@
 # Design: M47 — Saves II: saved mod components, versioned migration, a mod's own storage and the package set per save
 
-**Status:** Accepted 2026-12-19, when the owner asked to begin (proposed 2026-12-18). Steps 1–5 are done; Steps 6–9 remain.
+**Status:** Accepted 2026-12-19, when the owner asked to begin (proposed 2026-12-18). Steps 1–6 are done; Steps 7–9 remain.
 **Date:** 2026-12-18
 **Baseline:** `78a9d6c`, tag `m46` (pushed). M0–M46 are complete. M45's headphone unplug is
 held for M48 and touches nothing here.
@@ -941,3 +941,97 @@ failed.
   its converter reads its field again through `record_get_f64`.
 
 **Bar:** see `PROJECT_STATE.md`'s Step 5 paragraph.
+
+## Resolution — Step 6: the orbiter's save, on Metal (2026-12-22)
+
+**What the step pinned:**
+- **The orbiter is a v9 mod.** Its package is `orbiter:content` version 2, asking for v9 alone.
+  - **Its turn is a component.** `orbiter:spin` v2 has `turns i64` (ticks of the ordinary
+    rate) and `spun u32` (ticks spin was held, in all). It is registered by `offsetof` layout
+    with one converter, from version 1.
+  - **Its storage** is `orbiter:memory`: the pair's two handles as `u64`s, and `made`, how many
+    pairs it has made.
+  - Both schemas are declared in its own `orbiter.fdt`.
+- **The orbiter makes its pair on its first tick, not at its init**, and puts the handles in
+  its storage. It makes a pair whenever its storage holds none that is alive. That covers a
+  fresh start, and a save with no orbiter in it, whose load zeroes the storage. Instances,
+  lights and bodies are still made at init, since they are not world entities and no save
+  holds them.
+- **F5** writes the world with `Native.extras`: this run's `Engine.packageSet`, then each
+  package's storage, with an absent package's carried storage after it.
+- **F9** loads over the live world. Then `Native.loaded` fills storage from the save,
+  compares the package sets and publishes the report to the table. The sample logs:
+  - each difference;
+  - the storage counts;
+  - the component types migrated, skipped or with no way across;
+  - the time taken.
+- **`testdata/saves/orbiter_v1.fsav`** is the committed version 1 fixture. The sample wrote it
+  with F5, from a temporary build of the orbiter at package version 1. That build's
+  `orbiter:spin` held only `turn u32`, the place within one revolution of 720 ticks. Its pair
+  had turned 35 ticks. That build is not kept, as the pacer's M34 code was not.
+
+**Where implementation sharpened the design:**
+- **A load over a live world** (`World.loadOver`, `save.readOver`). A native mod registers its
+  types and systems once, at startup. So F9 cannot rebuild the world, as the orrery's load did
+  before. That rebuild is why M25 refused F9 with native code loaded.
+  - `readOver` validates the whole file exactly as `readWith` does, so a refused save changes
+    nothing.
+  - Only then does it destroy every entity through the ordinary path (so each `destruct` runs)
+    and put the save's slots in place of the pool. Types and systems stay.
+  - A handle held from before the load means what the save says it means, which is what a save
+    promises.
+  - The orrery's `load` now uses it. A save it cannot read leaves the world as it was, where
+    the old load repopulated a fresh orrery.
+- **Native mods load before the orrery is populated.** A component type is registered before
+  the world's first entity (`entity-storage.md` §6), and that includes a mod's. So `main` calls
+  `Sample.populate` after `native.load`. The orbiter then makes its entities on its first tick,
+  so the orrery's entities keep the same handles they had at M46. The pacer's M34 save and its
+  pins therefore still hold.
+- **A mod's schema is its package's.** The v9 registrations and v1's
+  `world_register_component` find a schema in the world's registry, or else in the engine's,
+  which holds every package's schemas (`calls_scene.packageSchema`). Registering then copies
+  the schema into the world's registry. The orrery's world keeps a registry of its own, so
+  before this the orbiter's schemas were invisible to it.
+- **The orbiter recovers what a save made without it loses.** That save keeps the pair's
+  entities and storage but drops `orbiter:spin`, whose package was not loaded. When the
+  orbiter comes back, its kept handles find a parent with no turn. It adds the component at
+  zero and turns from the start, saying so, rather than faulting.
+- **The report treats a carried package as added.** A save written with the orbiter absent
+  lists it with `loaded = false`. Loaded with the orbiter back, the report counts it as added,
+  and its storage fills. That is §8's rule unchanged, and the sample's log says both.
+
+**Runs, on Metal (Apple M5, ReleaseSafe, `-Drhi=metal`, windowed):**
+1. **With the orbiter, one run:** F5 and F9, then again. The poses match each save, the report
+   says "exactly this run's packages", and the orbiter carries on from turn 245, then 275.
+2. **A restart with the orbiter, F9 only.** The turn comes back as 275 and the poses are the
+   saved poses.
+3. **Without the orbiter.** F9 says the save was written with `orbiter:content` 2, which is
+   missing now, and that one component type (one component) was left out. The orbiter's storage
+   is kept, and the next F5 carries it (three packages, one storage record).
+4. **From the version 1 fixture.** One type migrated through the orbiter's converter, and the
+   report says version 1 in the save, 2 now. The orbiter carries on from turn 35.
+
+**Budget:** each save took 0.10–0.29 ms and each load 0.30–0.39 ms, storage included, against
+the 2 ms budget for a save and a load together.
+
+**Tests:**
+- **in `scene`:** a load over a live world refuses a non-save and a corrupt save, leaving both
+  entities as they were. The good save then puts back exactly the save's handles, and re-saves
+  byte for byte.
+- **in `abi_saves`:** the C client loads, converts and restores in a world with a registry of
+  its own.
+- **in `sandbox3d`'s native tests,** with the real C99 orbiter in a `Session` built as `main`
+  builds one:
+  - its turn and storage survive a fresh session and re-save byte for byte, and it goes on
+    through the kept handles;
+  - without it, the save reports it missing with its type and component counts, keeps its
+    storage, and re-saves it. With the orbiter back, the storage fills and the turn restarts;
+  - the fixture migrates to turn 35, `spun` 0, and turns on;
+  - the M25 proof now finds the pair made on the first tick, not at init.
+
+**Guards broken and seen to fail:**
+- `readOver` clearing before it validates: the refused-file test.
+- No package-schema fallback: the own-registry test and every orbiter test.
+- The host not filling storage on F9: all three orbiter save tests.
+
+**Bar:** see `PROJECT_STATE.md`'s Step 6 paragraph.

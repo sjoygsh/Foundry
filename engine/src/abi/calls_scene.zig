@@ -26,6 +26,16 @@ const SchemaId = types.SchemaId;
 const Str = types.Str;
 const SystemDesc = types.SystemDesc;
 
+/// A schema a mod names for a component or its storage: the world's, or else the one a
+/// package declared, which the engine's registry holds. A world may keep a registry of its own
+/// (sandbox3d's orrery does), and a mod's schema is still its package's (`saves.md`, Step 6's
+/// resolution). Registering the type copies the schema into the world's registry.
+pub fn packageSchema(h: anytype, world: *scene.World, id: types.SchemaId) ?*const data.Schema {
+    if (world.schemas.lookup(id)) |schema| return schema;
+    const engine = h.engine orelse return null;
+    return engine.schemas.lookup(id);
+}
+
 pub fn Of(comptime H: type) type {
     return struct {
         // -- Component types -----------------------------------------------------------
@@ -47,7 +57,7 @@ pub fn Of(comptime H: type) type {
                 return .invalid_argument;
             }
 
-            const schema = world.schemas.lookup(supplied.schema) orelse return .not_found;
+            const schema = packageSchema(h, world, supplied.schema) orelse return .not_found;
             const slot = h.openComponent(self, supplied.*) orelse return .limit;
 
             const t = world.registerComponent(.{

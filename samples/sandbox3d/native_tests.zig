@@ -54,7 +54,6 @@ fn proof(consented: bool) !u64 {
     var orrery: Orrery = undefined;
     try orrery.init(gpa, engine.jobs());
     defer orrery.deinit();
-    orrery.populate(&engine.store);
     var native: Native = undefined;
     try native.init(engine, &orrery.world, &content, &walk.world);
     var live = true;
@@ -71,22 +70,22 @@ fn proof(consented: bool) !u64 {
     const library = try engine.os.readFile(gpa, options.orbiter_library, 16 * 1024 * 1024);
     defer gpa.free(library);
     try engine.os.writeFile(destination, library);
-    const entry: mod.Entry = .{ .id = Native.orbiter_id, .name = "orbiter:content", .base_dir = root, .file = "orbiter.fpk", .root = "orbiter", .version = 1, .abi = .{ .min = 6, .max = 6 }, .native = "orbiter" };
+    const entry: mod.Entry = .{ .id = Native.orbiter_id, .name = "orbiter:content", .base_dir = root, .file = "orbiter.fpk", .root = "orbiter", .version = 2, .abi = .{ .min = 9, .max = 9 }, .native = "orbiter" };
     var diags: data.Diagnostics = .init(gpa, .default);
     defer diags.deinit(gpa);
     const consent = try Consent.parse(if (consented) "orbiter:content" else null);
     // Consent alone is never selection. No entry supplied means no library opened.
     try native.load(&.{}, consent, &diags);
-    try testing.expect(native.canLoadWorld());
     try testing.expectEqual(@as(usize, 0), native.loader.loaded.items.len);
-    const baseline_entities = orrery.world.entityCount();
     const baseline_bodies = walk.world.bodies.count();
     const baseline_systems = orrery.world.systemCount();
     try native.load(&.{entry}, consent, &diags);
+    // After the native load, as the sample does it: a mod's types come before any entity.
+    orrery.populate(&engine.store);
+    const baseline_entities = orrery.world.entityCount();
     try testing.expectEqual(@as(usize, 0), diags.items.items.len);
     try testing.expect(engine.store.lookup(.fromString("orbiter:models.orbiter")) != null);
     if (!consented) {
-        try testing.expect(native.canLoadWorld());
         try testing.expectEqual(@as(usize, 0), native.loader.loaded.items.len);
         try testing.expectEqual(@as(u32, 0), native.instances.instances.count());
         try testing.expectEqual(@as(u32, 0), native.instances.lights.count());
@@ -95,9 +94,11 @@ fn proof(consented: bool) !u64 {
         return 0;
     }
     try testing.expect(native.orbiter_owner != null);
-    try testing.expect(!native.canLoadWorld());
     try testing.expectEqual(@as(u32, 1), native.instances.instances.count());
     try testing.expectEqual(@as(u32, 1), native.instances.lights.count());
+    // The pair is made on the orbiter's first tick, not at its init (`saves.md`, Step 6).
+    try testing.expectEqual(baseline_entities, orrery.world.entityCount());
+    orrery.step(.{ .tick = 0, .delta = engine.step_delta });
     try testing.expectEqual(baseline_entities + 2, orrery.world.entityCount());
     try testing.expectEqual(baseline_systems + 1, orrery.world.systemCount());
     const solid = walk.world.body(native.body().?).?;
@@ -174,4 +175,191 @@ test "native3d: real C99 orbiter moves, submits lit, blocks player, replays and 
     const first = try proof(true);
     try testing.expect(first != 0);
     try testing.expectEqual(first, try proof(true));
+}
+
+// -- the orbiter's save (`saves.md` §1, M47 Step 6) ----------------------------------------
+
+/// One run of the sample's world, as `main` builds it: the packages, the walk world the orbiter
+/// stands its body in, the orrery and the native host, the orbiter loaded or not, and the
+/// orrery populated after it, so the orbiter's component type comes before any entity.
+const Session = struct {
+    gpa: std.mem.Allocator,
+    engine: *app.Engine,
+    renderer: render3d.Renderer,
+    content: render3d.Content,
+    walk: Walk,
+    orrery: Orrery,
+    native: Native,
+    scratch: std.testing.TmpDir,
+
+    fn init(self: *Session, orbiter: bool) !void {
+        const gpa = testing.allocator;
+        const all = [_]app.ContentPackage{
+            .{ .base_dir = std.fs.path.dirname(options.core_package).?, .file = std.fs.path.basename(options.core_package), .root = "core-assets" },
+            .{ .base_dir = std.fs.path.dirname(options.package).?, .file = std.fs.path.basename(options.package), .root = "sandbox3d-assets" },
+            .{ .base_dir = std.fs.path.dirname(options.orbiter_package).?, .file = std.fs.path.basename(options.orbiter_package), .root = "orbiter-assets" },
+        };
+        self.gpa = gpa;
+        self.engine = try app.Engine.init(gpa, .{ .headless = true, .workers = 0, .content_dir = options.generated, .content = all[0..if (orbiter) 3 else 2] });
+        errdefer self.engine.deinit();
+        if (orbiter) try self.engine.assets.mount(gpa, self.engine.store.findPackage(Native.orbiter_id).?, options.orbiter_generated);
+        try self.engine.assets.registerLoader(gpa, asset.collisionMeshLoader());
+        self.renderer = try render3d.Renderer.init(gpa, self.engine.gpu, .{ .cull = false });
+        self.content = render3d.Content.init(gpa, &self.renderer, &self.engine.assets, .default);
+        self.walk = Walk.init(gpa);
+        self.walk.refresh(&self.engine.store, &self.engine.assets, self.engine.step_delta.toSecondsF32());
+        try self.orrery.init(gpa, self.engine.jobs());
+        try self.native.init(self.engine, &self.orrery.world, &self.content, &self.walk.world);
+        self.scratch = testing.tmpDir(.{});
+        if (orbiter) {
+            const root = try self.scratch.dir.realPathFileAlloc(std.testing.io, ".", gpa);
+            defer gpa.free(root);
+            try self.scratch.dir.createDir(std.testing.io, "orbiter", .default_dir);
+            const name = try abi.libraryFileNameAlloc(gpa, "orbiter");
+            defer gpa.free(name);
+            const destination = try platform.os.joinPath(gpa, &.{ root, "orbiter", name });
+            defer gpa.free(destination);
+            const library = try self.engine.os.readFile(gpa, options.orbiter_library, 16 * 1024 * 1024);
+            defer gpa.free(library);
+            try self.engine.os.writeFile(destination, library);
+            const entry: mod.Entry = .{ .id = Native.orbiter_id, .name = "orbiter:content", .base_dir = root, .file = "orbiter.fpk", .root = "orbiter", .version = 2, .abi = .{ .min = 9, .max = 9 }, .native = "orbiter" };
+            var diags: data.Diagnostics = .init(gpa, .default);
+            defer diags.deinit(gpa);
+            try self.native.load(&.{entry}, try Consent.parse("orbiter:content"), &diags);
+            try testing.expect(self.native.orbiter_owner != null);
+        }
+        self.orrery.populate(&self.engine.store);
+    }
+
+    fn deinit(self: *Session) void {
+        self.native.deinit();
+        self.orrery.deinit();
+        self.walk.deinit(&self.engine.assets);
+        self.content.deinit();
+        self.renderer.deinit();
+        self.scratch.cleanup();
+        self.engine.deinit();
+    }
+
+    fn step(self: *Session, ticks: u64) void {
+        for (0..ticks) |i| self.orrery.step(.{ .tick = i, .delta = self.engine.step_delta });
+    }
+
+    fn save(self: *Session) !std.ArrayList(u8) {
+        var arena: std.heap.ArenaAllocator = .init(self.gpa);
+        defer arena.deinit();
+        var out: std.ArrayList(u8) = .empty;
+        errdefer out.deinit(self.gpa);
+        _ = try self.orrery.saveWith(try self.native.extras(arena.allocator(), self.engine), &out);
+        return out;
+    }
+
+    const Loaded = struct { report: *const @import("scene").PackageReport, restored: @import("scene").storage.Restored };
+
+    fn load(self: *Session, bytes: []const u8) !Loaded {
+        var saved: @import("scene").save.Saved = .init(self.gpa);
+        defer saved.deinit();
+        _ = self.orrery.load(bytes, &saved) orelse return error.SaveRefused;
+        const after = try self.native.loaded(self.engine, &saved);
+        return .{ .report = after.report, .restored = after.restored };
+    }
+
+    /// The orbiter's `orbiter:spin` on its parent: `turns` and `spun`, by the struct's layout.
+    fn spin(self: *Session) ?struct { turns: i64, spun: u32 } {
+        const t = self.orrery.world.findComponent(.fromStringUnchecked("orbiter:spin")) orelse return null;
+        var it = self.orrery.world.liveEntities();
+        while (it.next()) |e| {
+            const bytes = self.orrery.world.readComponent(e, t) orelse continue;
+            return .{ .turns = std.mem.readInt(i64, bytes[0..8], .little), .spun = std.mem.readInt(u32, bytes[8..12], .little) };
+        }
+        return null;
+    }
+};
+
+test "native3d: the orbiter's turn and storage survive a fresh session, and re-save byte for byte" {
+    if (comptime !options.available) return error.SkipZigTest;
+    var first: Session = undefined;
+    try first.init(true);
+    defer first.deinit();
+    first.step(40);
+    const turned = first.spin().?;
+    try testing.expect(turned.turns > 30);
+    var bytes = try first.save();
+    defer bytes.deinit(testing.allocator);
+
+    var second: Session = undefined;
+    try second.init(true);
+    defer second.deinit();
+    second.step(3);
+    const after = try second.load(bytes.items);
+    try testing.expect(after.report.same());
+    try testing.expectEqual(@as(u32, 1), after.restored.filled);
+    try testing.expectEqual(turned.turns, second.spin().?.turns);
+    var again = try second.save();
+    defer again.deinit(testing.allocator);
+    try testing.expectEqualSlices(u8, bytes.items, again.items);
+    // And it goes on from there, through the handles its storage kept.
+    second.step(10);
+    try testing.expectEqual(turned.turns + 10, second.spin().?.turns);
+}
+
+test "native3d: without the orbiter, its save reports it missing, loads the rest and keeps its storage" {
+    if (comptime !options.available) return error.SkipZigTest;
+    var first: Session = undefined;
+    try first.init(true);
+    defer first.deinit();
+    first.step(20);
+    var bytes = try first.save();
+    defer bytes.deinit(testing.allocator);
+
+    var bare: Session = undefined;
+    try bare.init(false);
+    defer bare.deinit();
+    const after = try bare.load(bytes.items);
+    try testing.expect(after.report.known);
+    try testing.expectEqual(@as(usize, 1), after.report.missing.len);
+    const missing = after.report.missing[0];
+    try testing.expect(missing.package.id.eql(Native.orbiter_id));
+    try testing.expectEqual(@as(u32, 2), missing.package.version);
+    try testing.expectEqual(@as(u32, 1), missing.types);
+    try testing.expectEqual(@as(u32, 1), missing.components);
+    try testing.expectEqual(@as(u32, 1), after.restored.kept);
+    try testing.expectEqual(first.orrery.world.entityCount(), bare.orrery.world.entityCount());
+
+    // Saved again without it, the orbiter's storage goes with the save, its package listed as
+    // not loaded, and the orbiter finds it there when it comes back.
+    var carried = try bare.save();
+    defer carried.deinit(testing.allocator);
+    var back: Session = undefined;
+    try back.init(true);
+    defer back.deinit();
+    const returned = try back.load(carried.items);
+    try testing.expectEqual(@as(u32, 1), returned.restored.filled);
+    try testing.expectEqual(@as(usize, 1), returned.report.added.len);
+    // Its pair is there; its turn was dropped by the save made without it, and comes back
+    // from the start on its next tick.
+    try testing.expect(back.spin() == null);
+    back.step(1);
+    try testing.expectEqual(@as(i64, 1), back.spin().?.turns);
+}
+
+test "native3d: a save from the orbiter's first component version migrates through its converter" {
+    if (comptime !options.available) return error.SkipZigTest;
+    // Written by the sample with the orbiter at package version 1, whose `orbiter:spin` held
+    // only `turn` (`saves.md`, Step 6's resolution). Its pair had turned 35 ticks.
+    const v1 = @embedFile("testdata/saves/orbiter_v1.fsav");
+    var s: Session = undefined;
+    try s.init(true);
+    defer s.deinit();
+    s.step(2);
+    const after = try s.load(v1);
+    try testing.expectEqual(@as(usize, 1), after.report.changed.len);
+    try testing.expectEqual(@as(u32, 1), after.report.changed[0].saved_version);
+    try testing.expectEqual(@as(u32, 2), after.report.changed[0].package.version);
+    try testing.expectEqual(@as(u32, 1), after.restored.filled);
+    const spun = s.spin().?;
+    try testing.expectEqual(@as(i64, 35), spun.turns);
+    try testing.expectEqual(@as(u32, 0), spun.spun);
+    s.step(5);
+    try testing.expectEqual(@as(i64, 40), s.spin().?.turns);
 }

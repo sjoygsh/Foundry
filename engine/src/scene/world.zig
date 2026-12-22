@@ -918,6 +918,13 @@ pub const World = struct {
         return save_mod.readWith(self, self.gpa, bytes, limits, saved);
     }
 
+    /// `loadWith` over a world that has had entities: validated whole first, then every
+    /// entity destroyed and the save's put in their place, types and systems kept. See
+    /// `save.readOver`.
+    pub fn loadOver(self: *World, bytes: []const u8, limits: data.Limits, saved: ?*save_mod.Saved) save_mod.ReadError!save_mod.Summary {
+        return save_mod.readOver(self, self.gpa, bytes, limits, saved);
+    }
+
     pub fn queryOf(self: *World, comptime types: anytype) query_mod.TypedQuery(types) {
         var handles: [types.len]ComponentType = undefined;
         inline for (types, 0..) |Component, i| {

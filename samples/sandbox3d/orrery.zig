@@ -168,27 +168,30 @@ pub const Orrery = struct {
     /// The world as an `.fsav`, with the poses it carries propagated first, so the hash
     /// logged beside it is of exactly what was saved.
     pub fn save(self: *Orrery, out: *std.ArrayList(u8)) !u64 {
+        return self.saveWith(.{}, out);
+    }
+
+    /// `save`, with the package set and each package's storage the host gives
+    /// (`saves.md` §3).
+    pub fn saveWith(self: *Orrery, extras: scene.save.Extras, out: *std.ArrayList(u8)) !u64 {
         self.settle();
-        try self.world.save(out);
+        try self.world.saveWith(extras, out);
         return self.poseHash();
     }
 
-    /// Replaces the world with a save's. A save this build cannot read leaves a freshly
-    /// populated orrery rather than an empty table, and says so. Returns the loaded poses'
-    /// hash, or null if the save was refused.
-    pub fn load(self: *Orrery, bytes: []const u8, store: *const data.Store) ?u64 {
-        self.deinit();
-        self.build() catch |err| {
-            // Nothing is left to draw from; the process has no world at all.
-            log.err("the world could not be rebuilt ({t})", .{err});
-            @panic("sandbox3d: no world");
-        };
-        const summary = self.world.load(bytes, .default) catch |err| {
-            log.warn("the save was refused ({t}); a fresh orrery instead", .{err});
-            self.deinit();
-            self.build() catch @panic("sandbox3d: no world");
-            self.roles = @splat(null);
-            self.populate(store);
+    /// Replaces the world's entities with a save's, keeping every registered type and system,
+    /// a native mod's among them (`saves.md`, Step 6's resolution). A save this build cannot
+    /// read is refused whole and leaves the world as it was, and says so. Returns the loaded
+    /// poses' hash, or null if the save was refused. `saved`, when given, receives what the
+    /// save carried besides the world.
+    pub fn load(self: *Orrery, bytes: []const u8, saved: ?*scene.save.Saved) ?u64 {
+        const summary = self.world.loadOver(bytes, .default, saved) catch |err| {
+            if (err == error.OutOfMemory) {
+                // The second pass ran out partway: what is left is not a world to go on with.
+                log.err("the save ran out of memory partway through ({t})", .{err});
+                @panic("sandbox3d: no world");
+            }
+            log.warn("the save was refused ({t}); the world is as it was", .{err});
             return null;
         };
         self.settle();
@@ -196,12 +199,16 @@ pub const Orrery = struct {
         // again. One that is not live, or has no pose, is not the object its key moves.
         for (&self.roles, 0..) |*slot, i| {
             const e = slot.* orelse continue;
-            if (!self.world.hasComponent(e, self.types.transform)) {
+            if (!self.world.contains(e) or !self.world.hasComponent(e, self.types.transform)) {
                 log.warn("the save has no {t}; its key does nothing until the next start", .{@as(Role, @enumFromInt(i))});
                 slot.* = null;
             }
         }
         log.info("loaded {d} entities and {d} components", .{ summary.entities, summary.components });
+        if (summary.skipped_types != 0 or summary.migrated_types != 0 or summary.unmigrated_types != 0)
+            log.info("the save's component types: {d} migrated, {d} skipped, {d} with no way across", .{
+                summary.migrated_types, summary.skipped_types, summary.unmigrated_types,
+            });
         return self.poseHash();
     }
 
@@ -359,9 +366,7 @@ test "a saved orrery loads back to the same poses, and F6 and F7 keep their prom
     for (11..41) |i| o.step(tickAt(i));
     try testing.expect(o.poseHash() != saved);
 
-    var store: data.Store = .init(testing.allocator, .default);
-    defer store.deinit(testing.allocator);
-    try testing.expectEqual(@as(?u64, saved), o.load(bytes.items, &store));
+    try testing.expectEqual(@as(?u64, saved), o.load(bytes.items, null));
     try testing.expect(o.role(.moon) != null);
 
     // F6: the moon changes parent and does not jump; twice brings it back to the rider.
@@ -379,17 +384,18 @@ test "a saved orrery loads back to the same poses, and F6 and F7 keep their prom
     try testing.expect(hierarchy.parentOf(&o.world, o.role(.sheared).?).?.eql(o.role(.frame).?));
 }
 
-test "a save this build cannot read leaves an orrery, not an empty table" {
+test "a save this build cannot read leaves the orrery as it was" {
     const o = try testOrrery();
     defer testing.allocator.destroy(o);
     defer o.deinit();
     try handBuilt(o);
-    var store: data.Store = .init(testing.allocator, .default);
-    defer store.deinit(testing.allocator);
-    try testing.expectEqual(@as(?u64, null), o.load("not a save", &store));
-    // The store has no templates, so the fresh orrery is empty, but it is a world.
-    try testing.expectEqual(@as(u32, 0), o.world.entityCount());
-    try testing.expect(hierarchy.enabled(&o.world));
+    for (1..11) |i| o.step(tickAt(i));
+    const before = o.poseHash();
+    const count = o.world.entityCount();
+    try testing.expectEqual(@as(?u64, null), o.load("not a save", null));
+    try testing.expectEqual(count, o.world.entityCount());
+    try testing.expectEqual(before, o.poseHash());
+    try testing.expect(o.role(.moon) != null);
 }
 
 test "a spin with no axis, or a rate that is not a number, leaves the entity still" {
