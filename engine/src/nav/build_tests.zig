@@ -269,6 +269,38 @@ test "a full executor refuses the start and frees what it copied" {
     first.deinit();
 }
 
+test "a prepared build is begun once there is room, and finished here when nobody began it" {
+    const gpa = testing.allocator;
+    var manual = try core.tasks.Manual.init(gpa, 1);
+    defer manual.deinit();
+    var scene: scenes.Scene = .{};
+    scene.floor(.init(0, 0, 0), .init(3, 0, 3), false);
+    var builds: [4]task.Build = undefined;
+    for (&builds) |*b| b.* = try .prepare(gpa, walker, scene.sources(), .{});
+    defer for (&builds) |*b| b.deinit();
+    for (scene.positions[0..scene.position_count]) |*p| p.* = .init(std.math.nan(f32), 0, 0);
+
+    try builds[0].begin(manual.tasks());
+    try builds[0].begin(manual.tasks());
+    try testing.expectEqual(@as(u32, 1), manual.pending());
+    try testing.expectError(error.Full, builds[1].begin(manual.tasks()));
+    // The second has no thread to wait for; the first waits for its own.
+    builds[1].finish(manual.tasks());
+    try testing.expectEqual(@as(u32, 1), manual.pending());
+    builds[0].finish(manual.tasks());
+    try builds[2].begin(manual.tasks());
+    manual.runAll();
+    var hashes: [3]u64 = undefined;
+    for (builds[0..3], &hashes) |*b, *hash| {
+        var m = try b.take().?;
+        defer m.deinit(gpa);
+        hash.* = hashMesh(&m);
+    }
+    try testing.expectEqual([3]u64{ hashes[0], hashes[0], hashes[0] }, hashes);
+    // The last was never begun, and is freed all the same.
+    try testing.expect(!builds[3].ready());
+}
+
 // -- the view ------------------------------------------------------------------------
 
 test "the view writes exactly its count, lifted, premultiplied" {

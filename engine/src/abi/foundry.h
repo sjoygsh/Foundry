@@ -8768,7 +8768,226 @@ typedef struct FoundryPhysics3DReport {
     uint32_t refits;
 } FoundryPhysics3DReport;
 
-/* v9 unchanged followed by 57 calls; version=10, size=sizeof(FoundryApi_v10). */
+/* == Navigation (v10) ================================================================== */
+
+/*
+ * A navigation mesh is the floor an agent may stand on, built from a foundry:nav_mesh recipe's
+ * collision. A crowd is agents walking one. Both are yours alone, seen by nobody else's agents, and
+ * neither is saved: after a load, build again what your restored state still needs.
+ *
+ * **An agent wishes and you move it.** nav_crowd_step says how far each would go this tick; carry
+ * that out with your own body or character, and say where it ended with nav_crowd_place.
+ */
+typedef struct FoundryNavMesh { uint64_t bits; } FoundryNavMesh;
+typedef struct FoundryNavCrowd { uint64_t bits; } FoundryNavCrowd;
+/* One crowd's: passed with the crowd it was added to. */
+typedef struct FoundryNavAgent { uint64_t bits; } FoundryNavAgent;
+
+#define FOUNDRY_NAV_MAX_BOXES 256u
+/* Every area a mesh may have, and floor that no volume marks. */
+#define FOUNDRY_NAV_MAX_AREAS 9u
+
+/* 40 bytes. A closed box standing in the way, or to stand on. Half-sizes above 0. */
+typedef struct FoundryNavBox {
+    FoundryVec3 half_extents;
+    FoundryPose3D pose;
+} FoundryNavBox;
+
+/* 40 bytes. Set `size` before the call. */
+typedef struct FoundryNavMeshState {
+    uint32_t size;
+    /* FOUNDRY_WORK_*. */
+    uint32_t state;
+    /* When it failed: FOUNDRY_ERR_INVALID_ARGUMENT for geometry nothing can be built from, none at
+     * all included, and FOUNDRY_ERR_LIMIT for too much of it. */
+    FoundryResult result;
+    /* What it was built from, your boxes included, and the recipe's that did not load. */
+    uint32_t sources;
+    uint32_t sources_omitted;
+    /* Zero until it succeeds, from here down. */
+    uint32_t polygons;
+    /* Pieces that no floor joins. A link may still. */
+    uint32_t islands;
+    uint32_t links;
+    /* Links left out because an end was on no floor, and regions that could not be shaped. */
+    uint32_t links_unattached;
+    uint32_t regions_skipped;
+} FoundryNavMeshState;
+
+/* How a corner of a path is left: on foot, or by a link. `1u << FOUNDRY_NAV_JUMP` and its like
+ * exclude a kind in FoundryNavFilter. */
+#define FOUNDRY_NAV_WALK 0u
+#define FOUNDRY_NAV_JUMP 1u
+#define FOUNDRY_NAV_DROP 2u
+#define FOUNDRY_NAV_LADDER 3u
+
+/* 16 bytes. */
+typedef struct FoundryNavAreaCost {
+    /* A foundry:nav_area, or zero for floor that no volume marks. */
+    FoundryContentId area;
+    /* Multiplies what the area costs: 1 or more, or 0 to keep out of it. */
+    float scale;
+    uint32_t reserved;
+} FoundryNavAreaCost;
+
+/* 16 bytes: what may be walked. All zeroes is everything, at its own cost. An area this mesh does
+ * not have changes nothing. */
+typedef struct FoundryNavFilter {
+    /* Up to FOUNDRY_NAV_MAX_AREAS, copied. */
+    const FoundryNavAreaCost *areas;
+    uint32_t area_count;
+    uint32_t excluded_links;
+} FoundryNavFilter;
+
+/* 32 bytes. Set `size` before the call. */
+typedef struct FoundryNavLocation {
+    uint32_t size;
+    /* A rebuilt mesh numbers them afresh. */
+    uint32_t polygon;
+    FoundryVec3 point;
+    uint32_t reserved;
+    /* The foundry:nav_area it is in, or zero. */
+    FoundryContentId area;
+} FoundryNavLocation;
+
+/* 56 bytes. */
+typedef struct FoundryNavPathDesc {
+    uint32_t size;
+    FoundryVec3 from;
+    FoundryVec3 to;
+    /* How far from each of them the floor may be, along each axis. */
+    FoundryVec3 extent;
+    FoundryNavFilter filter;
+} FoundryNavPathDesc;
+
+/* 32 bytes. */
+typedef struct FoundryNavCorner {
+    FoundryVec3 point;
+    /* FOUNDRY_NAV_*: how to go on from here. */
+    uint32_t by;
+    /* For a link: where it lands, and how high a jump goes above its higher end. */
+    FoundryVec3 land;
+    float arc;
+} FoundryNavCorner;
+
+/* 28 bytes. Set `size` before the call. */
+typedef struct FoundryNavPath {
+    uint32_t size;
+    /* Corners written, and as many as there are. */
+    uint32_t count;
+    uint32_t total;
+    /* It gets there; an incomplete one ends as near as could be reached. */
+    FoundryBool complete;
+    uint8_t reserved[3];
+    FoundryVec3 end;
+} FoundryNavPath;
+
+/* 24 bytes. Start from foundry_nav_crowd(). */
+typedef struct FoundryNavCrowdDesc {
+    uint32_t size;
+    /* Up to 256, all of which count against your agent limit from now on. */
+    uint32_t max_agents;
+    /* Paths one step may look for, 1 or more; the rest wait their turn. */
+    uint32_t max_searches_per_step;
+    /* Polygons one search may visit, 1 to 65536. */
+    uint32_t max_nodes;
+    /* Steps of barely moving before an agent says it is blocked. */
+    uint32_t blocked_ticks;
+    /* How far ahead agents keep out of each other's way: 0.1 to 60 seconds. */
+    float horizon;
+} FoundryNavCrowdDesc;
+
+static inline FoundryNavCrowdDesc foundry_nav_crowd(void)
+{
+    FoundryNavCrowdDesc d;
+    d.size = (uint32_t)sizeof d;
+    d.max_agents = 16u;
+    d.max_searches_per_step = 8u;
+    d.max_nodes = 4096u;
+    d.blocked_ticks = 60u;
+    d.horizon = 1.5f;
+    return d;
+}
+
+/* 56 bytes. Start from foundry_nav_agent(). Metres and seconds. The recipe's own agent decides
+ * where the floor is; this decides how one walks it and how much room others leave it. */
+typedef struct FoundryNavAgentDesc {
+    uint32_t size;
+    float radius;
+    float height;
+    float speed;
+    float acceleration;
+    /* How near its target it has arrived, 0.01 or more. */
+    float arrival_radius;
+    /* The fewest steps between two searches while its target moves, 1 or more. */
+    uint32_t replan_ticks;
+    /* How far from its target the floor may be, along each axis. */
+    FoundryVec3 target_extent;
+    FoundryNavFilter filter;
+} FoundryNavAgentDesc;
+
+/* Someone 1.8 metres tall, walking. */
+static inline FoundryNavAgentDesc foundry_nav_agent(void)
+{
+    FoundryNavAgentDesc d;
+    d.size = (uint32_t)sizeof d;
+    d.radius = 0.3f;
+    d.height = 1.8f;
+    d.speed = 1.4f;
+    d.acceleration = 8.0f;
+    d.arrival_radius = 0.25f;
+    d.replan_ticks = 15u;
+    d.target_extent.x = d.target_extent.z = 0.5f;
+    d.target_extent.y = 2.0f;
+    d.filter.areas = 0;
+    d.filter.area_count = 0u;
+    d.filter.excluded_links = 0u;
+    return d;
+}
+
+/* No target. */
+#define FOUNDRY_NAV_AGENT_IDLE 0u
+#define FOUNDRY_NAV_AGENT_WALKING 1u
+#define FOUNDRY_NAV_AGENT_ON_LINK 2u
+/* At its target, or as near as could be reached. */
+#define FOUNDRY_NAV_AGENT_ARRIVED 3u
+/* Trying, and barely moving. */
+#define FOUNDRY_NAV_AGENT_BLOCKED 4u
+/* On no floor of this mesh. It asks for nothing until nav_crowd_place finds some. */
+#define FOUNDRY_NAV_AGENT_OFF_MESH 5u
+
+/* 52 bytes. Set `size` before the call. */
+typedef struct FoundryNavWish {
+    uint32_t size;
+    /* FOUNDRY_NAV_AGENT_*. */
+    uint32_t state;
+    /* How far to move this tick. */
+    FoundryVec3 displacement;
+    /* Crossing a jump, a drop or a ladder, through the air: set your body there and do not sweep
+     * it. nav_crowd_place is ignored meanwhile. */
+    FoundryBool on_link;
+    /* Its path gets to its target. */
+    FoundryBool complete;
+    uint8_t reserved[2];
+    /* Its feet, once moved. */
+    FoundryVec3 position;
+    FoundryVec3 velocity;
+    /* How much of a link is crossed, 0 to 1. */
+    float link_t;
+} FoundryNavWish;
+
+/* 48 bytes. Set `size` before the call. */
+typedef struct FoundryNavCrowdReport {
+    uint32_t size;
+    uint32_t agents;
+    /* By FOUNDRY_NAV_AGENT_*. */
+    uint32_t agents_in[6];
+    uint32_t searches_last_step;
+    uint32_t searches_most;
+    uint64_t searches_total;
+} FoundryNavCrowdReport;
+
+/* v9 unchanged followed by 75 calls; version=10, size=sizeof(FoundryApi_v10). */
 typedef struct FoundryApi_v10 {
     /* Always 10, and `sizeof(FoundryApi_v10)` as the host built it. Both are redundant with
      * `get_api`, and both are here for the case the query cannot reach: a crash dump on a
@@ -9899,6 +10118,59 @@ typedef struct FoundryApi_v10 {
     FoundryResult (*physics3d_world_up)(FoundryVec3 *out);
     /* FOUNDRY_ERR_REFUSED in a system: when the game takes the counts is not the simulation's. */
     FoundryResult (*physics3d_report)(FoundryPhysics3DReport *out);
+
+    /* -- Navigation (v10) -------------------------------------------------------------- */
+
+    /* Builds a foundry:nav_mesh, with up to FOUNDRY_NAV_MAX_BOXES boxes of your own beside what it
+     * names. `after_ticks` is as FoundryJobDesc's: 0 for something to look at, or N to have it on
+     * the Nth tick from now, which waits for it if it must. **A crowd walks only on the second
+     * kind.** The recipe's collision loads here, on this thread; the build is another's. A source
+     * that does not load is left out and counted. What is built is the content as it is now: after
+     * a reload, or when a box moves, build another and nav_crowd_set_mesh.
+     * FOUNDRY_ERR_NOT_FOUND for no such record, FOUNDRY_ERR_INVALID_ARGUMENT for another kind or
+     * one that does not read, FOUNDRY_ERR_LIMIT past the mesh limit. FOUNDRY_ERR_REFUSED for one
+     * with a tick in a frame callback. */
+    FoundryResult (*nav_mesh_build)(FoundryMod self, FoundryContentId recipe, const FoundryNavBox *boxes, uint32_t count, uint32_t after_ticks, FoundryNavMesh *out);
+    /* All of these answer FOUNDRY_ERR_REFUSED for another mod's mesh, and for one with
+     * `after_ticks` 0 from a system. The two after this one do so also until it has succeeded. */
+    FoundryResult (*nav_mesh_state)(FoundryNavMesh mesh, FoundryNavMeshState *out);
+    /* The floor nearest `point`, no further than `extent` along each axis. FOUNDRY_ERR_NOT_FOUND
+     * for none. */
+    FoundryResult (*nav_locate)(FoundryNavMesh mesh, FoundryVec3 point, FoundryVec3 extent, FoundryNavLocation *out);
+    /* The corners to walk from `from`, which is not one of them, to `to`, which is the last. Up to
+     * `capacity` are written; `total` says how many there are. FOUNDRY_ERR_NOT_FOUND when either
+     * end is on no floor. One that cannot get there is FOUNDRY_OK, with `complete` 0. */
+    FoundryResult (*nav_path)(FoundryNavMesh mesh, const FoundryNavPathDesc *desc, FoundryNavCorner *corners, uint32_t capacity, FoundryNavPath *out);
+    /* FOUNDRY_ERR_REFUSED while a crowd walks on it. One still building counts against your limit
+     * until its tick. */
+    FoundryResult (*nav_mesh_destroy)(FoundryNavMesh mesh);
+
+    /* Every nav_crowd_ call but `_wish` and `_report` is FOUNDRY_ERR_REFUSED in a frame callback,
+     * and all are for another mod's crowd. FOUNDRY_ERR_LIMIT past the crowd limit, or the agent
+     * limit, where a crowd counts as its `max_agents`. */
+    FoundryResult (*nav_crowd_create)(FoundryMod self, FoundryNavMesh mesh, const FoundryNavCrowdDesc *desc, FoundryNavCrowd *out);
+    FoundryResult (*nav_crowd_destroy)(FoundryNavCrowd crowd);
+    /* Every agent finds its place on the new mesh and its way again, a few a step. One crossing a
+     * link lands first. */
+    FoundryResult (*nav_crowd_set_mesh)(FoundryNavCrowd crowd, FoundryNavMesh mesh);
+    /* One with no target stands still, and the others walk around it: add the player like this and
+     * nav_crowd_place it each tick. FOUNDRY_ERR_LIMIT when the crowd is full. */
+    FoundryResult (*nav_crowd_add)(FoundryNavCrowd crowd, const FoundryNavAgentDesc *desc, FoundryVec3 feet, FoundryNavAgent *out);
+    FoundryResult (*nav_crowd_remove)(FoundryNavCrowd crowd, FoundryNavAgent agent);
+    /* From the next step. Set it as often as you like. */
+    FoundryResult (*nav_crowd_set_target)(FoundryNavCrowd crowd, FoundryNavAgent agent, FoundryVec3 point);
+    FoundryResult (*nav_crowd_clear_target)(FoundryNavCrowd crowd, FoundryNavAgent agent);
+    FoundryResult (*nav_crowd_set_speed)(FoundryNavCrowd crowd, FoundryNavAgent agent, float speed);
+    /* As FoundryNavAreaCost. Kept for whatever mesh the crowd walks on. FOUNDRY_ERR_NOT_FOUND for
+     * an area nothing declares, FOUNDRY_ERR_LIMIT past FOUNDRY_NAV_MAX_AREAS of them. */
+    FoundryResult (*nav_crowd_set_area_cost)(FoundryNavCrowd crowd, FoundryNavAgent agent, FoundryContentId area, float scale);
+    /* One tick, of at most a second: from your own system, with its own step. */
+    FoundryResult (*nav_crowd_step)(FoundryNavCrowd crowd, float dt);
+    FoundryResult (*nav_crowd_wish)(FoundryNavCrowd crowd, FoundryNavAgent agent, FoundryNavWish *out);
+    /* Where its body's feet ended up. Leave it out for an agent with no body: a step has already
+     * moved it. */
+    FoundryResult (*nav_crowd_place)(FoundryNavCrowd crowd, FoundryNavAgent agent, FoundryVec3 feet);
+    FoundryResult (*nav_crowd_report)(FoundryNavCrowd crowd, FoundryNavCrowdReport *out);
 } FoundryApi_v10;
 
 

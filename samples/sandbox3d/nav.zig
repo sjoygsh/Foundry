@@ -2,10 +2,9 @@
 //! and the course's collision and every prop's, at load and again at each reload, on the
 //! background pool; drawn when N is pressed.
 //!
-//! **The glue the design leaves to a game** (§7): read `sandbox3d:nav.walker`, check each source
-//! is a loaded `foundry:collision_mesh`, add each prop's collision at its position and yaw, and
-//! start a `nav.Build`. A source that will not load is said and left out, as the walk's
-//! collision is. `plinth` reaches navigation through its prop, and `stout` through the record.
+//! **What is the sandbox's own** (§7): `app.NavRecipe` reads `sandbox3d:nav.walker` and loads its
+//! sources, and this adds each prop's collision at its position and yaw, and starts the build.
+//! `plinth` reaches navigation through its prop, and `stout` through the record.
 //!
 //! **Arrival is not adoption** (ADR-0061's decision 4): `pump` makes the last mesh that arrived the
 //! one drawn, and offers it to the crowd through `takeAdoption`, which the frame hands over before
@@ -13,6 +12,7 @@
 //! a reload or a sliding crate during one waits and is read as it is by then.
 
 const std = @import("std");
+const app = @import("app");
 const core = @import("core");
 const data = @import("data");
 const asset = @import("asset");
@@ -28,88 +28,22 @@ const log = core.log.scoped(.sandbox3d);
 pub const recipe_id = core.ContentId.fromString("sandbox3d:nav.walker");
 pub const material_id = core.ContentId.fromString("sandbox3d:materials.navigation");
 
-/// The recipe as `nav` takes it, field for field.
-pub fn configOf(s: *const asset.nav_mesh.Settings) nav.Config {
-    var out: nav.Config = undefined;
-    inline for (std.meta.fields(nav.Config)) |f| @field(out, f.name) = @field(s, f.name);
-    return out;
-}
-
-/// A recipe's volumes and links as `nav` takes them.
-pub const Features = struct {
-    costs: [nav.max_areas]f32 = undefined,
-    cost_count: usize = 0,
-    volumes: [nav.max_volumes]nav.Volume = undefined,
-    volume_count: usize = 0,
-    links: [nav.max_links]nav.LinkInput = undefined,
-    link_count: usize = 0,
-
-    pub fn read(self: *Features, settings: *const asset.nav_mesh.Settings, store: *const data.Store) !void {
-        self.cost_count = try asset.nav_mesh.resolveAreas(settings, store, self.costs[0..nav.max_areas]);
-        var ids: [asset.nav_mesh.max_areas]core.ContentId = undefined;
-        const areas = settings.areas(&ids);
-        for (settings.volumes(), self.volumes[0..settings.volumes().len]) |v, *out| {
-            var at: u8 = 0;
-            for (areas, 1..) |id, i| {
-                if (id.eql(v.area)) at = @intCast(i);
-            }
-            out.* = .{ .area = at, .min = v.min, .max = v.max };
-        }
-        self.volume_count = settings.volumes().len;
-        for (settings.links(), self.links[0..settings.links().len]) |l, *out| {
-            out.* = .{ .kind = @enumFromInt(@intFromEnum(l.kind)), .from = l.from, .to = l.to, .two_way = l.two_way, .cost = l.cost, .snap = l.snap, .arc = l.arc };
-        }
-        self.link_count = settings.links().len;
-    }
-
-    pub fn view(self: *const Features) nav.Features {
-        if (self.volume_count == 0) return .{ .links = self.links[0..self.link_count] };
-        return .{ .costs = self.costs[0..self.cost_count], .volumes = self.volumes[0..self.volume_count], .links = self.links[0..self.link_count] };
-    }
-};
-
-/// The recipe's sources and every prop's collision, as `nav.Source`s borrowing loaded assets.
-/// `held` receives each asset handle acquired here, for the caller to release once the build has
-/// copied them.
-pub fn gather(gpa: Allocator, store: *const data.Store, assets: *asset.Registry, props: *const Props, out: *std.ArrayList(nav.Source), held: *std.ArrayList(asset.AssetHandle), features: *Features) !nav.Config {
-    const record = store.lookup(recipe_id) orelse return error.MissingRecipe;
-    if (!record.schema.id.eql(asset.nav_mesh.nav_mesh.id)) return error.WrongKind;
-    const settings = asset.nav_mesh.decode(record.fields) catch |err| {
-        log.warn("{f}: navigation mesh {s}", .{ recipe_id, asset.nav_mesh.describe(err) });
-        return error.InvalidRecipe;
-    };
-    asset.nav_mesh.checkSources(&settings, store, asset.schemas.collision_mesh.id) catch |err| {
-        log.warn("{f}: navigation mesh {s}", .{ recipe_id, asset.nav_mesh.describe(err) });
-        return error.InvalidRecipe;
-    };
-    features.read(&settings, store) catch |err| {
-        log.warn("{f}: navigation mesh {s}", .{ recipe_id, if (@as(anyerror, err) == error.OutOfMemory) "ran out of memory" else asset.nav_mesh.describe(@errorCast(err)) });
-        return error.InvalidRecipe;
-    };
-    for (settings.sources()) |id| {
-        const handle = assets.acquire(gpa, id) catch |err| {
-            log.warn("navigation source {f} omitted ({t})", .{ id, err });
-            continue;
-        };
-        try held.append(gpa, handle);
-        const product = assets.getIfLoader(handle, asset.collisionMeshLoader()) orelse {
-            log.warn("navigation source {f} omitted (not collision)", .{id});
-            continue;
-        };
-        const geometry = asset.collision_mesh.fromPayload(product.payload);
-        try out.append(gpa, .{ .positions = geometry.positions, .indices = geometry.indices });
-    }
+/// The recipe with every prop's collision after its own sources, borrowing loaded assets. The
+/// caller frees it once the build has copied them.
+pub fn gather(gpa: Allocator, store: *const data.Store, assets: *asset.Registry, props: *const Props) !app.NavRecipe {
+    var recipe: app.NavRecipe = try .read(gpa, store, assets, recipe_id);
+    errdefer recipe.deinit(gpa, assets);
     for (props.entries[0..props.len]) |*entry| {
         if (entry.asset_handle.isNone()) continue;
         const product = assets.getIfLoader(entry.asset_handle, asset.collisionMeshLoader()) orelse continue;
         const geometry = asset.collision_mesh.fromPayload(product.payload);
-        try out.append(gpa, .{
+        try recipe.append(gpa, .{
             .positions = geometry.positions,
             .indices = geometry.indices,
             .pose = .{ .position = entry.settings.position, .rotation = entry.settings.rotation() },
         });
     }
-    return configOf(&settings);
+    return recipe;
 }
 
 /// A running obstacle, as a box at a place.
@@ -175,31 +109,24 @@ pub const Navigation = struct {
             self.meshes.dirty = false;
             return;
         }
-        var sources: std.ArrayList(nav.Source) = .empty;
-        defer sources.deinit(self.gpa);
-        var held: std.ArrayList(asset.AssetHandle) = .empty;
-        defer {
-            for (held.items) |h| assets.release(h);
-            held.deinit(self.gpa);
-        }
-        var features: Features = .{};
-        const config = gather(self.gpa, store, assets, props, &sources, &held, &features) catch |err| {
+        var recipe = gather(self.gpa, store, assets, props) catch |err| {
             self.meshes.dirty = false;
             log.warn("navigation: no build ({t}); {s}", .{ err, if (self.mesh() != null) "keeping the last mesh" else "no mesh" });
             return;
         };
+        defer recipe.deinit(self.gpa, assets);
         var box: nav.BoxGeometry = undefined;
-        if (obstacle) |o| sources.append(self.gpa, nav.boxSource(o.half_extents, .{ .position = o.position, .rotation = .identity }, &box)) catch |err| {
+        if (obstacle) |o| recipe.append(self.gpa, nav.boxSource(o.half_extents, .{ .position = o.position, .rotation = .identity }, &box)) catch |err| {
             log.warn("navigation: the obstacle is left out ({t})", .{err});
         };
-        self.meshes.start(tasks, config, sources.items, features.view()) catch |err| {
+        self.meshes.start(tasks, recipe.config, recipe.sources.items, recipe.features()) catch |err| {
             log.warn("navigation: the build did not start ({t})", .{err});
             return;
         };
         self.requests += 1;
         self.requested_ns = now_ns;
         self.window.start(frame, .background);
-        log.info("navigation: building from {d} sources ({t} executor)", .{ sources.items.len, if (tasks.vtable == core.tasks.immediate.vtable) @as(enum { immediate, pool }, .immediate) else .pool });
+        log.info("navigation: building from {d} sources ({t} executor)", .{ recipe.sources.items.len, if (tasks.vtable == core.tasks.immediate.vtable) @as(enum { immediate, pool }, .immediate) else .pool });
     }
 
     /// What `request` cost the main thread, said by the caller, who has the clock.

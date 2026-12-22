@@ -34,6 +34,8 @@ const effects_calls = @import("calls_effects.zig");
 const effects_types = @import("effects_types.zig");
 const body_calls = @import("calls_bodies.zig");
 const body_types = @import("body_types.zig");
+const nav_calls = @import("calls_nav.zig");
+const nav_types = @import("nav_types.zig");
 const mod_calls = @import("calls_mods.zig");
 const net_calls = @import("calls_net.zig");
 const net_types = @import("net_types.zig");
@@ -803,6 +805,24 @@ const Api_v10_tail = extern struct {
     physics3d_contacts: *const fn (?*const d3.Shape3D, ?*const d3.Pose3D, ?*const d3.Filter3D, ?[*]body_types.Contact, u32, ?*u32, ?*u32) callconv(.c) Result,
     physics3d_world_up: *const fn (?*d3.Vec3) callconv(.c) Result,
     physics3d_report: *const fn (?*body_types.Report) callconv(.c) Result,
+    nav_mesh_build: *const fn (Mod, ContentId, ?[*]const nav_types.Box, u32, u32, ?*nav_types.Mesh) callconv(.c) Result,
+    nav_mesh_state: *const fn (nav_types.Mesh, ?*nav_types.MeshState) callconv(.c) Result,
+    nav_locate: *const fn (nav_types.Mesh, d3.Vec3, d3.Vec3, ?*nav_types.Location) callconv(.c) Result,
+    nav_path: *const fn (nav_types.Mesh, ?*const nav_types.PathDesc, ?[*]nav_types.Corner, u32, ?*nav_types.Path) callconv(.c) Result,
+    nav_mesh_destroy: *const fn (nav_types.Mesh) callconv(.c) Result,
+    nav_crowd_create: *const fn (Mod, nav_types.Mesh, ?*const nav_types.CrowdDesc, ?*nav_types.Crowd) callconv(.c) Result,
+    nav_crowd_destroy: *const fn (nav_types.Crowd) callconv(.c) Result,
+    nav_crowd_set_mesh: *const fn (nav_types.Crowd, nav_types.Mesh) callconv(.c) Result,
+    nav_crowd_add: *const fn (nav_types.Crowd, ?*const nav_types.AgentDesc, d3.Vec3, ?*nav_types.Agent) callconv(.c) Result,
+    nav_crowd_remove: *const fn (nav_types.Crowd, nav_types.Agent) callconv(.c) Result,
+    nav_crowd_set_target: *const fn (nav_types.Crowd, nav_types.Agent, d3.Vec3) callconv(.c) Result,
+    nav_crowd_clear_target: *const fn (nav_types.Crowd, nav_types.Agent) callconv(.c) Result,
+    nav_crowd_set_speed: *const fn (nav_types.Crowd, nav_types.Agent, f32) callconv(.c) Result,
+    nav_crowd_set_area_cost: *const fn (nav_types.Crowd, nav_types.Agent, ContentId, f32) callconv(.c) Result,
+    nav_crowd_step: *const fn (nav_types.Crowd, f32) callconv(.c) Result,
+    nav_crowd_wish: *const fn (nav_types.Crowd, nav_types.Agent, ?*nav_types.Wish) callconv(.c) Result,
+    nav_crowd_place: *const fn (nav_types.Crowd, nav_types.Agent, d3.Vec3) callconv(.c) Result,
+    nav_crowd_report: *const fn (nav_types.Crowd, ?*nav_types.CrowdReport) callconv(.c) Result,
 };
 const api_v9_fields = @typeInfo(Api_v9).@"struct".fields;
 const api_v10_tail_fields = @typeInfo(Api_v10_tail).@"struct".fields;
@@ -850,6 +870,7 @@ pub fn TableOf(comptime H: type) type {
     const geometry = geometry_calls.Of(H);
     const effects = effects_calls.Of(H);
     const bodies = body_calls.Of(H);
+    const navs = nav_calls.Of(H);
 
     return struct {
         pub const v1: Api_v1 = .{
@@ -1261,6 +1282,24 @@ pub fn TableOf(comptime H: type) type {
             .physics3d_contacts = bodies.physics3dContacts,
             .physics3d_world_up = bodies.physics3dWorldUp,
             .physics3d_report = bodies.physics3dReport,
+            .nav_mesh_build = navs.navMeshBuild,
+            .nav_mesh_state = navs.navMeshState,
+            .nav_locate = navs.navLocate,
+            .nav_path = navs.navPath,
+            .nav_mesh_destroy = navs.navMeshDestroy,
+            .nav_crowd_create = navs.navCrowdCreate,
+            .nav_crowd_destroy = navs.navCrowdDestroy,
+            .nav_crowd_set_mesh = navs.navCrowdSetMesh,
+            .nav_crowd_add = navs.navCrowdAdd,
+            .nav_crowd_remove = navs.navCrowdRemove,
+            .nav_crowd_set_target = navs.navCrowdSetTarget,
+            .nav_crowd_clear_target = navs.navCrowdClearTarget,
+            .nav_crowd_set_speed = navs.navCrowdSetSpeed,
+            .nav_crowd_set_area_cost = navs.navCrowdSetAreaCost,
+            .nav_crowd_step = navs.navCrowdStep,
+            .nav_crowd_wish = navs.navCrowdWish,
+            .nav_crowd_place = navs.navCrowdPlace,
+            .nav_crowd_report = navs.navCrowdReport,
         });
 
         pub fn getApi(version: u32) callconv(.c) ?*const anyopaque {

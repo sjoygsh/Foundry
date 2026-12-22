@@ -425,6 +425,9 @@ This glue is in the samples, not the engine, in M32. It is small, it differs per
 props, which records), and M33 is where a game first needs navigation as an engine-owned
 service (agents moved each tick). M33's design decides whether that service carries the glue.
 
+**Since M48 (2026-12-23) the glue is `app.NavRecipe`** (ADR-0109), because mods build by it too. Both samples
+use it, and `sandbox3d` still adds its props itself. Their meshes are the same to the byte.
+
 ## 8. The debug view (`nav`)
 
 `nav.debugView(mesh, out)` writes the detail triangles as positions and premultiplied

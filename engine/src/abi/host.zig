@@ -44,6 +44,7 @@ const public3d = @import("public3d_types.zig");
 const author_types = @import("author_types.zig");
 const policy_mod = @import("policy.zig");
 const work_mod = @import("work.zig");
+const nav_mod = @import("navigation.zig");
 const frame_mod = @import("frame.zig");
 const look_mod = @import("look.zig");
 const body_calls = @import("calls_bodies.zig");
@@ -318,12 +319,15 @@ pub fn HostWithMixer(comptime E: type, comptime M: type) type {
         /// host itself, whose own camera, look, music and mix are then in force. Written only by
         /// `acquireHold` and `endHold`; a subsystem that honours a hold reads `holder`.
         holds: std.EnumArray(mod.Grant, ?types.Mod) = .initFill(null),
-        /// Where mods' jobs run (ADR-0106), usually `Engine.tasks`, and what holds their bytes on
-        /// the main thread. Both or neither: absent, the job calls answer `unavailable`. **A
-        /// host that lends them calls `pump` before every fixed step.**
+        /// Where mods' jobs and navigation builds run (ADR-0106), usually `Engine.tasks`, and what
+        /// holds their memory, which a build also uses from the executor's threads. Both or
+        /// neither: absent, the job and navigation calls answer `unavailable`. **A host that
+        /// lends them calls `pump` before every fixed step.**
         tasks: ?core.Tasks = null,
         tasks_allocator: ?Allocator = null,
         work: work_mod.Work = .{},
+        /// Mods' navigation meshes and crowds. A crowd borrows its mesh from here.
+        navigation: nav_mod.Navigation = .{},
         /// Set by a host that calls `frame` every frame. Without it registering a frame callback
         /// answers `unavailable`, so a mod learns that it will never be drawn (ADR-0107).
         calls_frames: bool = false,
@@ -748,7 +752,15 @@ pub fn HostWithMixer(comptime E: type, comptime M: type) type {
                     const owned = set.countOwned(who.bits);
                     break :blk if (resource == .emitters) owned.emitters else owned.particles;
                 },
-                .nav_meshes, .crowds, .agents, .animated_instances => 0,
+                .nav_meshes, .crowds, .agents => blk: {
+                    const owned = self.navigation.used(who, self.work.ticks);
+                    break :blk switch (resource) {
+                        .nav_meshes => owned.meshes,
+                        .crowds => owned.crowds,
+                        else => owned.agents,
+                    };
+                },
+                .animated_instances => 0,
                 .voices, .screens => 0,
                 .jobs => self.work.used(who).count,
                 .job_bytes => self.work.used(who).bytes,
@@ -848,6 +860,7 @@ pub fn HostWithMixer(comptime E: type, comptime M: type) type {
         /// before each fixed step, and never otherwise.
         pub fn pump(self: *Self) void {
             self.work.advance(self);
+            self.navigation.advance(self);
         }
 
         /// A tick waited for work that was not ready. Said at 1, 2, 4, 8…, so a mod that asks
@@ -874,6 +887,7 @@ pub fn HostWithMixer(comptime E: type, comptime M: type) type {
             const mod_slot = @constCast(self.modSlot(handle) orelse return);
             self.endHoldsOf(handle);
             self.work.releaseOwner(self, handle);
+            self.navigation.releaseOwner(self, handle);
             if (self.render3d_instances) |instances| {
                 instances.releaseOwner(self.render3d_content, handle.bits);
                 if (instances.geometry) |set| set.releaseOwner(handle.bits);
@@ -933,6 +947,7 @@ pub fn HostWithMixer(comptime E: type, comptime M: type) type {
                 ctx.clearInteraction();
             }
             self.work.releaseOwner(self, null);
+            self.navigation.releaseOwner(self, null);
             self.releaseUiThemes();
             self.releaseRenderTextures();
             self.releaseAuthoring();

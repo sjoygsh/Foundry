@@ -75,16 +75,9 @@ const Fixture = struct {
     /// The mesh as the sample builds it, synchronously.
     fn build(self: *Fixture) !nav.Mesh {
         const gpa = testing.allocator;
-        var sources: std.ArrayList(nav.Source) = .empty;
-        defer sources.deinit(gpa);
-        var held: std.ArrayList(asset.AssetHandle) = .empty;
-        defer {
-            for (held.items) |h| self.engine.assets.release(h);
-            held.deinit(gpa);
-        }
-        var features: nav_mod.Features = .{};
-        const config = try nav_mod.gather(gpa, &self.engine.store, &self.engine.assets, &self.props, &sources, &held, &features);
-        return nav.buildWith(gpa, config, sources.items, features.view());
+        var recipe = try nav_mod.gather(gpa, &self.engine.store, &self.engine.assets, &self.props);
+        defer recipe.deinit(gpa, &self.engine.assets);
+        return nav.buildWith(gpa, recipe.config, recipe.sources.items, recipe.features());
     }
 };
 
@@ -324,18 +317,11 @@ test "crowd: the crate in the dry lane cuts it, and a path still gets there anot
     defer demo.deinit(null);
     demo.refresh(&f.engine.store, null);
     const settings = demo.settings.?;
-    var sources: std.ArrayList(nav.Source) = .empty;
-    defer sources.deinit(gpa);
-    var held: std.ArrayList(asset.AssetHandle) = .empty;
-    defer {
-        for (held.items) |h| f.engine.assets.release(h);
-        held.deinit(gpa);
-    }
-    var features: nav_mod.Features = .{};
-    const config = try nav_mod.gather(gpa, &f.engine.store, &f.engine.assets, &f.props, &sources, &held, &features);
+    var recipe = try nav_mod.gather(gpa, &f.engine.store, &f.engine.assets, &f.props);
+    defer recipe.deinit(gpa, &f.engine.assets);
     var box: nav.BoxGeometry = undefined;
-    try sources.append(gpa, nav.boxSource(settings.crate_half, .{ .position = settings.crate_to, .rotation = .identity }, &box));
-    var shut = try nav.buildWith(gpa, config, sources.items, features.view());
+    try recipe.append(gpa, nav.boxSource(settings.crate_half, .{ .position = settings.crate_to, .rotation = .identity }, &box));
+    var shut = try nav.buildWith(gpa, recipe.config, recipe.sources.items, recipe.features());
     defer shut.deinit(gpa);
     var open_mesh = try f.build();
     defer open_mesh.deinit(gpa);
@@ -376,24 +362,17 @@ test "crowd: no region fails anywhere along the crate's slide" {
     defer demo.deinit(null);
     demo.refresh(&f.engine.store, null);
     const settings = demo.settings.?;
-    var sources: std.ArrayList(nav.Source) = .empty;
-    defer sources.deinit(gpa);
-    var held: std.ArrayList(asset.AssetHandle) = .empty;
-    defer {
-        for (held.items) |h| f.engine.assets.release(h);
-        held.deinit(gpa);
-    }
-    var features: nav_mod.Features = .{};
-    const config = try nav_mod.gather(gpa, &f.engine.store, &f.engine.assets, &f.props, &sources, &held, &features);
-    const crate = sources.items.len;
-    try sources.append(gpa, undefined);
+    var recipe = try nav_mod.gather(gpa, &f.engine.store, &f.engine.assets, &f.props);
+    defer recipe.deinit(gpa, &f.engine.assets);
+    const crate = recipe.sources.items.len;
+    try recipe.append(gpa, undefined);
     var box: nav.BoxGeometry = undefined;
     var slivers: u32 = 0;
     for (0..91) |i| {
         const t = @as(f32, @floatFromInt(i)) / 90;
         const at = settings.crate_from.lerp(settings.crate_to, t);
-        sources.items[crate] = nav.boxSource(settings.crate_half, .{ .position = at, .rotation = .identity }, &box);
-        var m = try nav.buildWith(gpa, config, sources.items, features.view());
+        recipe.sources.items[crate] = nav.boxSource(settings.crate_half, .{ .position = at, .rotation = .identity }, &box);
+        var m = try nav.buildWith(gpa, recipe.config, recipe.sources.items, recipe.features());
         defer m.deinit(gpa);
         try testing.expectEqual(@as(u32, 0), m.skipped);
         slivers += m.collapsed;

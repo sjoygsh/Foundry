@@ -530,6 +530,35 @@ test "an agent's speed can change, within its bounds" {
     try testing.expect(!crowd.setSpeed(.none, 1));
 }
 
+test "a filter given on the way is searched with, and a wrong one is refused" {
+    var scene: scenes.Scene = .{};
+    scene.floor(.init(0, 0, 0), .init(12, 0, 6), false);
+    const costs = [_]f32{ 1, 1 };
+    const mud = [_]features.Volume{.{ .area = 1, .min = .init(5, -0.5, 0), .max = .init(7, 0.5, 4) }};
+    var m = try built(&scene, .{ .costs = &costs, .volumes = &mud });
+    defer m.deinit(gpa);
+    var crowd = try Crowd.init(gpa, .{});
+    defer crowd.deinit();
+    crowd.setMesh(&m);
+    const a = try crowd.add(params, .init(1, 0, 1));
+    _ = crowd.setTarget(a, .init(11, 0, 1));
+    for (0..60) |_| crowd.step(dt);
+    try testing.expect(crowd.agent(a).?.position.z < 1.2);
+    var dear: @import("search.zig").Filter = .{};
+    dear.area_scale[1] = 0.5;
+    try testing.expect(!crowd.setFilter(a, dear));
+    dear.area_scale[1] = 0;
+    try testing.expect(!crowd.setFilter(.none, dear));
+    try testing.expect(crowd.setFilter(a, dear));
+    var most: f32 = 0;
+    for (0..600) |_| {
+        crowd.step(dt);
+        most = @max(most, crowd.agent(a).?.position.z);
+    }
+    try testing.expect(most > 3.9);
+    try testing.expectEqual(crowd_mod.AgentState.arrived, crowd.agent(a).?.state);
+}
+
 test "a crowd survives every allocation failure at init" {
     const S = struct {
         fn run(allocator: std.mem.Allocator) !void {

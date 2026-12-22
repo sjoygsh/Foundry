@@ -118,6 +118,8 @@ pub const Work = struct {
         var use: Use = .{};
         for (&self.slots) |*slot| {
             if (!slot.active or !slot.owner.eql(who)) continue;
+            // Released before its tick, and still running on it: when it ends is a thread's.
+            if (slot.abandoned and slot.due != 0 and slot.due <= self.ticks) continue;
             use.count += 1;
             if (slot.of == .job) use.bytes += slot.of.job.input.len + slot.of.job.output.len;
         }

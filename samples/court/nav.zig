@@ -1,8 +1,8 @@
 //! The warden's navigation meshes (`docs/design/navigation.md` §9.2, `agents.md` §9): built from the
 //! level's collision on the background pool, and drawn when `FOUNDRY_COURT_NAV=show`.
 //!
-//! **The glue the design leaves to a game** (§7): read `court:nav.warden`, check each source is a
-//! loaded `foundry:collision_mesh`, and start a build with the gate as a box. The court holds two
+//! **What is the court's own** (§7): `app.NavRecipe` reads `court:nav.warden` and loads its sources,
+//! and this adds the gate as a box and starts the build. The court holds two
 //! meshes for a run. Generation 1 has the gate shut. A later one, built when the gate comes to rest
 //! open, is kept and adopted again the next time it opens.
 //!
@@ -12,6 +12,7 @@
 //! mesh is what Play waits for, so no tick runs without an answer.
 
 const std = @import("std");
+const app = @import("app");
 const core = @import("core");
 const data = @import("data");
 const asset = @import("asset");
@@ -25,76 +26,8 @@ const log = core.log.scoped(.court);
 pub const recipe_id = core.ContentId.fromString("court:nav.warden");
 pub const material_id = core.ContentId.fromString("court:materials.navigation");
 
-/// A recipe's volumes and links as `nav` takes them.
-pub const Features = struct {
-    costs: [nav.max_areas]f32 = undefined,
-    cost_count: usize = 0,
-    volumes: [nav.max_volumes]nav.Volume = undefined,
-    volume_count: usize = 0,
-    links: [nav.max_links]nav.LinkInput = undefined,
-    link_count: usize = 0,
-
-    pub fn read(self: *Features, settings: *const asset.nav_mesh.Settings, store: *const data.Store) !void {
-        self.cost_count = try asset.nav_mesh.resolveAreas(settings, store, self.costs[0..nav.max_areas]);
-        var ids: [asset.nav_mesh.max_areas]core.ContentId = undefined;
-        const areas = settings.areas(&ids);
-        for (settings.volumes(), self.volumes[0..settings.volumes().len]) |v, *out| {
-            var at: u8 = 0;
-            for (areas, 1..) |id, i| {
-                if (id.eql(v.area)) at = @intCast(i);
-            }
-            out.* = .{ .area = at, .min = v.min, .max = v.max };
-        }
-        self.volume_count = settings.volumes().len;
-        for (settings.links(), self.links[0..settings.links().len]) |l, *out| {
-            out.* = .{ .kind = @enumFromInt(@intFromEnum(l.kind)), .from = l.from, .to = l.to, .two_way = l.two_way, .cost = l.cost, .snap = l.snap, .arc = l.arc };
-        }
-        self.link_count = settings.links().len;
-    }
-
-    pub fn view(self: *const Features) nav.Features {
-        if (self.volume_count == 0) return .{ .links = self.links[0..self.link_count] };
-        return .{ .costs = self.costs[0..self.cost_count], .volumes = self.volumes[0..self.volume_count], .links = self.links[0..self.link_count] };
-    }
-};
-
 /// The gate, as a box where it stands.
 pub const GateBox = struct { half_extents: Vec3, position: Vec3 };
-
-/// The recipe's sources as `nav.Source`s borrowing loaded assets, and its config. `held` receives
-/// every handle acquired, for the caller to release once the build has copied them.
-pub fn gather(gpa: Allocator, store: *const data.Store, assets: *asset.Registry, out: *std.ArrayList(nav.Source), held: *std.ArrayList(asset.AssetHandle), features: *Features) !nav.Config {
-    const record = store.lookup(recipe_id) orelse return error.MissingRecipe;
-    if (!record.schema.id.eql(asset.nav_mesh.nav_mesh.id)) return error.WrongKind;
-    const settings = asset.nav_mesh.decode(record.fields) catch |err| {
-        log.warn("{f}: navigation mesh {s}", .{ recipe_id, asset.nav_mesh.describe(err) });
-        return error.InvalidRecipe;
-    };
-    asset.nav_mesh.checkSources(&settings, store, asset.schemas.collision_mesh.id) catch |err| {
-        log.warn("{f}: navigation mesh {s}", .{ recipe_id, asset.nav_mesh.describe(err) });
-        return error.InvalidRecipe;
-    };
-    features.read(&settings, store) catch |err| {
-        log.warn("{f}: its areas or links could not be read ({t})", .{ recipe_id, err });
-        return error.InvalidRecipe;
-    };
-    for (settings.sources()) |id| {
-        const handle = assets.acquire(gpa, id) catch |err| {
-            log.warn("navigation source {f} omitted ({t})", .{ id, err });
-            continue;
-        };
-        try held.append(gpa, handle);
-        const product = assets.getIfLoader(handle, asset.collisionMeshLoader()) orelse {
-            log.warn("navigation source {f} omitted (not collision)", .{id});
-            continue;
-        };
-        const geometry = asset.collision_mesh.fromPayload(product.payload);
-        try out.append(gpa, .{ .positions = geometry.positions, .indices = geometry.indices });
-    }
-    var config: nav.Config = undefined;
-    inline for (std.meta.fields(nav.Config)) |f| @field(config, f.name) = @field(settings, f.name);
-    return config;
-}
 
 pub const Navigation = struct {
     gpa: Allocator,
@@ -152,31 +85,24 @@ pub const Navigation = struct {
             log.info("navigation: off; measuring the same frames with no build", .{});
             return;
         }
-        var sources: std.ArrayList(nav.Source) = .empty;
-        defer sources.deinit(self.gpa);
-        var held: std.ArrayList(asset.AssetHandle) = .empty;
-        defer {
-            for (held.items) |h| assets.release(h);
-            held.deinit(self.gpa);
-        }
-        var features: Features = .{};
-        const config = gather(self.gpa, store, assets, &sources, &held, &features) catch |err| {
+        var recipe = app.NavRecipe.read(self.gpa, store, assets, recipe_id) catch |err| {
             log.warn("navigation: no build ({t})", .{err});
             self.ready = true;
             return;
         };
+        defer recipe.deinit(self.gpa, assets);
         var box: nav.BoxGeometry = undefined;
-        if (gate) |g| sources.append(self.gpa, nav.boxSource(g.half_extents, .{ .position = g.position, .rotation = .identity }, &box)) catch |err| {
+        if (gate) |g| recipe.append(self.gpa, nav.boxSource(g.half_extents, .{ .position = g.position, .rotation = .identity }, &box)) catch |err| {
             log.warn("navigation: the gate is left out ({t})", .{err});
         };
         self.meshes.markDirty();
-        self.meshes.start(tasks, config, sources.items, features.view()) catch |err| {
+        self.meshes.start(tasks, recipe.config, recipe.sources.items, recipe.features()) catch |err| {
             log.warn("navigation: the build did not start ({t})", .{err});
             self.ready = true;
             return;
         };
         self.requested_ns = now_ns;
-        log.info("navigation: building the warden's mesh from {d} source(s)", .{sources.items.len});
+        log.info("navigation: building the warden's mesh from {d} source(s)", .{recipe.sources.items.len});
     }
 
     /// Takes the build if it has arrived. On the main thread, between frames. `gate_open` is

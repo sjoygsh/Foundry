@@ -6,6 +6,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const core = @import("core");
+const app = @import("app");
 const data = @import("data");
 const asset = @import("asset");
 const nav = @import("nav");
@@ -56,16 +57,9 @@ const Level = struct {
 
     fn build(self: *Level) !nav.Mesh {
         const gpa = testing.allocator;
-        var sources: std.ArrayList(nav.Source) = .empty;
-        defer sources.deinit(gpa);
-        var held: std.ArrayList(asset.AssetHandle) = .empty;
-        defer {
-            for (held.items) |h| self.assets.release(h);
-            held.deinit(gpa);
-        }
-        var features: nav_mod.Features = .{};
-        const config = try nav_mod.gather(gpa, &self.store, &self.assets, &sources, &held, &features);
-        return nav.buildWith(gpa, config, sources.items, features.view());
+        var recipe = try app.NavRecipe.read(gpa, &self.store, &self.assets, nav_mod.recipe_id);
+        defer recipe.deinit(gpa, &self.assets);
+        return nav.buildWith(gpa, recipe.config, recipe.sources.items, recipe.features());
     }
 };
 

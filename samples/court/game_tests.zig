@@ -2,6 +2,7 @@
 //! play-throughs, same-binary replay, restart, each guard, and every refusal.
 const std = @import("std");
 const core = @import("core");
+const app = @import("app");
 const data = @import("data");
 const asset = @import("asset");
 const platform = @import("platform");
@@ -118,19 +119,12 @@ pub const TestEnv = struct {
 
 /// The warden's mesh, as the sample builds it, with the gate where it stands now.
 pub fn buildMesh(gpa: std.mem.Allocator, store: *const data.Store, assets: *asset.Registry, game: *const game_mod.Game) !nav.Mesh {
-    var sources: std.ArrayList(nav.Source) = .empty;
-    defer sources.deinit(gpa);
-    var held: std.ArrayList(asset.AssetHandle) = .empty;
-    defer {
-        for (held.items) |h| assets.release(h);
-        held.deinit(gpa);
-    }
-    var features: nav_mod.Features = .{};
-    const config = try nav_mod.gather(gpa, store, assets, &sources, &held, &features);
+    var recipe = try app.NavRecipe.read(gpa, store, assets, nav_mod.recipe_id);
+    defer recipe.deinit(gpa, assets);
     var box: nav.BoxGeometry = undefined;
     const g = game.gate.?;
-    try sources.append(gpa, nav.boxSource(g.settings.half_extents, .{ .position = g.current_pos, .rotation = .identity }, &box));
-    return nav.buildWith(gpa, config, sources.items, features.view());
+    try recipe.append(gpa, nav.boxSource(g.settings.half_extents, .{ .position = g.current_pos, .rotation = .identity }, &box));
+    return nav.buildWith(gpa, recipe.config, recipe.sources.items, recipe.features());
 }
 
 const max_ticks = 3000;

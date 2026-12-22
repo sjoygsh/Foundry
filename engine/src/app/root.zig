@@ -58,6 +58,9 @@ pub const UiLayout = ui_layout.Layout;
 pub const UiLayoutHeld = ui_layout.Held;
 pub const resolveUiLayout = ui_layout.resolve;
 
+/// A `foundry:nav_mesh` record read into what `nav` builds from (ADR-0109).
+pub const NavRecipe = @import("nav_recipe.zig").NavRecipe;
+
 pub const ModSet = mods.ModSet;
 pub const Engine = engine.Engine;
 pub const EngineOf = engine.EngineOf;
@@ -118,6 +121,7 @@ test {
     _ = input_bindings;
     _ = @import("input_sources.zig");
     _ = mods;
+    _ = @import("nav_recipe.zig");
     _ = profiles;
     _ = settings;
     _ = ui_draw;

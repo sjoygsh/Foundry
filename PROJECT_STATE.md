@@ -1,7 +1,16 @@
 # Foundry Project State
 
 **Last updated:** 2026-12-23
-**Current handoff: M48 Step 6 of 15 is complete ([`public-api-v10.md`](docs/design/public-api-v10.md), accepted 2026-12-22 with ADR-0105 to ADR-0109). Stop before Step 7**, which is navigation: meshes from a recipe, paths and crowds, with both samples moved onto one shared piece in `app`; none of it is published yet. M47 is complete (tag `m47`). M46 and everything before it are pushed; M47's nine commits, its tag, M48's design and its first six steps are not. The PC holds no Foundry checkout. The owner dropped M45's headphone unplug check on 2026-12-22, so nothing waits for hardware.
+**Current handoff: M48 Step 7 of 15 is complete ([`public-api-v10.md`](docs/design/public-api-v10.md), accepted 2026-12-22 with ADR-0105 to ADR-0109). Stop before Step 8**, which is animation: a palette instances share, `render3d_instance_follow`, the animator's calls, and feet and aims; none of it is published yet. M47 is complete (tag `m47`). M46 and everything before it are pushed; M47's nine commits, its tag, M48's design, its first seven steps and one fix to M33 are not. The PC holds no Foundry checkout. The owner dropped M45's headphone unplug check on 2026-12-22, so nothing waits for hardware.
+
+**M48 Step 7, navigation (2026-12-23):**
+- **Eighteen calls,** 368 in all: a mod builds a navigation mesh from a recipe and boxes of its own, asks it for places and paths, and runs crowds on it. The mod moves the bodies.
+- **`app.NavRecipe`** is the one way from a recipe to a build. Both samples use it, and all seventeen of their hashes were equal before and after.
+- **A crowd walks only on a mesh built for a tick,** and a system may not ask about one built for presentation, so no simulation follows a thread.
+- **A bug found in M33 and fixed in its own commit:** an agent exactly on a wall's corner could stay there for ever. `sandbox3d`'s pawns gave up 118 times in two minutes and now never do. Its crowd hash moved once by that; the court's did not (`agents.md`, at its end).
+- **A small hole in Step 2's jobs is closed:** one released and still running after its tick went on counting.
+- **Forty-eight guards** were broken and all are caught, three only after a test was added.
+- **Bar (Mac):** `zig build test` 3,654/3,664 (ten skips), null 3,636/3,646, and `-Drhi=metal` 3,669/3,690 (21 skips). These also pass: `zig fmt`, all four `check` variants (Metal included), the four samples' thirty-frame runs, `fdt-check`, `zig build`, and the seven v10 fixtures as C99 and C++17 on three targets.
 
 **M48 Step 6, bodies (2026-12-22):**
 - **Thirteen calls,** 350 in all: a mod's body may be a hull, a mesh or a compiled shape, with a scale, a surface and a push; its platform carries and pushes characters; and a ray, cast, sweep or contact names the surface it met.

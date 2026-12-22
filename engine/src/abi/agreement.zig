@@ -28,6 +28,7 @@ const frame_types = @import("frame_types.zig");
 const geometry_types = @import("geometry_types.zig");
 const effects_types = @import("effects_types.zig");
 const body_types = @import("body_types.zig");
+const nav_types = @import("nav_types.zig");
 const mod = @import("mod");
 const platform = @import("platform");
 const input = @import("input");
@@ -633,6 +634,33 @@ test "the v10 body values are the shapes the header states" {
     inline for (.{ .{ "size", 0 }, .{ "carried_yaw", 4 }, .{ "move", 8 }, .{ "ground_surface", 72 }, .{ "pushed_body", 80 }, .{ "pushed_distance", 88 }, .{ "carried", 92 } }) |field| try testing.expectEqual(@as(usize, field[1]), @offsetOf(body_types.CharacterMove, field[0]));
     try testing.expectEqual(@as(usize, 96), @sizeOf(body_types.Report));
     inline for (.{ .{ "size", 0 }, .{ "bodies_static", 4 }, .{ "bodies_kinematic", 8 }, .{ "characters", 12 }, .{ "meshes", 16 }, .{ "meshes_baked", 20 }, .{ "hulls", 24 }, .{ "hull_faces", 28 }, .{ "triangles", 32 }, .{ "tree_nodes", 40 }, .{ "tree_height", 44 }, .{ "queries", 48 }, .{ "bodies_visited", 72 }, .{ "bodies_tested", 76 }, .{ "triangles_tested", 80 }, .{ "pairs_closed", 84 }, .{ "pairs_gjk", 88 }, .{ "refits", 92 } }) |field| try testing.expectEqual(@as(usize, field[1]), @offsetOf(body_types.Report, field[0]));
+}
+
+test "the v10 navigation values are the shapes the header states" {
+    try testing.expectEqual(@as(usize, 40), @sizeOf(nav_types.Box));
+    inline for (.{ .{ "half_extents", 0 }, .{ "pose", 12 } }) |field| try testing.expectEqual(@as(usize, field[1]), @offsetOf(nav_types.Box, field[0]));
+    try testing.expectEqual(@as(usize, 40), @sizeOf(nav_types.MeshState));
+    inline for (.{ .{ "size", 0 }, .{ "state", 4 }, .{ "result", 8 }, .{ "sources", 12 }, .{ "sources_omitted", 16 }, .{ "polygons", 20 }, .{ "islands", 24 }, .{ "links", 28 }, .{ "links_unattached", 32 }, .{ "regions_skipped", 36 } }) |field| try testing.expectEqual(@as(usize, field[1]), @offsetOf(nav_types.MeshState, field[0]));
+    try testing.expectEqual(@as(usize, 16), @sizeOf(nav_types.AreaCost));
+    inline for (.{ .{ "area", 0 }, .{ "scale", 8 }, .{ "reserved", 12 } }) |field| try testing.expectEqual(@as(usize, field[1]), @offsetOf(nav_types.AreaCost, field[0]));
+    try testing.expectEqual(@as(usize, 16), @sizeOf(nav_types.Filter));
+    inline for (.{ .{ "areas", 0 }, .{ "area_count", 8 }, .{ "excluded_links", 12 } }) |field| try testing.expectEqual(@as(usize, field[1]), @offsetOf(nav_types.Filter, field[0]));
+    try testing.expectEqual(@as(usize, 32), @sizeOf(nav_types.Location));
+    inline for (.{ .{ "size", 0 }, .{ "polygon", 4 }, .{ "point", 8 }, .{ "reserved", 20 }, .{ "area", 24 } }) |field| try testing.expectEqual(@as(usize, field[1]), @offsetOf(nav_types.Location, field[0]));
+    try testing.expectEqual(@as(usize, 56), @sizeOf(nav_types.PathDesc));
+    inline for (.{ .{ "size", 0 }, .{ "from", 4 }, .{ "to", 16 }, .{ "extent", 28 }, .{ "filter", 40 } }) |field| try testing.expectEqual(@as(usize, field[1]), @offsetOf(nav_types.PathDesc, field[0]));
+    try testing.expectEqual(@as(usize, 32), @sizeOf(nav_types.Corner));
+    inline for (.{ .{ "point", 0 }, .{ "by", 12 }, .{ "land", 16 }, .{ "arc", 28 } }) |field| try testing.expectEqual(@as(usize, field[1]), @offsetOf(nav_types.Corner, field[0]));
+    try testing.expectEqual(@as(usize, 28), @sizeOf(nav_types.Path));
+    inline for (.{ .{ "size", 0 }, .{ "count", 4 }, .{ "total", 8 }, .{ "complete", 12 }, .{ "reserved", 13 }, .{ "end", 16 } }) |field| try testing.expectEqual(@as(usize, field[1]), @offsetOf(nav_types.Path, field[0]));
+    try testing.expectEqual(@as(usize, 24), @sizeOf(nav_types.CrowdDesc));
+    inline for (.{ .{ "size", 0 }, .{ "max_agents", 4 }, .{ "max_searches_per_step", 8 }, .{ "max_nodes", 12 }, .{ "blocked_ticks", 16 }, .{ "horizon", 20 } }) |field| try testing.expectEqual(@as(usize, field[1]), @offsetOf(nav_types.CrowdDesc, field[0]));
+    try testing.expectEqual(@as(usize, 56), @sizeOf(nav_types.AgentDesc));
+    inline for (.{ .{ "size", 0 }, .{ "radius", 4 }, .{ "height", 8 }, .{ "speed", 12 }, .{ "acceleration", 16 }, .{ "arrival_radius", 20 }, .{ "replan_ticks", 24 }, .{ "target_extent", 28 }, .{ "filter", 40 } }) |field| try testing.expectEqual(@as(usize, field[1]), @offsetOf(nav_types.AgentDesc, field[0]));
+    try testing.expectEqual(@as(usize, 52), @sizeOf(nav_types.Wish));
+    inline for (.{ .{ "size", 0 }, .{ "state", 4 }, .{ "displacement", 8 }, .{ "on_link", 20 }, .{ "complete", 21 }, .{ "reserved", 22 }, .{ "position", 24 }, .{ "velocity", 36 }, .{ "link_t", 48 } }) |field| try testing.expectEqual(@as(usize, field[1]), @offsetOf(nav_types.Wish, field[0]));
+    try testing.expectEqual(@as(usize, 48), @sizeOf(nav_types.CrowdReport));
+    inline for (.{ .{ "size", 0 }, .{ "agents", 4 }, .{ "agents_in", 8 }, .{ "searches_last_step", 32 }, .{ "searches_most", 36 }, .{ "searches_total", 40 } }) |field| try testing.expectEqual(@as(usize, field[1]), @offsetOf(nav_types.CrowdReport, field[0]));
 }
 
 /// The text of `typedef struct FoundryApi_vN { ... } FoundryApi_vN;`, comments and all.

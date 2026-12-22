@@ -318,6 +318,20 @@ test "jobs and their bytes are limited, and a release makes room when no thread 
     f.manual.runAll();
 }
 
+test "a job let go before its tick stops counting on that tick, though no thread has run it" {
+    const f = try Fixture.init(4);
+    defer f.deinit();
+    var job: work_types.Job = .none;
+    try expectEqual(Result.ok, f.start(f.a, .{ .run = sum, .after_ticks = 1, .input = "ab", .input_size = 2, .output_size = 4 }, &job));
+    try expectEqual(Result.ok, f.release(f.a, job));
+    try expectEqual([2]u64{ 1, 6 }, f.usedBy(f.a));
+    f.host.pump();
+    // How long it stays with a thread is the machine's, and a simulation can ask what it has left.
+    try expectEqual(@as(u32, 1), f.manual.pending());
+    try expectEqual([2]u64{ 0, 0 }, f.usedBy(f.a));
+    f.manual.runAll();
+}
+
 test "a mod that is refused takes its running jobs with it, and no one else's" {
     const f = try Fixture.init(4);
     defer f.deinit();

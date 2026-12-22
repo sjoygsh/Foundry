@@ -1,6 +1,6 @@
 # Design: M48 — Public API v10: what M27–M47 built, by grant and within limits
 
-**Status:** Accepted 2026-12-22 as written (§17). Steps 1 to 6 are done; Step 7 is next.
+**Status:** Accepted 2026-12-22 as written (§17). Steps 1 to 7 are done; Step 8 is next.
 **Date:** 2026-12-22
 **Baseline:** `d8a6078`, tag `m47` (not pushed). M0–M47 are complete.
 **Decisions:**
@@ -870,5 +870,53 @@ the exit. `fixtures/bodies_client.c` moves and turns its platform for twenty tic
 ends two metres on and turned with it. Its rays name steel, stone and grass.
 
 **Guards:** twenty-seven were broken, and all are caught. Two mutations did not compile and were rewritten.
+
+**Bar:** in `PROJECT_STATE.md`.
+
+## Resolution — Step 7: navigation (2026-12-23)
+
+**Eighteen calls,** 368 in all: `nav_mesh_build`, `_state` and `_destroy`; `nav_locate` and `nav_path`; and
+`nav_crowd_create`, `_destroy`, `_set_mesh`, `_add`, `_remove`, `_set_target`, `_clear_target`, `_set_speed`,
+`_set_area_cost`, `_step`, `_wish`, `_place` and `_report`. They are `abi/calls_nav.zig`, over what
+`abi/navigation.zig` keeps. `nav_mesh_destroy` is the one §7 did not list: a mod with two meshes at most must be
+able to let one go.
+
+**`app.NavRecipe`** reads a recipe, loads its sources and hands `nav` what it builds from. Both samples use it, and
+their own copies are gone. **The move changed nothing:** the thirteen hashes of `sandbox3d`'s meshes and crowd and the
+court's four, its game included, were taken before and after, and were equal.
+
+**What the design had not settled:**
+- **A crowd walks only on a mesh built for a tick.** One built with `after_ticks` 0 arrives when a thread is
+  done, so a system may not even ask it a question, as with a job. A frame callback may build, ask and destroy
+  that kind, may ask the other kind, and may change no crowd.
+- **A mesh a crowd walks on cannot be destroyed.** `nav_crowd_set_mesh` first, then destroy.
+- **One let go before its tick counts until that tick,** whether or not a thread has finished. Otherwise what a mod
+  has left would tell a simulation how fast a thread was. **Step 2's jobs had half of this hole:** one released and
+  still running after its tick went on counting. That is fixed, with a test.
+- **Areas are content IDs,** and zero is floor that no volume marks. A mesh numbers its areas itself, so what an
+  agent was told is kept by ID and read again against each new mesh. A cost is 1 or more, or 0 to keep out: `nav`'s
+  rule, since a search is only right with an estimate that is never too high.
+- **A crowd counts as its `max_agents`,** because that is what it allocates.
+- **A path's corners say how to go on:** on foot, or by which kind of link, where it lands and how high it arcs.
+- **`nav_crowd_wish` answers everything about an agent** in one struct, its state included.
+- **Nothing here is saved.** A mod builds again what its restored state needs, as §4.1 has it for jobs.
+- **`Host.tasks_allocator` is now used from the pool's threads,** by a build. Both samples' engine allocator already
+  was, by their own builds.
+
+**In `nav`:** `Build.prepare`, `begin` and `finish`, so that a build may wait for room in a queue and be finished
+where it is needed, and `Crowd.setFilter`.
+
+**A bug found in M33, and fixed in a commit of its own.** Two of the C mod's four people stopped at the corner of its
+wall and never went on. `agents.md` has the correction at its end. `sandbox3d`'s pawns had it too: they gave up 118
+times in two minutes, and now never. **So `sandbox3d`'s crowd hash did move once,** by that fix and not by
+the recipe. The court's four and `sandbox3d`'s twelve mesh hashes are what they were.
+
+**Tests:** `abi/nav_tests.zig` call by call: a mod's system has its meshes on exactly their ticks, and its crowd ends
+in the same state, on an immediate executor, a queue run forward, backward, only when due and never with room, and a
+real pool. `engine/tests/abi_nav.zig` has the exit: `fixtures/nav_client.c` stands a wall across a yard, and its four
+characters change ends through the gap, with the same bits with no thread and with two.
+
+**Guards:** forty-eight were broken, and all are caught, three of them only after a test was added. Four mutations did
+not compile and were rewritten. Six were first run against a stale copy of the build cache and were run again.
 
 **Bar:** in `PROJECT_STATE.md`.

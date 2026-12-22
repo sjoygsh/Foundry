@@ -304,6 +304,17 @@ pub const Crowd = struct {
         return true;
     }
 
+    /// Changes what an agent may walk, and what it charges. One with a target searches again, once
+    /// `replan_ticks` allow, and walks the path it has until then. False for a stale handle or a
+    /// filter that is not valid.
+    pub fn setFilter(self: *Crowd, handle: AgentHandle, filter: Filter) bool {
+        const a = self.slot(handle) orelse return false;
+        if (!filter.valid()) return false;
+        a.params.filter = filter;
+        if (a.has_target) a.wanted = true;
+        return true;
+    }
+
     pub fn wish(self: *const Crowd, handle: AgentHandle) ?Wish {
         const a = self.slot(handle) orelse return null;
         return .{ .displacement = a.wish, .on_link = a.crossing != null };

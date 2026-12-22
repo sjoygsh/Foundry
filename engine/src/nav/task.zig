@@ -35,6 +35,7 @@ pub const Build = struct {
         links: []features_mod.LinkInput,
         result: poly.BuildError!poly.Mesh = error.OutOfMemory,
         done: core.tasks.Done = .{},
+        begun: bool = false,
         taken: bool = false,
 
         fn run(context: *anyopaque) void {
@@ -62,6 +63,15 @@ pub const Build = struct {
 
     /// `start`, with `features` copied too.
     pub fn startWith(tasks: core.Tasks, gpa: Allocator, config: config_mod.Config, sources: []const input.Source, features: features_mod.Features) StartError!Build {
+        var self = try prepare(gpa, config, sources, features);
+        errdefer self.deinit();
+        try self.begin(tasks);
+        return self;
+    }
+
+    /// Copies everything and starts nothing: for a caller that keeps a build while an executor is
+    /// full, and offers it again with `begin`.
+    pub fn prepare(gpa: Allocator, config: config_mod.Config, sources: []const input.Source, features: features_mod.Features) Allocator.Error!Build {
         var positions: usize = 0;
         var indices: usize = 0;
         for (sources) |s| {
@@ -92,8 +102,23 @@ pub const Build = struct {
         const links = try gpa.dupe(features_mod.LinkInput, features.links);
         errdefer gpa.free(links);
         state.* = .{ .gpa = gpa, .config = config, .positions = p, .indices = ix, .sources = copied, .costs = costs, .volumes = volumes, .links = links };
-        try tasks.start(.{ .context = state, .call = State.run }, &state.done);
         return .{ .state = state };
+    }
+
+    /// Hands a prepared build to `tasks`, once. A refusal leaves it as it was.
+    pub fn begin(self: *Build, tasks: core.Tasks) core.tasks.StartError!void {
+        if (self.state.begun) return;
+        try tasks.start(.{ .context = self.state, .call = State.run }, &self.state.done);
+        self.state.begun = true;
+    }
+
+    /// Returns once it has been built: here, if no thread had begun it. `tasks` is the one it was
+    /// begun on.
+    pub fn finish(self: *Build, tasks: core.Tasks) void {
+        if (self.state.begun) return tasks.finish(&self.state.done);
+        self.state.begun = true;
+        State.run(self.state);
+        self.state.done.set();
     }
 
     /// Whether the build has finished, so `take` will answer.
@@ -109,10 +134,10 @@ pub const Build = struct {
         return self.state.result;
     }
 
-    /// Frees the build. It must have finished; a mesh never taken is freed with it, which is how
+    /// Frees the build. It must have finished, or never have begun; a mesh never taken is freed with it, which is how
     /// a stale build's result is discarded.
     pub fn deinit(self: *Build) void {
-        std.debug.assert(self.state.done.isSet());
+        std.debug.assert(!self.state.begun or self.state.done.isSet());
         if (!self.state.taken) {
             if (self.state.result) |*mesh| mesh.deinit(self.state.gpa) else |_| {}
         }

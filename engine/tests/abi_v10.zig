@@ -6,4 +6,5 @@ test {
     _ = @import("abi_geometry.zig");
     _ = @import("abi_effects.zig");
     _ = @import("abi_bodies.zig");
+    _ = @import("abi_nav.zig");
 }
