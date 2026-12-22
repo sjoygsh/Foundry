@@ -198,6 +198,8 @@ establish this guarantee.
 The Lua module is **`foundry`**, binding version 1. Its function names below retain the
 ABI spelling. The trusted manager uses source/asset/system/log APIs for its work; that does
 not make them all script-callable. All unlisted table entries are unavailable in binding 1.
+*Binding 2 (M47 Step 5, [`saves.md`](saves.md)'s Step 5 Resolution) is binding 1 unchanged plus
+`component_get`, `component_set` and a module's `migrations` table, and it needs v9.*
 
 | Lua exposure | ABI calls / behavior |
 | --- | --- |
@@ -406,8 +408,9 @@ integers, finite doubles, byte strings, tables keyed by integer/string, content 
 schema IDs, unsigned-value userdata, explicit RNG state, and this package's owned entity handles.
 Reject cycles, repeated table references (no alias preservation), functions, arbitrary
 userdata and excessive depth/size. Serialize keys in §9 order. Read the old state directly
-without invoking old script code or metamethods. The snapshot is not a save format. *M47's
-proposed design ([`saves.md`](saves.md) §6, 2026-12-18) makes it one.*
+without invoking old script code or metamethods. The snapshot is not a save format. *Since
+M47 Step 5 it is one ([`saves.md`](saves.md) §6): a save carries it, after the package's
+ledger, as a `foundry:script_state` storage record.*
 
 Entity handle migration preserves generation and manager ownership; rewrap it in the new
 VM. Stale owned handles remain detectably stale, never rebound to another entity. The

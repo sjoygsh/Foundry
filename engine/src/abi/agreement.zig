@@ -481,7 +481,7 @@ test "v9 header and Zig tails agree; every previous offset is unchanged" {
         try testing.expectEqual(@offsetOf(api.Api_v8, f.name), @offsetOf(api.Api_v9, f.name));
     }
     const tail = @typeInfo(api.Api_v9).@"struct".fields[@typeInfo(api.Api_v8).@"struct".fields.len..];
-    try testing.expectEqual(@as(usize, 15), tail.len);
+    try testing.expectEqual(@as(usize, 18), tail.len);
     var at = std.mem.indexOf(u8, header, "typedef struct FoundryApi_v9 {").?;
     inline for (@typeInfo(api.Api_v9).@"struct".fields) |f| {
         if (comptime @typeInfo(f.type) == .pointer) {

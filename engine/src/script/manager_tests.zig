@@ -41,6 +41,10 @@ const Host = struct {
     };
 
     var table: c.FoundryApi_v2 = undefined;
+    /// v9 for binding 2: v2's entries, then the two this file needs (saves.md §6).
+    var table9: c.FoundryApi_v9 = undefined;
+    var converters_result: c.FoundryResult = 0;
+    var converters_given: u32 = 0;
     var sources: [max_sources]Source = undefined;
     var source_count: usize = 0;
     var systems: [max_systems]System = undefined;
@@ -67,6 +71,8 @@ const Host = struct {
         table.script_source_copy = &sourceCopy;
         table.world_register_system = &registerSystem;
         table.content_generation = &contentGeneration;
+        table.id_from_string = &idFromString;
+        table.world_find_component_type = &findComponentType;
         sources = @splat(.{});
         source_count = 0;
         systems = @splat(.{});
@@ -75,9 +81,19 @@ const Host = struct {
         publish_world = true;
         content_generation = 1;
         log_count = 0;
+        converters_result = c.FOUNDRY_OK;
+        converters_given = 0;
     }
 
     fn getApi(version: u32) callconv(.c) ?*const anyopaque {
+        if (version == 9) {
+            table9 = std.mem.zeroes(c.FoundryApi_v9);
+            @memcpy(std.mem.asBytes(&table9)[0..@sizeOf(c.FoundryApi_v2)], std.mem.asBytes(&table));
+            table9.version = 9;
+            table9.size = @sizeOf(c.FoundryApi_v9);
+            table9.world_component_converters = &componentConverters;
+            return &table9;
+        }
         if (version != 2) return null;
         if (!publish_world) {
             // A host may publish the table and no world; `world_register_system` is then
@@ -138,6 +154,23 @@ const Host = struct {
         for (systems[0..system_count]) |system| {
             if (system.update) |update| update(system.ctx, &step);
         }
+    }
+
+    fn idFromString(text: c.FoundryStr, out: [*c]c.FoundryContentId) callconv(.c) c.FoundryResult {
+        out.*.hash = hashOf(text.ptr[0..@intCast(text.len)]);
+        return c.FOUNDRY_OK;
+    }
+
+    /// Every schema is a registered type here, whose handle is its hash.
+    fn findComponentType(schema: c.FoundrySchemaId, out: [*c]c.FoundryComponentType) callconv(.c) c.FoundryResult {
+        out.*.bits = schema.hash;
+        return c.FOUNDRY_OK;
+    }
+
+    fn componentConverters(self: c.FoundryMod, t: c.FoundryComponentType, given: [*c]const c.FoundryConverter, count: u32) callconv(.c) c.FoundryResult {
+        _ = .{ self, t, given };
+        if (converters_result == c.FOUNDRY_OK) converters_given += count;
+        return converters_result;
     }
 
     fn contentGeneration(out: [*c]u64) callconv(.c) c.FoundryResult {
@@ -299,7 +332,7 @@ test "two packages activate in the order they were added and own nothing of each
 
 test "a package asking for a binding this build does not publish never gets a VM" {
     Host.reset();
-    const descriptor = Host.publish("future:mod", "future:scripts.main", counting_module, 2);
+    const descriptor = Host.publish("future:mod", "future:scripts.main", counting_module, 3);
 
     var manager = try managerFor(.{});
     defer manager.deinit();
@@ -309,7 +342,7 @@ test "a package asking for a binding this build does not publish never gets a VM
     try testing.expectEqual(script.Status.faulted, slot.status);
     try testing.expect(!slot.has_runtime);
     try testing.expectEqual(@as(usize, 0), Host.system_count);
-    try testing.expect(Host.logged("binding 2"));
+    try testing.expect(Host.logged("binding 3"));
     try testing.expect(Host.logged("unavailable"));
     // Refused before the source was even acquired: nothing was taken to release.
     try testing.expectEqual(@as(i32, 0), Host.sources[0].refs);
@@ -943,4 +976,123 @@ test "a package that never loaded is retried when its source is fixed" {
 
     Host.tick(1);
     try testing.expect(Host.logged("tick 1"));
+}
+
+const migrating_module =
+    \\return {
+    \\    state_version = 1,
+    \\    init = function() return { seen = 0 } end,
+    \\    update = function(state, step) state.seen = state.seen + 1 end,
+    \\    migrations = {
+    \\        ["demo:lit"] = { [1] = function(old) return old end, [2] = function(old) return old end },
+    \\        ["demo:dim"] = { [3] = function(old) return old end },
+    \\    },
+    \\}
+;
+
+test "binding 1 refuses a migrations field, as it refuses any field it does not name" {
+    Host.reset();
+    var manager = try managerFor(.{});
+    defer manager.deinit();
+    const slot = try manager.add(Host.publish("demo:mod", "demo:scripts.main", migrating_module, 1));
+    manager.activateAll();
+    try testing.expectEqual(script.Status.faulted, slot.status);
+    try testing.expect(Host.logged("no field 'migrations'"));
+    try testing.expectEqual(@as(usize, 0), Host.system_count);
+}
+
+test "binding 2 gives the world one set of converters per type, before the system exists" {
+    Host.reset();
+    var manager = try managerFor(.{});
+    defer manager.deinit();
+    const slot = try manager.add(Host.publish("demo:mod", "demo:scripts.main", migrating_module, 2));
+    manager.activateAll();
+    try testing.expectEqual(script.Status.ready, slot.status);
+    try testing.expectEqual(@as(u32, 3), Host.converters_given);
+    try testing.expectEqual(@as(u32, 2), slot.hook_count);
+    // Sorted by spelling, so the same module registers in the same order everywhere.
+    try testing.expectEqual(hashOf("demo:dim"), slot.hooks[0].type.bits);
+    try testing.expectEqual(hashOf("demo:lit"), slot.hooks[1].type.bits);
+    try testing.expectEqual(@as(usize, 1), Host.system_count);
+}
+
+test "a world that refuses a package's migrations disables it before it can run" {
+    Host.reset();
+    Host.converters_result = c.FOUNDRY_ERR_REFUSED;
+    var manager = try managerFor(.{});
+    defer manager.deinit();
+    const slot = try manager.add(Host.publish("demo:mod", "demo:scripts.main", migrating_module, 2));
+    manager.activateAll();
+    try testing.expectEqual(script.Status.faulted, slot.status);
+    try testing.expect(!slot.registered);
+    try testing.expect(Host.logged("converts only the types it declares"));
+    try testing.expectEqual(@as(usize, 0), Host.system_count);
+}
+
+test "a malformed migrations table is a contract failure, each way" {
+    const cases = [_][]const u8{
+        "return { state_version = 1, init = function() return {} end, update = function() end, migrations = 5 }",
+        "return { state_version = 1, init = function() return {} end, update = function() end, migrations = { ['demo:lit'] = { x = function() end } } }",
+        "return { state_version = 1, init = function() return {} end, update = function() end, migrations = { ['demo:lit'] = { [0] = function() end } } }",
+        "return { state_version = 1, init = function() return {} end, update = function() end, migrations = { ['demo:lit'] = { [1] = 7 } } }",
+        "return { state_version = 1, init = function() return {} end, update = function() end, migrations = { [1] = {} } }",
+    };
+    for (cases) |source| {
+        Host.reset();
+        var manager = try managerFor(.{});
+        defer manager.deinit();
+        const slot = try manager.add(Host.publish("demo:mod", "demo:scripts.main", source, 2));
+        manager.activateAll();
+        try testing.expectEqual(script.Status.faulted, slot.status);
+        try testing.expect(Host.logged("contract"));
+    }
+}
+
+test "a package's state saves with its ledger, and loads as restored, initialised or refused" {
+    Host.reset();
+    var manager = try managerFor(.{});
+    defer manager.deinit();
+    const slot = try manager.add(Host.publish("demo:mod", "demo:scripts.main", counting_module, 2));
+    manager.activateAll();
+    Host.tick(1);
+    Host.tick(2);
+
+    const saved = (try manager.saveState(slot)).?;
+    defer gpa.free(saved.bytes);
+    try testing.expectEqual(@as(u32, 1), saved.version);
+    // An empty ledger, then the tree.
+    try testing.expectEqual(@as(u32, 0), std.mem.readInt(u32, saved.bytes[0..4], .little));
+
+    Host.tick(3);
+    try testing.expectEqual(script.Loaded.restored, manager.loadState(slot, saved.version, saved.bytes));
+    Host.log_count = 0;
+    Host.tick(4);
+    // The state from before tick 3: three updates counted, not four.
+    try testing.expectEqual(script.Status.ready, slot.status);
+
+    // None saved: init's state, owning nothing.
+    try testing.expectEqual(script.Loaded.initialised, manager.loadState(slot, 0, null));
+
+    // A version the module cannot migrate from: there is no implicit reset.
+    try testing.expectEqual(script.Loaded.failed, manager.loadState(slot, 7, saved.bytes));
+    try testing.expectEqual(script.Status.faulted, slot.status);
+    try testing.expect(Host.logged("no migrate"));
+    try testing.expectEqual(script.Loaded.skipped, manager.loadState(slot, saved.version, saved.bytes));
+}
+
+test "a saved state too short, or with a ledger past its bound, disables the package" {
+    // One past the bound, with room enough for every handle it claims and a tree after.
+    var forged: [4 + 8 * 257 + 1]u8 = undefined;
+    std.mem.writeInt(u32, forged[0..4], 257, .little);
+    @memset(forged[4..], 0);
+    const cases = [_][]const u8{ &.{ 1, 0 }, &forged, &.{ 0, 0, 0, 0 } };
+    for (cases) |bytes| {
+        Host.reset();
+        var manager = try managerFor(.{});
+        defer manager.deinit();
+        const slot = try manager.add(Host.publish("demo:mod", "demo:scripts.main", counting_module, 2));
+        manager.activateAll();
+        try testing.expectEqual(script.Loaded.failed, manager.loadState(slot, 1, bytes));
+        try testing.expectEqual(script.Status.faulted, slot.status);
+    }
 }

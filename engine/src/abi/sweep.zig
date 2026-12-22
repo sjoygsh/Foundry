@@ -369,12 +369,12 @@ test "get_api hands out v1 to v9 side by side and refuses unknown versions" {
             try testing.expectEqual(@offsetOf(Api_v8, field.name), @offsetOf(Api_v9, field.name));
         }
     }
-    // 290 entries (`saves.md` §10): v8's 275 and the fifteen save calls.
+    // 293 entries (`saves.md` §10): v8's 275 and the eighteen save calls.
     var calls_v9: usize = 0;
     inline for (@typeInfo(Api_v9).@"struct".fields) |field| {
         if (comptime isCall(field.type)) calls_v9 += 1;
     }
-    try testing.expectEqual(@as(usize, 290), calls_v9);
+    try testing.expectEqual(@as(usize, 293), calls_v9);
 
     // Refused legibly rather than by crashing, which is the whole reason the entry point
     // takes a query function instead of the table.

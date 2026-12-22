@@ -1,6 +1,6 @@
 # Design: M47 — Saves II: saved mod components, versioned migration, a mod's own storage and the package set per save
 
-**Status:** Accepted 2026-12-19, when the owner asked to begin (proposed 2026-12-18). Steps 1–4 are done; Steps 5–9 remain.
+**Status:** Accepted 2026-12-19, when the owner asked to begin (proposed 2026-12-18). Steps 1–5 are done; Steps 6–9 remain.
 **Date:** 2026-12-18
 **Baseline:** `78a9d6c`, tag `m46` (pushed). M0–M46 are complete. M45's headphone unplug is
 held for M48 and touches nothing here.
@@ -823,3 +823,121 @@ shape across a gap and a namespace that has the package's as a prefix, and then 
     that is byte for byte the file it loaded.
 
 **Bar:** see `PROJECT_STATE.md`'s Step 4 paragraph.
+
+## Resolution — Step 5: script components and saved state (2026-12-22)
+
+**What the step pinned:**
+- **Binding 2** is binding 1 unchanged, plus three things:
+  - `foundry.component_get(entity, type, "field")` and `foundry.component_set(entity, type,
+    "field", value)`, by field name;
+  - a module field, `migrations`;
+  - the need for v9: a package that asks for binding 2 on a host without v9 is `UNSUPPORTED`.
+- **The binding under binding 1:** the binding 2 calls are absent, and a module that names
+  `migrations` is refused like any field §11 does not list. A descriptor's binding is 1 or 2,
+  and 0 still means 1.
+- **What a field name accepts:** it must be a field of the type's schema, as the registry
+  holds it now.
+  - Values are checked before they cross. Integers must fit their field. Floats must be
+    finite. An `id` field takes a content ID or its spelling.
+  - Anything else is refused as `invalid_argument`, naming the field.
+- **Writing is limited.** It needs an update, and the entity must be in the package's ledger,
+  as `world_destroy` requires; breaking either is a contract fault.
+  - `component_set` answers true when it writes, and nothing when the entity lacks the
+    component. Reading needs neither rule.
+- **`migrations`** has the shape `{ ["ns:type"] = { [old_version] = function(old) return new
+  end } }`.
+  - Its keys must be spellings that resolve to a world type, and versions positive integers;
+    the values must be functions.
+  - Activation collects the table, sorted by spelling then version, so the same module
+    registers the same way everywhere. At most 16 types and 64 functions.
+  - The functions are registered once per type, through v9, before the package's system
+    exists. A world that refuses them faults the package before it runs.
+- **A migration runs as a converter.** Its input is the old record's fields that are present,
+  by name, with `f64` read at full width. Its output must be a table of the new schema's
+  field names, written at the offsets the type's layout publishes, each checked as
+  `component_set` checks it. A function that raises, returns a non-table, names an unknown
+  field or gives a value its field cannot hold returns `REFUSED`. The load then counts the type
+  unmigrated, as Step 1's rules say; the package keeps running.
+- **A script's state is storage.** `scene.storage.Storages` gains a second kind, registered
+  with `registerState(package)`, filled with `setState(package, version, bytes)` and read with
+  `state(package)`. A package holds a struct or a state, never both, and the state is at most
+  256 KiB.
+  - Its record is `foundry:script_state` v1: `state_version u32` and `bytes`, in lower-case
+    hexadecimal.
+  - A record of another schema or version, a zero or non-`u32` version, an odd length or a
+    character outside `0-9a-f` is refused whole and counted as the struct kind's are.
+- **The saved bytes** are the ledger then §11's snapshot. The ledger is a little-endian `u32`
+  count followed by each owned entity's handle bits, and the snapshot is the same bytes a
+  reload copies.
+  - `Manager.saveState(slot)` makes them: from the running VM when it is ready, or the
+    snapshot a fault retained.
+  - `Manager.loadState(slot, version, bytes)` takes them after the world has loaded. With no
+    bytes, the ledger empties and `init` runs (`initialised`).
+  - With bytes, the ledger is replaced, since handles survive a load exactly. The state is
+    then restored when the version matches (`restored`), or migrated by the module's
+    `migrate` (`migrated`).
+  - A ledger past 256 entries, bytes too short for it, or a failed restore or migration
+    faults the package (`failed`). A faulted package is `skipped`.
+
+**Where implementation sharpened §6 and §10:**
+- **v9 grows by three calls to eighteen, 293 in all**, before it freezes at M47's close:
+  - `world_component_type_field_offset(type, field, out)` gives a layout type's field offsets,
+    so a converter, which writes a struct it was never given, writes in the right places. Any
+    other type is `UNSUPPORTED`.
+  - `world_component_converters(self, type, converters, count)` attaches converters to a type
+    declared in content. Only the package that supplied the winning `foundry:component_type`
+    record may do it, and only once (`ALREADY_EXISTS`): a type's way across is fixed for the
+    world's life, so two packages cannot race to define it (`World.setUpgrades`).
+  - `record_get_f64(record, field, out)`, because `record_get_f32` narrows silently and a
+    migration must not lose what an `f64` field held.
+- **Step 4's setter rule widens by one case.** The setters write the caller's own layout
+  types, and now also a type its own package declares in content, the record's package
+  compared with the caller's. A script's components are exactly that case.
+- **Converters stay with the slot, not the VM.** Each registered converter names its slot and
+  type, and runs whichever VM the slot holds when the load happens. A reload therefore cannot
+  add a type to the table: if the new VM's table lacks the entry, that conversion is refused.
+- **The order at a load is the host's:** activate, then `loadWith`, `Storages.restore`, then
+  each package's `loadState`. Converters must exist before the world loads, so the package is
+  running before its state arrives.
+
+**Guards broken and seen to fail:**
+- the declarer check, on converters and on setters;
+- converters attached twice;
+- a struct and a state sharing a package;
+- upper-case hexadecimal accepted;
+- the ledger bound on a load;
+- the ledger check in `component_set`;
+- a refused `migrations` table not faulting the package.
+
+The first runs missed two of these: the forged ledger was too short to reach the bound, and
+nothing set a type's converters twice. Both tests were sharpened, and both mutations then
+failed.
+
+**Tests:**
+- **in `scene`:** a state round-trips as bytes, a struct and a state cannot share a package,
+  forged state records are refused whole, and converters attach once.
+- **in `script`'s manager tests,** over a fake v9:
+  - binding 1 refuses `migrations`;
+  - binding 2 registers one set per type, sorted, before its system exists;
+  - a refused set and five malformed tables each fault the package;
+  - a state saves with its ledger and loads as restored, initialised or (from a version
+    with no `migrate`) failed, then skipped;
+  - forged ledgers fault the package.
+- **in `engine/tests/script_saves.zig`**, against the real table, world and compiled content:
+  - **Session one:** a package declares `demo:lit` in content, and its binding 2 script lights
+    a lamp through `component_set` and saves.
+  - **Session two:** the package at version 2 renames the field. Its Lua migration converts
+    the lamp as the save loads, its `migrate` carries the state, and on the next tick the
+    script turns the lamp up through the handle its state kept.
+  - **Session three:** the same version loads as restored, and its re-save is byte for byte
+    the file it loaded.
+  - A save without the package's state starts it from `init`, owning nothing. Binding 1 has
+    no component calls. Binding 2 refuses four bad values, a lamp the game spawned and a write
+    outside an update. The table refuses another package's writes and converters, a code
+    type's converters, and a converter from the current version.
+  - A migration whose output cannot be held leaves the type out of the load, with the package
+    still running. Migrations for a type the package does not declare fault it at activation.
+- **`fixtures/saves_client.c`** also checks the new field offsets and converter refusals, and
+  its converter reads its field again through `record_get_f64`.
+
+**Bar:** see `PROJECT_STATE.md`'s Step 5 paragraph.

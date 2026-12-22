@@ -81,11 +81,15 @@ static FoundryResult spin_from_v1(void *ctx, FoundryRecord old, uint32_t old_ver
 {
     OrbitSpin *spin = (OrbitSpin *)out;
     float rate = 0.0f;
+    double wide = 0.0;
     uint32_t count = 0;
     (void)ctx;
     if (old_version != 1u) return FOUNDRY_ERR_UNSUPPORTED;
     if (api->record_field_count(old, &count) != FOUNDRY_OK || count != 1u) return FOUNDRY_ERR_INVALID_ARGUMENT;
     if (api->record_get_f32(old, 0, &rate) != FOUNDRY_OK) return FOUNDRY_ERR_INVALID_ARGUMENT;
+    /* The same field at full width, as a script's migration reads it. */
+    if (api->record_get_f64(old, 0, &wide) != FOUNDRY_OK || (float)wide != rate) return FOUNDRY_ERR_INVALID_ARGUMENT;
+    if (api->record_get_f64(old, 1, &wide) != FOUNDRY_ERR_INVALID_ARGUMENT) return FOUNDRY_ERR_INVALID_ARGUMENT;
     spin->speed = rate * 2.0f;
     spin->turns = 7u;
     spin->lucky = 1u;
@@ -233,6 +237,20 @@ static FoundryResult registrations(void)
     plain.alignment = 4u;
     CHECK(api->world_register_component(owner, &plain, &plain_type) == FOUNDRY_OK);
     plain_kept = plain_type;
+
+    /* Field offsets: the layout as registered, in schema order (speed, turns, lucky, home). */
+    {
+        uint32_t at = 0;
+        CHECK(api->world_component_type_field_offset(spin_type, 0, &at) == FOUNDRY_OK && at == offsetof(OrbitSpin, speed));
+        CHECK(api->world_component_type_field_offset(spin_type, 3, &at) == FOUNDRY_OK && at == offsetof(OrbitSpin, home));
+        CHECK(api->world_component_type_field_offset(spin_type, 4, &at) == FOUNDRY_ERR_INVALID_ARGUMENT);
+        CHECK(api->world_component_type_field_offset(spin_type, 0, NULL) == FOUNDRY_ERR_INVALID_ARGUMENT);
+        CHECK(api->world_component_type_field_offset(plain_type, 0, &at) == FOUNDRY_ERR_UNSUPPORTED);
+    }
+    /* Converters for a type afterwards are only for a type the caller's package declares in
+     * content; t:spin is registered by code, so they are refused. */
+    CHECK(api->world_component_converters(owner, spin_type, &spin_converter, 1) == FOUNDRY_ERR_REFUSED);
+    CHECK(api->world_component_converters(owner, spin_type, NULL, 0) == FOUNDRY_ERR_INVALID_ARGUMENT);
 
     memory[0] = entry("launches", offsetof(Memory, launches));
     memory[1] = entry("seed", offsetof(Memory, seed));

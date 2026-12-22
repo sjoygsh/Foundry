@@ -368,6 +368,18 @@ pub const World = struct {
         return self.types.getConst(t);
     }
 
+    pub const UpgradeError = error{ InvalidHandle, UpgradesAlreadySet };
+
+    /// Attaches converters to a type registered without them, which is how a type declared
+    /// in content (`record_component`) gains the converters its package's code supplies. Once
+    /// only: a type's way across from an old version is fixed for the world's life, so two
+    /// packages cannot race to define it. `upgrades` is borrowed for the world's life.
+    pub fn setUpgrades(self: *World, t: ComponentType, upgrades: []const component.Upgrade) UpgradeError!void {
+        const info = self.types.get(t) orelse return error.InvalidHandle;
+        if (info.upgrades.len != 0) return error.UpgradesAlreadySet;
+        info.upgrades = upgrades;
+    }
+
     /// The type's schema **as the registry holds it now**, which may be a later version
     /// than the one registered here: a package loaded afterwards may have extended it, and
     /// following that extension is the point of keeping the handle rather than a copy.

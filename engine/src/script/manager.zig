@@ -19,9 +19,11 @@ const root = @import("root.zig");
 const c = root.c;
 const Allocator = core.mem.Allocator;
 
-/// The binding version this build publishes. A package asking for another one is refused
-/// at activation rather than run against a surface it did not expect.
-pub const binding_version: u32 = 1;
+/// The newest binding version this build publishes. A package asking for another one is
+/// refused at activation rather than run against a surface it did not expect. Binding 1 is
+/// still published as it was; binding 2 adds components by field and their migrations
+/// (`saves.md` §6).
+pub const binding_version: u32 = 2;
 
 /// The longest package or entry spelling a slot keeps. Content ids are far shorter; a
 /// longer one is truncated for display only and never for identity.
@@ -140,6 +142,12 @@ pub const Slot = struct {
     /// world it has already changed (§12).
     retained: ?[]u8 = null,
     retained_version: u32 = 0,
+
+    /// The converters this package gave the world for its declared component types, one per
+    /// type (`saves.md` §6). Each is the converter's context, so it must not move: it lives
+    /// here, in the slot. A converter runs whichever VM the slot holds when a load asks.
+    hooks: [c.FOUNDRY_SCRIPT_MAX_MIGRATION_TYPES]MigrationHook = undefined,
+    hook_count: u32 = 0,
 
     name_buf: [max_name]u8 = undefined,
     name_len: usize = 0,
@@ -418,6 +426,16 @@ pub const Slot = struct {
 
     /// Disabled after a diagnosed failure before the package ever ran. Releases the VM and
     /// the source reference; the content the package brought stays loaded (§10).
+    /// A saved state that cannot even be decoded: the package is disabled, as a state its
+    /// code could not read is (`Manager.loadState`).
+    fn refuseLoad(self: *Slot, detail: []const u8) Loaded {
+        self.status = .faulted;
+        self.diagnose(.migrate, 0, .migration, detail);
+        self.closeRuntime();
+        self.releaseAsset();
+        return .failed;
+    }
+
     fn refuse(self: *Slot, phase: Phase, err: root.Error) void {
         self.status = .faulted;
         self.diagnose(phase, 0, self.runtime.category(), self.detailFor(err));
@@ -469,6 +487,54 @@ pub const Slot = struct {
 
 /// What the world calls. It must never let a Lua error out, and it cannot: every path
 /// below it ends in the bridge's own protected invocation (§4).
+/// One component type's converters, as the world calls them.
+pub const MigrationHook = struct {
+    slot: *Slot,
+    type: c.FoundryComponentType,
+};
+
+fn convertHook(ctx: ?*anyopaque, old: c.FoundryRecord, old_version: u32, out: ?*anyopaque) callconv(.c) c.FoundryResult {
+    const hook: *MigrationHook = @ptrCast(@alignCast(ctx orelse return c.FOUNDRY_ERR_INVALID_ARGUMENT));
+    const destination = out orelse return c.FOUNDRY_ERR_INVALID_ARGUMENT;
+    const slot = hook.slot;
+    // A package with no VM cannot convert; the type is left out of the load, and counted.
+    if (!slot.has_runtime) return c.FOUNDRY_ERR_UNAVAILABLE;
+    slot.runtime.migrateComponent(hook.type, old, old_version, destination) catch |err| {
+        slot.report(.{
+            .phase = .migrate,
+            .category = slot.runtime.category(),
+            .detail = slot.detailFor(err),
+            .fate = .kept,
+            .line = slot.line(),
+        });
+        return c.FOUNDRY_ERR_REFUSED;
+    };
+    return c.FOUNDRY_OK;
+}
+
+/// What `Manager.saveState` hands a host: the bytes `scene`'s `Storages` saves as the package's
+/// `foundry:script_state`, and the state version they were written under. Owned by the
+/// manager's allocator.
+pub const SavedState = struct {
+    version: u32,
+    bytes: []u8,
+};
+
+/// What a load did to one package's state.
+pub const Loaded = enum {
+    /// The saved state, at the version the running code declares.
+    restored,
+    /// The saved state, through the module's `migrate`.
+    migrated,
+    /// No state was saved for it: the package starts from `init`, owning nothing.
+    initialised,
+    /// The package was not running, so there was nothing to give its state to.
+    skipped,
+    /// The state could not be read or migrated. The package is disabled: the world it would
+    /// run against is the loaded one, and its own state no longer describes it.
+    failed,
+};
+
 fn systemUpdate(ctx: ?*anyopaque, step: [*c]const c.FoundryStep) callconv(.c) void {
     const slot: *Slot = @ptrCast(@alignCast(ctx orelse return));
     if (step == null) return;
@@ -591,7 +657,7 @@ pub const Manager = struct {
     /// `init`, and only then publish by registering the system. Every failure releases
     /// everything it took and leaves the package's content loaded.
     pub fn activate(self: *Manager, target: *Slot) void {
-        if (target.descriptor.binding != binding_version) {
+        if (target.descriptor.binding == 0 or target.descriptor.binding > binding_version) {
             target.status = .faulted;
             var buf: [128]u8 = undefined;
             const detail = std.fmt.bufPrint(
@@ -620,6 +686,7 @@ pub const Manager = struct {
         config.get_api = self.get_api;
         config.self = target.descriptor.self;
         config.ledger = &target.ledger;
+        config.binding = target.descriptor.binding;
         target.runtime = .{};
         target.runtime.init(self.gpa, config) catch |err| {
             target.status = .faulted;
@@ -641,6 +708,15 @@ pub const Manager = struct {
             target.refuse(.init, err);
             return;
         };
+
+        // The module's component migrations, given to the world before anything can run:
+        // a load may read an old save as soon as the package is active.
+        if (!self.publishMigrations(target)) {
+            target.status = .faulted;
+            target.closeRuntime();
+            target.releaseAsset();
+            return;
+        }
 
         // Published last. Until the registration succeeds there is nothing for the world to
         // call, and after it fails there must be nothing either.
@@ -674,6 +750,122 @@ pub const Manager = struct {
         target.registered = true;
         target.status = .ready;
         target.clearSuppression();
+    }
+
+    /// Gives the world one converter per component type the module's `migrations` names,
+    /// each reaching back into this slot. Refusals are the package's mistake: a type its
+    /// package does not declare, or one a package already gave converters to.
+    fn publishMigrations(self: *Manager, target: *Slot) bool {
+        const count = target.runtime.migrationCount();
+        if (count == 0) return true;
+        const table: *const c.FoundryApi_v9 = @ptrCast(@alignCast((self.get_api.?)(c.FOUNDRY_API_VERSION_9) orelse {
+            target.diagnose(.load, 0, .unavailable, "this host publishes no v9 table, so migrations cannot be given to it");
+            return false;
+        }));
+        const give = table.world_component_converters orelse {
+            target.diagnose(.load, 0, .unavailable, "this host publishes no component converters");
+            return false;
+        };
+        var converters: [c.FOUNDRY_SCRIPT_MAX_MIGRATIONS]c.FoundryConverter = undefined;
+        var i: u32 = 0;
+        while (i < count) {
+            const first = target.runtime.migrationAt(i).?;
+            if (target.hook_count >= target.hooks.len) {
+                target.diagnose(.load, 0, .contract, "migrations names more component types than a package may convert");
+                return false;
+            }
+            const hook = &target.hooks[target.hook_count];
+            hook.* = .{ .slot = target, .type = first.type };
+            var n: u32 = 0;
+            while (i < count) : (i += 1) {
+                const m = target.runtime.migrationAt(i).?;
+                if (m.type.bits != first.type.bits) break;
+                converters[n] = .{ .from_version = m.from_version, .reserved = 0, .ctx = hook, .convert = &convertHook };
+                n += 1;
+            }
+            const result = give(.{ .bits = target.descriptor.self }, first.type, &converters, n);
+            if (result != c.FOUNDRY_OK) {
+                var buf: [192]u8 = undefined;
+                const detail = std.fmt.bufPrint(
+                    &buf,
+                    "the world refused this package's migrations for a component type: {s}; a package converts only the types it declares",
+                    .{target.resultName(result)},
+                ) catch "the world refused this package's migrations";
+                target.diagnose(.load, 0, .contract, detail);
+                return false;
+            }
+            target.hook_count += 1;
+        }
+        return true;
+    }
+
+    /// The package's state and what it owns, for a save (`saves.md` §6): the entities its
+    /// ledger holds, in its order, then the state tree a reload would carry. Null when there
+    /// is nothing to save — a package that never ran, or one that faulted and kept nothing.
+    pub fn saveState(self: *Manager, target: *Slot) error{ OutOfMemory, StateUnreadable }!?SavedState {
+        var version: u32 = 0;
+        var tree: []const u8 = &.{};
+        var owned_tree: ?[]u8 = null;
+        defer if (owned_tree) |t| self.gpa.free(t);
+        if (target.status == .ready and target.has_runtime) {
+            const needed = target.runtime.stateSize() catch return error.StateUnreadable;
+            const buffer = try self.gpa.alloc(u8, needed);
+            owned_tree = buffer;
+            const written = target.runtime.snapshotState(buffer) catch return error.StateUnreadable;
+            if (written != needed) return error.StateUnreadable;
+            tree = buffer;
+            version = target.runtime.stateVersion();
+        } else if (target.retained) |held| {
+            tree = held;
+            version = target.retained_version;
+        } else return null;
+
+        const count = target.ledger.count;
+        const bytes = try self.gpa.alloc(u8, 4 + 8 * @as(usize, count) + tree.len);
+        std.mem.writeInt(u32, bytes[0..4], count, .little);
+        for (target.ledger.entities[0..count], 0..) |e, i| {
+            std.mem.writeInt(u64, bytes[4 + 8 * i ..][0..8], e.bits, .little);
+        }
+        @memcpy(bytes[4 + 8 * @as(usize, count) ..], tree);
+        return .{ .version = version, .bytes = bytes };
+    }
+
+    /// Gives a running package the state a load found for it, or `init`'s when it found none.
+    /// The ledger is replaced first, so the state's entities are checked against what the
+    /// package owned when it was saved: a load keeps entity handles exactly.
+    pub fn loadState(self: *Manager, target: *Slot, version: u32, saved: ?[]const u8) Loaded {
+        _ = self;
+        if (target.status != .ready or !target.has_runtime) return .skipped;
+        const bytes = saved orelse {
+            target.ledger.count = 0;
+            target.runtime.initState() catch |err| {
+                target.refuse(.init, err);
+                return .failed;
+            };
+            return .initialised;
+        };
+        if (version == 0 or bytes.len < 4) return target.refuseLoad("the saved state is too short to hold its ledger");
+        const count = std.mem.readInt(u32, bytes[0..4], .little);
+        if (count > c.FOUNDRY_SCRIPT_MAX_OWNED or bytes.len < 4 + 8 * @as(usize, count) + 1) {
+            return target.refuseLoad("the saved state holds a ledger past its bound, or no state after it");
+        }
+        target.ledger.count = count;
+        for (target.ledger.entities[0..count], 0..) |*e, i| {
+            e.* = .{ .bits = std.mem.readInt(u64, bytes[4 + 8 * i ..][0..8], .little) };
+        }
+        const tree = bytes[4 + 8 * @as(usize, count) ..];
+        if (version == target.runtime.stateVersion()) {
+            target.runtime.restoreState(tree) catch |err| {
+                target.refuse(.migrate, err);
+                return .failed;
+            };
+            return .restored;
+        }
+        target.runtime.migrateState(tree, version) catch |err| {
+            target.refuse(.migrate, err);
+            return .failed;
+        };
+        return .migrated;
     }
 
     /// Looks for one package whose source has been replaced under it, and replaces its code
@@ -776,7 +968,7 @@ pub const Manager = struct {
         // §12 step 4 asks the binding version to be validated with the module. A manifest
         // cannot change without a host restart, so this can only ever be what activation
         // already accepted — checking it is what says so.
-        if (target.descriptor.binding != binding_version) {
+        if (target.descriptor.binding == 0 or target.descriptor.binding > binding_version) {
             target.diagnoseKept(.load, .unavailable, "this package asks for a binding version this build does not publish");
             return .refused;
         }
@@ -805,6 +997,7 @@ pub const Manager = struct {
         config.get_api = self.get_api;
         config.self = target.descriptor.self;
         config.ledger = &target.ledger;
+        config.binding = target.descriptor.binding;
         var candidate: root.Runtime = .{};
         candidate.init(self.gpa, config) catch |err| {
             target.diagnoseKept(.load, .memory_limit, @errorName(err));

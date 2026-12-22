@@ -47,6 +47,15 @@ typedef struct ScriptSnapshot {
     uint8_t overflow;
 } ScriptSnapshot;
 
+/* One `migrations` entry, with the key it was found under so the function can be looked up
+ * again in whatever VM is running when a load asks for it. */
+typedef struct ScriptMigration {
+    FoundryComponentType type;
+    uint32_t from_version;
+    uint32_t key_length;
+    char key[FOUNDRY_SCRIPT_MAX_CHUNK_NAME + 1];
+} ScriptMigration;
+
 struct FoundryScript {
     lua_State *state;
     FoundryScriptAllocator allocator;
@@ -76,6 +85,9 @@ struct FoundryScript {
 
     /* -- The `foundry` module ------------------------------------------------------ */
     const FoundryApi_v2 *api;
+    /* The same table as v9, for binding 2's calls; NULL under binding 1. */
+    const FoundryApi_v9 *api9;
+    uint32_t binding;
     FoundryMod self;
     FoundryScriptLedger *ledger;
     FoundryScriptPhase phase;
@@ -109,6 +121,14 @@ struct FoundryScript {
     /* The state tree being written or read, and the version a migration is coming from. */
     ScriptSnapshot snapshot;
     uint32_t migrate_from;
+    /* Binding 2's component migrations, collected when the module loads. */
+    uint32_t migration_count;
+    ScriptMigration migrations[FOUNDRY_SCRIPT_MAX_MIGRATIONS];
+    /* The component migration the running invocation performs. */
+    FoundryComponentType pending_type;
+    FoundryRecord pending_record;
+    uint32_t pending_version;
+    void *pending_out;
     /* What a diagnostic calls this script. `=`-prefixed for Lua, so its own messages spell
      * the name literally rather than wrapping it in `[string "..."]`. */
     char chunk_name[FOUNDRY_SCRIPT_MAX_CHUNK_NAME + 2];
@@ -139,6 +159,16 @@ int foundry_script_read_persisted(lua_State *state, int index, const FoundryScri
                                   uint8_t *tag, uint64_t *bits, uint64_t *extra);
 int foundry_script_push_persisted(lua_State *state, const FoundryScript *script,
                                   uint8_t tag, uint64_t bits, uint64_t extra);
+
+/* Binding 2's component migrations (saves.md §6), in `binding.c` because they read and write
+ * values as the binding does. `collect` reads the module table at `index` and fills
+ * `script->migrations`, raising a `contract:` error for a malformed table; `push_fields`
+ * pushes the old record as a table of field names; `write_fields` writes the table at `index`
+ * into the pending struct. Both of the last two raise `migration:` errors. */
+void foundry_script_collect_migrations(lua_State *state, FoundryScript *script, int index);
+void foundry_script_push_fields(lua_State *state, FoundryScript *script, FoundryRecord record);
+void foundry_script_write_fields(lua_State *state, FoundryScript *script, int index,
+                                 FoundryComponentType type, void *out);
 
 /* The shared value metatable's formatter, for the environment's scalar-only `tostring`.
  * Pushes a string and returns 1 when `index` is a bridge value, else pushes nothing and

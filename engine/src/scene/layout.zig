@@ -277,6 +277,14 @@ pub fn componentType(arena: Allocator, info: ComponentTypeInfo, layout: Layout) 
     return out;
 }
 
+/// The layout a registered type was made with, or null for a type not built by
+/// `componentType` (a derived Zig type, or a native type with its own codec). A field's place
+/// in the struct is published from this, so a converter can fill a struct it did not declare.
+pub fn layoutOf(info: *const component.Registration) ?*const Layout {
+    if (info.serialize != &Codec.serialize) return null;
+    return &Codec.of(info.ctx).layout;
+}
+
 // -- tests ---------------------------------------------------------------------------
 
 const testing = std.testing;

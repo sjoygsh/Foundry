@@ -779,3 +779,9 @@ test "missing and escaping source keep old code until a confined revision recove
     fixture.world.update(.{ .tick = 10, .delta = delta });
     try testing.expectEqual(@as(u32, 2), fixture.world.entityCount());
 }
+
+// M47 Step 5's saves of a script's components and state run in this binary, which is the one
+// that may import `script` (`saves.md` §6).
+test {
+    _ = @import("script_saves.zig");
+}

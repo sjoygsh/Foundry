@@ -927,7 +927,9 @@ static uint32_t limit_or_default(uint32_t value, uint32_t fallback) {
 FoundryScriptStatus foundry_script_create(FoundryScript **out,
                                           const FoundryScriptConfig *config) {
     const FoundryApi_v2 *api = NULL;
-    if (out == NULL || config == NULL || config->heap_limit == 0 ||
+    const FoundryApi_v9 *api9 = NULL;
+    uint32_t binding = config == NULL || config->binding == 0 ? 1u : config->binding;
+    if (out == NULL || config == NULL || config->heap_limit == 0 || binding > 2u ||
         config->instruction_limit == 0 || config->hook_period == 0 ||
         config->hook_period > config->instruction_limit ||
         config->hook_period > (uint32_t)INT_MAX || config->allocator == NULL ||
@@ -947,6 +949,16 @@ FoundryScriptStatus foundry_script_create(FoundryScript **out,
             api->size < (uint32_t)sizeof(FoundryApi_v2)) {
             return FOUNDRY_SCRIPT_UNSUPPORTED;
         }
+        /* Binding 2 is binding 1 plus v9's component calls, asked for the same way. */
+        if (binding >= 2u) {
+            api9 = (const FoundryApi_v9 *)config->get_api(FOUNDRY_API_VERSION_9);
+            if (api9 == NULL || api9->version != FOUNDRY_API_VERSION_9 ||
+                api9->size < (uint32_t)sizeof(FoundryApi_v9)) {
+                return FOUNDRY_SCRIPT_UNSUPPORTED;
+            }
+        }
+    } else if (binding >= 2u) {
+        return FOUNDRY_SCRIPT_INVALID_ARGUMENT;
     }
 
     FoundryScript *script = (FoundryScript *)config->allocator(
@@ -973,6 +985,8 @@ FoundryScriptStatus foundry_script_create(FoundryScript **out,
     script->inject_result_failure = config->inject_result_failure;
     script->inject_compile_failure = config->inject_compile_failure;
     script->api = api;
+    script->api9 = api9;
+    script->binding = binding;
     script->self = config->self;
     script->ledger = config->ledger;
     script->abi_call_limit = limit_or_default(config->abi_call_limit, FOUNDRY_SCRIPT_DEFAULT_ABI_CALLS);
@@ -1052,10 +1066,12 @@ FoundryScriptStatus foundry_script_execute(FoundryScript *script,
  * lifecycle field is an ordinary authoring mistake and deserves to be told, not traced.
  */
 
-static const char *const module_fields[] = {"state_version", "init", "update", "migrate"};
+static const char *const module_fields[] = {"state_version", "init", "update", "migrate", "migrations"};
 
-static int recognised_field(const char *name, size_t length) {
-    for (size_t i = 0; i < sizeof(module_fields) / sizeof(module_fields[0]); ++i) {
+/* `migrations` is binding 2's (saves.md §6); under binding 1 it is a misspelling like any. */
+static int recognised_field(const FoundryScript *script, const char *name, size_t length) {
+    size_t known = script->binding >= 2u ? 5u : 4u;
+    for (size_t i = 0; i < known; ++i) {
         if (strlen(module_fields[i]) == length && memcmp(module_fields[i], name, length) == 0) {
             return 1;
         }
@@ -1076,10 +1092,13 @@ static int validate_module(lua_State *state, FoundryScript *script, int index) {
         }
         size_t length = 0;
         const char *name = lua_tolstring(state, -2, &length);
-        if (!recognised_field(name, length)) {
+        if (!recognised_field(script, name, length)) {
             diagnostic_contract(script,
-                                "contract: the module has no field '%.*s'; §11 recognises "
-                                "state_version, init, update and migrate",
+                                script->binding >= 2u
+                                    ? "contract: the module has no field '%.*s'; binding 2 recognises "
+                                      "state_version, init, update, migrate and migrations"
+                                    : "contract: the module has no field '%.*s'; §11 recognises "
+                                      "state_version, init, update and migrate",
                                 (int)length, name);
             lua_pop(state, 2);
             return 0;
@@ -1118,6 +1137,11 @@ static int validate_module(lua_State *state, FoundryScript *script, int index) {
     }
 
     script->state_version = (uint32_t)version;
+    script->migration_count = 0;
+    if (script->binding >= 2u) {
+        /* Raises a `contract:` error for a malformed table, which the invocation reports. */
+        foundry_script_collect_migrations(state, script, index);
+    }
     return 1;
 }
 
@@ -1984,6 +2008,102 @@ FoundryScriptStatus foundry_script_migrate_state(FoundryScript *script,
     }
     script->migrate_from = old_version;
     return read_snapshot(script, migrate_runner, snapshot, length);
+}
+
+/* -- Component migrations (saves.md §6) ------------------------------------------------ */
+
+static const ScriptMigration *find_migration(const FoundryScript *script,
+                                             FoundryComponentType type, uint32_t version) {
+    for (uint32_t i = 0; i < script->migration_count; ++i) {
+        const ScriptMigration *m = &script->migrations[i];
+        if (m->type.bits == type.bits && m->from_version == version) {
+            return m;
+        }
+    }
+    return NULL;
+}
+
+static int component_migration_runner(lua_State *state) {
+    FoundryScript *script = foundry_script_from_state(state);
+    const ScriptMigration *entry = find_migration(script, script->pending_type, script->pending_version);
+    int status;
+    if (!lua_checkstack(state, 8)) {
+        script->failure = SCRIPT_FAILURE_MEMORY;
+        diagnostic_literal(script, "migration: stack limit exceeded");
+        return 0;
+    }
+    if (entry == NULL) {
+        diagnostic_migration(script, "migration: this module has no migration for that type from v%u",
+                             (unsigned)script->pending_version);
+        return 0;
+    }
+    lua_rawgetp(state, LUA_REGISTRYINDEX, &module_registry_key);
+    lua_getfield(state, -1, "migrations");
+    lua_pushlstring(state, entry->key, entry->key_length);
+    lua_rawget(state, -2);
+    lua_rawgeti(state, -1, (lua_Integer)entry->from_version);
+    if (!lua_isfunction(state, -1)) {
+        diagnostic_migration(script, "migration: migrations['%s'][%u] is no longer a function",
+                             entry->key, (unsigned)entry->from_version);
+        lua_settop(state, 0);
+        return 0;
+    }
+    foundry_script_push_fields(state, script, script->pending_record);
+    status = lua_pcall(state, 1, 1, 0);
+    if (status != LUA_OK) {
+        if (script->failure == SCRIPT_FAILURE_NONE) {
+            script->failure = status == LUA_ERRMEM ? SCRIPT_FAILURE_MEMORY : SCRIPT_FAILURE_RUNTIME;
+        }
+        diagnostic_from_stack(script, state, "migration");
+        if (script->category == FOUNDRY_SCRIPT_CATEGORY_RUNTIME) {
+            script->category = FOUNDRY_SCRIPT_CATEGORY_MIGRATION;
+        }
+        lua_settop(state, 0);
+        return 0;
+    }
+    if (!lua_istable(state, -1)) {
+        diagnostic_migration(script, "migration: migrations['%s'][%u] must return a table; it returned a %s",
+                             entry->key, (unsigned)entry->from_version, luaL_typename(state, -1));
+        lua_settop(state, 0);
+        return 0;
+    }
+    foundry_script_write_fields(state, script, lua_gettop(state), script->pending_type,
+                                script->pending_out);
+    lua_settop(state, 0);
+    return 0;
+}
+
+uint32_t foundry_script_migration_count(const FoundryScript *script) {
+    return script == NULL ? 0 : script->migration_count;
+}
+
+int foundry_script_migration_at(const FoundryScript *script, uint32_t index,
+                                FoundryScriptMigration *out) {
+    if (script == NULL || out == NULL || index >= script->migration_count) {
+        return 0;
+    }
+    out->type = script->migrations[index].type;
+    out->from_version = script->migrations[index].from_version;
+    out->reserved = 0;
+    return 1;
+}
+
+FoundryScriptStatus foundry_script_migrate_component(FoundryScript *script,
+                                                     FoundryComponentType type,
+                                                     FoundryRecord old, uint32_t old_version,
+                                                     void *out) {
+    FoundryScriptStatus status;
+    if (script == NULL || script->state == NULL || out == NULL || old_version == 0 ||
+        script->has_module == 0 || script->api9 == NULL) {
+        return FOUNDRY_SCRIPT_INVALID_ARGUMENT;
+    }
+    script->pending_type = type;
+    script->pending_record = old;
+    script->pending_version = old_version;
+    script->pending_out = out;
+    status = invoke(script, component_migration_runner, FOUNDRY_SCRIPT_PHASE_PREPARE);
+    script->pending_out = NULL;
+    return status;
 }
 
 FoundryScriptStatus foundry_script_teardown(FoundryScript *script) {

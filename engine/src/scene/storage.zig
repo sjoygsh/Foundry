@@ -11,6 +11,10 @@
 //! the next save, its package listed with `loaded` false. A player who disables a mod for an
 //! evening and saves does not lose that mod's progress for good.
 //!
+//! **A script's storage is its state** (§6). A package registered with `registerState` holds
+//! opaque bytes and the version they were written under. The script manager writes them,
+//! `scene` interprets none of them, and they travel as one `foundry:script_state` record.
+//!
 //! It is a value a host owns beside its world, not part of `World`: a world is entities, and
 //! the host already gives a save its package set.
 
@@ -68,6 +72,43 @@ pub const Restored = struct {
     kept: u32 = 0,
 };
 
+/// The record a script's state is saved as: the state's own version, and its bytes in hex, so
+/// the record stays text a save's string section accepts (`saves.md` §6).
+pub const state_schema_name = "foundry:script_state";
+const state_fields = [_]Field{
+    .{ .name = "state_version", .type = .u32 },
+    .{ .name = "bytes", .type = .string },
+};
+pub const state_schema: data.Schema = .{
+    .id = data.SchemaId.fromStringUnchecked(state_schema_name),
+    .version = 1,
+    .fields = &state_fields,
+};
+
+/// The most state bytes one package may save, before hex. A script's own bounds keep it far
+/// below this; it is here so a forged save cannot ask for more.
+pub const max_state_bytes: usize = 256 * 1024;
+
+/// A package's saved state: what its manager wrote, and the version it wrote it under.
+pub const State = struct {
+    version: u32,
+    bytes: []const u8,
+};
+
+pub const StateError = error{
+    /// `setState` for a package that did not `registerState`.
+    StateNotRegistered,
+    /// Zero version, or past `max_state_bytes`.
+    StateInvalid,
+} || Allocator.Error;
+
+const StateEntry = struct {
+    package: core.ContentId,
+    /// Owned by `gpa`; null until set or restored.
+    bytes: ?[]u8 = null,
+    version: u32 = 0,
+};
+
 const Entry = struct {
     package: core.ContentId,
     schema: data.Schema,
@@ -88,6 +129,7 @@ pub const Storages = struct {
     /// Layouts and structs, which live as long as their registrations.
     arena: std.heap.ArenaAllocator,
     entries: std.ArrayList(Entry) = .empty,
+    states: std.ArrayList(StateEntry) = .empty,
     /// The last save restored, owned: its records fill what registers later, and those of
     /// packages that register nothing are written again.
     last: save.Saved,
@@ -97,6 +139,8 @@ pub const Storages = struct {
     }
 
     pub fn deinit(self: *Storages) void {
+        for (self.states.items) |st| if (st.bytes) |b| self.gpa.free(b);
+        self.states.deinit(self.gpa);
         self.entries.deinit(self.gpa);
         self.last.deinit();
         self.arena.deinit();
@@ -106,9 +150,7 @@ pub const Storages = struct {
     /// Registers a package's storage, zeroed, or filled at once from the last save restored
     /// when that save had a record for it.
     pub fn register(self: *Storages, reg: Registration) RegisterError!void {
-        for (self.entries.items) |e| {
-            if (e.package.eql(reg.package)) return error.StorageRegisteredTwice;
-        }
+        if (self.registered(reg.package)) return error.StorageRegisteredTwice;
         if (reg.size > save.max_storage_bytes) return error.StorageTooLarge;
         if (data.fpk.blockSize(reg.schema.fields) > save.max_storage_bytes) return error.StorageTooLarge;
         const arena = self.arena.allocator();
@@ -125,6 +167,36 @@ pub const Storages = struct {
         });
         const e = &self.entries.items[self.entries.items.len - 1];
         if (self.recordOf(reg.package)) |st| _ = self.fill(e, st);
+    }
+
+    /// Registers a package whose storage is a script's state (§6), empty until `setState` or
+    /// a restore fills it. A package holds a struct or a state, never both.
+    pub fn registerState(self: *Storages, package: core.ContentId) RegisterError!void {
+        if (self.registered(package)) return error.StorageRegisteredTwice;
+        try self.states.append(self.gpa, .{ .package = package });
+        const e = &self.states.items[self.states.items.len - 1];
+        if (self.recordOf(package)) |st| _ = self.fillState(e, st);
+    }
+
+    /// Replaces a package's state with a copy of `bytes`, to be written by the next save.
+    pub fn setState(self: *Storages, package: core.ContentId, version: u32, bytes_in: []const u8) StateError!void {
+        const e = self.stateEntryOf(package) orelse return error.StateNotRegistered;
+        if (version == 0 or bytes_in.len > max_state_bytes) return error.StateInvalid;
+        const copy = try self.gpa.dupe(u8, bytes_in);
+        if (e.bytes) |old| self.gpa.free(old);
+        e.bytes = copy;
+        e.version = version;
+    }
+
+    /// A package's state, as last set or restored, or null when there is none. Borrowed
+    /// until the next `setState`, `restore` or `deinit`.
+    pub fn state(self: *const Storages, package: core.ContentId) ?State {
+        for (self.states.items) |e| {
+            if (!e.package.eql(package)) continue;
+            const b = e.bytes orelse return null;
+            return .{ .version = e.version, .bytes = b };
+        }
+        return null;
     }
 
     /// A package's struct, to read and write in place, or null when it registered none.
@@ -154,8 +226,20 @@ pub const Storages = struct {
                 .unmigrated => r.unmigrated += 1,
             }
         }
+        for (self.states.items) |*e| {
+            const st = self.recordOf(e.package) orelse {
+                self.clearState(e);
+                r.reset += 1;
+                continue;
+            };
+            switch (self.fillState(e, st)) {
+                .filled => r.filled += 1,
+                .migrated => r.migrated += 1,
+                .unmigrated => r.unmigrated += 1,
+            }
+        }
         for (self.last.storage) |st| {
-            if (self.entryOf(st.package) == null) r.kept += 1;
+            if (!self.registered(st.package)) r.kept += 1;
         }
         return r;
     }
@@ -176,8 +260,20 @@ pub const Storages = struct {
         for (self.entries.items) |e| {
             try storage.append(arena, try serialize(self.gpa, arena, e));
         }
+        for (self.states.items) |e| {
+            const b = e.bytes orelse continue;
+            const hex = try arena.alloc(u8, b.len * 2);
+            for (b, 0..) |byte, i| {
+                hex[2 * i] = hex_digits[byte >> 4];
+                hex[2 * i + 1] = hex_digits[byte & 0xf];
+            }
+            const values = try arena.alloc(?data.Value, state_fields.len);
+            values[0] = .{ .int = e.version };
+            values[1] = .{ .string = hex };
+            try storage.append(arena, .{ .package = e.package, .schema = state_schema, .values = values });
+        }
         for (self.last.storage) |st| {
-            if (self.entryOf(st.package) != null) continue;
+            if (self.registered(st.package)) continue;
             try storage.append(arena, st);
             for (loaded) |p| {
                 if (p.id.eql(st.package)) break;
@@ -198,6 +294,61 @@ pub const Storages = struct {
     fn entryOf(self: *const Storages, package: core.ContentId) ?*const Entry {
         for (self.entries.items) |*e| if (e.package.eql(package)) return e;
         return null;
+    }
+
+    fn stateEntryOf(self: *Storages, package: core.ContentId) ?*StateEntry {
+        for (self.states.items) |*e| if (e.package.eql(package)) return e;
+        return null;
+    }
+
+    /// Whether a package holds storage of either kind this session.
+    fn registered(self: *const Storages, package: core.ContentId) bool {
+        if (self.entryOf(package) != null) return true;
+        for (self.states.items) |e| if (e.package.eql(package)) return true;
+        return false;
+    }
+
+    fn clearState(self: *Storages, e: *StateEntry) void {
+        if (e.bytes) |b| self.gpa.free(b);
+        e.bytes = null;
+        e.version = 0;
+    }
+
+    /// Fills a state from a save's record. A record under another schema, at a version this
+    /// build does not read, or whose bytes are not even hex within the bound leaves the state
+    /// empty, as if the save had none: the manager then starts the package from `init`.
+    fn fillState(self: *Storages, e: *StateEntry, st: save.Storage) Outcome {
+        self.clearState(e);
+        if (!st.schema.id.eql(state_schema.id) or st.schema.version != state_schema.version or
+            !prefixAgrees(st.schema.fields, &state_fields) or st.values.len < state_fields.len)
+        {
+            log.warn("a package's script state is under another schema or version in the save; it starts empty", .{});
+            return .unmigrated;
+        }
+        const version: u32 = switch (st.values[0] orelse return .unmigrated) {
+            .int => |v| std.math.cast(u32, v) orelse return .unmigrated,
+            else => return .unmigrated,
+        };
+        const hex = switch (st.values[1] orelse return .unmigrated) {
+            .string => |v| v,
+            else => return .unmigrated,
+        };
+        if (version == 0 or hex.len % 2 != 0 or hex.len / 2 > max_state_bytes) return .unmigrated;
+        const out = self.gpa.alloc(u8, hex.len / 2) catch return .unmigrated;
+        for (out, 0..) |*byte, i| {
+            const hi = hexValue(hex[2 * i]) orelse {
+                self.gpa.free(out);
+                return .unmigrated;
+            };
+            const lo = hexValue(hex[2 * i + 1]) orelse {
+                self.gpa.free(out);
+                return .unmigrated;
+            };
+            byte.* = (hi << 4) | lo;
+        }
+        e.bytes = out;
+        e.version = version;
+        return .filled;
     }
 
     fn recordOf(self: *const Storages, package: core.ContentId) ?save.Storage {
@@ -305,6 +456,17 @@ fn serialize(gpa: Allocator, arena: Allocator, e: Entry) ExtrasError!save.Storag
         };
     }
     return .{ .package = e.package, .schema = e.schema, .values = values };
+}
+
+const hex_digits = "0123456789abcdef";
+
+/// Lower-case only: the writer writes one spelling, so a save has one byte form (I9).
+fn hexValue(c: u8) ?u8 {
+    return switch (c) {
+        '0'...'9' => c - '0',
+        'a'...'f' => c - 'a' + 10,
+        else => null,
+    };
 }
 
 fn prefixAgrees(a: []const Field, b: []const Field) bool {
@@ -638,4 +800,83 @@ test "storage upgrades straight to the struct, and what the converter wrote is c
     try t.register(reg);
     try testing.expectEqual(@as(u32, 1), t.restore(&again).unmigrated);
     try testing.expect(!counterOf(&t).lucky);
+}
+
+test "a script's state round-trips as bytes, and a struct and a state cannot share a package" {
+    const gpa = testing.allocator;
+    var a: Storages = .init(gpa);
+    defer a.deinit();
+    try a.registerState(orbiter.id);
+    try testing.expect(a.state(orbiter.id) == null);
+    try testing.expectError(error.StorageRegisteredTwice, a.registerState(orbiter.id));
+    try testing.expectError(error.StorageRegisteredTwice, a.register(counterRegistration()));
+    try testing.expectError(error.StateNotRegistered, a.setState(base.id, 1, "x"));
+    try testing.expectError(error.StateInvalid, a.setState(orbiter.id, 0, "x"));
+    const big = try gpa.alloc(u8, max_state_bytes + 1);
+    defer gpa.free(big);
+    try testing.expectError(error.StateInvalid, a.setState(orbiter.id, 1, big));
+    // Every byte value, so the hex both ways is exercised whole.
+    var all: [256]u8 = undefined;
+    for (&all, 0..) |*b, i| b.* = @intCast(i);
+    try a.setState(orbiter.id, 3, &all);
+
+    var saved = try roundTrip(&a, &.{ base, orbiter });
+    defer saved.deinit();
+    try testing.expectEqual(@as(usize, 1), saved.storage.len);
+    try testing.expect(saved.storage[0].schema.id.eql(state_schema.id));
+
+    var b: Storages = .init(gpa);
+    defer b.deinit();
+    try b.registerState(orbiter.id);
+    try testing.expectEqual(@as(u32, 1), b.restore(&saved).filled);
+    const got = b.state(orbiter.id).?;
+    try testing.expectEqual(@as(u32, 3), got.version);
+    try testing.expectEqualSlices(u8, &all, got.bytes);
+
+    // Registered after the restore, filled at once; and a save with no record empties it.
+    var c: Storages = .init(gpa);
+    defer c.deinit();
+    var again = try roundTrip(&b, &.{ base, orbiter });
+    defer again.deinit();
+    _ = c.restore(&again);
+    try c.registerState(orbiter.id);
+    try testing.expectEqualSlices(u8, &all, c.state(orbiter.id).?.bytes);
+    var empty_storages: Storages = .init(gpa);
+    defer empty_storages.deinit();
+    var empty = try roundTrip(&empty_storages, &.{base});
+    defer empty.deinit();
+    try testing.expectEqual(@as(u32, 1), c.restore(&empty).reset);
+    try testing.expect(c.state(orbiter.id) == null);
+}
+
+test "a forged script state is refused whole: odd, upper-case or non-hex bytes, or a zero version" {
+    const gpa = testing.allocator;
+    const cases = [_]struct { version: i64, hex: []const u8 }{
+        .{ .version = 1, .hex = "abc" },
+        .{ .version = 1, .hex = "AB" },
+        .{ .version = 1, .hex = "zz" },
+        .{ .version = 0, .hex = "ab" },
+        .{ .version = -1, .hex = "ab" },
+    };
+    for (cases) |case| {
+        var s: Storages = .init(gpa);
+        defer s.deinit();
+        try s.registerState(orbiter.id);
+        const values = [_]?data.Value{ .{ .int = case.version }, .{ .string = case.hex } };
+        var e = &s.states.items[0];
+        try testing.expectEqual(Outcome.unmigrated, s.fillState(e, .{ .package = orbiter.id, .schema = state_schema, .values = &values }));
+        e = &s.states.items[0];
+        try testing.expect(e.bytes == null);
+    }
+    var s: Storages = .init(gpa);
+    defer s.deinit();
+    try s.registerState(orbiter.id);
+    const good = [_]?data.Value{ .{ .int = 2 }, .{ .string = "00ff" } };
+    try testing.expectEqual(Outcome.filled, s.fillState(&s.states.items[0], .{ .package = orbiter.id, .schema = state_schema, .values = &good }));
+    try testing.expectEqualSlices(u8, &.{ 0x00, 0xff }, s.state(orbiter.id).?.bytes);
+    // Under another schema, even with the same fields.
+    var other = state_schema;
+    other.id = data.SchemaId.parse("orbiter:state") catch unreachable;
+    try testing.expectEqual(Outcome.unmigrated, s.fillState(&s.states.items[0], .{ .package = orbiter.id, .schema = other, .values = &good }));
+    try testing.expect(s.state(orbiter.id) == null);
 }

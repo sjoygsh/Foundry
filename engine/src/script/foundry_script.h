@@ -123,6 +123,9 @@ typedef struct FoundryScriptConfig {
     uint32_t abi_call_limit;
     uint32_t spawn_limit;
     uint32_t log_limit;
+    /* The binding version the package asked for: 1, or 2 for M47's components and their
+     * migrations (saves.md §6). Zero means 1. Binding 2 also requires FoundryApi_v9. */
+    uint32_t binding;
 } FoundryScriptConfig;
 
 /* Step 1's fixture result: the chunk returns one integer. The module contract that replaces
@@ -151,6 +154,19 @@ typedef struct FoundryScriptResult {
  * the walk accepts always fits; the bound exists so a host can refuse a buffer request it
  * could not have produced. */
 #define FOUNDRY_SCRIPT_MAX_SNAPSHOT (FOUNDRY_SCRIPT_MAX_STATE_BYTES + 48u * FOUNDRY_SCRIPT_MAX_STATE_ENTRIES)
+
+/* A binding 2 module's `migrations` table (saves.md §6): at most 16 component types, and at
+ * most 64 (type, old version) pairs in all. */
+#define FOUNDRY_SCRIPT_MAX_MIGRATION_TYPES 16u
+#define FOUNDRY_SCRIPT_MAX_MIGRATIONS 64u
+
+/* One entry of a loaded module's `migrations`: the component type it converts, resolved
+ * when the module loaded, and the old version its function reads. */
+typedef struct FoundryScriptMigration {
+    FoundryComponentType type;
+    uint32_t from_version;
+    uint32_t reserved;
+} FoundryScriptMigration;
 
 /* The allocator and userdata remain caller-owned until destroy returns. */
 FoundryScriptStatus foundry_script_create(FoundryScript **out,
@@ -200,6 +216,23 @@ FoundryScriptStatus foundry_script_restore_state(FoundryScript *script,
 FoundryScriptStatus foundry_script_migrate_state(FoundryScript *script,
                                                  const uint8_t *snapshot, size_t length,
                                                  uint32_t old_version);
+
+/* -- Component migrations (saves.md §6) -------------------------------------------------
+ *
+ * The loaded module's `migrations` entries, in the module's own order of types (sorted by
+ * spelling) and of versions (ascending). `migrate_component` runs the one for `type` at
+ * `old_version`: it reads `old` into a plain table of field names, calls the function with
+ * it as preparation (no world change), and writes the table it returns into `out`, a struct
+ * of the type's layout the caller zeroed. A field the function leaves out stays zero; a key
+ * that names no field, or a value of the wrong type or range, refuses the conversion whole.
+ */
+uint32_t foundry_script_migration_count(const FoundryScript *script);
+int foundry_script_migration_at(const FoundryScript *script, uint32_t index,
+                                FoundryScriptMigration *out);
+FoundryScriptStatus foundry_script_migrate_component(FoundryScript *script,
+                                                     FoundryComponentType type,
+                                                     FoundryRecord old, uint32_t old_version,
+                                                     void *out);
 
 FoundryScriptStatus foundry_script_teardown(FoundryScript *script);
 void foundry_script_destroy(FoundryScript *script);

@@ -187,6 +187,56 @@ pub fn Of(comptime H: type) type {
             return .ok;
         }
 
+        /// Where a field sits in a layout type's struct: a type registered by layout, or one
+        /// declared in content, whose layout is C's natural one (`saves.md` §5, §6). Lets a
+        /// converter fill a struct its code did not declare. `UNSUPPORTED` for a type with
+        /// its own codec.
+        pub fn worldComponentTypeFieldOffset(t: ComponentType, field: u32, out: ?*u32) callconv(.c) Result {
+            const destination = out orelse return .invalid_argument;
+            const h = H.current() orelse return .unavailable;
+            const world = h.world orelse return .unavailable;
+            const info = world.componentInfo(t.unwrap(scene.ComponentType)) orelse return .invalid_handle;
+            const layout = scene.layout.layoutOf(info) orelse return .unsupported;
+            if (field >= layout.offsets.len) return .invalid_argument;
+            destination.* = layout.offsets[field];
+            return .ok;
+        }
+
+        /// Gives a type declared in content by the caller's own package the converters its
+        /// code supplies, before a load reads a save with an old version of it. Once per
+        /// type, by its declarer only.
+        pub fn worldComponentConverters(
+            self: Mod,
+            t: ComponentType,
+            converters: ?[*]const Converter,
+            converter_count: u32,
+        ) callconv(.c) Result {
+            const h = H.current() orelse return .unavailable;
+            const world = h.world orelse return .unavailable;
+            if (self.isNone()) return .invalid_argument;
+            if (h.modId(self) == null) return .invalid_handle;
+            if (h.caller()) |caller| if (!caller.eql(self)) return .refused;
+            const component = t.unwrap(scene.ComponentType);
+            const info = world.componentInfo(component) orelse return .invalid_handle;
+            if (converter_count == 0) return .invalid_argument;
+            if (!declaredBy(h, world, self, component)) return .refused;
+            if (scene.layout.layoutOf(info) == null) return .unsupported;
+            if (info.upgrades.len != 0) return .already_exists;
+            const schema = world.componentSchema(component) orelse return .internal;
+            const given = converterSlice(converters, converter_count, schema.version) orelse return .invalid_argument;
+
+            const ups = world.arena.allocator().alloc(scene.component.Upgrade, given.len) catch return .out_of_memory;
+            if (!h.openConverters(self, given, ups)) return .limit;
+            world.setUpgrades(component, ups) catch |err| {
+                h.closeConverters(ups);
+                return switch (err) {
+                    error.InvalidHandle => .invalid_handle,
+                    error.UpgradesAlreadySet => .already_exists,
+                };
+            };
+            return .ok;
+        }
+
         // -- A package's own storage -----------------------------------------------------
 
         pub fn modStorageRegister(
@@ -363,11 +413,34 @@ pub fn Of(comptime H: type) type {
             if (h.modId(self) == null) return error.InvalidHandle;
             _ = try checkedField(world, t, field, kind);
             const component = t.unwrap(scene.ComponentType);
-            const layout = layoutOf(h, self, component) orelse return error.Refused;
+            const layout = writableLayout(h, world, self, component) orelse return error.Refused;
             const e = entity.unwrap(scene.Entity);
             if (!world.contains(e)) return error.InvalidHandle;
             const bytes = world.getComponent(e, component) orelse return error.NotFound;
             return bytes.ptr + layout.offsets[field];
+        }
+
+        /// The layout `owner` may write through: a type it registered with one, or a type its
+        /// own package declared in content (`foundry:component_type`, `saves.md` §6). Null
+        /// for anything else, including another package's declared type.
+        fn writableLayout(h: anytype, world: *scene.World, owner: Mod, component: scene.ComponentType) ?scene.layout.Layout {
+            if (layoutOf(h, owner, component)) |l| return l;
+            if (!declaredBy(h, world, owner, component)) return null;
+            const info = world.componentInfo(component) orelse return null;
+            return (scene.layout.layoutOf(info) orelse return null).*;
+        }
+
+        /// Whether `component` is declared in content, and the record that declares it, as
+        /// merged, came from `owner`'s own package. A package that overrides another's
+        /// declaration becomes its declarer, as an override does for any record.
+        fn declaredBy(h: anytype, world: *scene.World, owner: Mod, component: scene.ComponentType) bool {
+            const engine = h.engine orelse return false;
+            const package = h.modId(owner) orelse return false;
+            const info = world.componentInfo(component) orelse return false;
+            const record = engine.store.lookup(.{ .hash = info.id.hash }) orelse return false;
+            if (!record.schema_id.eql(scene.record_component.schema.id)) return false;
+            const supplier = engine.store.package(record.package) orelse return false;
+            return supplier.id.eql(package);
         }
 
         /// The layout of a type `owner` registered with one, or null.

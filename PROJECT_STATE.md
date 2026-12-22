@@ -1,7 +1,15 @@
 # Foundry Project State
 
 **Last updated:** 2026-12-22
-**Current handoff: M47 Steps 1–4 of 9 are complete (`.fsav` v2 and migration; layouts and record components; storage and the package report; `FoundryApi_v9`). Stop before Step 5** (`script`: script components and saved state). No script binding over v9 or sample change exists yet. The owner accepted the design on 2026-12-19 by asking to begin. M46 and everything before it are pushed; M47's steps are not. The PC holds no Foundry checkout.
+**Current handoff: M47 Steps 1–5 of 9 are complete (`.fsav` v2 and migration; layouts and record components; storage and the package report; `FoundryApi_v9`; script components and saved state). Stop before Step 6** (sandbox3d: the orbiter's save, on Metal). No sample saves through any of this yet. The owner accepted the design on 2026-12-19 by asking to begin. M46 and everything before it are pushed; M47's steps are not. The PC holds no Foundry checkout.
+
+**M47 Step 5, script components and saved state (2026-12-22):**
+- **Binding 2** is binding 1 unchanged, plus `foundry.component_get`/`component_set` by field name and a module `migrations` table. A write needs an update and an entity in the package's ledger. Migrations are registered once per type, before the package's system exists, and run as converters on whichever VM the slot holds.
+- **A script's state is storage:** `foundry:script_state` v1 (a version and lower-case hex bytes) through `Storages.registerState/setState/state`. The bytes are the ledger followed by §11's snapshot, made by `Manager.saveState` and taken by `Manager.loadState` (restored, migrated, initialised, skipped or failed).
+- **v9 grows to eighteen calls, 293 in all:** `world_component_type_field_offset`, `world_component_converters` (only the declaring package, and only once) and `record_get_f64`. The setters now also write a type the caller's own package declares in content.
+- **`engine/tests/script_saves.zig`** proves the exit criterion against the real table. A lamp lit in Lua at version 1 is converted by the package's Lua migration at version 2, its state migrated, then written again through the kept handle. A third session restores it and re-saves byte for byte.
+- **Eight guards** were each broken and seen to fail. Two tests were sharpened after their first mutations passed.
+- **Bar (Mac):** `zig build test` 3,565/3,575 (ten skips), and null 3,547/3,557. These also pass: `zig fmt`, all four `check` variants (Metal included), the four samples' thirty-frame runs, `fdt-check`, and the saves and input clients as C99 and C++17 on three targets.
 
 **M47 Step 4, `FoundryApi_v9` (2026-12-22):**
 - **v9 is v8 plus fifteen calls** (290 in all): registering a saved component by layout with converters, typed component getters (any savable type) and setters (the caller's own layout types only), mod storage register/bytes, and the last load's package report by list and index. v8 is pinned frozen; the loader offers v9.

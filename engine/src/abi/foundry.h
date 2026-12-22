@@ -8148,7 +8148,8 @@ typedef struct FoundryApi_v9 {
     FoundryResult (*world_component_get_f64)(FoundryEntity entity, FoundryComponentType type, uint32_t field, double *out);
     FoundryResult (*world_component_get_id)(FoundryEntity entity, FoundryComponentType type, uint32_t field, FoundryContentId *out);
 
-    /* Writes one field of a component of a type the caller registered with a layout;
+    /* Writes one field of a component of a type the caller registered with a layout, or of a
+     * type the caller's own package declares in content (a foundry:component_type record);
      * FOUNDRY_ERR_REFUSED for anyone else's, or a type registered without one. A value out of
      * the field's range, or a float that is not finite (also after narrowing to F32), is
      * FOUNDRY_ERR_INVALID_ARGUMENT, as is a field of another type. */
@@ -8157,6 +8158,23 @@ typedef struct FoundryApi_v9 {
     FoundryResult (*world_component_set_u64)(FoundryMod self, FoundryEntity entity, FoundryComponentType type, uint32_t field, uint64_t value);
     FoundryResult (*world_component_set_f64)(FoundryMod self, FoundryEntity entity, FoundryComponentType type, uint32_t field, double value);
     FoundryResult (*world_component_set_id)(FoundryMod self, FoundryEntity entity, FoundryComponentType type, uint32_t field, FoundryContentId value);
+
+    /* Where a field sits in the struct of a type registered with a layout, or declared in
+     * content, whose layout is C's natural one: fields in schema order, each at its natural
+     * alignment. So a converter can fill a struct its code did not declare.
+     * FOUNDRY_ERR_UNSUPPORTED for a type with its own codec, FOUNDRY_ERR_INVALID_ARGUMENT for
+     * a field past its schema. */
+    FoundryResult (*world_component_type_field_offset)(FoundryComponentType type, uint32_t field, uint32_t *out);
+    /* Converters, as world_register_saved_component takes them, for a type the caller's own
+     * package declares in content, before a load reads a save holding an old version of it.
+     * Once per type: FOUNDRY_ERR_ALREADY_EXISTS after the first. FOUNDRY_ERR_REFUSED for a type
+     * declared by another package or not declared in content; FOUNDRY_ERR_INVALID_ARGUMENT for
+     * none, or any converter world_register_saved_component would refuse. */
+    FoundryResult (*world_component_converters)(FoundryMod self, FoundryComponentType type,
+                                                const FoundryConverter *converters, uint32_t converter_count);
+    /* A F32 or F64 field at full width, as record_get_f32 reads it narrowed. A converter
+     * reading an old F64 field wants every bit of it. */
+    FoundryResult (*record_get_f64)(FoundryRecord record, uint32_t field, double *out);
 
     /* The mod's own storage: one struct per package, not tied to an entity, under a schema
      * its package declares and a layout as above, at most 64 KiB. Saved with the game and

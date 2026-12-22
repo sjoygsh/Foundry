@@ -1106,6 +1106,481 @@ static int f_world_destroy_entity(lua_State *state) {
     return absent(state, script, fn, result);
 }
 
+/* -- Binding 2: components by field, and their migrations (saves.md §6) ----------------
+ *
+ * v9's typed calls by field index, reached from Lua by field name. Reads work on any saved
+ * type; writes only on an entity this package spawned, of a type the engine lets the
+ * package write (its own package's declared types), which the table decides. */
+
+#define CALL9(state, script, fn, entry, args)                                           \
+    (charge((state), (script), (fn)),                                                   \
+     (script)->api9 != NULL && (script)->api9->entry != NULL                            \
+         ? (script)->api9->entry args : FOUNDRY_ERR_UNAVAILABLE)
+
+/* The type's schema as the registry holds it. Raises when the engine cannot answer. */
+static FoundrySchema component_schema(lua_State *state, FoundryScript *script,
+                                      FoundryComponentType type, const char *fn) {
+    FoundrySchemaId id = {0};
+    FoundrySchema schema = {0};
+    FoundryResult result = CALL(state, script, fn, world_component_type_schema, (type, &id));
+    if (result != FOUNDRY_OK) {
+        raise_result(state, script, fn, result);
+    }
+    result = CALL(state, script, fn, schema_find, (id, &schema));
+    if (result != FOUNDRY_OK) {
+        raise_result(state, script, fn, result);
+    }
+    return schema;
+}
+
+/* The field of `schema` spelled by the string at `index`, and its type. Returns 0 when the
+ * schema has no such field. */
+static int schema_field_named(lua_State *state, FoundryScript *script, FoundrySchema schema,
+                              const char *name, size_t length, const char *fn,
+                              uint32_t *field, FoundryFieldType *kind) {
+    uint32_t count = 0, i;
+    FoundryResult result = CALL(state, script, fn, schema_field_count, (schema, &count));
+    if (result != FOUNDRY_OK) {
+        raise_result(state, script, fn, result);
+    }
+    for (i = 0; i < count; ++i) {
+        FoundryStr spelled = {0};
+        result = CALL(state, script, fn, schema_field_name, (schema, i, &spelled));
+        if (result != FOUNDRY_OK) {
+            raise_result(state, script, fn, result);
+        }
+        if (spelled.len == length && (length == 0 || memcmp(spelled.ptr, name, length) == 0)) {
+            result = CALL(state, script, fn, schema_field_type, (schema, i, kind));
+            if (result != FOUNDRY_OK) {
+                raise_result(state, script, fn, result);
+            }
+            *field = i;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void component_field(lua_State *state, FoundryScript *script, FoundryComponentType type,
+                            int index, const char *fn, uint32_t *field, FoundryFieldType *kind) {
+    FoundryStr name = check_text(state, script, index, fn);
+    FoundrySchema schema = component_schema(state, script, type, fn);
+    if (!schema_field_named(state, script, schema, (const char *)name.ptr, (size_t)name.len, fn,
+                            field, kind)) {
+        luaL_error(state, "invalid_argument: %s: the component has no field '%s'", fn,
+                   lua_tostring(state, index));
+    }
+}
+
+static int f_component_get(lua_State *state) {
+    const char *fn = "foundry.component_get";
+    FoundryScript *script = enter(state, fn);
+    FoundryEntity entity = check_entity(state, 1, fn);
+    FoundryComponentType type = check_component_type(state, 2, fn);
+    uint32_t field = 0;
+    FoundryFieldType kind = FOUNDRY_FIELD_BOOL;
+    FoundryResult result;
+    component_field(state, script, type, 3, fn, &field, &kind);
+    switch (kind) {
+        case FOUNDRY_FIELD_BOOL: {
+            FoundryBool value = FOUNDRY_FALSE;
+            result = CALL9(state, script, fn, world_component_get_bool, (entity, type, field, &value));
+            if (result != FOUNDRY_OK) return absent(state, script, fn, result);
+            lua_pushboolean(state, value != FOUNDRY_FALSE);
+            return 1;
+        }
+        case FOUNDRY_FIELD_I32:
+        case FOUNDRY_FIELD_I64: {
+            int64_t value = 0;
+            result = CALL9(state, script, fn, world_component_get_i64, (entity, type, field, &value));
+            if (result != FOUNDRY_OK) return absent(state, script, fn, result);
+            lua_pushinteger(state, (lua_Integer)value);
+            return 1;
+        }
+        case FOUNDRY_FIELD_U32:
+        case FOUNDRY_FIELD_U64: {
+            uint64_t value = 0;
+            result = CALL9(state, script, fn, world_component_get_u64, (entity, type, field, &value));
+            if (result != FOUNDRY_OK) return absent(state, script, fn, result);
+            push_u64(state, value);
+            return 1;
+        }
+        case FOUNDRY_FIELD_F32:
+        case FOUNDRY_FIELD_F64: {
+            double value = 0;
+            result = CALL9(state, script, fn, world_component_get_f64, (entity, type, field, &value));
+            if (result != FOUNDRY_OK) return absent(state, script, fn, result);
+            lua_pushnumber(state, (lua_Number)value);
+            return 1;
+        }
+        case FOUNDRY_FIELD_ID: {
+            FoundryContentId value = {0};
+            result = CALL9(state, script, fn, world_component_get_id, (entity, type, field, &value));
+            if (result != FOUNDRY_OK) return absent(state, script, fn, result);
+            push_value(state, TAG_ID, value.hash, 0);
+            return 1;
+        }
+        default:
+            return unsupported(state);
+    }
+}
+
+/* A finite number, or raises. */
+static double check_finite(lua_State *state, int index, const char *fn) {
+    double value;
+    if (lua_type(state, index) != LUA_TNUMBER) {
+        luaL_error(state, "invalid_argument: %s: argument %d must be a number", fn, index);
+    }
+    value = (double)lua_tonumber(state, index);
+    if (value != value || value > 1.7976931348623157e308 || value < -1.7976931348623157e308) {
+        luaL_error(state, "invalid_argument: %s: argument %d is not finite", fn, index);
+    }
+    return value;
+}
+
+static int f_component_set(lua_State *state) {
+    const char *fn = "foundry.component_set";
+    FoundryScript *script = enter(state, fn);
+    FoundryEntity entity;
+    FoundryComponentType type;
+    uint32_t field = 0;
+    FoundryFieldType kind = FOUNDRY_FIELD_BOOL;
+    FoundryResult result;
+
+    require_update(state, script, fn);
+    entity = check_entity(state, 1, fn);
+    type = check_component_type(state, 2, fn);
+    if (ledger_find(script->ledger, entity) < 0) {
+        return luaL_error(state, "contract: %s: this entity was not spawned by this script", fn);
+    }
+    component_field(state, script, type, 3, fn, &field, &kind);
+    switch (kind) {
+        case FOUNDRY_FIELD_BOOL:
+            if (lua_type(state, 4) != LUA_TBOOLEAN) {
+                return luaL_error(state, "invalid_argument: %s: argument 4 must be a boolean", fn);
+            }
+            result = CALL9(state, script, fn, world_component_set_bool,
+                           (script->self, entity, type, field, lua_toboolean(state, 4) ? 1u : 0u));
+            break;
+        case FOUNDRY_FIELD_I32:
+        case FOUNDRY_FIELD_I64:
+            if (!lua_isinteger(state, 4)) {
+                return luaL_error(state, "invalid_argument: %s: argument 4 must be an integer", fn);
+            }
+            result = CALL9(state, script, fn, world_component_set_i64,
+                           (script->self, entity, type, field, (int64_t)lua_tointeger(state, 4)));
+            break;
+        case FOUNDRY_FIELD_U32:
+        case FOUNDRY_FIELD_U64: {
+            if (lua_isinteger(state, 4) && lua_tointeger(state, 4) < 0) {
+                return luaL_error(state, "invalid_argument: %s: argument 4 is negative", fn);
+            }
+            result = CALL9(state, script, fn, world_component_set_u64,
+                           (script->self, entity, type, field, check_u64(state, 4, fn)));
+            break;
+        }
+        case FOUNDRY_FIELD_F32:
+        case FOUNDRY_FIELD_F64:
+            result = CALL9(state, script, fn, world_component_set_f64,
+                           (script->self, entity, type, field, check_finite(state, 4, fn)));
+            break;
+        case FOUNDRY_FIELD_ID:
+            result = CALL9(state, script, fn, world_component_set_id,
+                           (script->self, entity, type, field, check_id(state, script, 4, fn)));
+            break;
+        default:
+            return unsupported(state);
+    }
+    if (result == FOUNDRY_OK) {
+        lua_pushboolean(state, 1);
+        return 1;
+    }
+    if (result == FOUNDRY_ERR_NOT_FOUND) {
+        return absent(state, script, fn, result);
+    }
+    return raise_result(state, script, fn, result);
+}
+
+void foundry_script_collect_migrations(lua_State *state, FoundryScript *script, int index) {
+    const char *fn = "migrations";
+    uint32_t types = 0;
+    int table;
+    script->migration_count = 0;
+    if (lua_getfield(state, index, "migrations") == LUA_TNIL) {
+        lua_pop(state, 1);
+        return;
+    }
+    if (!lua_istable(state, -1)) {
+        luaL_error(state, "contract: migrations must be a table keyed by component type");
+    }
+    table = lua_gettop(state);
+    /* Walked in sorted order (spelling, then version), so the same module registers its
+     * converters in the same order on every machine (I9). */
+    lua_pushnil(state);
+    while (lua_next(state, table) != 0) {
+        size_t length = 0;
+        const char *key;
+        FoundrySchemaId schema;
+        FoundryComponentType type = {0};
+        FoundryContentId checked = {0};
+        FoundryStr text;
+        FoundryResult result;
+        int versions;
+        if (lua_type(state, -2) != LUA_TSTRING || !lua_istable(state, -1)) {
+            luaL_error(state, "contract: migrations maps a component type's spelling to a table of versions");
+        }
+        if (++types > FOUNDRY_SCRIPT_MAX_MIGRATION_TYPES) {
+            luaL_error(state, "contract: migrations names more than 16 component types");
+        }
+        key = lua_tolstring(state, -2, &length);
+        if (length == 0 || length > FOUNDRY_SCRIPT_MAX_CHUNK_NAME) {
+            luaL_error(state, "contract: migrations names a type with an unusable spelling");
+        }
+        text.ptr = (const uint8_t *)key;
+        text.len = (uint64_t)length;
+        if (CALL(state, script, fn, id_from_string, (text, &checked)) != FOUNDRY_OK) {
+            luaL_error(state, "contract: migrations['%s'] is not a namespace:name", key);
+        }
+        schema = foundry_schema_id(key, length);
+        result = CALL(state, script, fn, world_find_component_type, (schema, &type));
+        if (result != FOUNDRY_OK) {
+            luaL_error(state, "contract: migrations['%s'] names no registered component type", key);
+        }
+        versions = lua_gettop(state);
+        lua_pushnil(state);
+        while (lua_next(state, versions) != 0) {
+            lua_Integer version;
+            ScriptMigration *m;
+            if (!lua_isinteger(state, -2) || !lua_isfunction(state, -1)) {
+                luaL_error(state, "contract: migrations['%s'] maps an old version to a function", key);
+            }
+            version = lua_tointeger(state, -2);
+            if (version <= 0 || version > (lua_Integer)UINT32_MAX) {
+                luaL_error(state, "contract: migrations['%s'] has a version out of range", key);
+            }
+            if (script->migration_count >= FOUNDRY_SCRIPT_MAX_MIGRATIONS) {
+                luaL_error(state, "contract: migrations holds more than 64 functions");
+            }
+            m = &script->migrations[script->migration_count++];
+            m->type = type;
+            m->from_version = (uint32_t)version;
+            m->key_length = (uint32_t)length;
+            memcpy(m->key, key, length);
+            m->key[length] = '\0';
+            lua_pop(state, 1);
+        }
+        lua_pop(state, 1);
+    }
+    lua_pop(state, 1);
+    /* Sorted: a table's own walk order is the hash table's, which nothing may depend on. */
+    {
+        uint32_t i, j;
+        for (i = 1; i < script->migration_count; ++i) {
+            ScriptMigration moving = script->migrations[i];
+            j = i;
+            while (j > 0) {
+                const ScriptMigration *before = &script->migrations[j - 1];
+                int order = strcmp(before->key, moving.key);
+                if (order < 0 || (order == 0 && before->from_version < moving.from_version)) {
+                    break;
+                }
+                script->migrations[j] = script->migrations[j - 1];
+                --j;
+            }
+            script->migrations[j] = moving;
+        }
+    }
+}
+
+void foundry_script_push_fields(lua_State *state, FoundryScript *script, FoundryRecord record) {
+    const char *fn = "migration";
+    uint32_t count = 0, i;
+    FoundryResult result = CALL(state, script, fn, record_field_count, (record, &count));
+    if (result != FOUNDRY_OK) {
+        luaL_error(state, "migration: the old component cannot be read (%s)", result_label(result));
+    }
+    lua_createtable(state, 0, (int)count);
+    for (i = 0; i < count; ++i) {
+        FoundryStr name = {0};
+        FoundryFieldType kind = FOUNDRY_FIELD_BOOL;
+        FoundryBool present = FOUNDRY_FALSE;
+        if (CALL(state, script, fn, record_field_present, (record, i, &present)) != FOUNDRY_OK ||
+            present == FOUNDRY_FALSE) {
+            continue;
+        }
+        if (CALL(state, script, fn, record_field_name, (record, i, &name)) != FOUNDRY_OK ||
+            CALL(state, script, fn, record_field_type, (record, i, &kind)) != FOUNDRY_OK) {
+            luaL_error(state, "migration: the old component's field %u cannot be read", (unsigned)i);
+        }
+        push_text(state, script, name, fn);
+        switch (kind) {
+            case FOUNDRY_FIELD_BOOL: {
+                FoundryBool value = FOUNDRY_FALSE;
+                result = CALL(state, script, fn, record_get_bool, (record, i, &value));
+                lua_pushboolean(state, value != FOUNDRY_FALSE);
+                break;
+            }
+            case FOUNDRY_FIELD_I32:
+            case FOUNDRY_FIELD_I64: {
+                int64_t value = 0;
+                result = CALL(state, script, fn, record_get_i64, (record, i, &value));
+                lua_pushinteger(state, (lua_Integer)value);
+                break;
+            }
+            case FOUNDRY_FIELD_U32:
+            case FOUNDRY_FIELD_U64: {
+                uint64_t value = 0;
+                result = CALL(state, script, fn, record_get_u64, (record, i, &value));
+                push_u64(state, value);
+                break;
+            }
+            case FOUNDRY_FIELD_F32:
+            case FOUNDRY_FIELD_F64: {
+                double value = 0;
+                result = CALL9(state, script, fn, record_get_f64, (record, i, &value));
+                lua_pushnumber(state, (lua_Number)value);
+                break;
+            }
+            case FOUNDRY_FIELD_ID: {
+                FoundryContentId value = {0};
+                result = CALL(state, script, fn, record_get_id, (record, i, &value));
+                push_value(state, TAG_ID, value.hash, 0);
+                break;
+            }
+            default:
+                /* A component holds no string or list, and a nested field would need a
+                 * nested table this binding does not build. */
+                luaL_error(state, "migration: the old component's field '%s' is not a scalar",
+                           lua_tostring(state, -1));
+                result = FOUNDRY_ERR_UNSUPPORTED;
+                break;
+        }
+        if (result != FOUNDRY_OK) {
+            luaL_error(state, "migration: the old component's field '%s' cannot be read (%s)",
+                       lua_tostring(state, -2), result_label(result));
+        }
+        lua_rawset(state, -3);
+    }
+}
+
+static void write_bits(uint8_t *at, uint64_t bits, uint32_t width) {
+    uint32_t i;
+    for (i = 0; i < width; ++i) {
+        at[i] = (uint8_t)(bits >> (8u * i));
+    }
+}
+
+void foundry_script_write_fields(lua_State *state, FoundryScript *script, int index,
+                                 FoundryComponentType type, void *out) {
+    const char *fn = "migration";
+    FoundrySchema schema = component_schema(state, script, type, fn);
+    uint32_t size = 0;
+    uint8_t *bytes = (uint8_t *)out;
+    if (CALL(state, script, fn, world_component_type_size, (type, &size)) != FOUNDRY_OK) {
+        luaL_error(state, "migration: the component type's size cannot be read");
+    }
+    lua_pushnil(state);
+    while (lua_next(state, index) != 0) {
+        size_t length = 0;
+        const char *name;
+        uint32_t field = 0, offset = 0;
+        FoundryFieldType kind = FOUNDRY_FIELD_BOOL;
+        if (lua_type(state, -2) != LUA_TSTRING) {
+            luaL_error(state, "migration: a migration returns a table keyed by field name");
+        }
+        name = lua_tolstring(state, -2, &length);
+        if (!schema_field_named(state, script, schema, name, length, fn, &field, &kind)) {
+            luaL_error(state, "migration: the component has no field '%s'", name);
+        }
+        if (CALL9(state, script, fn, world_component_type_field_offset, (type, field, &offset)) != FOUNDRY_OK) {
+            luaL_error(state, "migration: the field '%s' has no place in the struct", name);
+        }
+        switch (kind) {
+            case FOUNDRY_FIELD_BOOL:
+                if (lua_type(state, -1) != LUA_TBOOLEAN || offset + 1u > size) {
+                    luaL_error(state, "migration: the field '%s' must be a boolean", name);
+                }
+                bytes[offset] = lua_toboolean(state, -1) ? 1u : 0u;
+                break;
+            case FOUNDRY_FIELD_I32:
+            case FOUNDRY_FIELD_I64: {
+                lua_Integer value;
+                uint32_t width = kind == FOUNDRY_FIELD_I32 ? 4u : 8u;
+                if (!lua_isinteger(state, -1) || offset + width > size) {
+                    luaL_error(state, "migration: the field '%s' must be an integer", name);
+                }
+                value = lua_tointeger(state, -1);
+                if (kind == FOUNDRY_FIELD_I32 && (value < INT32_MIN || value > INT32_MAX)) {
+                    luaL_error(state, "migration: the field '%s' is out of range", name);
+                }
+                write_bits(bytes + offset, (uint64_t)value, width);
+                break;
+            }
+            case FOUNDRY_FIELD_U32:
+            case FOUNDRY_FIELD_U64: {
+                uint64_t value;
+                uint32_t width = kind == FOUNDRY_FIELD_U32 ? 4u : 8u;
+                if (offset + width > size) {
+                    luaL_error(state, "migration: the field '%s' has no place in the struct", name);
+                }
+                if (lua_isinteger(state, -1)) {
+                    if (lua_tointeger(state, -1) < 0) {
+                        luaL_error(state, "migration: the field '%s' is negative", name);
+                    }
+                    value = (uint64_t)lua_tointeger(state, -1);
+                } else {
+                    const ScriptValue *wide = test_value(state, -1);
+                    if (wide == NULL || wide->tag != TAG_U64) {
+                        luaL_error(state, "migration: the field '%s' must be an integer", name);
+                    }
+                    value = wide->bits;
+                }
+                if (kind == FOUNDRY_FIELD_U32 && value > UINT32_MAX) {
+                    luaL_error(state, "migration: the field '%s' is out of range", name);
+                }
+                write_bits(bytes + offset, value, width);
+                break;
+            }
+            case FOUNDRY_FIELD_F32:
+            case FOUNDRY_FIELD_F64: {
+                double value;
+                if (lua_type(state, -1) != LUA_TNUMBER) {
+                    luaL_error(state, "migration: the field '%s' must be a number", name);
+                }
+                value = (double)lua_tonumber(state, -1);
+                if (kind == FOUNDRY_FIELD_F32) {
+                    float narrow = (float)value;
+                    uint32_t bits;
+                    if (value != value || narrow - narrow != 0.0f || offset + 4u > size) {
+                        luaL_error(state, "migration: the field '%s' is not a finite f32", name);
+                    }
+                    memcpy(&bits, &narrow, sizeof(bits));
+                    write_bits(bytes + offset, bits, 4u);
+                } else {
+                    uint64_t bits;
+                    if (value != value || value - value != 0.0 || offset + 8u > size) {
+                        luaL_error(state, "migration: the field '%s' is not finite", name);
+                    }
+                    memcpy(&bits, &value, sizeof(bits));
+                    write_bits(bytes + offset, bits, 8u);
+                }
+                break;
+            }
+            case FOUNDRY_FIELD_ID: {
+                const ScriptValue *id = test_value(state, -1);
+                if (id == NULL || id->tag != TAG_ID || offset + 8u > size) {
+                    luaL_error(state, "migration: the field '%s' must be a content id", name);
+                }
+                write_bits(bytes + offset, id->bits, 8u);
+                break;
+            }
+            default:
+                luaL_error(state, "migration: the field '%s' is not a scalar", name);
+        }
+        lua_pop(state, 1);
+    }
+}
+
 /* -- The value metatable --------------------------------------------------------------- */
 
 static int value_eq(lua_State *state) {
@@ -1301,6 +1776,13 @@ static const luaL_Reg binding_v1[] = {
     {NULL, NULL},
 };
 
+/* What binding 2 adds to binding 1 (saves.md §6). */
+static const luaL_Reg binding_v2[] = {
+    {"component_get", f_component_get},
+    {"component_set", f_component_set},
+    {NULL, NULL},
+};
+
 void foundry_script_open_binding(lua_State *state) {
     luaL_newmetatable(state, VALUE_METATABLE);
     lua_pushcfunction(state, value_eq);
@@ -1318,7 +1800,11 @@ void foundry_script_open_binding(lua_State *state) {
     lua_setfield(state, -2, "__metatable");
     lua_pop(state, 1);
 
-    lua_createtable(state, 0, (int)(sizeof(binding_v1) / sizeof(binding_v1[0]) - 1u));
+    lua_createtable(state, 0, (int)(sizeof(binding_v1) / sizeof(binding_v1[0]) +
+                                    sizeof(binding_v2) / sizeof(binding_v2[0]) - 2u));
     luaL_setfuncs(state, binding_v1, 0);
+    if (foundry_script_from_state(state)->binding >= 2u) {
+        luaL_setfuncs(state, binding_v2, 0);
+    }
     lua_setglobal(state, "foundry");
 }

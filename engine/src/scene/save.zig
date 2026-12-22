@@ -2206,3 +2206,23 @@ test "a native upgrade converts an old component straight to the current struct"
         try meterLoad(gpa, old.bytes.items, bad, Unmigrated{});
     }
 }
+
+test "converters attach to a type once, and never to a handle the world does not hold" {
+    const gpa = testing.allocator;
+    var registry: data.Registry = .init(gpa, .default);
+    defer registry.deinit(gpa);
+    var world: World = .init(gpa, &registry, .default);
+    defer world.deinit();
+    var info = derive.componentType(MeterV3);
+    info.migrations = &.{};
+    const meter = try world.registerComponent(info);
+
+    const first = [_]component.Upgrade{.{ .from_version = 1, .convert = meterUpgrade }};
+    const second = [_]component.Upgrade{.{ .from_version = 1, .convert = meterDecline }};
+    try world.setUpgrades(meter, &first);
+    // A second package's converters cannot replace the first's.
+    try testing.expectError(error.UpgradesAlreadySet, world.setUpgrades(meter, &second));
+    try testing.expectEqual(@as(usize, 1), world.componentInfo(meter).?.upgrades.len);
+    try testing.expect(world.componentInfo(meter).?.upgrades[0].convert == &meterUpgrade);
+    try testing.expectError(error.InvalidHandle, world.setUpgrades(.{ .index = 99, .generation = 1 }, &first));
+}

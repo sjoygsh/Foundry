@@ -147,6 +147,9 @@ pub const Config = struct {
     abi_call_limit: u32 = 0,
     spawn_limit: u32 = 0,
     log_limit: u32 = 0,
+    /// The binding the package asked for: 1, or 2 for components and their migrations
+    /// (`saves.md` §6), which also needs `FoundryApi_v9`.
+    binding: u32 = 1,
     /// Test-only allocation refusal control; hosts must leave it at its default.
     fail_after_allocations: usize = c.FOUNDRY_SCRIPT_NEVER_FAIL,
     /// Test-only teardown failure control; not script or mod configuration.
@@ -228,6 +231,7 @@ pub const Runtime = struct {
             .abi_call_limit = config.abi_call_limit,
             .spawn_limit = config.spawn_limit,
             .log_limit = config.log_limit,
+            .binding = config.binding,
         };
         var script: ?*c.FoundryScript = null;
         const created = status(c.foundry_script_create(&script, &native_config));
@@ -329,6 +333,26 @@ pub const Runtime = struct {
         )));
     }
 
+    /// The loaded module's component migrations, sorted by type spelling then version.
+    pub fn migrationCount(self: *const Runtime) u32 {
+        const script = self.script orelse return 0;
+        return c.foundry_script_migration_count(script);
+    }
+
+    pub fn migrationAt(self: *const Runtime, index: u32) ?c.FoundryScriptMigration {
+        const script = self.script orelse return null;
+        var out: c.FoundryScriptMigration = undefined;
+        if (c.foundry_script_migration_at(script, index, &out) == 0) return null;
+        return out;
+    }
+
+    /// Runs the module's migration of `type` from `old_version` over `old`, filling `out`
+    /// (zeroed by the caller) with what it returns. Preparation: no world change.
+    pub fn migrateComponent(self: *Runtime, t: c.FoundryComponentType, old: c.FoundryRecord, old_version: u32, out: *anyopaque) Error!void {
+        const script = self.script orelse return error.NotInitialized;
+        return check(status(c.foundry_script_migrate_component(script, t, old, old_version, out)));
+    }
+
     /// Why the last invocation stopped, and the line it stopped on when Lua knew one.
     pub fn category(self: *const Runtime) Category {
         const script = self.script orelse return .none;
@@ -410,6 +434,8 @@ pub const Poll = manager.Poll;
 pub const Reload = manager.Reload;
 pub const Slot = manager.Slot;
 pub const Status = manager.Status;
+pub const Loaded = manager.Loaded;
+pub const SavedState = manager.SavedState;
 
 const manager = @import("manager.zig");
 

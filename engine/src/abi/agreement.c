@@ -4367,7 +4367,7 @@ uint64_t foundry_agreement_key_count(void) { return (uint64_t)FOUNDRY_KEY_MENU +
 
 /* -- ABI v9: saves (saves.md §10) ---------------------------------------------------- */
 FOUNDRY_AGREE(FOUNDRY_API_VERSION_9 == 9u);
-/* v8 unchanged: its last member where v8 put it, and the fifteen calls after it. */
+/* v8 unchanged: its last member where v8 put it, and the eighteen calls after it. */
 FOUNDRY_AGREE(offsetof(FoundryApi_v9, input_context_enabled) == offsetof(FoundryApi_v8, input_context_enabled));
 FOUNDRY_AGREE(offsetof(FoundryApi_v9, world_register_saved_component) == sizeof(FoundryApi_v8) + 0 * sizeof(void (*)(void)));
 FOUNDRY_AGREE(offsetof(FoundryApi_v9, world_component_get_bool) == sizeof(FoundryApi_v8) + 1 * sizeof(void (*)(void)));
@@ -4380,11 +4380,14 @@ FOUNDRY_AGREE(offsetof(FoundryApi_v9, world_component_set_i64) == sizeof(Foundry
 FOUNDRY_AGREE(offsetof(FoundryApi_v9, world_component_set_u64) == sizeof(FoundryApi_v8) + 8 * sizeof(void (*)(void)));
 FOUNDRY_AGREE(offsetof(FoundryApi_v9, world_component_set_f64) == sizeof(FoundryApi_v8) + 9 * sizeof(void (*)(void)));
 FOUNDRY_AGREE(offsetof(FoundryApi_v9, world_component_set_id) == sizeof(FoundryApi_v8) + 10 * sizeof(void (*)(void)));
-FOUNDRY_AGREE(offsetof(FoundryApi_v9, mod_storage_register) == sizeof(FoundryApi_v8) + 11 * sizeof(void (*)(void)));
-FOUNDRY_AGREE(offsetof(FoundryApi_v9, mod_storage_bytes) == sizeof(FoundryApi_v8) + 12 * sizeof(void (*)(void)));
-FOUNDRY_AGREE(offsetof(FoundryApi_v9, save_package_report) == sizeof(FoundryApi_v8) + 13 * sizeof(void (*)(void)));
-FOUNDRY_AGREE(offsetof(FoundryApi_v9, save_package_report_entry) == sizeof(FoundryApi_v8) + 14 * sizeof(void (*)(void)));
-FOUNDRY_AGREE(sizeof(FoundryApi_v9) == sizeof(FoundryApi_v8) + 15 * sizeof(void (*)(void)));
+FOUNDRY_AGREE(offsetof(FoundryApi_v9, world_component_type_field_offset) == sizeof(FoundryApi_v8) + 11 * sizeof(void (*)(void)));
+FOUNDRY_AGREE(offsetof(FoundryApi_v9, world_component_converters) == sizeof(FoundryApi_v8) + 12 * sizeof(void (*)(void)));
+FOUNDRY_AGREE(offsetof(FoundryApi_v9, record_get_f64) == sizeof(FoundryApi_v8) + 13 * sizeof(void (*)(void)));
+FOUNDRY_AGREE(offsetof(FoundryApi_v9, mod_storage_register) == sizeof(FoundryApi_v8) + 14 * sizeof(void (*)(void)));
+FOUNDRY_AGREE(offsetof(FoundryApi_v9, mod_storage_bytes) == sizeof(FoundryApi_v8) + 15 * sizeof(void (*)(void)));
+FOUNDRY_AGREE(offsetof(FoundryApi_v9, save_package_report) == sizeof(FoundryApi_v8) + 16 * sizeof(void (*)(void)));
+FOUNDRY_AGREE(offsetof(FoundryApi_v9, save_package_report_entry) == sizeof(FoundryApi_v8) + 17 * sizeof(void (*)(void)));
+FOUNDRY_AGREE(sizeof(FoundryApi_v9) == sizeof(FoundryApi_v8) + 18 * sizeof(void (*)(void)));
 FOUNDRY_AGREE(sizeof(FoundryFieldLayout) == 24);
 FOUNDRY_AGREE(offsetof(FoundryFieldLayout, name) == 0);
 FOUNDRY_AGREE(offsetof(FoundryFieldLayout, offset) == 16);
@@ -4412,6 +4415,6 @@ FOUNDRY_AGREE(FOUNDRY_PACKAGES_MISSING == 0);
 FOUNDRY_AGREE(FOUNDRY_PACKAGES_CARRIED == 3);
 uint64_t foundry_agreement_api_v9_size(void) { return sizeof(FoundryApi_v9); }
 uint64_t foundry_agreement_api_v9_offset(uint64_t i) {
-    static const uint64_t offsets[] = { offsetof(FoundryApi_v9, world_register_saved_component), offsetof(FoundryApi_v9, world_component_get_bool), offsetof(FoundryApi_v9, world_component_get_i64), offsetof(FoundryApi_v9, world_component_get_u64), offsetof(FoundryApi_v9, world_component_get_f64), offsetof(FoundryApi_v9, world_component_get_id), offsetof(FoundryApi_v9, world_component_set_bool), offsetof(FoundryApi_v9, world_component_set_i64), offsetof(FoundryApi_v9, world_component_set_u64), offsetof(FoundryApi_v9, world_component_set_f64), offsetof(FoundryApi_v9, world_component_set_id), offsetof(FoundryApi_v9, mod_storage_register), offsetof(FoundryApi_v9, mod_storage_bytes), offsetof(FoundryApi_v9, save_package_report), offsetof(FoundryApi_v9, save_package_report_entry) };
-    return i < 15 ? offsets[i] : UINT64_MAX;
+    static const uint64_t offsets[] = { offsetof(FoundryApi_v9, world_register_saved_component), offsetof(FoundryApi_v9, world_component_get_bool), offsetof(FoundryApi_v9, world_component_get_i64), offsetof(FoundryApi_v9, world_component_get_u64), offsetof(FoundryApi_v9, world_component_get_f64), offsetof(FoundryApi_v9, world_component_get_id), offsetof(FoundryApi_v9, world_component_set_bool), offsetof(FoundryApi_v9, world_component_set_i64), offsetof(FoundryApi_v9, world_component_set_u64), offsetof(FoundryApi_v9, world_component_set_f64), offsetof(FoundryApi_v9, world_component_set_id), offsetof(FoundryApi_v9, world_component_type_field_offset), offsetof(FoundryApi_v9, world_component_converters), offsetof(FoundryApi_v9, record_get_f64), offsetof(FoundryApi_v9, mod_storage_register), offsetof(FoundryApi_v9, mod_storage_bytes), offsetof(FoundryApi_v9, save_package_report), offsetof(FoundryApi_v9, save_package_report_entry) };
+    return i < 18 ? offsets[i] : UINT64_MAX;
 }

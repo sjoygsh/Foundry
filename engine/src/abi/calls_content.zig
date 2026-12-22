@@ -257,6 +257,23 @@ pub fn Of(comptime H: type) type {
             return .ok;
         }
 
+        /// A float field at full width (v9). `record_get_f32` narrows, which a converter
+        /// reading an old `f64` cannot afford.
+        pub fn recordGetF64(record: Record, field: u32, out: ?*f64) callconv(.c) Result {
+            const dst = out orelse return .invalid_argument;
+            const r = resolve(record) catch |err| return refusal(err);
+            const at = inRange(r, field) orelse return .invalid_argument;
+            dst.* = if (at.own) blk: {
+                const value = r.fields.floatAt(field) catch |err| return readFailure(err);
+                break :blk value orelse return .not_found;
+            } else blk: {
+                const value = defaultOf(r, field) orelse return .not_found;
+                if (value != .float) return .invalid_argument;
+                break :blk value.float;
+            };
+            return .ok;
+        }
+
         pub fn recordGetString(record: Record, field: u32, out: ?*Str) callconv(.c) Result {
             const dst = out orelse return .invalid_argument;
             const r = resolve(record) catch |err| return refusal(err);
