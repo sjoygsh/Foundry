@@ -25,9 +25,11 @@ const save_types = @import("save_types.zig");
 const policy_calls = @import("calls_policy.zig");
 const work_calls = @import("calls_work.zig");
 const frame_calls = @import("calls_frame.zig");
+const geometry_calls = @import("calls_geometry.zig");
 const policy_types = @import("policy_types.zig");
 const work_types = @import("work_types.zig");
 const frame_types = @import("frame_types.zig");
+const geometry_types = @import("geometry_types.zig");
 const mod_calls = @import("calls_mods.zig");
 const net_calls = @import("calls_net.zig");
 const net_types = @import("net_types.zig");
@@ -756,6 +758,21 @@ const Api_v10_tail = extern struct {
     frame_callback_unregister: *const fn (Mod) callconv(.c) Result,
     render3d_camera_set: *const fn (Mod, ?*const d3.Camera3D) callconv(.c) Result,
     pointer_capture_set: *const fn (Mod, Bool) callconv(.c) Result,
+    runtime_mesh_create: *const fn (Mod, ?*const geometry_types.MeshDesc, ?*geometry_types.Mesh) callconv(.c) Result,
+    runtime_mesh_update: *const fn (geometry_types.Mesh, ?*const geometry_types.MeshDesc) callconv(.c) Result,
+    runtime_mesh_destroy: *const fn (geometry_types.Mesh) callconv(.c) Result,
+    runtime_mesh_state: *const fn (geometry_types.Mesh, ?*u32) callconv(.c) Result,
+    runtime_texture_create: *const fn (Mod, ?*const geometry_types.TextureDesc, ?*geometry_types.Texture) callconv(.c) Result,
+    runtime_texture_write: *const fn (geometry_types.Texture, u32, u32, u32, u32, ?[*]const u8, u64) callconv(.c) Result,
+    runtime_texture_destroy: *const fn (geometry_types.Texture) callconv(.c) Result,
+    runtime_texture_state: *const fn (geometry_types.Texture, ?*u32) callconv(.c) Result,
+    runtime_material_create: *const fn (Mod, ?*const geometry_types.MaterialDesc, ?*geometry_types.Material) callconv(.c) Result,
+    runtime_material_set: *const fn (geometry_types.Material, ?*const geometry_types.MaterialDesc) callconv(.c) Result,
+    runtime_material_destroy: *const fn (geometry_types.Material) callconv(.c) Result,
+    runtime_material_state: *const fn (geometry_types.Material, ?*u32) callconv(.c) Result,
+    render3d_instance_create_mesh: *const fn (Mod, geometry_types.Mesh, ?[*]const geometry_types.MaterialRef, u32, ?*const d3.Mat4, ?*d3.Instance) callconv(.c) Result,
+    render3d_instance_set_material_ex: *const fn (d3.Instance, u32, ?*const geometry_types.MaterialRef) callconv(.c) Result,
+    render3d_instances_set_worlds: *const fn (Mod, ?[*]const d3.Instance, ?[*]const d3.Mat4, u32) callconv(.c) Result,
 };
 const api_v9_fields = @typeInfo(Api_v9).@"struct".fields;
 const api_v10_tail_fields = @typeInfo(Api_v10_tail).@"struct".fields;
@@ -800,6 +817,7 @@ pub fn TableOf(comptime H: type) type {
     const policy = policy_calls.Of(H);
     const work = work_calls.Of(H);
     const frames = frame_calls.Of(H);
+    const geometry = geometry_calls.Of(H);
 
     return struct {
         pub const v1: Api_v1 = .{
@@ -1170,6 +1188,21 @@ pub fn TableOf(comptime H: type) type {
             .frame_callback_unregister = frames.frameCallbackUnregister,
             .render3d_camera_set = frames.render3dCameraSet,
             .pointer_capture_set = frames.pointerCaptureSet,
+            .runtime_mesh_create = geometry.runtimeMeshCreate,
+            .runtime_mesh_update = geometry.runtimeMeshUpdate,
+            .runtime_mesh_destroy = geometry.runtimeMeshDestroy,
+            .runtime_mesh_state = geometry.runtimeMeshState,
+            .runtime_texture_create = geometry.runtimeTextureCreate,
+            .runtime_texture_write = geometry.runtimeTextureWrite,
+            .runtime_texture_destroy = geometry.runtimeTextureDestroy,
+            .runtime_texture_state = geometry.runtimeTextureState,
+            .runtime_material_create = geometry.runtimeMaterialCreate,
+            .runtime_material_set = geometry.runtimeMaterialSet,
+            .runtime_material_destroy = geometry.runtimeMaterialDestroy,
+            .runtime_material_state = geometry.runtimeMaterialState,
+            .render3d_instance_create_mesh = geometry.render3dInstanceCreateMesh,
+            .render3d_instance_set_material_ex = geometry.render3dInstanceSetMaterialEx,
+            .render3d_instances_set_worlds = geometry.render3dInstancesSetWorlds,
         });
 
         pub fn getApi(version: u32) callconv(.c) ?*const anyopaque {

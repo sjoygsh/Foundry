@@ -88,6 +88,8 @@ const Request = struct {
     label: []u8,
     options: renderer_mod.TextureOptions = .{},
     color_space: asset.ColorSpace = .srgb,
+    /// Only level 0 of `chain` is written, and the fill makes the others.
+    make_levels: bool = false,
     target_mesh: MeshHandle = .none,
     target_texture: TextureHandle = .none,
     staged: ?StagingReservation,
@@ -121,7 +123,10 @@ const Request = struct {
                 };
                 renderer_mod.fillMeshStaging(self.mesh.mesh, staged.bytes);
             },
-            .create_texture, .write_chain => @memcpy(staged.bytes[0..self.chain.bytes.len], self.chain.bytes),
+            .create_texture, .write_chain => {
+                if (self.make_levels) asset.mips.fill(self.chain, self.color_space);
+                @memcpy(staged.bytes[0..self.chain.bytes.len], self.chain.bytes);
+            },
         }
     }
 
@@ -195,6 +200,17 @@ pub const Uploads = struct {
     pub fn writeTextureChain(self: *Self, target: TextureHandle, chain: asset.MipChain, color_space: asset.ColorSpace) Error!UploadHandle {
         _ = try self.renderer.checkTextureChain(target, chain, color_space);
         return self.request(.{ .kind = .write_chain, .gpa = self.gpa, .chain = chain, .color_space = color_space, .target_texture = target, .label = undefined, .staged = null, .bytes = chain.bytes.len }, "render3d texture write");
+    }
+
+    /// `createTexture` and `writeTextureChain` for a chain `asset.mips.allocate` made and only
+    /// level 0 of which is written: the pool makes the rest.
+    pub fn createTextureFromLevel0(self: *Self, chain: asset.MipChain, options: renderer_mod.TextureOptions) Error!UploadHandle {
+        try self.renderer.checkNewTextureChain(chain);
+        return self.request(.{ .kind = .create_texture, .gpa = self.gpa, .chain = chain, .options = options, .color_space = options.color_space, .make_levels = true, .label = undefined, .staged = null, .bytes = chain.bytes.len }, options.label);
+    }
+    pub fn writeTextureFromLevel0(self: *Self, target: TextureHandle, chain: asset.MipChain, color_space: asset.ColorSpace) Error!UploadHandle {
+        _ = try self.renderer.checkTextureChain(target, chain, color_space);
+        return self.request(.{ .kind = .write_chain, .gpa = self.gpa, .chain = chain, .color_space = color_space, .make_levels = true, .target_texture = target, .label = undefined, .staged = null, .bytes = chain.bytes.len }, "render3d texture write");
     }
 
     fn request(self: *Self, value: Request, label: []const u8) Error!UploadHandle {

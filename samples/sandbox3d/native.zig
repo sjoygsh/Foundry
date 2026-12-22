@@ -43,6 +43,8 @@ pub const Native = struct {
     host: abi.Host = .{},
     loader: abi.NativeLoaderOf(abi.Host) = undefined,
     instances: render3d.Instances = undefined,
+    /// What mods compute, sent to the device by `pump` (`public-api-v10.md` §5).
+    geometry: render3d.Geometry = undefined,
     /// The engine's input, lent to the table (`input.md` §10): what `orbiter` reads its action
     /// and the keyboard from. Here, at the native host's final address, so the host can point at it.
     input: app.InputSources = undefined,
@@ -66,6 +68,8 @@ pub const Native = struct {
     pub fn init(self: *Native, engine: *app.Engine, world: *scene.World, content: *render3d.Content, collision: *physics.World) !void {
         self.* = .{};
         self.instances = try .init(engine.gpa, .default);
+        self.geometry = .init(engine.gpa, content, engine.tasks(), .{});
+        self.instances.geometry = &self.geometry;
         self.input = engine.inputSources();
         self.storages = .init(engine.gpa);
         self.report_arena = .init(engine.gpa);
@@ -93,6 +97,7 @@ pub const Native = struct {
         self.loader.deinit(); // shutdown with content, world and host still live
         self.host.unbind(); // also sweeps acquisitions left by a failed or dishonest shutdown
         self.instances.deinit(self.host.render3d_content.?);
+        self.geometry.deinit(); // after the instances that draw it, before the content under it
         self.storages.deinit();
         self.report_arena.deinit();
     }
@@ -115,6 +120,12 @@ pub const Native = struct {
         self.report = try scene.save.compare(arena, self.storages.lastRestored(), current);
         self.host.package_report = &self.report;
         return .{ .report = &self.report, .restored = restored };
+    }
+
+    /// Once a frame, before it is recorded: at most 4 MiB of mods' uploads.
+    pub fn pump(self: *Native) void {
+        var budget: core.tasks.Budget = .{ .bytes = 4 << 20 };
+        self.geometry.pump(&budget);
     }
 
     pub fn fillStress(self: *Native) !void {

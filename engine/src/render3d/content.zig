@@ -588,6 +588,12 @@ pub const Content = struct {
         return handles;
     }
 
+    /// Rebuilds a material this made if a texture moved under it, as `drawModel` does for its
+    /// slots: before a caller draws a mesh of its own with it.
+    pub fn refreshMaterial(self: *Self, handle: MaterialHandle) Error!void {
+        if (self.entryOf(handle)) |entry| try self.refresh(entry);
+    }
+
     pub fn releaseMaterial(self: *Self, handle: MaterialHandle) void {
         const entry = self.entryOf(handle) orelse {
             log.warn("release of a material handle Content did not issue", .{});

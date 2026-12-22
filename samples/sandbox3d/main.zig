@@ -514,6 +514,7 @@ fn run(gpa: std.mem.Allocator, env: []const platform.os.EnvVar, options: Options
         engine.beginFrame();
         if (sample.content_generation != engine.contentGeneration()) sample.refresh(engine);
         // Beside the engine's asset pump, before simulation: what the pool filled finishes.
+        native.pump();
         if (sample.corner) |corner| corner.pump(engine, @as(f32, @floatFromInt(engine.stepper.tick)) * engine.step_delta.toSecondsF32());
         {
             const scope = engine.beginScope("navigation.pump");

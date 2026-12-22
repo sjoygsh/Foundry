@@ -2913,6 +2913,10 @@ pub const Renderer = struct {
         } else if (matrices != null) return error.UnexpectedSkin;
     }
 
+    pub fn submeshCount(self: *const Self, handle: MeshHandle) ?u32 {
+        return @intCast((self.meshes.getConst(handle) orelse return null).submeshes.len);
+    }
+
     pub fn meshJointCount(self: *const Self, handle: MeshHandle) ?usize {
         const mesh = self.liveMesh(handle) orelse return null;
         return if (mesh.skin) |bind| bind.bounds.len else 0;

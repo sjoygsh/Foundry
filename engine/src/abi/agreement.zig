@@ -25,6 +25,7 @@ const save_types = @import("save_types.zig");
 const policy_types = @import("policy_types.zig");
 const work_types = @import("work_types.zig");
 const frame_types = @import("frame_types.zig");
+const geometry_types = @import("geometry_types.zig");
 const mod = @import("mod");
 const platform = @import("platform");
 const input = @import("input");
@@ -593,6 +594,21 @@ test "the v10 frame values are the shapes the header states" {
     try testing.expectEqual(@as(usize, 24), @offsetOf(frame_types.Frame, "index"));
     try testing.expectEqual(@as(usize, 24), @sizeOf(frame_types.FrameCallbackDesc));
     try testing.expectEqual(@as(usize, 16), @offsetOf(frame_types.FrameCallbackDesc, "run"));
+}
+
+test "the v10 geometry values are the shapes the header states" {
+    try testing.expectEqual(@as(usize, 8), @sizeOf(geometry_types.Submesh));
+    inline for (.{ .{ "first_index", 0 }, .{ "index_count", 4 } }) |field| try testing.expectEqual(@as(usize, field[1]), @offsetOf(geometry_types.Submesh, field[0]));
+    try testing.expectEqual(@as(usize, 80), @sizeOf(geometry_types.MeshDesc));
+    inline for (.{ .{ "flags", 4 }, .{ "positions", 8 }, .{ "normals", 16 }, .{ "tangents", 24 }, .{ "uvs", 32 }, .{ "colors", 40 }, .{ "indices", 48 }, .{ "vertex_count", 56 }, .{ "index_count", 60 }, .{ "submeshes", 64 }, .{ "submesh_count", 72 } }) |field| try testing.expectEqual(@as(usize, field[1]), @offsetOf(geometry_types.MeshDesc, field[0]));
+    try testing.expectEqual(@as(usize, 48), @sizeOf(geometry_types.TextureDesc));
+    inline for (.{ .{ "width", 4 }, .{ "height", 8 }, .{ "color_space", 12 }, .{ "filter", 16 }, .{ "wrap", 20 }, .{ "mipmaps", 24 }, .{ "pixels", 32 }, .{ "pixel_bytes", 40 } }) |field| try testing.expectEqual(@as(usize, field[1]), @offsetOf(geometry_types.TextureDesc, field[0]));
+    try testing.expectEqual(@as(usize, 16), @sizeOf(geometry_types.TextureRef));
+    inline for (.{ .{ "content", 0 }, .{ "runtime", 8 } }) |field| try testing.expectEqual(@as(usize, field[1]), @offsetOf(geometry_types.TextureRef, field[0]));
+    try testing.expectEqual(@as(usize, 16), @sizeOf(geometry_types.MaterialRef));
+    inline for (.{ .{ "content", 0 }, .{ "runtime", 8 } }) |field| try testing.expectEqual(@as(usize, field[1]), @offsetOf(geometry_types.MaterialRef, field[0]));
+    try testing.expectEqual(@as(usize, 152), @sizeOf(geometry_types.MaterialDesc));
+    inline for (.{ .{ "flags", 4 }, .{ "shading", 8 }, .{ "base_color", 16 }, .{ "alpha_mode", 32 }, .{ "alpha_cutoff", 36 }, .{ "metallic", 40 }, .{ "roughness", 44 }, .{ "normal_scale", 48 }, .{ "occlusion_strength", 52 }, .{ "emissive", 56 }, .{ "emissive_strength", 68 }, .{ "base_color_texture", 72 }, .{ "metallic_roughness_texture", 88 }, .{ "normal_texture", 104 }, .{ "occlusion_texture", 120 }, .{ "emissive_texture", 136 } }) |field| try testing.expectEqual(@as(usize, field[1]), @offsetOf(geometry_types.MaterialDesc, field[0]));
 }
 
 /// The text of `typedef struct FoundryApi_vN { ... } FoundryApi_vN;`, comments and all.

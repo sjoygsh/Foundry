@@ -109,6 +109,12 @@ pub const Builder = struct {
         try self.addStream(.normal, .float32x3, std.mem.sliceAsBytes(values), values.len);
     }
 
+    /// Tangents the caller worked out itself: xyz a unit vector, w the bitangent's sign.
+    /// `generateTangents` makes them instead.
+    pub fn givenTangents(self: *Self, values: []const [4]f32) Error!void {
+        try self.addStream(.tangent, .float32x4, std.mem.sliceAsBytes(values), values.len);
+    }
+
     pub fn uv0(self: *Self, values: []const [2]f32) Error!void {
         try self.addStream(.uv0, .float32x2, std.mem.sliceAsBytes(values), values.len);
     }

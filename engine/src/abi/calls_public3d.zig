@@ -18,7 +18,7 @@ fn quat(q: d3.Quat) core.math.Quat {
 fn matrix(m: d3.Mat4) core.math.Mat4 {
     return @bitCast(m);
 }
-fn affine(m: d3.Mat4) bool {
+pub fn affine(m: d3.Mat4) bool {
     for (m.elements) |v| if (!std.math.isFinite(v)) return false;
     return m.elements[3] == 0 and m.elements[7] == 0 and m.elements[11] == 0 and m.elements[15] == 1;
 }
@@ -81,15 +81,15 @@ fn light(l: d3.Light3D) ?render.Light {
     };
     return if (render.lighting.valid(result)) result else null;
 }
-fn failure(err: anyerror) Result {
+pub fn failure(err: anyerror) Result {
     return switch (err) {
         error.OutOfMemory => .out_of_memory,
         error.InvalidHandle, error.NoSuchEntity => .invalid_handle,
         error.WouldCycle, error.NotRepresentable, error.SingularParent => .refused,
-        error.TooDeep, error.TooManyInstances, error.TooManyLights, error.TooManyOverrides, error.EntityLimit => .limit,
+        error.TooDeep, error.TooManyInstances, error.TooManyLights, error.TooManyOverrides, error.EntityLimit, error.TooLarge, error.TextureTooLarge => .limit,
         error.Unsupported => .unsupported,
-        error.NotFound, error.ModelNotFound, error.MaterialNotFound => .not_found,
-        error.InvalidLight, error.InvalidShadowCaster, error.InvalidTransform, error.InvalidOverride, error.InvalidShape, error.InvalidPose, error.InvalidQuery, error.InvalidCharacter, error.InvalidMove, error.NotAModel, error.NotAMaterial, error.InvalidModelRecord, error.InvalidModel, error.InvalidMaterial => .invalid_argument,
+        error.NotFound, error.ModelNotFound, error.MaterialNotFound, error.TextureNotFound, error.UnknownShadingModel => .not_found,
+        error.InvalidLight, error.InvalidShadowCaster, error.InvalidTransform, error.InvalidOverride, error.InvalidShape, error.InvalidPose, error.InvalidQuery, error.InvalidCharacter, error.InvalidMove, error.NotAModel, error.NotAMaterial, error.InvalidModelRecord, error.InvalidModel, error.InvalidMaterial, error.InvalidMaterialCount, error.InvalidMaterialValue, error.InvalidTexture, error.WrongColorSpace, error.InvalidRegion, error.InvalidPixelLength => .invalid_argument,
         else => blk: {
             core.log.scoped(.abi).warn("unmapped public 3D ABI error: {s}", .{@errorName(err)});
             break :blk .internal;
@@ -110,12 +110,12 @@ fn hitOut(comptime T: type, value: anytype) T {
 }
 pub fn Of(comptime H: type) type {
     return struct {
-        fn creator(h: *H, self: types.Mod) Result {
+        pub fn creator(h: *H, self: types.Mod) Result {
             if (h.modId(self) == null) return .invalid_handle;
             const caller = h.caller() orelse return .refused;
             return if (caller.eql(self)) .ok else .refused;
         }
-        fn owner(h: *H, tag: ?u64) Result {
+        pub fn owner(h: *H, tag: ?u64) Result {
             const actual = tag orelse return .invalid_handle;
             const caller = h.caller() orelse return .refused;
             return if (actual == caller.bits) .ok else .refused;
@@ -177,7 +177,7 @@ pub fn Of(comptime H: type) type {
             const content = h.render3d_content orelse return .unavailable;
             const status = owner(h, set.instanceOwner(instance.unwrap(render.InstanceHandle)));
             if (status != .ok) return status;
-            set.setMaterial(content, instance.unwrap(render.InstanceHandle), slot, if (material.isNone()) null else material) catch |err| return failure(err);
+            set.setMaterial(content, instance.unwrap(render.InstanceHandle), slot, if (material.isNone()) null else .{ .content = material }) catch |err| return failure(err);
             return .ok;
         }
         pub fn render3dInstanceSetVisible(instance: d3.Instance, visible: types.Bool) callconv(.c) Result {

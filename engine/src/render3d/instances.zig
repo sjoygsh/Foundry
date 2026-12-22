@@ -2,8 +2,8 @@
 //!
 //! `render3d` draws immediately: whoever records a frame submits it. Code that never runs
 //! inside a frame — a mod's systems and loader callbacks — needs somewhere to leave what it
-//! wants drawn. This is that place: a bounded set of models by content ID, each with a world
-//! matrix, slot overrides and a visibility flag, and of lights, which the host submits once
+//! wants drawn. This is that place: a bounded set of models by content ID, or of meshes a
+//! `Geometry` retains (`public-api-v10.md` §5), each with a world matrix, slot overrides and a visibility flag, and of lights, which the host submits once
 //! in its own frame.
 //!
 //! **Every value is checked once, at the call that sets it.** `submit` only replays what was
@@ -22,6 +22,7 @@ const std = @import("std");
 const core = @import("core");
 
 const content_mod = @import("content.zig");
+const geometry_mod = @import("geometry.zig");
 const lighting = @import("lighting.zig");
 const renderer_mod = @import("renderer.zig");
 
@@ -65,20 +66,38 @@ pub const Error = error{
     TooManyInstances,
     TooManyLights,
     TooManyOverrides,
+    /// A mesh instance with no material, or more than `max_overrides`.
+    InvalidMaterialCount,
     /// A model with a skeleton: drawing it needs a palette this path does not carry.
     Unsupported,
 } || content_mod.Error;
 
-const Override = struct {
-    slot: u32,
-    id: ContentId,
-    /// `Content`'s, held for as long as the override is.
-    material: MaterialHandle,
+/// A material as a caller names it: a compiled one, or one a `Geometry` retains.
+pub const MaterialSource = union(enum) {
+    content: ContentId,
+    runtime: geometry_mod.MaterialHandle,
 };
+
+/// The same, held for as long as it is here.
+const Held = union(enum) {
+    content: MaterialHandle,
+    runtime: geometry_mod.MaterialHandle,
+};
+
+const Override = struct { slot: u32, material: Held };
+
+const MeshSource = struct {
+    mesh: geometry_mod.MeshHandle,
+    materials: [max_overrides]Held = undefined,
+    count: u8 = 0,
+    /// Its material needs a stream the mesh has not got, said once.
+    reported: bool = false,
+};
+const Source = union(enum) { model: ModelHandle, mesh: MeshSource };
 
 const InstanceEntry = struct {
     owner: u64,
-    model: ModelHandle,
+    source: Source,
     world: Mat4,
     visible: bool = true,
     overrides: [max_overrides]Override = undefined,
@@ -94,6 +113,9 @@ const LightEntry = struct { owner: u64, light: Light };
 pub const Instances = struct {
     gpa: Allocator,
     limits: Limits,
+    /// Where mesh instances and runtime materials come from. Set before any is made; without it
+    /// they are refused as `Unsupported`.
+    geometry: ?*geometry_mod.Geometry = null,
     instances: core.HandlePool(Instance, InstanceEntry) = .empty,
     lights: core.HandlePool(InstanceLight, LightEntry) = .empty,
 
@@ -107,7 +129,7 @@ pub const Instances = struct {
     /// Releases every acquisition through the `Content` that made them.
     pub fn deinit(self: *Self, content: *Content) void {
         var it = self.instances.iterator();
-        while (it.next()) |entry| releaseEntry(content, entry.value);
+        while (it.next()) |entry| self.releaseEntry(content, entry.value);
         self.instances.deinit(self.gpa);
         self.lights.deinit(self.gpa);
         self.* = undefined;
@@ -138,12 +160,60 @@ pub const Instances = struct {
         const handle = try content.acquireModel(model);
         errdefer content.releaseModel(handle);
         if (content.isSkinned(handle)) return error.Unsupported;
-        return self.instances.add(self.gpa, .{ .owner = owner, .model = handle, .world = world });
+        return self.instances.add(self.gpa, .{ .owner = owner, .source = .{ .model = handle }, .world = world });
+    }
+
+    /// Draws every submesh of a retained mesh at `world` until destroyed, submesh `i` with
+    /// material `i`, and any past the last with the last. It draws once the mesh and all its
+    /// materials have arrived. A refusal holds nothing.
+    pub fn createMesh(self: *Self, content: *Content, owner: u64, mesh: geometry_mod.MeshHandle, materials: []const MaterialSource, world: Mat4) Error!InstanceHandle {
+        const geometry = self.geometry orelse return error.Unsupported;
+        if (self.instances.count() >= self.limits.max_instances) return error.TooManyInstances;
+        if (!affine(world)) return error.InvalidTransform;
+        if (materials.len == 0 or materials.len > max_overrides) return error.InvalidMaterialCount;
+        try geometry.useMesh(mesh);
+        var source: MeshSource = .{ .mesh = mesh };
+        errdefer self.releaseMesh(content, &source);
+        for (materials) |material| {
+            source.materials[source.count] = try self.hold(content, material);
+            source.count += 1;
+        }
+        return self.instances.add(self.gpa, .{ .owner = owner, .source = .{ .mesh = source }, .world = world });
+    }
+
+    fn hold(self: *Self, content: *Content, source: MaterialSource) Error!Held {
+        switch (source) {
+            .content => |id| return .{ .content = try content.acquireMaterial(id) },
+            .runtime => |handle| {
+                try (self.geometry orelse return error.Unsupported).useMaterial(handle);
+                return .{ .runtime = handle };
+            },
+        }
+    }
+
+    fn letGo(self: *Self, content: *Content, held: Held) void {
+        switch (held) {
+            .content => |handle| content.releaseMaterial(handle),
+            .runtime => |handle| self.geometry.?.dropMaterialUse(handle),
+        }
+    }
+
+    fn releaseMesh(self: *Self, content: *Content, source: *const MeshSource) void {
+        for (source.materials[0..source.count]) |held| self.letGo(content, held);
+        self.geometry.?.dropMeshUse(source.mesh);
+    }
+
+    fn releaseEntry(self: *Self, content: *Content, entry: *const InstanceEntry) void {
+        for (entry.overrideSlice()) |override| self.letGo(content, override.material);
+        switch (entry.source) {
+            .model => |model| content.releaseModel(model),
+            .mesh => |*source| self.releaseMesh(content, source),
+        }
     }
 
     pub fn destroy(self: *Self, content: *Content, instance: InstanceHandle) error{InvalidHandle}!void {
         const entry = self.instances.getConst(instance) orelse return error.InvalidHandle;
-        releaseEntry(content, entry);
+        self.releaseEntry(content, entry);
         _ = self.instances.remove(instance);
     }
 
@@ -153,32 +223,35 @@ pub const Instances = struct {
         entry.world = world;
     }
 
-    /// Replaces one slot's material on this instance, or clears the override with `null`.
+    /// Replaces one slot's material on this instance, or clears the override with `null`. A mesh
+    /// instance's slots are the materials it was made with.
     /// The new material is acquired before the old is released, so a refusal changes nothing.
-    pub fn setMaterial(self: *Self, content: *Content, instance: InstanceHandle, slot: u32, material: ?ContentId) Error!void {
-        const model = (self.instances.getConst(instance) orelse return error.InvalidHandle).model;
-        const slots = content.slotCount(model) orelse return error.InvalidModel;
+    pub fn setMaterial(self: *Self, content: *Content, instance: InstanceHandle, slot: u32, material: ?MaterialSource) Error!void {
+        const slots = switch ((self.instances.getConst(instance) orelse return error.InvalidHandle).source) {
+            .model => |model| content.slotCount(model) orelse return error.InvalidModel,
+            .mesh => |source| source.count,
+        };
         if (slot >= slots) return error.InvalidOverride;
         const existing = for (self.instances.getConst(instance).?.overrideSlice(), 0..) |override, i| {
             if (override.slot == slot) break i;
         } else null;
-        const id = material orelse {
+        const wanted = material orelse {
             const i = existing orelse return;
             const entry = self.instances.get(instance).?;
-            content.releaseMaterial(entry.overrides[i].material);
+            self.letGo(content, entry.overrides[i].material);
             // Order among overrides does not matter: each names its own slot.
             entry.overrides[i] = entry.overrides[entry.override_count - 1];
             entry.override_count -= 1;
             return;
         };
         if (existing == null and self.instances.getConst(instance).?.override_count == max_overrides) return error.TooManyOverrides;
-        const handle = try content.acquireMaterial(id);
+        const held = try self.hold(content, wanted);
         const entry = self.instances.get(instance).?;
         if (existing) |i| {
-            content.releaseMaterial(entry.overrides[i].material);
-            entry.overrides[i] = .{ .slot = slot, .id = id, .material = handle };
+            self.letGo(content, entry.overrides[i].material);
+            entry.overrides[i] = .{ .slot = slot, .material = held };
         } else {
-            entry.overrides[entry.override_count] = .{ .slot = slot, .id = id, .material = handle };
+            entry.overrides[entry.override_count] = .{ .slot = slot, .material = held };
             entry.override_count += 1;
         }
     }
@@ -248,11 +321,23 @@ pub const Instances = struct {
             const instance = entry.value;
             if (!instance.visible) continue;
             var overrides: [max_overrides]SlotOverride = undefined;
-            for (instance.overrideSlice(), overrides[0..instance.override_count]) |override, *out| {
-                out.* = .{ .slot = override.slot, .material = override.material };
+            // Whole or not at all: an instance waiting for a material does not flash another.
+            const arrived = for (instance.overrideSlice(), overrides[0..instance.override_count]) |override, *out| {
+                out.* = .{ .slot = override.slot, .material = self.drawn(override.material) orelse break false };
+            } else true;
+            if (!arrived) {
+                renderer.stats.pending_models += 1;
+                continue;
             }
+            const model = switch (instance.source) {
+                .model => |model| model,
+                .mesh => |*source| {
+                    try self.drawMesh(content, renderer, source, instance.world, overrides[0..instance.override_count]);
+                    continue;
+                },
+            };
             content.drawModel(.{
-                .model = instance.model,
+                .model = model,
                 .world = instance.world,
                 .overrides = overrides[0..instance.override_count],
             }) catch |err| switch (err) {
@@ -271,12 +356,42 @@ pub const Instances = struct {
             };
         }
     }
-};
 
-fn releaseEntry(content: *Content, entry: *const InstanceEntry) void {
-    for (entry.overrideSlice()) |override| content.releaseMaterial(override.material);
-    content.releaseModel(entry.model);
-}
+    fn drawn(self: *const Self, held: Held) ?MaterialHandle {
+        return switch (held) {
+            .content => |handle| handle,
+            .runtime => |handle| self.geometry.?.drawnMaterial(handle),
+        };
+    }
+
+    fn drawMesh(self: *Self, content: *Content, renderer: *Renderer, source: *MeshSource, world: Mat4, overrides: []const SlotOverride) Error!void {
+        var materials: [max_overrides]MaterialHandle = undefined;
+        const mesh = self.geometry.?.drawnMesh(source.mesh);
+        const arrived = for (source.materials[0..source.count], materials[0..source.count]) |held, *out| {
+            out.* = self.drawn(held) orelse break false;
+        } else mesh != null;
+        if (!arrived) {
+            renderer.stats.pending_models += 1;
+            return;
+        }
+        for (overrides) |override| materials[override.slot] = override.material;
+        for (materials[0..source.count]) |material| try content.refreshMaterial(material);
+        var refused = false;
+        for (0..renderer.submeshCount(mesh.?).?) |i| renderer.drawMesh(.{
+            .mesh = mesh.?,
+            .submesh = @intCast(i),
+            .material = materials[@min(i, source.count - 1)],
+            .world = world,
+        }) catch |err| switch (err) {
+            error.MissingStream => refused = true,
+            else => return err,
+        };
+        if (!refused) return;
+        renderer.stats.instances_refused += 1;
+        if (!source.reported) log.warn("a mesh instance's material needs a stream its mesh has not got; it is skipped", .{});
+        source.reported = true;
+    }
+};
 
 fn checkLight(light: Light) error{ InvalidLight, InvalidShadowCaster }!void {
     if (!lighting.valid(light) or !affine(light.world)) return error.InvalidLight;

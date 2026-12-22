@@ -8442,7 +8442,150 @@ typedef struct FoundryFrameCallbackDesc {
     FoundryFrameFn run;
 } FoundryFrameCallbackDesc;
 
-/* v9 unchanged followed by 16 calls; version=10, size=sizeof(FoundryApi_v10). */
+/* == Runtime geometry (v10) ============================================================ */
+
+/*
+ * Meshes, textures and materials you compute (public-api-v10.md §5; ADR-0063). They are named by
+ * handle, belong to your mod, are never saved and never content.
+ *
+ * **A call copies what you give it and returns.** The copy reaches the screen a frame or more later.
+ * Nothing but the `_state` calls depends on when, so a system may make, change and place geometry
+ * and stay deterministic. Change something again before it was sent and only the newest is sent.
+ *
+ * **Destroy in any order.** An instance keeps its mesh and materials, and a material its textures,
+ * until it goes itself. What you destroyed counts against your limits until then.
+ *
+ * Only your own handles are accepted here; another mod's are FOUNDRY_ERR_REFUSED.
+ */
+typedef struct FoundryRuntimeMesh { uint64_t bits; } FoundryRuntimeMesh;
+typedef struct FoundryRuntimeTexture { uint64_t bits; } FoundryRuntimeTexture;
+typedef struct FoundryRuntimeMaterial { uint64_t bits; } FoundryRuntimeMaterial;
+
+/* What the `_state` calls answer. PENDING: the newest contents are not drawn yet, and what was
+ * there before is. FAILED: the device refused the newest contents. */
+#define FOUNDRY_RUNTIME_PENDING 0u
+#define FOUNDRY_RUNTIME_READY 1u
+#define FOUNDRY_RUNTIME_FAILED 2u
+
+/* A run of triangles with one material. */
+typedef struct FoundrySubmesh {
+    uint32_t first_index;
+    uint32_t index_count;
+} FoundrySubmesh;
+
+/* Work the tangents out from the normals and uvs, as Foundry's own importer does. It may add
+ * vertices where the uvs have a seam, and is slow for a large mesh. */
+#define FOUNDRY_MESH_GENERATE_TANGENTS 1u
+
+/* 80 bytes. Triangles, counter-clockwise from the front. Every array but `positions` and `indices`
+ * may be NULL, and each vertex array holds `vertex_count` entries. */
+typedef struct FoundryRuntimeMeshDesc {
+    uint32_t size;
+    uint32_t flags;
+    const FoundryVec3 *positions;
+    /* Unit vectors. foundry:shading.lit needs them. */
+    const FoundryVec3 *normals;
+    /* x, y, z a unit vector and w the sign of the bitangent, 1 or -1. A normal map needs them. */
+    const float (*tangents)[4];
+    const float (*uvs)[2];
+    /* r, g, b, a in 0 to 1, multiplied into the material's colour. */
+    const float (*colors)[4];
+    const uint32_t *indices;
+    uint32_t vertex_count;
+    uint32_t index_count;
+    /* NULL and 0 for one submesh with every index. */
+    const FoundrySubmesh *submeshes;
+    uint32_t submesh_count;
+    uint32_t reserved;
+} FoundryRuntimeMeshDesc;
+
+/* Colours a person sees, such as a base colour or an emission. */
+#define FOUNDRY_COLOR_SPACE_SRGB 0u
+/* Numbers, such as a normal map, roughness or occlusion. */
+#define FOUNDRY_COLOR_SPACE_LINEAR 1u
+#define FOUNDRY_FILTER_LINEAR 0u
+#define FOUNDRY_FILTER_NEAREST 1u
+#define FOUNDRY_WRAP_REPEAT 0u
+#define FOUNDRY_WRAP_CLAMP 1u
+#define FOUNDRY_WRAP_MIRROR 2u
+
+/* 48 bytes. `pixels` is r, g, b, a bytes, the top row first, with no padding: `pixel_bytes` is
+ * exactly width * height * 4. */
+typedef struct FoundryRuntimeTextureDesc {
+    uint32_t size;
+    uint32_t width;
+    uint32_t height;
+    uint32_t color_space;
+    uint32_t filter;
+    uint32_t wrap;
+    /* 1 for smaller versions to draw from a distance, made for you, and a third more memory. */
+    uint32_t mipmaps;
+    uint32_t reserved;
+    const uint8_t *pixels;
+    uint64_t pixel_bytes;
+} FoundryRuntimeTextureDesc;
+
+/* A compiled texture by ID, or one of your own. Both zero is none; both set is refused. */
+typedef struct FoundryTextureRef {
+    FoundryContentId content;
+    FoundryRuntimeTexture runtime;
+} FoundryTextureRef;
+
+/* A compiled material by ID, or one of your own. Both set is refused. */
+typedef struct FoundryMaterialRef {
+    FoundryContentId content;
+    FoundryRuntimeMaterial runtime;
+} FoundryMaterialRef;
+
+#define FOUNDRY_MATERIAL_DOUBLE_SIDED 1u
+#define FOUNDRY_MATERIAL_NO_SHADOW 2u
+#define FOUNDRY_ALPHA_OPAQUE 0u
+#define FOUNDRY_ALPHA_MASK 1u
+#define FOUNDRY_ALPHA_BLEND 2u
+
+/* 152 bytes. The fields of a foundry:material, with the same meanings and ranges; one a shading
+ * model does not read is ignored. Start from foundry_runtime_material(), since all zeroes is an
+ * invisible black. */
+typedef struct FoundryRuntimeMaterialDesc {
+    uint32_t size;
+    uint32_t flags;
+    /* foundry:shading.lit, for one. Zero is foundry:shading.unlit. */
+    FoundryContentId shading;
+    float base_color[4];
+    uint32_t alpha_mode;
+    float alpha_cutoff;
+    float metallic;
+    float roughness;
+    float normal_scale;
+    float occlusion_strength;
+    float emissive[3];
+    float emissive_strength;
+    /* sRGB: base colour and emissive. Linear: the other three. The wrong one is refused. */
+    FoundryTextureRef base_color_texture;
+    FoundryTextureRef metallic_roughness_texture;
+    FoundryTextureRef normal_texture;
+    FoundryTextureRef occlusion_texture;
+    FoundryTextureRef emissive_texture;
+} FoundryRuntimeMaterialDesc;
+
+/* White, unlit, opaque and untextured: what a foundry:material with no fields is. */
+static inline FoundryRuntimeMaterialDesc foundry_runtime_material(void)
+{
+    FoundryRuntimeMaterialDesc d;
+    uint8_t *bytes = (uint8_t *)&d;
+    uint32_t i;
+    for (i = 0; i < (uint32_t)sizeof d; i++) bytes[i] = 0;
+    d.size = (uint32_t)sizeof d;
+    d.base_color[0] = d.base_color[1] = d.base_color[2] = d.base_color[3] = 1.0f;
+    d.alpha_cutoff = 0.5f;
+    d.roughness = 1.0f;
+    d.normal_scale = 1.0f;
+    d.occlusion_strength = 1.0f;
+    d.emissive_strength = 1.0f;
+    return d;
+}
+
+/* v9 unchanged followed by 31 calls; version=10, size=sizeof(FoundryApi_v10). */
 typedef struct FoundryApi_v10 {
     /* Always 10, and `sizeof(FoundryApi_v10)` as the host built it. Both are redundant with
      * `get_api`, and both are here for the case the query cannot reach: a crash dump on a
@@ -9448,6 +9591,46 @@ typedef struct FoundryApi_v10 {
      * the window system cannot: a normal answer. The player leaving the window releases the
      * pointer and not the hold, so read `input_mouse` for what is true and ask again. */
     FoundryResult (*pointer_capture_set)(FoundryMod self, FoundryBool on);
+
+    /* -- Runtime geometry (v10) -------------------------------------------------------- */
+
+    /* Every create and update answers FOUNDRY_ERR_LIMIT past the limits mod_limits reports,
+     * before it reads your arrays, and FOUNDRY_ERR_INVALID_ARGUMENT for a value that is not
+     * finite, an index past the vertices, or a size that disagrees. A refusal changes nothing.
+     * FOUNDRY_ERR_UNAVAILABLE on a host that keeps no geometry for mods. */
+    FoundryResult (*runtime_mesh_create)(FoundryMod self, const FoundryRuntimeMeshDesc *desc, FoundryRuntimeMesh *out);
+    /* Replaces everything, and may change the counts and arrays. What draws the mesh follows it.
+     * It counts as its largest contents until it is destroyed. */
+    FoundryResult (*runtime_mesh_update)(FoundryRuntimeMesh mesh, const FoundryRuntimeMeshDesc *desc);
+    FoundryResult (*runtime_mesh_destroy)(FoundryRuntimeMesh mesh);
+    /* The three `_state` calls are for the screen: FOUNDRY_ERR_REFUSED in a system, where the
+     * answer would differ between runs. */
+    FoundryResult (*runtime_mesh_state)(FoundryRuntimeMesh mesh, uint32_t *out);
+
+    FoundryResult (*runtime_texture_create)(FoundryMod self, const FoundryRuntimeTextureDesc *desc, FoundryRuntimeTexture *out);
+    /* Writes a rectangle, measured in texels from the top left. `size` is width * height * 4.
+     * A texture with mipmaps is sent whole again. */
+    FoundryResult (*runtime_texture_write)(FoundryRuntimeTexture texture, uint32_t x, uint32_t y, uint32_t width, uint32_t height, const void *pixels, uint64_t size);
+    FoundryResult (*runtime_texture_destroy)(FoundryRuntimeTexture texture);
+    FoundryResult (*runtime_texture_state)(FoundryRuntimeTexture texture, uint32_t *out);
+
+    /* FOUNDRY_ERR_NOT_FOUND for a shading model or texture ID nothing declares. A material whose
+     * textures are on their way draws once they arrive, all at once. */
+    FoundryResult (*runtime_material_create)(FoundryMod self, const FoundryRuntimeMaterialDesc *desc, FoundryRuntimeMaterial *out);
+    FoundryResult (*runtime_material_set)(FoundryRuntimeMaterial material, const FoundryRuntimeMaterialDesc *desc);
+    FoundryResult (*runtime_material_destroy)(FoundryRuntimeMaterial material);
+    FoundryResult (*runtime_material_state)(FoundryRuntimeMaterial material, uint32_t *out);
+
+    /* An instance of your own mesh, and then one like any other: render3d_instance_set_world,
+     * _set_visible and _destroy work on it. Submesh i takes material i, and any past the last
+     * takes the last: 1 to 8 of them. It draws once all of it has arrived. Counts against the
+     * instance limit. */
+    FoundryResult (*render3d_instance_create_mesh)(FoundryMod self, FoundryRuntimeMesh mesh, const FoundryMaterialRef *materials, uint32_t material_count, const FoundryMat4 *world, FoundryInstance *out);
+    /* Prefer this to render3d_instance_set_material: it takes your own materials too, for a slot
+     * of either kind of instance. Both parts zero puts the first material back. */
+    FoundryResult (*render3d_instance_set_material_ex)(FoundryInstance instance, uint32_t slot, const FoundryMaterialRef *material);
+    /* Moves `count` of your instances at once: all of them, or none if any is refused. */
+    FoundryResult (*render3d_instances_set_worlds)(FoundryMod self, const FoundryInstance *instances, const FoundryMat4 *worlds, uint32_t count);
 } FoundryApi_v10;
 
 

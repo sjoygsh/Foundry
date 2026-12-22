@@ -1,6 +1,6 @@
 # Design: M48 — Public API v10: what M27–M47 built, by grant and within limits
 
-**Status:** Accepted 2026-12-22 as written (§17). Steps 1 to 3 are done; Step 4 is next.
+**Status:** Accepted 2026-12-22 as written (§17). Steps 1 to 4 are done; Step 5 is next.
 **Date:** 2026-12-22
 **Baseline:** `d8a6078`, tag `m47` (not pushed). M0–M47 are complete.
 **Decisions:**
@@ -743,5 +743,51 @@ and is refused a spawn every frame. The camera's test is in `abi_policy.zig`.
 **Guards:** twenty were broken. Eighteen were caught at once. One mutation did not compile and was rewritten,
 then caught. One was missed, a callback closing the host's own profiler scope, because the test's host had
 none open. It has now, and catches it.
+
+**Bar:** in `PROJECT_STATE.md`.
+
+## Resolution — Step 4: runtime geometry (2026-12-22)
+
+**Fifteen calls,** 324 in all: four each for `runtime_mesh_`, `runtime_texture_` and `runtime_material_`
+(create, change, destroy, state), then `render3d_instance_create_mesh`, `render3d_instance_set_material_ex`
+and `render3d_instances_set_worlds`. The set behind them is new, `render3d.Geometry`
+(`render3d/geometry.zig`), over M28's `Uploads`. A host points `Instances.geometry` at one and calls its `pump`
+once a frame before recording. sandbox3d does, with 4 MiB a frame. Without one the calls answer `UNAVAILABLE`.
+
+**What the design had not settled, or had wrong:**
+- **No write is refused, inside the submission window or out.** A call checks, copies and returns, and only the
+  pump touches the device. Had a call's answer depended on what the pool had finished, a system could have
+  acted on thread timing. So a handle is good at once, and only the state calls depend on time.
+- **`runtime_upload_state` became three typed calls,** and all three are refused in a system.
+- **The newest contents win.** Each mesh or texture has at most one upload in flight and one waiting. Replacing
+  the waiting one keeps its place in the queue, so geometry changed every tick still arrives.
+- **A texture keeps its pixels in memory.** That lets a region be written while the texture is on its way, and
+  into one with mipmaps, whose smaller levels the pool makes again. `Uploads` gained that fill, and
+  `asset.mips` the two halves of `generate`.
+- **What is used outlives its destroy.** An instance keeps its mesh and materials, a material its textures. What
+  was destroyed still counts until its last user goes, or a mod could hold memory its limit does not see.
+- **A mesh counts as its largest contents,** because the device's buffers do not shrink.
+- **An instance draws whole or not at all.** Until its mesh and every material have arrived it draws nothing,
+  counted in `pending_models`.
+- **A material is a struct of named fields,** not name and value pairs: the shading models are the engine's, and
+  their fields are `foundry:material`'s. The header has a function for the starting values.
+- **`render3d_instance_set_material_ex`** was not in the design. Without it a mod's own material could not go on
+  a compiled model, which ADR-0063 allows.
+- **A mesh past its submesh materials** uses the last one, so an update may add submeshes.
+
+**Not published:** a second UV set, which no shading model reads, and skin weights. A runtime mesh that bends is
+its owner's to compute, or a compiled figure, which is Step 8's.
+
+**Tests:** `engine/tests/abi_geometry.zig`. The exit is `fixtures/geometry_client.c`: its quad and painted texture
+are read back on Metal, repainted, and read again, and a texture past its limit is refused. The same calls run
+against a pool that finishes at once, in reverse, one at a time and not at all: every answer and the final
+picture are the same.
+
+**The default build draws no pixels.** `zig build test` uses the null device, so a readback there checks nothing.
+The first run of these tests passed that way and failed on Metal, where the expected colours had left out the
+tone map. This step's proof is `zig build abi-v10-test -Drhi=metal`, and `AGENTS.md` now says so.
+
+**Guards:** twenty were broken. Fourteen were caught by the first tests, and five once the tests were made
+stricter. The twentieth, the pixel count, is checked again below the ABI, so breaking one check changes nothing.
 
 **Bar:** in `PROJECT_STATE.md`.

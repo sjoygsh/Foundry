@@ -66,17 +66,17 @@ test "M25 instances refuse what they must, draw in slot order and release what t
     const one_pair = Held.of(stack);
 
     // Overrides: refused without change, then one per slot, replaced and cleared.
-    try testing.expectError(error.InvalidOverride, set.setMaterial(&stack.content, a, 2, id("demo:materials.crate")));
-    try testing.expectError(error.MaterialNotFound, set.setMaterial(&stack.content, a, 0, id("demo:materials.absent")));
-    try testing.expectError(error.NotAMaterial, set.setMaterial(&stack.content, a, 0, id("demo:models.pair")));
-    try testing.expectError(error.InvalidHandle, set.setMaterial(&stack.content, .none, 0, id("demo:materials.crate")));
+    try testing.expectError(error.InvalidOverride, set.setMaterial(&stack.content, a, 2, .{ .content = id("demo:materials.crate") }));
+    try testing.expectError(error.MaterialNotFound, set.setMaterial(&stack.content, a, 0, .{ .content = id("demo:materials.absent") }));
+    try testing.expectError(error.NotAMaterial, set.setMaterial(&stack.content, a, 0, .{ .content = id("demo:models.pair") }));
+    try testing.expectError(error.InvalidHandle, set.setMaterial(&stack.content, .none, 0, .{ .content = id("demo:materials.crate") }));
     try testing.expectEqual(one_pair, Held.of(stack));
-    try set.setMaterial(&stack.content, a, 0, id("demo:materials.too_bright"));
+    try set.setMaterial(&stack.content, a, 0, .{ .content = id("demo:materials.too_bright") });
     try testing.expectEqual(one_pair.materials + 1, stack.content.materials.count());
-    try set.setMaterial(&stack.content, a, 0, id("demo:materials.crate"));
+    try set.setMaterial(&stack.content, a, 0, .{ .content = id("demo:materials.crate") });
     // The replaced material was released; crate is already one of pair's slots.
     try testing.expectEqual(one_pair.materials, stack.content.materials.count());
-    try set.setMaterial(&stack.content, b, 1, id("demo:materials.red"));
+    try set.setMaterial(&stack.content, b, 1, .{ .content = id("demo:materials.red") });
     try set.setMaterial(&stack.content, b, 1, null);
     try set.setMaterial(&stack.content, b, 1, null);
 
@@ -111,9 +111,9 @@ test "M25 instances refuse what they must, draw in slot order and release what t
     try testing.expectError(error.TooManyInstances, set.create(&stack.content, 3, id("demo:models.pair"), at(-1)));
     try testing.expectEqual(with_wide, Held.of(stack));
     // Eight overrides, and a ninth slot refused; a replacement still fits.
-    for (0..render3d.instances.max_overrides) |slot| try set.setMaterial(&stack.content, c, @intCast(slot), id("demo:materials.crate"));
-    try testing.expectError(error.TooManyOverrides, set.setMaterial(&stack.content, c, 8, id("demo:materials.crate")));
-    try set.setMaterial(&stack.content, c, 7, id("demo:materials.red"));
+    for (0..render3d.instances.max_overrides) |slot| try set.setMaterial(&stack.content, c, @intCast(slot), .{ .content = id("demo:materials.crate") });
+    try testing.expectError(error.TooManyOverrides, set.setMaterial(&stack.content, c, 8, .{ .content = id("demo:materials.crate") }));
+    try set.setMaterial(&stack.content, c, 7, .{ .content = id("demo:materials.red") });
 
     // Destroying gives everything back; the handles are stale, and stay so after reuse.
     try set.destroy(&stack.content, c);
@@ -199,7 +199,7 @@ test "M25 a skinned model is unsupported, and one reloaded into it is counted at
     defer stack.gpa.free(rigged);
     try stack.write("plain.fdt", rigged);
     try stack.reload();
-    try testing.expect(stack.content.isSkinned(set.instances.getConst(plain).?.model));
+    try testing.expect(stack.content.isSkinned(set.instances.getConst(plain).?.source.model));
     try stack.begin();
     try set.submit(&stack.content, &stack.renderer);
     try testing.expectEqual(@as(usize, 0), stack.renderer.draws.items.len);
@@ -217,7 +217,7 @@ test "M25 another package's material override reaches a retained instance at the
     defer set.deinit(&stack.content);
     const instance = try set.create(&stack.content, 1, id("demo:models.pair"), at(-1));
     // Out of range in the base package, so drawn as the placeholder until the mod fixes it.
-    try set.setMaterial(&stack.content, instance, 1, id("demo:materials.too_bright"));
+    try set.setMaterial(&stack.content, instance, 1, .{ .content = id("demo:materials.too_bright") });
 
     try stack.begin();
     try set.submit(&stack.content, &stack.renderer);

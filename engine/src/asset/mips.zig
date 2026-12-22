@@ -108,26 +108,35 @@ pub fn generate(gpa: Allocator, source: Image, space: ColorSpace) Allocator.Erro
     std.debug.assert(source.pixels.len == source.byteSize() and
         source.byteSize() == @as(usize, source.width) * source.height * Image.channels);
 
-    const count = levelCount(source.width, source.height);
+    const chain = try allocate(gpa, source.width, source.height, true);
+    @memcpy(chain.level(0).pixels, source.pixels);
+    fill(chain, space);
+    return chain;
+}
+
+/// A chain of this size with its bytes unwritten: every level, or only level 0. For a caller
+/// that writes level 0 itself and has `fill` make the rest, perhaps on another thread.
+pub fn allocate(gpa: Allocator, width: u32, height: u32, all: bool) Allocator.Error!Chain {
+    const count = if (all) levelCount(width, height) else 1;
     const levels = try gpa.alloc(Level, count);
     errdefer gpa.free(levels);
 
     var total: usize = 0;
     for (levels, 0..) |*l, i| {
-        const size = levelSize(source.width, source.height, @intCast(i));
+        const size = levelSize(width, height, @intCast(i));
         l.* = .{ .width = size.width, .height = size.height, .offset = total };
         total = std.math.add(usize, total, l.byteSize()) catch return error.OutOfMemory;
     }
 
-    const bytes = try gpa.alloc(u8, total);
-    var chain: Chain = .{ .bytes = bytes, .levels = levels };
+    return .{ .bytes = try gpa.alloc(u8, total), .levels = levels };
+}
 
-    @memcpy(chain.level(0).pixels, source.pixels);
+/// Every level below 0, each from the one above it.
+pub fn fill(chain: Chain, space: ColorSpace) void {
     var index: u32 = 1;
-    while (index < count) : (index += 1) {
+    while (index < chain.levels.len) : (index += 1) {
         downsample(chain.level(index - 1), chain.level(index), space);
     }
-    return chain;
 }
 
 /// One level from the one above. `dst` is the floor-halved size of `src`.

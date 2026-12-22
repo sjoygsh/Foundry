@@ -710,12 +710,28 @@ pub fn HostWithMixer(comptime E: type, comptime M: type) type {
                     }
                     break :blk n;
                 },
-                .geometry_bytes, .meshes, .textures, .materials, .particles, .emitters => 0,
+                .geometry_bytes, .meshes, .textures, .materials => blk: {
+                    const set = self.geometry() orelse break :blk 0;
+                    const owned = set.countOwned(who.bits);
+                    break :blk switch (resource) {
+                        .geometry_bytes => owned.bytes,
+                        .meshes => owned.meshes,
+                        .textures => owned.textures,
+                        else => owned.materials,
+                    };
+                },
+                .particles, .emitters => 0,
                 .nav_meshes, .crowds, .agents, .animated_instances => 0,
                 .voices, .screens => 0,
                 .jobs => self.work.used(who).count,
                 .job_bytes => self.work.used(who).bytes,
             };
+        }
+
+        /// Where mods' runtime geometry is kept: the instances' own, so what draws a mesh and
+        /// what made it cannot be two different sets.
+        pub fn geometry(self: *const Self) ?*render3d.Geometry {
+            return (self.render3d_instances orelse return null).geometry;
         }
 
         /// Whether `who` may own `more` of `resource`. A v10 call asks before it creates; v1 to
@@ -824,6 +840,7 @@ pub fn HostWithMixer(comptime E: type, comptime M: type) type {
             self.work.releaseOwner(self, handle);
             if (self.render3d_instances) |instances| {
                 instances.releaseOwner(self.render3d_content, handle.bits);
+                if (instances.geometry) |set| set.releaseOwner(handle.bits);
             }
             if (self.collision3d) |world| {
                 if (self.collision3d_allocator) |gpa| {

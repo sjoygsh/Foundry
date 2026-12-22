@@ -1,7 +1,16 @@
 # Foundry Project State
 
 **Last updated:** 2026-12-22
-**Current handoff: M48 Step 3 of 15 is complete ([`public-api-v10.md`](docs/design/public-api-v10.md), accepted 2026-12-22 with ADR-0105 to ADR-0109). Stop before Step 4**, which is runtime geometry for mods; none of it is published yet. M47 is complete (tag `m47`). M46 and everything before it are pushed; M47's nine commits, its tag, M48's design and its first three steps are not. The PC holds no Foundry checkout. The owner dropped M45's headphone unplug check on 2026-12-22, so nothing waits for hardware.
+**Current handoff: M48 Step 4 of 15 is complete ([`public-api-v10.md`](docs/design/public-api-v10.md), accepted 2026-12-22 with ADR-0105 to ADR-0109). Stop before Step 5**, which is particles, lights and the look for mods; none of it is published yet. M47 is complete (tag `m47`). M46 and everything before it are pushed; M47's nine commits, its tag, M48's design and its first four steps are not. The PC holds no Foundry checkout. The owner dropped M45's headphone unplug check on 2026-12-22, so nothing waits for hardware.
+
+**M48 Step 4, runtime geometry (2026-12-22):**
+- **Fifteen calls,** 324 in all: a mod's own meshes, textures and materials, instances of them, its materials on compiled models, and moving many instances at once.
+- **`render3d.Geometry`** is new: it keeps what an owner computes and sends it at the host's `pump`, once a frame. A host points `Instances.geometry` at one; sandbox3d does.
+- **No answer but the three state calls depends on the upload pool,** and those are refused in a system, so a system may make and change geometry and stay deterministic.
+- **What was destroyed but is still drawn still counts** against its owner's limit, and a mesh counts as its largest contents.
+- **The readbacks prove something only on Metal.** `zig build test` uses the null device: `AGENTS.md` now asks for `abi-v10-test -Drhi=metal` as well.
+- **Twenty guards** were broken. Nineteen are caught, five of them only after the tests were made stricter; the last is checked twice.
+- **Bar (Mac):** `zig build test` 3,615/3,625 (ten skips), null 3,597/3,607, and `-Drhi=metal` 3,630/3,651 (21 skips). These also pass: `zig fmt`, all four `check` variants (Metal included), the four samples' thirty-frame runs, `fdt-check`, `zig build`, and the four v10 fixtures as C99 and C++17 on three targets.
 
 **M48 Step 3, the frame callback, the camera and the pointer (2026-12-22):**
 - **Four calls,** 309 in all: `frame_callback_register`, `frame_callback_unregister`, `render3d_camera_set` and `pointer_capture_set`.
