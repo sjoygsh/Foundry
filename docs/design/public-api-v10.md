@@ -1,6 +1,6 @@
 # Design: M48 — Public API v10: what M27–M47 built, by grant and within limits
 
-**Status:** Accepted 2026-12-22 as written (§17). Steps 1 to 4 are done; Step 5 is next.
+**Status:** Accepted 2026-12-22 as written (§17). Steps 1 to 5 are done; Step 6 is next.
 **Date:** 2026-12-22
 **Baseline:** `d8a6078`, tag `m47` (not pushed). M0–M47 are complete.
 **Decisions:**
@@ -789,5 +789,45 @@ tone map. This step's proof is `zig build abi-v10-test -Drhi=metal`, and `AGENTS
 
 **Guards:** twenty were broken. Fourteen were caught by the first tests, and five once the tests were made
 stricter. The twentieth, the pixel count, is checked again below the ABI, so breaking one check changes nothing.
+
+**Bar:** in `PROJECT_STATE.md`.
+
+## Resolution — Step 5: particles, lights and the look (2026-12-22)
+
+**Thirteen calls,** 337 in all: `particles_create`, `_destroy`, `_set_transform`, `_play`, `_stop`, `_clear` and
+`_count`; `render3d_light_create_ex`, `render3d_light_set_ex` and `render3d_model_lights_create`;
+`frame_environment_set`, `frame_tone_set` and `frame_exposure`. The calls are `abi/calls_effects.zig`, and the held
+look is `abi/look.zig`. A host lends its `render3d.Particles` as `Host.render3d_particles`, and calls
+`Host.applyLook(&view, dt)` just before it begins the view. sandbox3d does both.
+
+**What the design had not settled, or had wrong:**
+- **`particles_create` takes a `stream`,** as `render3d.Particles` does, so that two emitters of one record differ.
+- **A frame callback may not change an emitter.** A system may read `particles_count`, so a change made at the
+  frame rate would reach the simulation. The six that change one are refused there, and `frame_tests.zig` now
+  refuses to compile a new `particles_` call that nobody has classed.
+- **An emitter counts as its record's whole capacity,** asked before it is made.
+- **The look's calls only check and remember an ID.** The device work is `applyLook`'s, once a frame, outside the
+  window. Until a choice is ready what was there before stays, the earlier choice included. One whose faces,
+  grade or table do not load gives the game its own back, and the log says why.
+- **A held tone brings its record's exposure.** An automatic one starts from the exposure the picture has, so taking
+  the look does not flash. A held environment is drawn at intensity 1 and rotation 0, because the host's
+  numbers are tuned for its own.
+- **`frame_exposure` answers `NOT_FOUND`** when the last frame had no exposure, rather than inventing one.
+- **`render3d.Instances` accepts casting lights now.** It refused them, for M25's reason. The rule moved to the
+  boundary: v6's frozen calls still refuse one, and v10's ask for the grant.
+- **A frame has one directional shadow, and the host's own light comes first.** A mod's second one lights without
+  its shadow, where before it would have failed the host's frame. `render3d_stats` counts it among the shadow
+  lights dropped.
+- **A model's light that casts, in the hands of a mod that may not cast it, is made without its shadow.** The record
+  is the model author's, so refusing would have kept the mod from the lamp altogether.
+- **A model's lights do not follow the instance.** A mod that moves it destroys them and asks again.
+
+**Tests:** `engine/tests/abi_effects.zig`. The exit is `fixtures/effects_client.c`, loaded once with the grants and
+once without: the same lamp darkens the wall behind a quad or does not, and the sky it chose is gone, to the
+byte, when it releases the hold. Read back on Metal.
+
+**Guards:** twenty-one were broken, and all are caught. The emitter limit was missed at first, because the particle
+limit was always reached before it; the test now reaches each alone. Two mutations did not compile and were
+rewritten, then caught.
 
 **Bar:** in `PROJECT_STATE.md`.

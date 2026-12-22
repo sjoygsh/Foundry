@@ -148,13 +148,15 @@ const changes = [_][]const u8{
     "physics3d_body_create",     "physics3d_body_destroy",         "physics3d_body_set_pose",
     "physics3d_body_set_filter", "physics3d_character_create",     "physics3d_character_destroy",
     "physics3d_character_move",  "physics3d_character_set_feet",   "mod_storage_register",
+    "particles_create",          "particles_destroy",              "particles_set_transform",
+    "particles_play",            "particles_stop",                 "particles_clear",
     // Not the simulation's: the UI's own frame, which the host has open.
     "ui_begin",                  "ui_end",                         "ui_theme_push",
     "ui_theme_pop",              "ui_style_set",
 };
 
 /// The calls on those same subsystems that only read. **A new `world_` or `physics` call in
-/// neither list fails this file to compile,** so nobody can add one without deciding.
+/// neither list fails this file to compile,** as does a new `particles_` one, so nobody can add one without deciding.
 const reads = [_][]const u8{
     "world_find_component_type",  "world_component_type_next",    "world_component_type_schema",
     "world_component_type_name",  "world_component_type_size",    "world_component_type_alignment",
@@ -167,7 +169,7 @@ const reads = [_][]const u8{
     "physics_query_point",        "physics_query_aabb",           "physics_query_ray",
     "physics_body_contacts",      "physics3d_raycast",            "physics3d_shape_cast",
     "physics3d_overlap",          "physics3d_body_get",           "physics3d_character_feet",
-    "physics3d_character_body",
+    "physics3d_character_body",   "particles_count",
 };
 
 fn named(comptime list: []const []const u8, comptime name: []const u8) bool {
@@ -183,7 +185,7 @@ test "a frame callback cannot change the world, and every call that could is in 
             @setEvalBranchQuota(2_000_000);
             inline for (@typeInfo(api.Api_v10).@"struct".fields) |field| {
                 const is_change = comptime named(&changes, field.name);
-                if (comptime (std.mem.startsWith(u8, field.name, "world_") or std.mem.startsWith(u8, field.name, "physics")) and
+                if (comptime (std.mem.startsWith(u8, field.name, "world_") or std.mem.startsWith(u8, field.name, "physics") or std.mem.startsWith(u8, field.name, "particles_")) and
                     !is_change and !named(&reads, field.name))
                     @compileError(field.name ++ " is neither a change nor a read: decide which");
                 if (is_change) {

@@ -476,6 +476,7 @@ fn run(gpa: std.mem.Allocator, env: []const platform.os.EnvVar, options: Options
     defer gpa.destroy(native);
     try native.init(engine, &sample.orrery.world, &sample.content.?, &sample.walk.world);
     defer native.deinit(); // before Sample.deinit and every lent subsystem
+    if (sample.effects) |effects| native.host.render3d_particles = &effects.particles;
     sample.native = native;
     const consent = native_mod.Consent.parse(os.envVar("FOUNDRY_SANDBOX3D_NATIVE")) catch |err| blk: {
         log.warn("FOUNDRY_SANDBOX3D_NATIVE refused ({t}); no native consent granted", .{err});
@@ -1976,7 +1977,8 @@ const Sample = struct {
         };
         // Rewritten before the window opens, from simulation time (I9), never the clock.
         if (self.corner) |corner| corner.updateWater(engine, &self.world, @as(f32, @floatFromInt(engine.stepper.tick)) * engine.step_delta.toSecondsF32());
-        const view: render3d.FrameView = .{
+        const look_dt = self.scenery.pending_dt; // `exposureFor` takes it, below
+        var view: render3d.FrameView = .{
             .camera = camera,
             .target_size = pixels,
             .clear_color = self.settings.clear_linear,
@@ -1993,6 +1995,8 @@ const Sample = struct {
             // day's anywhere else, and none until it is ready or under `--environment=off`.
             .environment = if (self.content) |*content| self.scenery.environment(content, position) else null,
         };
+        // A mod that holds the look has its say last (`public-api-v10.md` §6).
+        if (self.native) |native| if (self.shadow_ground.isNone()) native.host.applyLook(&view, look_dt);
         // Particle meshes are written here, outside the window, for this frame's camera.
         if (self.effects) |effects| effects.prepare(engine, view);
         if (self.content) |*content| self.navigation.prepare(&self.world, content);

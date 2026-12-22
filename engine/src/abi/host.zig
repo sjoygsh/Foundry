@@ -45,6 +45,7 @@ const author_types = @import("author_types.zig");
 const policy_mod = @import("policy.zig");
 const work_mod = @import("work.zig");
 const frame_mod = @import("frame.zig");
+const look_mod = @import("look.zig");
 const frame_types = @import("frame_types.zig");
 const render_calls = @import("calls_render.zig");
 const types = @import("types.zig");
@@ -197,6 +198,8 @@ pub fn HostWithMixer(comptime E: type, comptime M: type) type {
         render3d_content: ?*render3d.Content = null,
         render3d_instances: ?*render3d.Instances = null,
         render3d_camera: ?public3d.Camera3D = null,
+        /// Where mods' particle emitters run: a set the host steps on its tick, prepares and draws.
+        render3d_particles: ?*render3d.Particles = null,
         collision3d: ?*physics3d.World = null,
         collision3d_allocator: ?Allocator = null,
         bodies3d: [256]OwnedBody3D = @splat(.{}),
@@ -325,6 +328,8 @@ pub fn HostWithMixer(comptime E: type, comptime M: type) type {
         calls_frames: bool = false,
         /// The camera the holder last set, which `heldCamera` hands the host.
         held_camera: ?render3d.Camera = null,
+        /// What the look's holder chose, which `applyLook` puts into the host's frame.
+        held_look: look_mod.Look = .{},
         /// The holder has the pointer captured, for `endHold` to release.
         pointer_captured: bool = false,
         /// What a mod may learn about this program (ADR-0108), from `Engine.hostInfo`. Absent,
@@ -720,7 +725,11 @@ pub fn HostWithMixer(comptime E: type, comptime M: type) type {
                         else => owned.materials,
                     };
                 },
-                .particles, .emitters => 0,
+                .particles, .emitters => blk: {
+                    const set = self.render3d_particles orelse break :blk 0;
+                    const owned = set.countOwned(who.bits);
+                    break :blk if (resource == .emitters) owned.emitters else owned.particles;
+                },
                 .nav_meshes, .crowds, .agents, .animated_instances => 0,
                 .voices, .screens => 0,
                 .jobs => self.work.used(who).count,
@@ -764,6 +773,7 @@ pub fn HostWithMixer(comptime E: type, comptime M: type) type {
             self.holds.set(grant, null);
             switch (grant) {
                 .camera => self.held_camera = null,
+                .look => self.held_look.release(self.render3d_content),
                 .pointer => if (self.pointer_captured) {
                     self.pointer_captured = false;
                     // The window went, or never could: either way nothing holds the pointer.
@@ -777,6 +787,14 @@ pub fn HostWithMixer(comptime E: type, comptime M: type) type {
         /// is the host's own.
         pub fn heldCamera(self: *const Self) ?render3d.Camera {
             return self.held_camera;
+        }
+
+        /// Puts the held environment, tone and exposure into `view`, or changes nothing. **Outside
+        /// the renderer's window, and just before it begins `view`.** `dt` is the time since the
+        /// last frame, which a held tone's automatic exposure adapts by.
+        pub fn applyLook(self: *Self, view: *render3d.FrameView, dt: f32) void {
+            if (self.holds.get(.look) == null) return;
+            self.held_look.apply(self.render3d_content orelse return, view, dt);
         }
 
         /// Calls every registered frame callback, in load order. **Between the host's own 2D and
@@ -842,6 +860,7 @@ pub fn HostWithMixer(comptime E: type, comptime M: type) type {
                 instances.releaseOwner(self.render3d_content, handle.bits);
                 if (instances.geometry) |set| set.releaseOwner(handle.bits);
             }
+            if (self.render3d_particles) |set| set.releaseOwner(handle.bits);
             if (self.collision3d) |world| {
                 if (self.collision3d_allocator) |gpa| {
                     for (&self.characters3d) |*entry| {

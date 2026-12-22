@@ -104,6 +104,8 @@ pub const Particles = struct {
     }
 
     pub const Create = struct {
+        /// Whose it is, which this file stores and never reads, as `Instances` does (ADR-0059).
+        owner: u64 = 0,
         emitter: ContentId,
         transform: Mat4 = .identity,
         /// Separates instances of one record: a stable constant the caller chooses, never a
@@ -124,6 +126,7 @@ pub const Particles = struct {
         var expander = try particles.Expander.init(self.gpa, record.capacity);
         errdefer expander.deinit();
         return self.emitters.add(self.gpa, .{
+            .owner = options.owner,
             .id = options.emitter,
             .description = .of(record),
             .material_id = record.material,
@@ -133,6 +136,37 @@ pub const Particles = struct {
             .expander = expander,
             .transform = options.transform,
         });
+    }
+
+    /// The most particles a record's instance may have at once: what creating one would take.
+    pub fn capacityOf(self: *Self, emitter: ContentId) Error!u32 {
+        return (try self.read(emitter)).capacity;
+    }
+
+    /// The tag `create` was given, or null for a stale handle.
+    pub fn emitterOwner(self: *const Self, handle: EmitterHandle) ?u64 {
+        return (self.emitters.getConst(handle) orelse return null).owner;
+    }
+
+    pub const Owned = struct { emitters: u32 = 0, particles: u64 = 0 };
+
+    /// What one owner tag holds now, each emitter at its whole capacity: counted rather than
+    /// kept, so nothing can leave it wrong.
+    pub fn countOwned(self: *const Self, owner: u64) Owned {
+        var out: Owned = .{};
+        var it = @constCast(&self.emitters).iterator();
+        while (it.next()) |entry| {
+            if (entry.value.owner != owner) continue;
+            out.emitters += 1;
+            out.particles += entry.value.system.capacity;
+        }
+        return out;
+    }
+
+    /// Destroys everything one owner tag holds.
+    pub fn releaseOwner(self: *Self, owner: u64) void {
+        var it = self.emitters.iterator();
+        while (it.next()) |entry| if (entry.value.owner == owner) self.destroy(entry.id) catch unreachable;
     }
 
     /// Inside a frame's window the mesh and material are only doomed, and go when it closes
@@ -422,6 +456,7 @@ const StepWork = struct {
 };
 
 const Entry = struct {
+    owner: u64,
     id: ContentId,
     description: Description,
     material_id: ContentId,

@@ -4454,7 +4454,33 @@ FOUNDRY_AGREE(offsetof(FoundryApi_v10, runtime_material_state) == sizeof(Foundry
 FOUNDRY_AGREE(offsetof(FoundryApi_v10, render3d_instance_create_mesh) == sizeof(FoundryApi_v9) + 28 * sizeof(void (*)(void)));
 FOUNDRY_AGREE(offsetof(FoundryApi_v10, render3d_instance_set_material_ex) == sizeof(FoundryApi_v9) + 29 * sizeof(void (*)(void)));
 FOUNDRY_AGREE(offsetof(FoundryApi_v10, render3d_instances_set_worlds) == sizeof(FoundryApi_v9) + 30 * sizeof(void (*)(void)));
-FOUNDRY_AGREE(sizeof(FoundryApi_v10) == sizeof(FoundryApi_v9) + 31 * sizeof(void (*)(void)));
+FOUNDRY_AGREE(offsetof(FoundryApi_v10, particles_create) == sizeof(FoundryApi_v9) + 31 * sizeof(void (*)(void)));
+FOUNDRY_AGREE(offsetof(FoundryApi_v10, particles_destroy) == sizeof(FoundryApi_v9) + 32 * sizeof(void (*)(void)));
+FOUNDRY_AGREE(offsetof(FoundryApi_v10, particles_set_transform) == sizeof(FoundryApi_v9) + 33 * sizeof(void (*)(void)));
+FOUNDRY_AGREE(offsetof(FoundryApi_v10, particles_play) == sizeof(FoundryApi_v9) + 34 * sizeof(void (*)(void)));
+FOUNDRY_AGREE(offsetof(FoundryApi_v10, particles_stop) == sizeof(FoundryApi_v9) + 35 * sizeof(void (*)(void)));
+FOUNDRY_AGREE(offsetof(FoundryApi_v10, particles_clear) == sizeof(FoundryApi_v9) + 36 * sizeof(void (*)(void)));
+FOUNDRY_AGREE(offsetof(FoundryApi_v10, particles_count) == sizeof(FoundryApi_v9) + 37 * sizeof(void (*)(void)));
+FOUNDRY_AGREE(offsetof(FoundryApi_v10, render3d_light_create_ex) == sizeof(FoundryApi_v9) + 38 * sizeof(void (*)(void)));
+FOUNDRY_AGREE(offsetof(FoundryApi_v10, render3d_light_set_ex) == sizeof(FoundryApi_v9) + 39 * sizeof(void (*)(void)));
+FOUNDRY_AGREE(offsetof(FoundryApi_v10, render3d_model_lights_create) == sizeof(FoundryApi_v9) + 40 * sizeof(void (*)(void)));
+FOUNDRY_AGREE(offsetof(FoundryApi_v10, frame_environment_set) == sizeof(FoundryApi_v9) + 41 * sizeof(void (*)(void)));
+FOUNDRY_AGREE(offsetof(FoundryApi_v10, frame_tone_set) == sizeof(FoundryApi_v9) + 42 * sizeof(void (*)(void)));
+FOUNDRY_AGREE(offsetof(FoundryApi_v10, frame_exposure) == sizeof(FoundryApi_v9) + 43 * sizeof(void (*)(void)));
+FOUNDRY_AGREE(sizeof(FoundryApi_v10) == sizeof(FoundryApi_v9) + 44 * sizeof(void (*)(void)));
+FOUNDRY_AGREE(sizeof(FoundryParticleEmitter) == 8);
+FOUNDRY_AGREE(sizeof(FoundryLight3DDesc) == 72);
+FOUNDRY_AGREE(offsetof(FoundryLight3DDesc, size) == 0);
+FOUNDRY_AGREE(offsetof(FoundryLight3DDesc, kind) == 4);
+FOUNDRY_AGREE(offsetof(FoundryLight3DDesc, color) == 8);
+FOUNDRY_AGREE(offsetof(FoundryLight3DDesc, intensity) == 20);
+FOUNDRY_AGREE(offsetof(FoundryLight3DDesc, range) == 24);
+FOUNDRY_AGREE(offsetof(FoundryLight3DDesc, inner_cone) == 28);
+FOUNDRY_AGREE(offsetof(FoundryLight3DDesc, outer_cone) == 32);
+FOUNDRY_AGREE(offsetof(FoundryLight3DDesc, position) == 36);
+FOUNDRY_AGREE(offsetof(FoundryLight3DDesc, rotation) == 48);
+FOUNDRY_AGREE(offsetof(FoundryLight3DDesc, source_radius) == 64);
+FOUNDRY_AGREE(offsetof(FoundryLight3DDesc, casts_shadow) == 68);
 FOUNDRY_AGREE(sizeof(FoundrySubmesh) == 8);
 FOUNDRY_AGREE(offsetof(FoundrySubmesh, first_index) == 0);
 FOUNDRY_AGREE(offsetof(FoundrySubmesh, index_count) == 4);
@@ -4578,6 +4604,6 @@ FOUNDRY_AGREE(offsetof(FoundryRender3DStats, particles) == 36);
 FOUNDRY_AGREE(offsetof(FoundryRender3DStats, particles_dropped) == 40);
 uint64_t foundry_agreement_api_v10_size(void) { return sizeof(FoundryApi_v10); }
 uint64_t foundry_agreement_api_v10_offset(uint64_t i) {
-    static const uint64_t offsets[] = { offsetof(FoundryApi_v10, mod_granted), offsetof(FoundryApi_v10, mod_limits), offsetof(FoundryApi_v10, mod_hold_acquire), offsetof(FoundryApi_v10, mod_hold_release), offsetof(FoundryApi_v10, host_info), offsetof(FoundryApi_v10, render3d_stats), offsetof(FoundryApi_v10, job_start), offsetof(FoundryApi_v10, job_poll), offsetof(FoundryApi_v10, job_release), offsetof(FoundryApi_v10, asset_acquire_start), offsetof(FoundryApi_v10, asset_acquire_poll), offsetof(FoundryApi_v10, asset_acquire_release), offsetof(FoundryApi_v10, frame_callback_register), offsetof(FoundryApi_v10, frame_callback_unregister), offsetof(FoundryApi_v10, render3d_camera_set), offsetof(FoundryApi_v10, pointer_capture_set), offsetof(FoundryApi_v10, runtime_mesh_create), offsetof(FoundryApi_v10, runtime_mesh_update), offsetof(FoundryApi_v10, runtime_mesh_destroy), offsetof(FoundryApi_v10, runtime_mesh_state), offsetof(FoundryApi_v10, runtime_texture_create), offsetof(FoundryApi_v10, runtime_texture_write), offsetof(FoundryApi_v10, runtime_texture_destroy), offsetof(FoundryApi_v10, runtime_texture_state), offsetof(FoundryApi_v10, runtime_material_create), offsetof(FoundryApi_v10, runtime_material_set), offsetof(FoundryApi_v10, runtime_material_destroy), offsetof(FoundryApi_v10, runtime_material_state), offsetof(FoundryApi_v10, render3d_instance_create_mesh), offsetof(FoundryApi_v10, render3d_instance_set_material_ex), offsetof(FoundryApi_v10, render3d_instances_set_worlds) };
-    return i < 31 ? offsets[i] : UINT64_MAX;
+    static const uint64_t offsets[] = { offsetof(FoundryApi_v10, mod_granted), offsetof(FoundryApi_v10, mod_limits), offsetof(FoundryApi_v10, mod_hold_acquire), offsetof(FoundryApi_v10, mod_hold_release), offsetof(FoundryApi_v10, host_info), offsetof(FoundryApi_v10, render3d_stats), offsetof(FoundryApi_v10, job_start), offsetof(FoundryApi_v10, job_poll), offsetof(FoundryApi_v10, job_release), offsetof(FoundryApi_v10, asset_acquire_start), offsetof(FoundryApi_v10, asset_acquire_poll), offsetof(FoundryApi_v10, asset_acquire_release), offsetof(FoundryApi_v10, frame_callback_register), offsetof(FoundryApi_v10, frame_callback_unregister), offsetof(FoundryApi_v10, render3d_camera_set), offsetof(FoundryApi_v10, pointer_capture_set), offsetof(FoundryApi_v10, runtime_mesh_create), offsetof(FoundryApi_v10, runtime_mesh_update), offsetof(FoundryApi_v10, runtime_mesh_destroy), offsetof(FoundryApi_v10, runtime_mesh_state), offsetof(FoundryApi_v10, runtime_texture_create), offsetof(FoundryApi_v10, runtime_texture_write), offsetof(FoundryApi_v10, runtime_texture_destroy), offsetof(FoundryApi_v10, runtime_texture_state), offsetof(FoundryApi_v10, runtime_material_create), offsetof(FoundryApi_v10, runtime_material_set), offsetof(FoundryApi_v10, runtime_material_destroy), offsetof(FoundryApi_v10, runtime_material_state), offsetof(FoundryApi_v10, render3d_instance_create_mesh), offsetof(FoundryApi_v10, render3d_instance_set_material_ex), offsetof(FoundryApi_v10, render3d_instances_set_worlds), offsetof(FoundryApi_v10, particles_create), offsetof(FoundryApi_v10, particles_destroy), offsetof(FoundryApi_v10, particles_set_transform), offsetof(FoundryApi_v10, particles_play), offsetof(FoundryApi_v10, particles_stop), offsetof(FoundryApi_v10, particles_clear), offsetof(FoundryApi_v10, particles_count), offsetof(FoundryApi_v10, render3d_light_create_ex), offsetof(FoundryApi_v10, render3d_light_set_ex), offsetof(FoundryApi_v10, render3d_model_lights_create), offsetof(FoundryApi_v10, frame_environment_set), offsetof(FoundryApi_v10, frame_tone_set), offsetof(FoundryApi_v10, frame_exposure) };
+    return i < 44 ? offsets[i] : UINT64_MAX;
 }

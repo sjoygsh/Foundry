@@ -23,6 +23,7 @@ pub const abi_authoring = @import("abi_authoring.zig");
 pub const abi_input = @import("abi_input.zig");
 pub const abi_frame = @import("abi_frame.zig");
 pub const abi_geometry = @import("abi_geometry.zig");
+pub const abi_effects = @import("abi_effects.zig");
 pub const abi_policy = @import("abi_policy.zig");
 pub const abi_saves = @import("abi_saves.zig");
 pub const abi_mod_manager = @import("abi_mod_manager.zig");
@@ -58,6 +59,7 @@ test {
     _ = abi_input;
     _ = abi_frame;
     _ = abi_geometry;
+    _ = abi_effects;
     _ = abi_policy;
     _ = abi_saves;
     _ = abi_mod_manager;

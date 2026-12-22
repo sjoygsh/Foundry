@@ -3,13 +3,14 @@
 //! `render3d` draws immediately: whoever records a frame submits it. Code that never runs
 //! inside a frame — a mod's systems and loader callbacks — needs somewhere to leave what it
 //! wants drawn. This is that place: a bounded set of models by content ID, or of meshes a
-//! `Geometry` retains (`public-api-v10.md` §5), each with a world matrix, slot overrides and a visibility flag, and of lights, which the host submits once
-//! in its own frame.
+//! `Geometry` retains (`public-api-v10.md` §5), each with a world matrix, slot overrides and a
+//! visibility flag, and of lights, which the host submits once in its own frame.
 //!
 //! **Every value is checked once, at the call that sets it.** `submit` only replays what was
 //! accepted. What content can still change underneath — a model reloaded into one this path
 //! cannot draw — is counted in `Stats.instances_refused` and the frame goes on, as a light
-//! the frame has no room for is counted in `Stats.instance_lights_dropped`.
+//! the frame has no room for is counted in `Stats.instance_lights_dropped`, and one whose shadow
+//! it has no room for in `instance_shadows_dropped`.
 //!
 //! **Each entry carries an `owner` this file never reads.** The public boundary tags what a
 //! mod creates and refuses another caller's changes (ADR-0059); here it is only stored, as
@@ -61,8 +62,6 @@ pub const Error = error{
     InvalidLight,
     InvalidTransform,
     InvalidOverride,
-    /// A retained light never casts the frame's one shadow; that is the host's.
-    InvalidShadowCaster,
     TooManyInstances,
     TooManyLights,
     TooManyOverrides,
@@ -290,7 +289,7 @@ pub const Instances = struct {
         return self.lights.add(self.gpa, .{ .owner = owner_tag, .light = light });
     }
 
-    pub fn setLight(self: *Self, handle: LightHandle, light: Light) error{ InvalidHandle, InvalidLight, InvalidShadowCaster }!void {
+    pub fn setLight(self: *Self, handle: LightHandle, light: Light) error{ InvalidHandle, InvalidLight }!void {
         const entry = self.lights.get(handle) orelse return error.InvalidHandle;
         try checkLight(light);
         entry.light = light;
@@ -298,6 +297,29 @@ pub const Instances = struct {
 
     pub fn destroyLight(self: *Self, handle: LightHandle) error{InvalidHandle}!void {
         if (!self.lights.remove(handle)) return error.InvalidHandle;
+    }
+
+    /// A retained light's value, or null for a stale handle.
+    pub fn lightValue(self: *const Self, handle: LightHandle) ?Light {
+        return (self.lights.getConst(handle) orelse return null).light;
+    }
+
+    /// How many lights an instance's model places: none for a mesh instance. Null for a stale
+    /// handle.
+    pub fn placedLightCount(self: *const Self, content: *const Content, instance: InstanceHandle) ?u32 {
+        return switch ((self.instances.getConst(instance) orelse return null).source) {
+            .model => |model| content.lightCount(model) orelse 0,
+            .mesh => 0,
+        };
+    }
+
+    /// The lights an instance's model places, where the instance is now (`Content.modelLights`).
+    pub fn placedLights(self: *const Self, content: *Content, instance: InstanceHandle, out: []Light) Error![]Light {
+        const entry = self.instances.getConst(instance) orelse return error.InvalidHandle;
+        return switch (entry.source) {
+            .model => |model| content.modelLights(model, entry.world, out),
+            .mesh => out[0..0],
+        };
     }
 
     pub fn lightOwner(self: *const Self, handle: LightHandle) ?u64 {
@@ -312,10 +334,19 @@ pub const Instances = struct {
     /// recording, allocation, the device — is an error.
     pub fn submit(self: *Self, content: *Content, renderer: *Renderer) Error!void {
         var lights = self.lights.iterator();
-        while (lights.next()) |entry| renderer.addLight(entry.value.light) catch |err| switch (err) {
-            error.TooManyLights => renderer.stats.instance_lights_dropped += 1,
-            else => return err,
-        };
+        while (lights.next()) |entry| {
+            var light = entry.value.light;
+            // A frame has one casting directional light, and the host's came first: another
+            // still lights, without its shadow.
+            if (light.casts_shadow and light.kind == .directional and renderer.has_shadow_caster) {
+                light.casts_shadow = false;
+                renderer.stats.instance_shadows_dropped += 1;
+            }
+            renderer.addLight(light) catch |err| switch (err) {
+                error.TooManyLights => renderer.stats.instance_lights_dropped += 1,
+                else => return err,
+            };
+        }
         var instances = self.instances.iterator();
         while (instances.next()) |entry| {
             const instance = entry.value;
@@ -393,9 +424,8 @@ pub const Instances = struct {
     }
 };
 
-fn checkLight(light: Light) error{ InvalidLight, InvalidShadowCaster }!void {
+fn checkLight(light: Light) error{InvalidLight}!void {
     if (!lighting.valid(light) or !affine(light.world)) return error.InvalidLight;
-    if (light.casts_shadow) return error.InvalidShadowCaster;
 }
 
 /// Finite, with the last row `(0, 0, 0, 1)`: a pose, never a projection.
@@ -430,7 +460,8 @@ test "retained lights refuse what the frame would, and their bound, and keep the
     light.color[1] = 2;
     try testing.expectError(error.InvalidLight, set.createLight(1, light));
     light = .{ .kind = .directional, .intensity = 1, .casts_shadow = true, .world = .identity };
-    try testing.expectError(error.InvalidShadowCaster, set.createLight(1, light));
+    // One that casts is a light like any other; who may make one is the public boundary's rule.
+    try set.destroyLight(try set.createLight(1, light));
     try testing.expectEqual(@as(u32, 0), set.lights.count());
 
     const a = try set.createLight(7, testLight());

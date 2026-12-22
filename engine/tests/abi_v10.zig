@@ -4,4 +4,5 @@ test {
     _ = @import("abi_policy.zig");
     _ = @import("abi_frame.zig");
     _ = @import("abi_geometry.zig");
+    _ = @import("abi_effects.zig");
 }

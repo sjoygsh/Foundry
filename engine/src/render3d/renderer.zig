@@ -420,6 +420,9 @@ pub const Stats = struct {
     skin_budget_dropped: u32 = 0,
     /// Retained lights the frame had no room for (`Instances.submit`).
     instance_lights_dropped: u32 = 0,
+    /// Retained directional lights that asked for the frame's one directional shadow after it
+    /// was taken, and lit without it (`Instances.submit`).
+    instance_shadows_dropped: u32 = 0,
     /// Retained instances a reload left undrawable this frame (`Instances.submit`).
     instances_refused: u32 = 0,
     /// Draws of a requested model whose parts were still loading (`Content.drawModel`), which

@@ -4186,7 +4186,7 @@ typedef struct FoundryApi_v5 {
  * Light kind: 0 directional, 1 point, 2 spot. Shape: 0 sphere, 1 capsule, 2 box.
  * Body: 0 static, 1 kinematic. Parent mode: 0 local, 1 keep-world.
  * Unused shape members and reserved fields must be zero. Capsule half_height may be zero.
- * No retained light may cast a shadow. No animation, runtime geometry or camera writes.
+ * No light these calls make may cast a shadow: render3d_light_create_ex (v10) makes one that does.
  * A light of every kind, not only a spot, needs 0 <= inner_cone < outer_cone <= pi/2, each
  * colour channel in [0, 1], and intensity and range >= 0; a zeroed light is INVALID_ARGUMENT.
  * Mutations require an identified native callback scope and ownership; creation's self
@@ -8585,7 +8585,35 @@ static inline FoundryRuntimeMaterialDesc foundry_runtime_material(void)
     return d;
 }
 
-/* v9 unchanged followed by 31 calls; version=10, size=sizeof(FoundryApi_v10). */
+/* == Particles and lights (v10) ======================================================== */
+
+/* A running foundry:particle_emitter of yours: never saved, never content. */
+typedef struct FoundryParticleEmitter { uint64_t bits; } FoundryParticleEmitter;
+
+/* FoundryLight3D, and what it cannot say. Set `size` to sizeof(FoundryLight3DDesc). */
+typedef struct FoundryLight3DDesc {
+    uint32_t size;
+    /* 0 directional, 1 point, 2 spot. */
+    int32_t kind;
+    FoundryVec3 color;
+    /* Lux for a directional light, candela for the others. */
+    float intensity;
+    /* Metres, 0 for no end. */
+    float range;
+    /* Radians, for a spot. The other kinds ignore both. */
+    float inner_cone;
+    float outer_cone;
+    FoundryVec3 position;
+    FoundryQuat rotation;
+    /* How big the light is, which softens its shadow with distance: metres, or radians for a
+     * directional light. 0 is a point. */
+    float source_radius;
+    /* Needs FOUNDRY_GRANT_SHADOWS. */
+    FoundryBool casts_shadow;
+    uint8_t reserved[3];
+} FoundryLight3DDesc;
+
+/* v9 unchanged followed by 44 calls; version=10, size=sizeof(FoundryApi_v10). */
 typedef struct FoundryApi_v10 {
     /* Always 10, and `sizeof(FoundryApi_v10)` as the host built it. Both are redundant with
      * `get_api`, and both are here for the case the query cannot reach: a crash dump on a
@@ -9631,6 +9659,54 @@ typedef struct FoundryApi_v10 {
     FoundryResult (*render3d_instance_set_material_ex)(FoundryInstance instance, uint32_t slot, const FoundryMaterialRef *material);
     /* Moves `count` of your instances at once: all of them, or none if any is refused. */
     FoundryResult (*render3d_instances_set_worlds)(FoundryMod self, const FoundryInstance *instances, const FoundryMat4 *worlds, uint32_t count);
+
+    /* -- Particles (v10) --------------------------------------------------------------- */
+
+    /* Runs a foundry:particle_emitter at `world`, from the next tick, stepped on the
+     * simulation's tick like the game's own. `stream` tells two of one record apart: any constant
+     * you choose. FOUNDRY_ERR_NOT_FOUND for no such record, FOUNDRY_ERR_INVALID_ARGUMENT for
+     * another kind or one that does not read. FOUNDRY_ERR_LIMIT past the emitter limit, and past
+     * the particle limit, where a record counts as its whole capacity.
+     *
+     * All but particles_count are FOUNDRY_ERR_REFUSED in a frame callback. */
+    FoundryResult (*particles_create)(FoundryMod self, FoundryContentId emitter, const FoundryMat4 *world, uint64_t stream, FoundryParticleEmitter *out);
+    FoundryResult (*particles_destroy)(FoundryParticleEmitter emitter);
+    FoundryResult (*particles_set_transform)(FoundryParticleEmitter emitter, const FoundryMat4 *world);
+    /* After a stop, starts its timeline again. */
+    FoundryResult (*particles_play)(FoundryParticleEmitter emitter);
+    /* No more are made; those alive finish. */
+    FoundryResult (*particles_stop)(FoundryParticleEmitter emitter);
+    /* Removes those alive, at the next tick. */
+    FoundryResult (*particles_clear)(FoundryParticleEmitter emitter);
+    /* How many are alive. */
+    FoundryResult (*particles_count)(FoundryParticleEmitter emitter, uint32_t *out);
+
+    /* -- Lights and the look (v10) ----------------------------------------------------- */
+
+    /* render3d_light_create, by the fuller description: a light like any other, which v6's calls
+     * may also change and destroy. One that casts is FOUNDRY_ERR_REFUSED without
+     * FOUNDRY_GRANT_SHADOWS and FOUNDRY_ERR_LIMIT past the casting limit.
+     *
+     * **A shadow is never promised.** Casting lights share what room a frame has, and it has one
+     * directional shadow, the game's own first. A light without one still lights. */
+    FoundryResult (*render3d_light_create_ex)(FoundryMod self, const FoundryLight3DDesc *light, FoundryLight *out);
+    FoundryResult (*render3d_light_set_ex)(FoundryLight light, const FoundryLight3DDesc *value);
+    /* Makes one light of yours for each that your instance's model places, where the instance is
+     * now, all or none. They do not follow it: destroy them and ask again. `count` is how many the
+     * model places, written also when `capacity` is less, which is FOUNDRY_ERR_LIMIT; pass 0 and
+     * no `out` to ask. One that casts, when you may not cast it, is made without its shadow. */
+    FoundryResult (*render3d_model_lights_create)(FoundryMod self, FoundryInstance instance, FoundryLight *out, uint32_t capacity, uint32_t *count);
+
+    /* Chooses the frame's foundry:environment and foundry:tone. Both need the look hold
+     * (FOUNDRY_GRANT_LOOK), FOUNDRY_ERR_REFUSED without it, and end with it. Zero is the game's
+     * own. What was there before stays until the choice is ready, and comes back for one whose
+     * faces, grade or table do not load, which the log names. A tone brings its exposure if its
+     * record has one. */
+    FoundryResult (*frame_environment_set)(FoundryMod self, FoundryContentId environment);
+    FoundryResult (*frame_tone_set)(FoundryMod self, FoundryContentId tone);
+    /* The exposure the last frame drew with, in EV100. FOUNDRY_ERR_NOT_FOUND when it had none.
+     * FOUNDRY_ERR_REFUSED in a system: it can follow the picture, which no simulation may. */
+    FoundryResult (*frame_exposure)(float *ev100);
 } FoundryApi_v10;
 
 

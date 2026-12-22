@@ -1,7 +1,16 @@
 # Foundry Project State
 
 **Last updated:** 2026-12-22
-**Current handoff: M48 Step 4 of 15 is complete ([`public-api-v10.md`](docs/design/public-api-v10.md), accepted 2026-12-22 with ADR-0105 to ADR-0109). Stop before Step 5**, which is particles, lights and the look for mods; none of it is published yet. M47 is complete (tag `m47`). M46 and everything before it are pushed; M47's nine commits, its tag, M48's design and its first four steps are not. The PC holds no Foundry checkout. The owner dropped M45's headphone unplug check on 2026-12-22, so nothing waits for hardware.
+**Current handoff: M48 Step 5 of 15 is complete ([`public-api-v10.md`](docs/design/public-api-v10.md), accepted 2026-12-22 with ADR-0105 to ADR-0109). Stop before Step 6**, which is bodies: scale, hulls, meshes, platforms and what a hit names; none of it is published yet. M47 is complete (tag `m47`). M46 and everything before it are pushed; M47's nine commits, its tag, M48's design and its first five steps are not. The PC holds no Foundry checkout. The owner dropped M45's headphone unplug check on 2026-12-22, so nothing waits for hardware.
+
+**M48 Step 5, particles, lights and the look (2026-12-22):**
+- **Thirteen calls,** 337 in all: a mod runs particle emitters, makes lights that cast and lights with a size, makes the lights a model places, and chooses the frame's environment and tone while it holds the look.
+- **A host lends `Host.render3d_particles` and calls `Host.applyLook(&view, dt)`** just before it begins the view; sandbox3d does both.
+- **Casting needs the grant,** and is limited. v6's calls still refuse it. A second directional caster in a frame lights without its shadow, counted, instead of failing the frame.
+- **The look's calls only remember an ID,** and what was there before stays until the choice is ready. Ending the hold gives everything back.
+- **A frame callback may not change an emitter,** because a system may read its count.
+- **Twenty-one guards** were broken and all are caught, one only after its test was made stricter.
+- **Bar (Mac):** `zig build test` 3,621/3,631 (ten skips), null 3,603/3,613, and `-Drhi=metal` 3,636/3,657 (21 skips). These also pass: `zig fmt`, all four `check` variants (Metal included), the four samples' thirty-frame runs, `fdt-check`, `zig build`, and the five v10 fixtures as C99 and C++17 on three targets.
 
 **M48 Step 4, runtime geometry (2026-12-22):**
 - **Fifteen calls,** 324 in all: a mod's own meshes, textures and materials, instances of them, its materials on compiled models, and moving many instances at once.

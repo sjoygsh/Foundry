@@ -62,7 +62,7 @@ fn filter(f: d3.Filter3D) ?physics.Filter {
     if (f.reserved != 0) return null;
     return .{ .mask = f.mask, .ignore = if (f.ignore.isNone()) null else f.ignore.unwrap(physics.BodyHandle) };
 }
-fn light(l: d3.Light3D) ?render.Light {
+pub fn light(l: d3.Light3D) ?render.Light {
     if (!vec(l.position).isFinite() or !quat(l.rotation).isUnit() or l.casts_shadow != 0) return null;
     for (l.reserved) |v| if (v != 0) return null;
     const result: render.Light = .{
@@ -86,10 +86,10 @@ pub fn failure(err: anyerror) Result {
         error.OutOfMemory => .out_of_memory,
         error.InvalidHandle, error.NoSuchEntity => .invalid_handle,
         error.WouldCycle, error.NotRepresentable, error.SingularParent => .refused,
-        error.TooDeep, error.TooManyInstances, error.TooManyLights, error.TooManyOverrides, error.EntityLimit, error.TooLarge, error.TextureTooLarge => .limit,
+        error.TooDeep, error.TooManyInstances, error.TooManyLights, error.TooManyEmitters, error.TooManyOverrides, error.EntityLimit, error.TooLarge, error.TextureTooLarge => .limit,
         error.Unsupported => .unsupported,
-        error.NotFound, error.ModelNotFound, error.MaterialNotFound, error.TextureNotFound, error.UnknownShadingModel => .not_found,
-        error.InvalidLight, error.InvalidShadowCaster, error.InvalidTransform, error.InvalidOverride, error.InvalidShape, error.InvalidPose, error.InvalidQuery, error.InvalidCharacter, error.InvalidMove, error.NotAModel, error.NotAMaterial, error.InvalidModelRecord, error.InvalidModel, error.InvalidMaterial, error.InvalidMaterialCount, error.InvalidMaterialValue, error.InvalidTexture, error.WrongColorSpace, error.InvalidRegion, error.InvalidPixelLength => .invalid_argument,
+        error.NotFound, error.ModelNotFound, error.MaterialNotFound, error.TextureNotFound, error.UnknownShadingModel, error.EnvironmentNotFound, error.ToneNotFound, error.EmitterNotFound => .not_found,
+        error.InvalidLight, error.NotAnEnvironment, error.InvalidEnvironmentRecord, error.NotATone, error.InvalidToneRecord, error.NotAnEmitter, error.InvalidEmitter, error.InvalidTransform, error.InvalidOverride, error.InvalidShape, error.InvalidPose, error.InvalidQuery, error.InvalidCharacter, error.InvalidMove, error.NotAModel, error.NotAMaterial, error.InvalidModelRecord, error.InvalidModel, error.InvalidMaterial, error.InvalidMaterialCount, error.InvalidMaterialValue, error.InvalidTexture, error.WrongColorSpace, error.InvalidRegion, error.InvalidPixelLength => .invalid_argument,
         else => blk: {
             core.log.scoped(.abi).warn("unmapped public 3D ABI error: {s}", .{@errorName(err)});
             break :blk .internal;

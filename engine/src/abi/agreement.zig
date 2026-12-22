@@ -26,6 +26,7 @@ const policy_types = @import("policy_types.zig");
 const work_types = @import("work_types.zig");
 const frame_types = @import("frame_types.zig");
 const geometry_types = @import("geometry_types.zig");
+const effects_types = @import("effects_types.zig");
 const mod = @import("mod");
 const platform = @import("platform");
 const input = @import("input");
@@ -609,6 +610,11 @@ test "the v10 geometry values are the shapes the header states" {
     inline for (.{ .{ "content", 0 }, .{ "runtime", 8 } }) |field| try testing.expectEqual(@as(usize, field[1]), @offsetOf(geometry_types.MaterialRef, field[0]));
     try testing.expectEqual(@as(usize, 152), @sizeOf(geometry_types.MaterialDesc));
     inline for (.{ .{ "flags", 4 }, .{ "shading", 8 }, .{ "base_color", 16 }, .{ "alpha_mode", 32 }, .{ "alpha_cutoff", 36 }, .{ "metallic", 40 }, .{ "roughness", 44 }, .{ "normal_scale", 48 }, .{ "occlusion_strength", 52 }, .{ "emissive", 56 }, .{ "emissive_strength", 68 }, .{ "base_color_texture", 72 }, .{ "metallic_roughness_texture", 88 }, .{ "normal_texture", 104 }, .{ "occlusion_texture", 120 }, .{ "emissive_texture", 136 } }) |field| try testing.expectEqual(@as(usize, field[1]), @offsetOf(geometry_types.MaterialDesc, field[0]));
+}
+
+test "the v10 light description is the shape the header states" {
+    try testing.expectEqual(@as(usize, 72), @sizeOf(effects_types.LightDesc));
+    inline for (.{ .{ "size", 0 }, .{ "kind", 4 }, .{ "color", 8 }, .{ "intensity", 20 }, .{ "range", 24 }, .{ "inner_cone", 28 }, .{ "outer_cone", 32 }, .{ "position", 36 }, .{ "rotation", 48 }, .{ "source_radius", 64 }, .{ "casts_shadow", 68 } }) |field| try testing.expectEqual(@as(usize, field[1]), @offsetOf(effects_types.LightDesc, field[0]));
 }
 
 /// The text of `typedef struct FoundryApi_vN { ... } FoundryApi_vN;`, comments and all.

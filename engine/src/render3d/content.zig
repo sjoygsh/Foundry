@@ -623,6 +623,21 @@ pub const Content = struct {
         return handle;
     }
 
+    /// Whether `id` is a tone `acquireTone` would try, without touching the device: its record is
+    /// there and reads. Its grade and table are only read when it is acquired.
+    pub fn checkTone(self: *const Self, id: ContentId) Error!void {
+        const record = self.assets.store.lookup(id) orelse return error.ToneNotFound;
+        if (!record.schema_id.eql(asset.tone.tone_schema.id)) return error.NotATone;
+        _ = asset.tone.decodeTone(record.fields) catch return error.InvalidToneRecord;
+    }
+
+    /// The exposure a tone's record asks for now: null when it names none, or no longer reads.
+    pub fn toneExposure(self: *const Self, id: ContentId) ?asset.tone.Exposure {
+        const record = self.assets.store.lookup(id) orelse return null;
+        if (!record.schema_id.eql(asset.tone.tone_schema.id)) return null;
+        return (asset.tone.decodeTone(record.fields) catch return null).exposure;
+    }
+
     pub fn releaseTone(self: *Self, handle: render3d_ToneHandle) void {
         var it = self.tones.iterator();
         while (it.next()) |entry| if (entry.value.handle.eql(handle)) {
@@ -688,6 +703,14 @@ pub const Content = struct {
             return error.InvalidEnvironmentRecord;
         }
         return self.environments.getConst(handle).?.handle;
+    }
+
+    /// Whether `id` is an environment `requestEnvironment` would try: its record is there and
+    /// reads. Its faces are only read when it is requested.
+    pub fn checkEnvironment(self: *const Self, id: ContentId) Error!void {
+        const record = self.assets.store.lookup(id) orelse return error.EnvironmentNotFound;
+        if (!record.schema_id.eql(environment.schema.id)) return error.NotAnEnvironment;
+        _ = environment.decode(record.fields) catch return error.InvalidEnvironmentRecord;
     }
 
     /// `acquireEnvironment` without waiting (ADR-0083): faces decode and the prefilter runs on

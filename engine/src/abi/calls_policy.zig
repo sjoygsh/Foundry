@@ -116,7 +116,7 @@ pub fn Of(comptime H: type) type {
                 .lights = stats.lights,
                 .shadow_draws = stats.shadow_draws,
                 .shadow_tiles = stats.shadow_tiles,
-                .shadow_lights_dropped = stats.shadow_lights_dropped,
+                .shadow_lights_dropped = stats.shadow_lights_dropped + stats.instance_shadows_dropped,
                 .particles = stats.particles,
                 .particles_dropped = stats.particles_dropped,
             };

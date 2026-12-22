@@ -30,6 +30,8 @@ const policy_types = @import("policy_types.zig");
 const work_types = @import("work_types.zig");
 const frame_types = @import("frame_types.zig");
 const geometry_types = @import("geometry_types.zig");
+const effects_calls = @import("calls_effects.zig");
+const effects_types = @import("effects_types.zig");
 const mod_calls = @import("calls_mods.zig");
 const net_calls = @import("calls_net.zig");
 const net_types = @import("net_types.zig");
@@ -773,6 +775,19 @@ const Api_v10_tail = extern struct {
     render3d_instance_create_mesh: *const fn (Mod, geometry_types.Mesh, ?[*]const geometry_types.MaterialRef, u32, ?*const d3.Mat4, ?*d3.Instance) callconv(.c) Result,
     render3d_instance_set_material_ex: *const fn (d3.Instance, u32, ?*const geometry_types.MaterialRef) callconv(.c) Result,
     render3d_instances_set_worlds: *const fn (Mod, ?[*]const d3.Instance, ?[*]const d3.Mat4, u32) callconv(.c) Result,
+    particles_create: *const fn (Mod, ContentId, ?*const d3.Mat4, u64, ?*effects_types.Emitter) callconv(.c) Result,
+    particles_destroy: *const fn (effects_types.Emitter) callconv(.c) Result,
+    particles_set_transform: *const fn (effects_types.Emitter, ?*const d3.Mat4) callconv(.c) Result,
+    particles_play: *const fn (effects_types.Emitter) callconv(.c) Result,
+    particles_stop: *const fn (effects_types.Emitter) callconv(.c) Result,
+    particles_clear: *const fn (effects_types.Emitter) callconv(.c) Result,
+    particles_count: *const fn (effects_types.Emitter, ?*u32) callconv(.c) Result,
+    render3d_light_create_ex: *const fn (Mod, ?*const effects_types.LightDesc, ?*d3.Light) callconv(.c) Result,
+    render3d_light_set_ex: *const fn (d3.Light, ?*const effects_types.LightDesc) callconv(.c) Result,
+    render3d_model_lights_create: *const fn (Mod, d3.Instance, ?[*]d3.Light, u32, ?*u32) callconv(.c) Result,
+    frame_environment_set: *const fn (Mod, ContentId) callconv(.c) Result,
+    frame_tone_set: *const fn (Mod, ContentId) callconv(.c) Result,
+    frame_exposure: *const fn (?*f32) callconv(.c) Result,
 };
 const api_v9_fields = @typeInfo(Api_v9).@"struct".fields;
 const api_v10_tail_fields = @typeInfo(Api_v10_tail).@"struct".fields;
@@ -818,6 +833,7 @@ pub fn TableOf(comptime H: type) type {
     const work = work_calls.Of(H);
     const frames = frame_calls.Of(H);
     const geometry = geometry_calls.Of(H);
+    const effects = effects_calls.Of(H);
 
     return struct {
         pub const v1: Api_v1 = .{
@@ -1203,6 +1219,19 @@ pub fn TableOf(comptime H: type) type {
             .render3d_instance_create_mesh = geometry.render3dInstanceCreateMesh,
             .render3d_instance_set_material_ex = geometry.render3dInstanceSetMaterialEx,
             .render3d_instances_set_worlds = geometry.render3dInstancesSetWorlds,
+            .particles_create = effects.particlesCreate,
+            .particles_destroy = effects.particlesDestroy,
+            .particles_set_transform = effects.particlesSetTransform,
+            .particles_play = effects.particlesPlay,
+            .particles_stop = effects.particlesStop,
+            .particles_clear = effects.particlesClear,
+            .particles_count = effects.particlesCount,
+            .render3d_light_create_ex = effects.render3dLightCreateEx,
+            .render3d_light_set_ex = effects.render3dLightSetEx,
+            .render3d_model_lights_create = effects.render3dModelLightsCreate,
+            .frame_environment_set = effects.frameEnvironmentSet,
+            .frame_tone_set = effects.frameToneSet,
+            .frame_exposure = effects.frameExposure,
         });
 
         pub fn getApi(version: u32) callconv(.c) ?*const anyopaque {
