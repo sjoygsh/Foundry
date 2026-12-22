@@ -236,6 +236,11 @@ fast-math. Bit-exactness across machines is explicitly *not* guaranteed (ADR-001
 | Saves and their package set | `.fsav` version 2 carries the package set a save was written under (content ID, spelling, version, native) and each package's own storage, as values a host gives `scene`; version 1 still read; a load reports how the set differs and refuses nothing for it; an absent package's storage kept; accepted 2026-12-19, implemented in M47 (2026-12-22) | [0102](docs/adr/0102-a-save-carries-its-package-set-and-each-mods-storage.md) |
 | Component migration | A component whose schema changed in a non-additive way migrates through converters registered per old version and walked in order, `data.Migration` shared with settings; a converter is pure; a type with no way across is skipped and counted apart; accepted 2026-12-19, implemented in M47 (2026-12-22) | [0103](docs/adr/0103-a-component-migrates-by-registered-converters.md) |
 | Mod components | A native mod's component is saved through an `offsetof` field layout it registers, fixed-size fields only; a script's is a record component declared in content with a computed layout; published in `FoundryApi_v9`, so M48's table becomes v10; accepted 2026-12-19, implemented in M47 (2026-12-22) | [0104](docs/adr/0104-mod-components-are-saved-by-layout.md) |
+| Mod policy | One table per version for every consumer; a host gives each mod a policy by content ID: grants (`REFUSED` without one), limits on what it owns now (`LIMIT`), and holds on the camera, pointer, look, music and mix, one consumer at a time; nothing granted by default; consent, not security; accepted 2026-12-22, in M48 | [0105](docs/adr/0105-one-table-with-a-policy-per-mod.md) |
+| Mod jobs | A native mod's background job is copied bytes in and sized bytes out, and no table call works on its thread; a simulation sees a result only on the tick chosen when it started; accepted 2026-12-22, in M48 | [0106](docs/adr/0106-a-mods-job-is-bytes-in-and-bytes-out.md) |
+| Mod frame callback | Mods draw 2D and UI in a frame callback that cannot change the world; 3D stays retained (ADR-0059); accepted 2026-12-22, in M48 | [0107](docs/adr/0107-mods-draw-2d-in-a-frame-callback.md) |
+| What a mod learns | The application, Foundry's version, OS and renderer kind, a window, the language and frame counts freely; audio output names by grant; device names, user names, paths and the OS's language list never; accepted 2026-12-22, in M48 | [0108](docs/adr/0108-what-a-mod-may-learn-about-its-host.md) |
+| ABI's modules | `abi` is granted `anim`, `nav` and `locale`, and `app` is granted `nav`, amending M25's "never `anim`"; still never `rhi`; accepted 2026-12-22, in M48 | [0109](docs/adr/0109-abi-sees-anim-nav-and-locale.md) |
 | Metal bridge | Thin Objective-C shim exposing a C API | [0012](docs/adr/0012-metal-objc-shim.md) |
 | Shaders | MSL now; shaders are assets with per-backend variants | [0015](docs/adr/0015-shader-strategy.md) |
 | Shader ownership | Engine-owned shaders embedded; content-owned shaders are assets | [0019](docs/adr/0019-builtin-versus-content-shaders.md) |
@@ -509,7 +514,7 @@ L5  debug       -> core, data, ui, asset, anim, render2d, render3d, nav, physics
                 animation panel's (animation-logic.md §8), `physics3d` at M38 for the
                 physics panel's `Report` alone (collision-scale.md §10).
 L5  abi         -> core, data, physics2d, physics3d, platform, ui, asset, render2d,
-                render3d, scene, audio, app, author, mod, net, input.  The public C ABI, and
+                render3d, scene, audio, app, author, mod, net, input, anim, nav, locale.  The public C ABI, and
                 the native mod loader. A peer of `debug`, not a layer over `app` (ADR-0026). No `rhi`,
                 ever; `platform` for `Library` alone. Holds no engine state.
                 `author` joined at M15 for ADR-0042's reason: authoring is published
@@ -517,7 +522,8 @@ L5  abi         -> core, data, physics2d, physics3d, platform, ui, asset, render
                 private path (I4). `net` joined at M16 for the same reason. This module
                 still creates no service — a host hands it one, or authoring and
                 networking answer `Unavailable`. `render3d` and `physics3d` joined at M25
-                to publish 3D in `FoundryApi_v6` (ADR-0059); never `anim`.
+                to publish 3D in `FoundryApi_v6` (ADR-0059); `anim`, `nav` and `locale`
+                joined at M48 for `FoundryApi_v10` (ADR-0109).
 ```
 
 Games, samples and tools depend on `app`. A host that loads mods also imports `abi`; a

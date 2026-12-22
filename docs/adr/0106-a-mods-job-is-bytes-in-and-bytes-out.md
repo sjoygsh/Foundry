@@ -1,6 +1,6 @@
 # ADR-0106: A mod's job is bytes in and bytes out, and a tick sees it only when it said it would
 
-**Status:** Proposed
+**Status:** Accepted 2026-12-22, when the owner accepted M48's design (proposed the same day)
 **Date:** 2026-12-22
 
 ## Context

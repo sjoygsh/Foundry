@@ -39,6 +39,7 @@ pub const requires_field = "requires";
 pub const abi_field = "abi";
 pub const native_field = "native";
 pub const script_field = "script";
+pub const wants_field = "wants";
 
 /// One entry of `requires`: what must load first, and at what versions.
 ///
@@ -83,7 +84,7 @@ const string_list: FieldType = .string;
 /// here and there is nowhere else for them to disagree with it.
 pub const manifest: Schema = .{
     .id = SchemaId.fromStringUnchecked(manifest_name),
-    .version = 2,
+    .version = 3,
     .fields = &.{
         .{ .name = name_field, .type = .string },
         .{ .name = version_field, .type = .u32 },
@@ -106,6 +107,10 @@ pub const manifest: Schema = .{
             .since = 2,
             .presence = .optional,
         },
+        // The grants its code would use, by name (`public-api-v10.md` §3.3), so a host can show
+        // them before any code runs. Names rather than an enumeration the schema checks: a
+        // manifest written for a later Foundry still loads here.
+        .{ .name = wants_field, .type = .{ .list = &string_list }, .since = 3, .presence = .optional },
     },
 };
 
@@ -141,13 +146,13 @@ test "name, version and license are required and are the first three fields" {
     for (manifest.fields[0..3]) |f| try testing.expect(f.presence == .required);
 }
 
-test "every field after the required three is optional, and script is the sole v2 addition" {
+test "every field after the required three is optional; script came in v2 and wants in v3" {
     for (manifest.fields[3..]) |f| try testing.expect(f.presence != .required);
     for (manifest.fields) |f| {
-        const expected: u32 = if (std.mem.eql(u8, f.name, script_field)) 2 else 1;
+        const expected: u32 = if (std.mem.eql(u8, f.name, script_field)) 2 else if (std.mem.eql(u8, f.name, wants_field)) 3 else 1;
         try testing.expectEqual(expected, f.since);
     }
-    try testing.expectEqual(@as(u32, 2), manifest.version);
+    try testing.expectEqual(@as(u32, 3), manifest.version);
 }
 
 test "a requirement defaults to any version at or above one" {

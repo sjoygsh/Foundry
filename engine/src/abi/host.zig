@@ -17,7 +17,8 @@
 //! host per process and these functions find it here. That is the same shape `app.log_sink`
 //! already has and for the same reason: `std.log` reaches it from code with no pointer to
 //! ask. §18's fourth open question — a table per mod, so that policy could differ per
-//! consumer — stays open; `_v1` being shared does not foreclose it.
+//! consumer — was answered by ADR-0105: one table, and a policy the host keeps per mod
+//! (`policy.zig`), read here by who is calling.
 //!
 //! Design: `docs/design/public-abi.md` §4, §9 and §13.
 
@@ -36,10 +37,12 @@ const physics2d = @import("physics2d");
 const physics3d = @import("physics3d");
 const platform = @import("platform");
 const input = @import("input");
+const mod = @import("mod");
 const render3d = @import("render3d");
 const public3d = @import("public3d_types.zig");
 
 const author_types = @import("author_types.zig");
+const policy_mod = @import("policy.zig");
 const render_calls = @import("calls_render.zig");
 const types = @import("types.zig");
 const ui_types = @import("ui_types.zig");
@@ -299,6 +302,19 @@ pub fn HostWithMixer(comptime E: type, comptime M: type) type {
         mods: [max_mods]ModSlot = @splat(.{}),
         mod_next: u32 = 0,
 
+        /// What each mod may do (ADR-0105), asked once when it is given its identity. Absent,
+        /// every mod gets the default: no grants, and the default limits.
+        policy: ?policy_mod.PolicySource = null,
+        /// The policy of a call made with no mod running: the application's own client's.
+        client_policy: policy_mod.Policy = .{},
+        /// Who has each held grant: a mod, or `.none` for the application's client. Null is the
+        /// host itself, whose own camera, look, music and mix are then in force. Written only by
+        /// `acquireHold` and `endHold`; a subsystem that honours a hold reads `holder`.
+        holds: std.EnumArray(mod.Grant, ?types.Mod) = .initFill(null),
+        /// What a mod may learn about this program (ADR-0108), from `Engine.hostInfo`. Absent,
+        /// `host_info` answers `unavailable`.
+        info: ?app.HostInfo = null,
+
         /// The bound host, which is what a table's functions find. One per process and per
         /// engine type; binding a second replaces the first and says so.
         var bound: ?*Self = null;
@@ -477,6 +493,7 @@ pub fn HostWithMixer(comptime E: type, comptime M: type) type {
             id: core.ContentId = .none,
             name_buffer: [data.id.max_bytes]u8 = @splat(0),
             name_len: usize = 0,
+            policy: policy_mod.Policy = .{},
         };
 
         pub const ThemeSlot = struct {
@@ -604,6 +621,7 @@ pub fn HostWithMixer(comptime E: type, comptime M: type) type {
                 slot.id = id;
                 @memcpy(slot.name_buffer[0..name.len], name);
                 slot.name_len = name.len;
+                slot.policy = if (self.policy) |source| source.of(source.ctx, id) else .{};
                 return .wrap(core.Handle(ModSlot){ .index = index, .generation = slot.generation });
             }
             return error.Limit;
@@ -622,11 +640,98 @@ pub fn HostWithMixer(comptime E: type, comptime M: type) type {
             return slot.name_buffer[0..slot.name_len];
         }
 
+        // -- Policy (ADR-0105) -----------------------------------------------------
+
+        /// What `who` may do: a mod's policy, or for `.none` the application's client's. A
+        /// stale identity has none, which is a default that grants nothing.
+        pub fn policyOf(self: *const Self, who: types.Mod) *const policy_mod.Policy {
+            const nothing = struct {
+                const policy: policy_mod.Policy = .{};
+            };
+            if (who.isNone()) return &self.client_policy;
+            return &(self.modSlot(who) orelse return &nothing.policy).policy;
+        }
+
+        /// How much of `resource` `who` owns now, counted from the slots that hold it. What v6
+        /// created is included. For `.none` that is whatever the application itself left
+        /// untagged. A resource no published call creates yet is zero.
+        pub fn used(self: *const Self, who: types.Mod, resource: policy_mod.Resource) u64 {
+            return switch (resource) {
+                .instances, .lights, .casting_lights => blk: {
+                    const set = self.render3d_instances orelse break :blk 0;
+                    const owned = set.countOwned(who.bits);
+                    break :blk switch (resource) {
+                        .instances => owned.instances,
+                        .lights => owned.lights,
+                        else => owned.casting_lights,
+                    };
+                },
+                // A slot can outlast its body when the host clears its world, so ask the world.
+                .bodies => blk: {
+                    const w = self.collision3d orelse break :blk 0;
+                    var n: u64 = 0;
+                    for (self.bodies3d) |entry| {
+                        if (entry.handle.isNone() or !entry.owner.eql(who)) continue;
+                        n += @intFromBool(w.body(entry.handle.unwrap(physics3d.BodyHandle)) != null);
+                    }
+                    break :blk n;
+                },
+                .characters => blk: {
+                    const w = self.collision3d orelse break :blk 0;
+                    var n: u64 = 0;
+                    for (self.characters3d) |entry| {
+                        if (entry.handle.isNone() or !entry.owner.eql(who)) continue;
+                        n += @intFromBool(w.character(entry.handle.unwrap(physics3d.CharacterHandle)) != null);
+                    }
+                    break :blk n;
+                },
+                .geometry_bytes, .meshes, .textures, .materials, .particles, .emitters => 0,
+                .nav_meshes, .crowds, .agents, .animated_instances => 0,
+                .voices, .screens, .jobs, .job_bytes => 0,
+            };
+        }
+
+        /// Whether `who` may own `more` of `resource`. A v10 call asks before it creates; v1 to
+        /// v9 never do, because a frozen call may not start refusing what it accepted.
+        pub fn hasRoom(self: *const Self, who: types.Mod, resource: policy_mod.Resource, more: u64) bool {
+            return self.used(who, resource) +| more <= self.policyOf(who).limit(resource);
+        }
+
+        /// Gives `who` a held grant: true if it was granted and nobody else has it. Asking
+        /// again while holding it is true and changes nothing.
+        pub fn acquireHold(self: *Self, who: types.Mod, grant: mod.Grant) bool {
+            std.debug.assert(grant.isHeld());
+            if (!self.policyOf(who).grants.contains(grant)) return false;
+            if (self.holds.get(grant)) |current_holder| return current_holder.eql(who);
+            self.holds.set(grant, who);
+            return true;
+        }
+
+        pub fn holder(self: *const Self, grant: mod.Grant) ?types.Mod {
+            return self.holds.get(grant);
+        }
+
+        pub fn hasHold(self: *const Self, who: types.Mod, grant: mod.Grant) bool {
+            return if (self.holds.get(grant)) |current_holder| current_holder.eql(who) else false;
+        }
+
+        /// Ends a hold, whoever has it. The host calls this to take one back; the consumer
+        /// learns when its next call that needed it answers `refused`.
+        pub fn endHold(self: *Self, grant: mod.Grant) void {
+            self.holds.set(grant, null);
+        }
+
+        /// Ends every hold `who` has: after a refused init, and after a shutdown.
+        pub fn endHoldsOf(self: *Self, who: types.Mod) void {
+            for (std.enums.values(mod.Grant)) |grant| if (self.hasHold(who, grant)) self.endHold(grant);
+        }
+
         /// Neutralizes everything a library registered before refusing initialization.
         /// World registrations cannot be removed, so their stable host slots stay reserved
         /// but lose every foreign pointer. Counters can be unregistered outright.
         pub fn refuseMod(self: *Self, handle: types.Mod) void {
             const mod_slot = @constCast(self.modSlot(handle) orelse return);
+            self.endHoldsOf(handle);
             if (self.render3d_instances) |instances| {
                 instances.releaseOwner(self.render3d_content, handle.bits);
             }
@@ -699,6 +804,7 @@ pub fn HostWithMixer(comptime E: type, comptime M: type) type {
             self.mods_generation = 1;
             self.releaseMods();
             self.mod_next = 0;
+            self.holds = .initFill(null);
             if (bound == self) bound = null;
         }
 

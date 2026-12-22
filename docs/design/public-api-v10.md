@@ -1,6 +1,6 @@
 # Design: M48 — Public API v10: what M27–M47 built, by grant and within limits
 
-**Status:** Proposed 2026-12-22; awaiting the owner's acceptance of §17. No step has begun.
+**Status:** Accepted 2026-12-22 as written (§17). Step 1 is done; Step 2 is next.
 **Date:** 2026-12-22
 **Baseline:** `d8a6078`, tag `m47` (not pushed). M0–M47 are complete.
 **Decisions:**
@@ -12,7 +12,7 @@
   - ADR-0063 (runtime geometry is owned by handle), ADR-0070 (agents are values a game ticks),
     ADR-0071 to ADR-0074 (animation), ADR-0087 to ADR-0090 (input), ADR-0096 to ADR-0098 (game UI)
     and ADR-0099 (strings).
-- **Proposed:**
+- **Accepted with it:**
   - [ADR-0105](../adr/0105-one-table-with-a-policy-per-mod.md): one table, with a policy per mod:
     grants, limits and holds.
   - [ADR-0106](../adr/0106-a-mods-job-is-bytes-in-and-bytes-out.md): a mod's job is bytes in and
@@ -158,7 +158,7 @@ half of it, so one mod cannot take everything. A host raises or lowers any of th
 | Limit | Default | Counted |
 | --- | --- | --- |
 | instances | 512 | v6's and v10's |
-| lights, and casting lights | 8, 2 | casting ones also need the grant |
+| lights, and casting lights | 4, 2 | casting ones also need the grant (4, not the 8 first written: Step 1) |
 | bodies, and characters | 128, 8 | v6's and v10's |
 | runtime geometry | 32 MiB | mesh, index and texture bytes at full size |
 | runtime meshes, textures, materials | 64, 32, 64 | |
@@ -611,3 +611,50 @@ Every choice is recommended as written.
 | 17 | The Windows PC is needed for Step 14; Linux is compile-only | §14.1 |
 
 Nothing blocks Step 1 once these are accepted.
+
+## Resolution — Step 1: the policy and v10's skeleton (2026-12-22)
+
+**`FoundryApi_v10` exists,** as v9 unchanged and six calls: `mod_granted`, `mod_limits`,
+`mod_hold_acquire`, `mod_hold_release`, `host_info` and `render3d_stats`, 299 in all. `get_api(10)` and
+the native loader offer it. It is not frozen: each step appends to it until the close.
+
+**Where things are:**
+- **The list of grants is `mod.Grant`,** below `abi`, because a manifest names them and `mod` reads
+  manifests. `agreement.zig` holds the header's `FOUNDRY_GRANT_*` to it.
+- **`foundry:mod` is version 3,** with `wants`. The resolved entry carries the set, and a name this
+  build lacks is one warning from the resolver, only for a package that will load.
+- **`Host.policy` is asked once,** in `issueMod`. `Host.client_policy` is the application's own client's.
+- **`Engine.hostInfo(application)`** fills what `host_info` answers, and sandbox3d lends it. Foundry's
+  version comes from `build.zig.zon`, which says 0.0.0: the preview releases were tagged without setting
+  it, and the header says what 0.0.0 means.
+
+**What the design had not settled, or had wrong:**
+- **Use is counted, never kept.** ADR-0105 named a cost: every release path must uncount. `Host.used`
+  walks the owner's live slots each time instead, so there is no count to leak. It is asked at creation
+  and by `mod_limits`, never per frame.
+- **The default for lights is 4.** §3.2 said both "half of the shared bound" and 8, and the shared bound
+  is 8. The rule was the point, so the number moved.
+- **Who asks.** `self` must name the mod whose code is running. A zeroed `FoundryMod` is the application's
+  client, accepted only while no mod runs, so a mod cannot borrow the application's policy. **For M49:**
+  the script host does not mark its caller today, and binding v10 will need it to.
+- **Acquiring a hold twice succeeds.** Releasing one you do not have is `NOT_FOUND`, which is also what a
+  mod sees after the host took it back.
+- **Holds end at shutdown as well as at a refused init.** The loader ends them after the callback, or
+  where there is none.
+- **Every v10 struct begins with `size`,** results too: the caller sets it, and any other is
+  `INVALID_ARGUMENT`.
+
+**What is not true yet:** no v10 call creates anything, so nothing answers `LIMIT` for a mod yet.
+`Host.hasRoom` is what Steps 2 to 10 ask first, and it is tested against v6's objects. Limits for things
+not published yet read 0 used. That includes voices, which v1 can already start: Step 9 gives them owners.
+
+**Found on the way:** `mod.manifest` kept each author's name as a borrow of package bytes that discovery
+frees. Nothing outside a test read them. They are copied now.
+
+**Tests:** `engine/tests/abi_policy.zig` (six, also as `zig build abi-v10-test`), and
+`fixtures/policy_client.c`, C99 against the header alone, as a real native mod. Twelve guards were broken
+one at a time and each was caught: the grant check, the single holder, holds ending on refusal and on
+shutdown, the asker, the client, release by the holder, dead bodies, counting by owner, the struct size,
+the limit's edge, and held grants only.
+
+**Bar:** in `PROJECT_STATE.md`.

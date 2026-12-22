@@ -1,6 +1,6 @@
 # ADR-0108: A mod may learn which game it is in, and nothing about whose machine
 
-**Status:** Proposed
+**Status:** Accepted 2026-12-22, when the owner accepted M48's design (proposed the same day)
 **Date:** 2026-12-22
 
 ## Context

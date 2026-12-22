@@ -1,7 +1,16 @@
 # Foundry Project State
 
 **Last updated:** 2026-12-22
-**Current handoff: M48's design is proposed ([`public-api-v10.md`](docs/design/public-api-v10.md), ADR-0105 to ADR-0109); awaiting the owner's acceptance of its §17. Stop before Step 1.** M47 is complete (2026-12-22, tag `m47`). M46 and everything before it are pushed; M47's nine commits, its tag and this design are not. The PC holds no Foundry checkout, and the Mac's scratch is clean. The owner dropped M45's headphone unplug check on 2026-12-22, so nothing waits for hardware.
+**Current handoff: M48 Step 1 of 15 is complete ([`public-api-v10.md`](docs/design/public-api-v10.md), accepted 2026-12-22 with ADR-0105 to ADR-0109). Stop before Step 2**, which is background jobs for native mods and asynchronous acquisition; neither exists yet. M47 is complete (tag `m47`). M46 and everything before it are pushed; M47's nine commits, its tag, M48's design and this step are not. The PC holds no Foundry checkout. The owner dropped M45's headphone unplug check on 2026-12-22, so nothing waits for hardware.
+
+**M48 Step 1, the policy and v10's skeleton (2026-12-22):**
+- **`FoundryApi_v10`** is v9 unchanged and six calls, 299 in all: `mod_granted`, `mod_limits`, `mod_hold_acquire`, `mod_hold_release`, `host_info` and `render3d_stats`. It is not frozen until the close.
+- **A host sets `Host.policy`,** asked once per mod by content ID: grants, limits and holds, nothing granted by default. `foundry:mod` v3 has `wants`, carried in the resolved entry.
+- **Use is counted from live slots,** never kept, so no release path can leak a count. No v10 call creates anything yet, so `LIMIT` first answers a mod in a later step.
+- **One correction to the design:** the default light limit is 4, half of the shared 8, as its own rule says.
+- **`abi` is granted `anim`, `nav` and `locale`, and `app` `nav`** (ADR-0109).
+- **Twelve guards** were broken and seen to fail. `zig build abi-v10-test` runs v10's tests alone.
+- **Bar (Mac):** `zig build test` 3,583/3,593 (ten skips), and null 3,565/3,575. These also pass: `zig fmt`, all four `check` variants (Metal included), the four samples' thirty-frame runs, `fdt-check`, `zig build`, and `policy_client.c` as C99 and C++17 on three targets.
 
 **M47 closed (2026-12-22):**
 - **The documents:** each discrepancy got a dated note, in `entity-storage.md` (§9, §11, §13's fifth question now M103's), `scripting.md` (§11, §15's first limit answered), `content-schemas.md` (§10, `f64` stays), `distribution.md` (settings migrations answered by M14), `public-abi.md` (v9, 293 calls) and ADR-0090 (M48 is v10). The modding guides (`native-mods.md`, the README, `script-mods.md`) also said mod components and script state are not saved, and each gained a note.

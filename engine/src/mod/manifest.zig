@@ -16,6 +16,7 @@ const std = @import("std");
 const core = @import("core");
 const data = @import("data");
 
+const grants = @import("grants.zig");
 const schemas = @import("schemas.zig");
 
 const Allocator = std.mem.Allocator;
@@ -103,6 +104,11 @@ pub const Manifest = struct {
     abi: ?Range = null,
     native: ?[]const u8 = null,
     script: ?Script = null,
+    /// The grants its code would use (`public-api-v10.md` §3.3). Wanting grants nothing.
+    wants: grants.GrantSet = .initEmpty(),
+    /// Names in `wants` this build has no grant for: a later Foundry's, or a misspelling.
+    /// Reported by `resolve`, and no reason to refuse the package.
+    wants_unknown: []const []const u8 = &.{},
 
     /// Whether this package carries either code tier. A package carrying both remains
     /// discoverable as content, but code activation refuses it explicitly (§5).
@@ -158,6 +164,7 @@ pub fn read(arena: Allocator, reader: *const data.fpk.Reader) Error!Manifest {
     out.abi = try readAbi(schema.*, fields);
     out.native = try readNative(arena, schema.*, fields);
     out.script = try readScript(schema.*, fields);
+    try readWants(arena, schema.*, fields, &out);
     if (out.script) |script| {
         const needed: struct { u32, Error } = if (script.binding == 2) .{ 9, error.ScriptRequiresAbiV9 } else .{ 2, error.ScriptRequiresAbiV2 };
         const range = out.abi orelse return needed[1];
@@ -210,7 +217,8 @@ fn readAuthors(arena: Allocator, schema: data.Schema, fields: data.fpk.Fields) E
         const v = (list.valueAt(arena, @intCast(n)) catch return error.ManifestMalformed) orelse
             return error.ManifestMalformed;
         slot.* = switch (v) {
-            .string => |text| text,
+            // Copied: the package's bytes are freed before the manifest is read.
+            .string => |text| try arena.dupe(u8, text),
             else => return error.ManifestMalformed,
         };
     }
@@ -261,6 +269,23 @@ fn readScript(schema: data.Schema, fields: data.fpk.Fields) Error!?Script {
     const binding = (try u32At(nested, 1)) orelse return error.ManifestMalformed;
     if (binding != 1 and binding != 2) return error.UnsupportedScriptBinding;
     return .{ .entry = entry, .binding = binding };
+}
+
+fn readWants(arena: Allocator, schema: data.Schema, fields: data.fpk.Fields, out: *Manifest) Error!void {
+    const i = indexOf(schema, schemas.wants_field) orelse return;
+    const list = (fields.listAt(i) catch return error.ManifestMalformed) orelse return;
+
+    var unknown: std.ArrayList([]const u8) = .empty;
+    for (0..list.len) |n| {
+        const v = (list.valueAt(arena, @intCast(n)) catch return error.ManifestMalformed) orelse
+            return error.ManifestMalformed;
+        const name = switch (v) {
+            .string => |text| text,
+            else => return error.ManifestMalformed,
+        };
+        if (grants.Grant.fromName(name)) |grant| out.wants.insert(grant) else try unknown.append(arena, try arena.dupe(u8, name));
+    }
+    out.wants_unknown = unknown.items;
 }
 
 /// Whether a `native` value is a bare library name.
@@ -373,11 +398,11 @@ test "a manifest with no code is a Tier 1 mod, which is most of them" {
     try testing.expect(with_code.hasCode());
 }
 
-test "a schema-v1 package remains readable after manifest v2" {
+test "a schema-v1 package remains readable after manifest v3" {
     const legacy_schema: data.Schema = .{
         .id = schemas.manifest.id,
         .version = 1,
-        .fields = schemas.manifest.fields[0 .. schemas.manifest.fields.len - 1],
+        .fields = schemas.manifest.fields[0 .. schemas.manifest.fields.len - 2],
     };
     const bytes = try compileManifestForTest(legacy_schema, "legacy:mod",
         \\foundry:mod legacy:mod { name "Legacy" version 1 license "MIT" abi { min 1 max 1 } native "legacy" }
@@ -390,6 +415,22 @@ test "a schema-v1 package remains readable after manifest v2" {
     const parsed = try read(arena.allocator(), &reader);
     try testing.expectEqualStrings("legacy", parsed.native.?);
     try testing.expect(parsed.script == null);
+    try testing.expectEqual(@as(usize, 0), parsed.wants.count());
+}
+
+test "wants is read by name, and a name this build lacks is kept apart rather than refused" {
+    const bytes = try compileManifestForTest(schemas.manifest, "wants:mod",
+        \\foundry:mod wants:mod { name "Wants" version 1 license "MIT" wants [ "rumble" "camera" "rumble" "teleport" ] }
+    );
+    defer testing.allocator.free(bytes);
+    var reader = try data.fpk.Reader.open(testing.allocator, bytes, .default);
+    defer reader.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const parsed = try read(arena.allocator(), &reader);
+    try testing.expect(parsed.wants.eql(.initMany(&.{ .camera, .rumble })));
+    try testing.expectEqual(@as(usize, 1), parsed.wants_unknown.len);
+    try testing.expectEqualStrings("teleport", parsed.wants_unknown[0]);
 }
 
 test "script metadata is complete, binding 1 or 2, and declares the ABI its binding needs" {

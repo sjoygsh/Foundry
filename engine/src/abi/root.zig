@@ -123,6 +123,15 @@ pub const input = @import("input_types.zig");
 /// them for C.
 pub const save = @import("save_types.zig");
 
+/// `policy` — the v10 policy and host values (`public-api-v10.md` §3), for a Zig host or client
+/// as `foundry.h` has them for C.
+pub const policy = @import("policy_types.zig");
+/// What a host gives one mod (ADR-0105): its grants and its limits, and how the host is asked.
+pub const Policy = @import("policy.zig").Policy;
+pub const PolicySource = @import("policy.zig").PolicySource;
+pub const Limits = @import("policy.zig").Limits;
+pub const Resource = @import("policy.zig").Resource;
+
 /// What the host hands over, and what it gets back.
 ///
 /// `Host` is the concrete one a game wants; `HostOf` is what makes a test able to bind a
@@ -142,6 +151,7 @@ pub const Api_v6 = api.Api_v6;
 pub const Api_v7 = api.Api_v7;
 pub const Api_v8 = api.Api_v8;
 pub const Api_v9 = api.Api_v9;
+pub const Api_v10 = api.Api_v10;
 pub const public3d = @import("public3d_types.zig");
 pub const Vec3 = public3d.Vec3;
 pub const Quat = public3d.Quat;
@@ -234,6 +244,7 @@ pub const api_version_6 = types.api_version_6;
 pub const api_version_7 = types.api_version_7;
 pub const api_version_8 = types.api_version_8;
 pub const api_version_9 = types.api_version_9;
+pub const api_version_10 = types.api_version_10;
 pub const init_symbol = types.init_symbol;
 pub const shutdown_symbol = types.shutdown_symbol;
 

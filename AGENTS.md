@@ -259,6 +259,8 @@ proof is not the later out-of-repository guide consumer. `engine/tests/fixtures/
 calls the three v7 background-job entries and runs as a native mod in the integration graph
 (M27 Step 7). `engine/tests/fixtures/saves_client.c` calls the eighteen v9 save entries and every
 refusal, and its converters run inside real loads in the integration graph (M47 Steps 4–5).
+`engine/tests/fixtures/policy_client.c` calls the v10 policy and host entries and their refusals
+(M48 Step 1); `zig build abi-v10-test` runs v10's behaviour tests on their own.
 Compile the affected consumer as both C99 and C++17 on all three targets. `zig build abi-public3d-proof` runs the two native fixtures
 and the three 10,000-call sweeps on their own (also covered by `zig build test`).
 

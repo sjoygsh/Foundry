@@ -22,6 +22,8 @@ const input_calls = @import("calls_input.zig");
 const input_types = @import("input_types.zig");
 const save_calls = @import("calls_save.zig");
 const save_types = @import("save_types.zig");
+const policy_calls = @import("calls_policy.zig");
+const policy_types = @import("policy_types.zig");
 const mod_calls = @import("calls_mods.zig");
 const net_calls = @import("calls_net.zig");
 const net_types = @import("net_types.zig");
@@ -730,6 +732,41 @@ fn extendV8(v8: Api_v8, tail: Api_v9_tail) Api_v9 {
     return v9;
 }
 
+/// v10 (`public-api-v10.md`, ADR-0105 to ADR-0109): what M27 to M47 built, by grant and within
+/// limits. Additive; v1-v9 are unchanged. **Not frozen until M48 closes**, so its steps append
+/// their calls here.
+const Api_v10_tail = extern struct {
+    mod_granted: *const fn (Mod, u32, ?*Bool) callconv(.c) Result,
+    mod_limits: *const fn (Mod, ?*policy_types.ModLimits) callconv(.c) Result,
+    mod_hold_acquire: *const fn (Mod, u32) callconv(.c) Result,
+    mod_hold_release: *const fn (Mod, u32) callconv(.c) Result,
+    host_info: *const fn (?*policy_types.HostInfo) callconv(.c) Result,
+    render3d_stats: *const fn (?*policy_types.Render3DStats) callconv(.c) Result,
+};
+const api_v9_fields = @typeInfo(Api_v9).@"struct".fields;
+const api_v10_tail_fields = @typeInfo(Api_v10_tail).@"struct".fields;
+pub const Api_v10 = blk: {
+    var names: [api_v9_fields.len + api_v10_tail_fields.len][:0]const u8 = undefined;
+    var field_types: [names.len]type = undefined;
+    for (api_v9_fields, 0..) |f, i| {
+        names[i] = f.name;
+        field_types[i] = f.type;
+    }
+    for (api_v10_tail_fields, api_v9_fields.len..) |f, i| {
+        names[i] = f.name;
+        field_types[i] = f.type;
+    }
+    break :blk @Struct(.@"extern", null, &names, &field_types, &@splat(.{}));
+};
+fn extendV9(v9: Api_v9, tail: Api_v10_tail) Api_v10 {
+    var v10: Api_v10 = undefined;
+    inline for (api_v9_fields) |f| @field(v10, f.name) = @field(v9, f.name);
+    inline for (api_v10_tail_fields) |f| @field(v10, f.name) = @field(tail, f.name);
+    v10.version = types.api_version_10;
+    v10.size = @sizeOf(Api_v10);
+    return v10;
+}
+
 /// The table for one host type, and the `get_api` that hands it out.
 pub fn TableOf(comptime H: type) type {
     const engine = engine_calls.Of(H);
@@ -746,6 +783,7 @@ pub fn TableOf(comptime H: type) type {
     const public3d = public3d_calls.Of(H);
     const inputs = input_calls.Of(H);
     const saves = save_calls.Of(H);
+    const policy = policy_calls.Of(H);
 
     return struct {
         pub const v1: Api_v1 = .{
@@ -1099,6 +1137,15 @@ pub fn TableOf(comptime H: type) type {
             .save_package_report_entry = saves.savePackageReportEntry,
         });
 
+        pub const v10: Api_v10 = extendV9(v9, .{
+            .mod_granted = policy.modGranted,
+            .mod_limits = policy.modLimits,
+            .mod_hold_acquire = policy.modHoldAcquire,
+            .mod_hold_release = policy.modHoldRelease,
+            .host_info = policy.hostInfo,
+            .render3d_stats = policy.render3dStats,
+        });
+
         pub fn getApi(version: u32) callconv(.c) ?*const anyopaque {
             if (version == types.api_version_1) return @ptrCast(&v1);
             if (version == types.api_version_2) return @ptrCast(&v2);
@@ -1109,6 +1156,7 @@ pub fn TableOf(comptime H: type) type {
             if (version == types.api_version_7) return @ptrCast(&v7);
             if (version == types.api_version_8) return @ptrCast(&v8);
             if (version == types.api_version_9) return @ptrCast(&v9);
+            if (version == types.api_version_10) return @ptrCast(&v10);
             return null;
         }
     };
@@ -1123,6 +1171,8 @@ test {
     _ = input_types;
     _ = save_calls;
     _ = save_types;
+    _ = policy_calls;
+    _ = policy_types;
     _ = mod_calls;
     _ = net_calls;
     _ = net_types;

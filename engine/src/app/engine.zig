@@ -35,6 +35,7 @@ const mod = @import("mod");
 const log_sink = @import("log_sink.zig");
 const input_bindings = @import("input_bindings.zig");
 const InputSources = @import("input_sources.zig").InputSources;
+const host_info = @import("host_info.zig");
 
 const Allocator = std.mem.Allocator;
 const log = core.log.scoped(.app);
@@ -1028,6 +1029,22 @@ pub fn EngineOf(comptime P: type, comptime G: type) type {
                 };
             }
             return out;
+        }
+
+        /// What a mod may learn about this program (ADR-0108), for a host to lend to `abi`.
+        /// `application` is the game's own package; null when it is not loaded.
+        pub fn hostInfo(self: *Self, application: core.ContentId) ?host_info.HostInfo {
+            for (self.store.loadOrder()) |handle| {
+                const loaded = self.store.package(handle).?;
+                if (!loaded.id.eql(application)) continue;
+                return .{
+                    .application = loaded.id,
+                    .application_version = loaded.version,
+                    .renderer = host_info.renderer,
+                    .has_window = self.windowInfo() != null,
+                };
+            }
+            return null;
         }
 
         /// Re-reads every package and every loaded asset, now.
@@ -2481,6 +2498,11 @@ test "the package set is the load order, with each version and whether it is nat
     try testing.expectEqual(@as(u32, 1), plain[0].version);
     try testing.expect(!plain[0].native);
     try testing.expect(plain[0].loaded);
+
+    // The same list is what a mod is told the application is; one not loaded is no answer.
+    const info = engine.hostInfo(.fromString("foundry:core")).?;
+    try testing.expectEqual(@as(u32, 1), info.application_version);
+    try testing.expect(engine.hostInfo(.fromString("other:game")) == null);
 
     try fx.rewrite(content_source ++
         \\

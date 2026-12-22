@@ -68,7 +68,8 @@ FOUNDRY_AGREE(FOUNDRY_API_VERSION_6 == 6);
 FOUNDRY_AGREE(FOUNDRY_API_VERSION_7 == 7);
 FOUNDRY_AGREE(FOUNDRY_API_VERSION_8 == 8);
 FOUNDRY_AGREE(FOUNDRY_API_VERSION_9 == 9);
-FOUNDRY_AGREE(FOUNDRY_API_VERSION == FOUNDRY_API_VERSION_9);
+FOUNDRY_AGREE(FOUNDRY_API_VERSION_10 == 10);
+FOUNDRY_AGREE(FOUNDRY_API_VERSION == FOUNDRY_API_VERSION_10);
 
 /* -- Strings ------------------------------------------------------------------------- */
 
@@ -4417,4 +4418,66 @@ uint64_t foundry_agreement_api_v9_size(void) { return sizeof(FoundryApi_v9); }
 uint64_t foundry_agreement_api_v9_offset(uint64_t i) {
     static const uint64_t offsets[] = { offsetof(FoundryApi_v9, world_register_saved_component), offsetof(FoundryApi_v9, world_component_get_bool), offsetof(FoundryApi_v9, world_component_get_i64), offsetof(FoundryApi_v9, world_component_get_u64), offsetof(FoundryApi_v9, world_component_get_f64), offsetof(FoundryApi_v9, world_component_get_id), offsetof(FoundryApi_v9, world_component_set_bool), offsetof(FoundryApi_v9, world_component_set_i64), offsetof(FoundryApi_v9, world_component_set_u64), offsetof(FoundryApi_v9, world_component_set_f64), offsetof(FoundryApi_v9, world_component_set_id), offsetof(FoundryApi_v9, world_component_type_field_offset), offsetof(FoundryApi_v9, world_component_converters), offsetof(FoundryApi_v9, record_get_f64), offsetof(FoundryApi_v9, mod_storage_register), offsetof(FoundryApi_v9, mod_storage_bytes), offsetof(FoundryApi_v9, save_package_report), offsetof(FoundryApi_v9, save_package_report_entry) };
     return i < 18 ? offsets[i] : UINT64_MAX;
+}
+
+/* -- ABI v10: grants, limits and what M27 to M47 built (public-api-v10.md) ------------- */
+/* v9 unchanged: its last member where v9 put it, and v10's calls after it. */
+FOUNDRY_AGREE(offsetof(FoundryApi_v10, save_package_report_entry) == offsetof(FoundryApi_v9, save_package_report_entry));
+FOUNDRY_AGREE(offsetof(FoundryApi_v10, mod_granted) == sizeof(FoundryApi_v9) + 0 * sizeof(void (*)(void)));
+FOUNDRY_AGREE(offsetof(FoundryApi_v10, mod_limits) == sizeof(FoundryApi_v9) + 1 * sizeof(void (*)(void)));
+FOUNDRY_AGREE(offsetof(FoundryApi_v10, mod_hold_acquire) == sizeof(FoundryApi_v9) + 2 * sizeof(void (*)(void)));
+FOUNDRY_AGREE(offsetof(FoundryApi_v10, mod_hold_release) == sizeof(FoundryApi_v9) + 3 * sizeof(void (*)(void)));
+FOUNDRY_AGREE(offsetof(FoundryApi_v10, host_info) == sizeof(FoundryApi_v9) + 4 * sizeof(void (*)(void)));
+FOUNDRY_AGREE(offsetof(FoundryApi_v10, render3d_stats) == sizeof(FoundryApi_v9) + 5 * sizeof(void (*)(void)));
+FOUNDRY_AGREE(sizeof(FoundryApi_v10) == sizeof(FoundryApi_v9) + 6 * sizeof(void (*)(void)));
+FOUNDRY_AGREE(sizeof(FoundryLimit) == 16);
+FOUNDRY_AGREE(offsetof(FoundryLimit, limit) == 0);
+FOUNDRY_AGREE(offsetof(FoundryLimit, used) == 8);
+FOUNDRY_AGREE(sizeof(FoundryModLimits) == 312);
+FOUNDRY_AGREE(offsetof(FoundryModLimits, size) == 0);
+FOUNDRY_AGREE(offsetof(FoundryModLimits, instances) == 8);
+FOUNDRY_AGREE(offsetof(FoundryModLimits, lights) == 24);
+FOUNDRY_AGREE(offsetof(FoundryModLimits, casting_lights) == 40);
+FOUNDRY_AGREE(offsetof(FoundryModLimits, bodies) == 56);
+FOUNDRY_AGREE(offsetof(FoundryModLimits, characters) == 72);
+FOUNDRY_AGREE(offsetof(FoundryModLimits, geometry_bytes) == 88);
+FOUNDRY_AGREE(offsetof(FoundryModLimits, meshes) == 104);
+FOUNDRY_AGREE(offsetof(FoundryModLimits, textures) == 120);
+FOUNDRY_AGREE(offsetof(FoundryModLimits, materials) == 136);
+FOUNDRY_AGREE(offsetof(FoundryModLimits, particles) == 152);
+FOUNDRY_AGREE(offsetof(FoundryModLimits, emitters) == 168);
+FOUNDRY_AGREE(offsetof(FoundryModLimits, nav_meshes) == 184);
+FOUNDRY_AGREE(offsetof(FoundryModLimits, crowds) == 200);
+FOUNDRY_AGREE(offsetof(FoundryModLimits, agents) == 216);
+FOUNDRY_AGREE(offsetof(FoundryModLimits, animated_instances) == 232);
+FOUNDRY_AGREE(offsetof(FoundryModLimits, voices) == 248);
+FOUNDRY_AGREE(offsetof(FoundryModLimits, screens) == 264);
+FOUNDRY_AGREE(offsetof(FoundryModLimits, jobs) == 280);
+FOUNDRY_AGREE(offsetof(FoundryModLimits, job_bytes) == 296);
+FOUNDRY_AGREE(sizeof(FoundryHostInfo) == 48);
+FOUNDRY_AGREE(offsetof(FoundryHostInfo, size) == 0);
+FOUNDRY_AGREE(offsetof(FoundryHostInfo, application_version) == 4);
+FOUNDRY_AGREE(offsetof(FoundryHostInfo, application) == 8);
+FOUNDRY_AGREE(offsetof(FoundryHostInfo, foundry_major) == 16);
+FOUNDRY_AGREE(offsetof(FoundryHostInfo, foundry_minor) == 20);
+FOUNDRY_AGREE(offsetof(FoundryHostInfo, foundry_patch) == 24);
+FOUNDRY_AGREE(offsetof(FoundryHostInfo, os) == 28);
+FOUNDRY_AGREE(offsetof(FoundryHostInfo, renderer) == 32);
+FOUNDRY_AGREE(offsetof(FoundryHostInfo, has_window) == 36);
+FOUNDRY_AGREE(sizeof(FoundryRender3DStats) == 48);
+FOUNDRY_AGREE(offsetof(FoundryRender3DStats, size) == 0);
+FOUNDRY_AGREE(offsetof(FoundryRender3DStats, instances) == 4);
+FOUNDRY_AGREE(offsetof(FoundryRender3DStats, draws) == 8);
+FOUNDRY_AGREE(offsetof(FoundryRender3DStats, triangles) == 12);
+FOUNDRY_AGREE(offsetof(FoundryRender3DStats, culled) == 16);
+FOUNDRY_AGREE(offsetof(FoundryRender3DStats, lights) == 20);
+FOUNDRY_AGREE(offsetof(FoundryRender3DStats, shadow_draws) == 24);
+FOUNDRY_AGREE(offsetof(FoundryRender3DStats, shadow_tiles) == 28);
+FOUNDRY_AGREE(offsetof(FoundryRender3DStats, shadow_lights_dropped) == 32);
+FOUNDRY_AGREE(offsetof(FoundryRender3DStats, particles) == 36);
+FOUNDRY_AGREE(offsetof(FoundryRender3DStats, particles_dropped) == 40);
+uint64_t foundry_agreement_api_v10_size(void) { return sizeof(FoundryApi_v10); }
+uint64_t foundry_agreement_api_v10_offset(uint64_t i) {
+    static const uint64_t offsets[] = { offsetof(FoundryApi_v10, mod_granted), offsetof(FoundryApi_v10, mod_limits), offsetof(FoundryApi_v10, mod_hold_acquire), offsetof(FoundryApi_v10, mod_hold_release), offsetof(FoundryApi_v10, host_info), offsetof(FoundryApi_v10, render3d_stats) };
+    return i < 6 ? offsets[i] : UINT64_MAX;
 }

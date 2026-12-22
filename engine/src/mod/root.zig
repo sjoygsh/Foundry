@@ -24,6 +24,7 @@
 
 pub const conflicts_mod = @import("conflicts.zig");
 pub const discover_mod = @import("discover.zig");
+pub const grants = @import("grants.zig");
 pub const manifest = @import("manifest.zig");
 pub const resolve_mod = @import("resolve.zig");
 pub const schemas = @import("schemas.zig");
@@ -35,6 +36,8 @@ pub const Candidate = discover_mod.Candidate;
 pub const Conflicts = conflicts_mod.Conflicts;
 pub const Discovery = discover_mod.Discovery;
 pub const Entry = resolve_mod.Entry;
+pub const Grant = grants.Grant;
+pub const GrantSet = grants.GrantSet;
 pub const Manifest = manifest.Manifest;
 pub const Origin = discover_mod.Origin;
 pub const Range = manifest.Range;
@@ -55,6 +58,7 @@ pub const conflicts = conflicts_mod.compute;
 test {
     _ = conflicts_mod;
     _ = discover_mod;
+    _ = grants;
     _ = manifest;
     _ = resolve_mod;
     _ = schemas;

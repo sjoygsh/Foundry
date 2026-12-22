@@ -193,6 +193,22 @@ pub const Instances = struct {
         return (self.instances.getConst(instance) orelse return null).owner;
     }
 
+    pub const Owned = struct { instances: u32 = 0, lights: u32 = 0, casting_lights: u32 = 0 };
+
+    /// What one owner tag holds now, counted rather than kept, so nothing can leave it wrong.
+    pub fn countOwned(self: *const Self, owner: u64) Owned {
+        var out: Owned = .{};
+        var instances = @constCast(&self.instances).iterator();
+        while (instances.next()) |entry| out.instances += @intFromBool(entry.value.owner == owner);
+        var lights = @constCast(&self.lights).iterator();
+        while (lights.next()) |entry| {
+            if (entry.value.owner != owner) continue;
+            out.lights += 1;
+            out.casting_lights += @intFromBool(entry.value.light.casts_shadow);
+        }
+        return out;
+    }
+
     // -- lights ------------------------------------------------------------------------
 
     pub fn createLight(self: *Self, owner_tag: u64, light: Light) Error!LightHandle {
@@ -307,6 +323,8 @@ test "retained lights refuse what the frame would, and their bound, and keep the
     try testing.expectError(error.TooManyLights, set.createLight(7, testLight()));
     try testing.expectEqual(@as(?u64, 7), set.lightOwner(a));
     try testing.expectEqual(@as(?u64, 9), set.lightOwner(b));
+    try testing.expectEqual(Instances.Owned{ .lights = 1 }, set.countOwned(7));
+    try testing.expectEqual(Instances.Owned{}, set.countOwned(8));
 
     var moved = testLight();
     moved.world = Mat4.translation(.init(1, 2, 3));

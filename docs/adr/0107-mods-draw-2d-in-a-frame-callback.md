@@ -1,6 +1,6 @@
 # ADR-0107: Mods draw in 2D and UI in a frame callback, and 3D stays retained
 
-**Status:** Proposed
+**Status:** Accepted 2026-12-22, when the owner accepted M48's design (proposed the same day)
 **Date:** 2026-12-22
 
 ## Context

@@ -1,6 +1,6 @@
 # ADR-0109: `abi` sees `anim`, `nav` and `locale`
 
-**Status:** Proposed
+**Status:** Accepted 2026-12-22, when the owner accepted M48's design (proposed the same day)
 **Date:** 2026-12-22
 
 ## Context

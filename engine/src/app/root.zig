@@ -29,6 +29,11 @@ pub const input_bindings = @import("input_bindings.zig");
 /// What the public table publishes input from: the frame and tick views, the map, the enabled
 /// contexts and the overrides, borrowed (`input.md` §10, ADR-0090).
 pub const InputSources = @import("input_sources.zig").InputSources;
+/// What a mod may learn about the program it is in (ADR-0108); `Engine.hostInfo` fills one.
+pub const HostInfo = host_info.HostInfo;
+/// Foundry's own version, from `build.zig.zon`.
+pub const version = host_info.version;
+const host_info = @import("host_info.zig");
 /// What is installed, what the player chose and in what order, and what that order
 /// overrides (`mod-management.md` §4, ADR-0040). Opt-in, like settings: a host that loads
 /// only its own packages constructs none of it.

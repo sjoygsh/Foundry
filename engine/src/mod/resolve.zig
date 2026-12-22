@@ -31,6 +31,7 @@ const core = @import("core");
 const data = @import("data");
 
 const discover_mod = @import("discover.zig");
+const grants_mod = @import("grants.zig");
 const manifest_mod = @import("manifest.zig");
 
 const Allocator = std.mem.Allocator;
@@ -119,6 +120,9 @@ pub const Entry = struct {
     abi: ?manifest_mod.Range = null,
     native: ?[]const u8 = null,
     script: ?manifest_mod.Script = null,
+    /// What its manifest asks a host to grant (`public-api-v10.md` §3.3), for a host to show
+    /// before it runs any code. It grants nothing.
+    wants: grants_mod.GrantSet = .initEmpty(),
 };
 
 pub const Request = struct {
@@ -374,7 +378,11 @@ pub fn resolve(
             .abi = m.abi,
             .native = if (m.native) |native| try arena.dupe(u8, native) else null,
             .script = m.script,
+            .wants = m.wants,
         });
+        for (m.wants_unknown) |name| {
+            try diags.addFmt(gpa, .warning, .whole(candidates[index].file), 0, "", "'{s}' wants '{s}', a grant this build does not have", .{ m.id_name, name });
+        }
     }
 
     // 5. Whatever could not be placed is in a cycle or behind one. Naming both the same way
@@ -971,6 +979,20 @@ test "an enabled package nobody has is a warning, and nothing else stops" {
     try testing.expectEqual(SkipReason.not_installed, res.skipped[0].reason);
     // Uninstalling a mod you left enabled is housekeeping, not a fault.
     try testing.expect(!h.diags.failed);
+}
+
+test "what a manifest wants is carried in its entry, and a grant this build lacks is one warning" {
+    var h: Harness = .init();
+    defer h.deinit();
+    const candidates = try makeAll(h.a(), &.{.{ .name = "a:lamps" }});
+    candidates[0].manifest.wants = .initMany(&.{ .camera, .rumble });
+    candidates[0].manifest.wants_unknown = &.{"teleport"};
+
+    var res = try resolve(testing.allocator, candidates, .{ .enabled = try ids(h.a(), &.{"a:lamps"}) }, &h.diags);
+    defer res.deinit();
+    try testing.expectEqual(@as(usize, 1), res.order.len);
+    try testing.expect(res.order[0].wants.eql(.initMany(&.{ .camera, .rumble })));
+    try testing.expectEqual(@as(usize, 1), h.diags.count());
 }
 
 test "a package nobody enabled is simply not loaded, without a word said about it" {

@@ -195,7 +195,9 @@ const layering = [_]Module{
     // `locale` joined at M46 Step 2: the engine registers `foundry:locale` before package
     // zero, which ships `en` and `pl`, loads; from Step 4 it holds the chosen language's
     // strings (`localization.md` §3.5).
-    .{ .name = "app", .deps = &.{ "core", "data", "platform", "ui", "rhi", "asset", "render2d", "render3d", "mod", "input", "locale" } },
+    // `nav` joined at M48 Step 1 (ADR-0109): turning a `foundry:nav_mesh` recipe into build
+    // sources becomes shared code here, for a game and a mod alike (`public-api-v10.md` §7).
+    .{ .name = "app", .deps = &.{ "core", "data", "platform", "ui", "rhi", "asset", "render2d", "render3d", "mod", "input", "locale", "nav" } },
 
     // L5 — the in-process debug overlay (ADR-0025, docs/design/debug-overlay.md). Above
     // `app` rather than inside it, because it needs `scene` and the engine loop does not:
@@ -247,7 +249,9 @@ const layering = [_]Module{
     // not, so this module does not merely decline to publish the RHI, it cannot see it.
     // `input` joined at M45 Step 4, granted ahead of Step 7's `FoundryApi_v8`, which publishes
     // actions (`input.md` §10).
-    .{ .name = "abi", .deps = &.{ "core", "data", "platform", "asset", "app", "author", "scene", "mod", "net", "render2d", "render3d", "ui", "audio", "physics2d", "physics3d", "input" } },
+    // `anim`, `nav` and `locale` joined at M48 Step 1 (ADR-0109, amending `public3d.md` §15's
+    // ninth row): v10 publishes animation, navigation and strings from the engine's own types.
+    .{ .name = "abi", .deps = &.{ "core", "data", "platform", "asset", "app", "author", "scene", "mod", "net", "render2d", "render3d", "ui", "audio", "physics2d", "physics3d", "input", "anim", "nav", "locale" } },
 };
 
 /// Which platform backend to build against.
@@ -325,6 +329,10 @@ pub fn build(b: *std.Build) void {
     // runs no `git` (ADR-0014), so a revision is stated by an operator or it is not known.
     build_options.addOption([]const u8, "revision", revision orelse "local");
     const build_options_module = build_options.createModule();
+
+    // Foundry's own version, which a mod may ask for (ADR-0108).
+    const version_options = b.addOptions();
+    version_options.addOption([]const u8, "version", @import("build.zig.zon").version);
 
     var modules: std.StringHashMapUnmanaged(*std.Build.Module) = .empty;
 
@@ -418,6 +426,8 @@ pub fn build(b: *std.Build) void {
         .file = b.path("engine/src/abi/agreement.c"),
         .flags = &.{ "-std=c99", "-pedantic", "-Wall", "-Wextra", "-Werror" },
     });
+
+    modules.get("app").?.addImport("version_options", version_options.createModule());
 
     // **The only place SDL enters the build graph.** I7 is enforced here as much as by
     // the layering table above: no other module is linked against it, so no other
@@ -1840,7 +1850,9 @@ pub fn build(b: *std.Build) void {
     const input_client = testNativeLibrary(b, target, optimize, "input_client", "engine/tests/fixtures/input_client.c", c_mod_flags);
     // Every v9 save call and refusal, from C, round-tripped through saves (`saves.md` §10).
     const saves_client = testNativeLibrary(b, target, optimize, "saves_client", "engine/tests/fixtures/saves_client.c", c_mod_flags);
-    for ([_]*std.Build.Step.Compile{ pipeline_mod, shutdown_mod, no_init_mod, refused_mod, unknown_mod, no_shutdown_mod, callback_refused_mod, author_mod, author_job_mod, hostile3d_mod, render3d_client, input_client, saves_client }) |library| {
+    // Every v10 policy and host call and refusal, from C (`public-api-v10.md` §3).
+    const policy_client = testNativeLibrary(b, target, optimize, "policy_client", "engine/tests/fixtures/policy_client.c", c_mod_flags);
+    for ([_]*std.Build.Step.Compile{ pipeline_mod, shutdown_mod, no_init_mod, refused_mod, unknown_mod, no_shutdown_mod, callback_refused_mod, author_mod, author_job_mod, hostile3d_mod, render3d_client, input_client, saves_client, policy_client }) |library| {
         check_step.dependOn(&library.step);
     }
 
@@ -1858,6 +1870,7 @@ pub fn build(b: *std.Build) void {
     pipeline_options.addOptionPath("render3d_client_path", render3d_client.getEmittedBin());
     pipeline_options.addOptionPath("input_client_path", input_client.getEmittedBin());
     pipeline_options.addOptionPath("saves_client_path", saves_client.getEmittedBin());
+    pipeline_options.addOptionPath("policy_client_path", policy_client.getEmittedBin());
     // M30 Step 5 measures a stream's margin against the gallery's decodes (`music.md` §6.2).
     pipeline_options.addOptionPath("gallery_dir", b.path("samples/sandbox3d/content/models"));
     // M41 Step 4 pins the bytes the shipped environments prefilter to (`environment.md` §7.2).
@@ -1890,6 +1903,12 @@ pub fn build(b: *std.Build) void {
     b.step("abi-public3d-test", "Run M25 v6 ownership and per-call refusal proofs").dependOn(&b.addRunArtifact(public3d_tests).step);
     const public3d_proof = b.addTest(.{ .root_module = public3d_mod, .filters = &.{ "M25 v6 C99", "M25 v6 hostile native", "M25 v6 seeded" } });
     b.step("abi-public3d-proof", "Run M25 native conformance, hostile init and three 10,000-call sweeps").dependOn(&b.addRunArtifact(public3d_proof).step);
+    // v10's behaviour tests on their own (also in `zig build test`), for M48's steps.
+    const abi_v10_mod = b.createModule(.{ .root_source_file = b.path("engine/tests/abi_policy.zig"), .target = target, .optimize = optimize });
+    for ([_][]const u8{ "core", "data", "platform", "rhi", "asset", "author", "render3d", "render2d", "ui", "app", "abi", "scene", "physics3d", "mod" }) |name| abi_v10_mod.addImport(name, modules.get(name).?);
+    abi_v10_mod.addImport("mod_pipeline_options", pipeline_options.createModule());
+    const abi_v10_tests = b.addTest(.{ .root_module = abi_v10_mod, .filters = &.{"abi_policy"} });
+    b.step("abi-v10-test", "Run FoundryApi_v10's behaviour tests").dependOn(&b.addRunArtifact(abi_v10_tests).step);
 
     // Real native windows on this machine's own window system (`vulkan.md` §4, M13 Step 2).
     // Its own step rather than part of `test`: it opens windows, so it needs a desktop
