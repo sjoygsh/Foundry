@@ -29,6 +29,7 @@ pub const lexer = @import("lexer.zig");
 pub const parser = @import("parser.zig");
 pub const limits = @import("limits.zig");
 pub const migration = @import("migration.zig");
+pub const package_set = @import("package_set.zig");
 pub const schema = @import("schema.zig");
 pub const splice = @import("splice.zig");
 pub const store = @import("store.zig");
@@ -78,6 +79,7 @@ test {
     _ = parser;
     _ = limits;
     _ = migration;
+    _ = package_set;
     _ = schema;
     _ = splice;
     _ = store;

@@ -97,16 +97,13 @@ const storage_entry_size = 32;
 /// so a mod's state cannot bloat every save.
 pub const max_storage_bytes: u32 = 64 * 1024;
 
-/// One package the save was written under. Only what a manifest already publishes: no path,
-/// and nothing about where the package was found (`saves.md` §8).
-pub const Package = struct {
-    id: core.ContentId,
-    /// The ID's spelling, `namespace:name`. A reader checks that it hashes to `id`.
-    name: []const u8,
-    version: u32,
-    /// Whether the package carried a native library.
-    native: bool = false,
-};
+/// One package the save was written under (`saves.md` §8). Defined in `data` so `app`, which
+/// cannot see `scene`, can produce the list.
+pub const Package = data.package_set.Package;
+
+/// How a save's package set differs from the one loaded now (`saves.md` §8).
+pub const compare = package_report.compare;
+pub const PackageReport = package_report.PackageReport;
 
 /// A package's own storage: one record, laid against a schema the package declares.
 pub const Storage = struct {
@@ -135,6 +132,7 @@ const package_fields = [_]Field{
     .{ .name = "name", .type = .string },
     .{ .name = "version", .type = .u32 },
     .{ .name = "native", .type = .bool },
+    .{ .name = "loaded", .type = .bool },
 };
 const package_entry_type: data.FieldType = .{ .nested = &package_fields };
 const packages_fields = [_]Field{.{ .name = "packages", .type = .{ .list = &package_entry_type } }};
@@ -319,7 +317,7 @@ const Builder = struct {
         // Built as values, so the block goes through the same writer a record's does.
         const entries = try self.gpa.alloc(data.Value, packages.len);
         defer self.gpa.free(entries);
-        const named = try self.gpa.alloc([4]data.NamedValue, packages.len);
+        const named = try self.gpa.alloc([5]data.NamedValue, packages.len);
         defer self.gpa.free(named);
         for (packages, entries, named) |p, *entry, *n| {
             n.* = .{
@@ -327,6 +325,7 @@ const Builder = struct {
                 .{ .name = "name", .value = .{ .string = p.name } },
                 .{ .name = "version", .value = .{ .int = p.version } },
                 .{ .name = "native", .value = .{ .bool = p.native } },
+                .{ .name = "loaded", .value = .{ .bool = p.loaded } },
             };
             entry.* = .{ .nested = n };
         }
@@ -551,6 +550,18 @@ pub const Summary = struct {
     unmigrated_types: u32 = 0,
 };
 
+/// A component type a load left out, kept so a report can lay it against the package whose
+/// namespace it carries (`saves.md` §8).
+pub const Skipped = struct {
+    /// The type's spelling, `namespace:name`, as the file carries it.
+    name: []const u8,
+    version: u32,
+    components: u32,
+    /// Known to this build with no way across (`Summary.unmigrated_types`), rather than
+    /// unknown to it.
+    unmigrated: bool,
+};
+
 /// What a save carried besides the world, owned by its own arena so it outlives the bytes
 /// it was read from (a host keeps an absent package's storage for the next save, §7).
 pub const Saved = struct {
@@ -559,6 +570,8 @@ pub const Saved = struct {
     /// Null when the save does not say: version 1, or a writer that gave none.
     packages: ?[]const Package = null,
     storage: []const Storage = &.{},
+    /// The component types the load left out, in the file's order.
+    skipped: []const Skipped = &.{},
 
     pub fn init(gpa: Allocator) Saved {
         return .{ .arena = .init(gpa) };
@@ -667,6 +680,7 @@ pub fn readWith(
     // twice. Caught here rather than by the second `addComponent`, so it costs nothing
     // that has already been applied.
     var seen: std.AutoHashMapUnmanaged(u64, void) = .empty;
+    var skipped: std.ArrayList(Skipped) = .empty;
     var summary: Summary = .{};
     for (plans, 0..) |*plan, i| {
         const e = types_section[i * type_entry_size ..][0..type_entry_size];
@@ -674,6 +688,15 @@ pub fn readWith(
         const id = std.mem.readInt(u64, e[0..8], .little);
         if ((try seen.fetchPut(arena.allocator(), id, {})) != null) return error.SaveCorrupt;
         plan.* = try planFor(world, &arena, e, decls, strings_section, owners_section, blocks, limits, pool, &migrated);
+        if (plan.fields == null) {
+            // `planFor` read the name, so it is in the strings section.
+            try skipped.append(arena.allocator(), .{
+                .name = stringAt(strings_section, e[12..20]).?,
+                .version = std.mem.readInt(u32, e[8..12], .little),
+                .components = std.mem.readInt(u32, e[24..28], .little),
+                .unmigrated = plan.unmigrated,
+            });
+        }
         if (plan.unmigrated) {
             summary.unmigrated_types += 1;
         } else if (plan.fields == null) {
@@ -735,6 +758,13 @@ pub fn readWith(
         sv.format_version = version;
         sv.packages = found.packages;
         sv.storage = found.storage;
+        const keep = sv.arena.allocator();
+        const list = try keep.alloc(Skipped, skipped.items.len);
+        for (list, skipped.items) |*out, in| {
+            out.* = in;
+            out.name = try keep.dupe(u8, in.name);
+        }
+        sv.skipped = list;
     }
     return summary;
 }
@@ -775,10 +805,11 @@ fn readExtras(
         const name = (entry.stringAt(1) catch return error.SaveCorrupt) orelse return error.SaveCorrupt;
         const ver = (entry.intAt(2) catch return error.SaveCorrupt) orelse return error.SaveCorrupt;
         const native = (entry.boolAt(3) catch return error.SaveCorrupt) orelse return error.SaveCorrupt;
+        const loaded = (entry.boolAt(4) catch return error.SaveCorrupt) orelse return error.SaveCorrupt;
         const spelled = data.id.contentId(name) catch return error.SavePackageIdMismatch;
         if (!spelled.eql(id)) return error.SavePackageIdMismatch;
         for (packages[0..i]) |q| if (q.id.eql(id)) return error.SavePackageListedTwice;
-        p.* = .{ .id = id, .name = name, .version = std.math.cast(u32, ver) orelse return error.SaveCorrupt, .native = native };
+        p.* = .{ .id = id, .name = name, .version = std.math.cast(u32, ver) orelse return error.SaveCorrupt, .native = native, .loaded = loaded };
     }
 
     // One record per package at most, so a count past the set is wrong before it is read.
@@ -1060,6 +1091,7 @@ fn stringAt(strings: []const u8, ref: *const [8]u8) ?[]const u8 {
 
 const testing = std.testing;
 const derive = @import("derive.zig");
+const package_report = @import("package_report.zig");
 
 const Pos = struct {
     pub const component = "test:pos";
@@ -1616,6 +1648,55 @@ test "a save with no package set says so, and a version 1 file still reads" {
     const g = try Fixture.init(gpa);
     defer g.deinit();
     try testing.expectError(error.SaveCorrupt, g.world.load(bytes.items[0..80], .default));
+}
+
+test "a load keeps what it skipped, and the report lays it against the missing package" {
+    const gpa = testing.allocator;
+    const f = try Fixture.init(gpa);
+    defer f.deinit();
+    _ = try populate(f);
+    const packages = try testPackages();
+    var bytes = try saveWithExtras(f, .{ .packages = &packages });
+    defer bytes.deinit(gpa);
+
+    // A build without `test:content`, whose namespace three of the four types carry.
+    var registry: data.Registry = .init(gpa, .default);
+    defer registry.deinit(gpa);
+    var world: World = .init(gpa, &registry, .default);
+    defer world.deinit();
+    _ = try world.registerComponent(derive.componentType(Pos));
+    var saved: Saved = .init(gpa);
+    defer saved.deinit();
+    const summary = try world.loadWith(bytes.items, .default, &saved);
+    try testing.expectEqual(@as(usize, summary.skipped_types), saved.skipped.len);
+    var skipped_components: u32 = 0;
+    for (saved.skipped) |s| {
+        try testing.expect(std.mem.startsWith(u8, s.name, "test:"));
+        try testing.expect(!s.unmigrated);
+        skipped_components += s.components;
+    }
+    try testing.expect(skipped_components > 0);
+
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const report = try package_report.compare(arena.allocator(), &saved, &.{ packages[0], packages[2] });
+    try testing.expect(report.known);
+    try testing.expectEqual(@as(usize, 1), report.missing.len);
+    try testing.expect(report.missing[0].package.id.eql(packages[1].id));
+    try testing.expectEqual(@as(u32, 3), report.missing[0].types);
+    try testing.expectEqual(skipped_components, report.missing[0].components);
+
+    // A version 1 file says nothing about its set, and the report says "unknown".
+    var plain = try saveOf(f);
+    defer plain.deinit(gpa);
+    var v1 = try downgrade(gpa, plain.items);
+    defer v1.deinit(gpa);
+    const g = try Fixture.init(gpa);
+    defer g.deinit();
+    var old: Saved = .init(gpa);
+    defer old.deinit();
+    _ = try g.world.loadWith(v1.items, .default, &old);
+    try testing.expect(!(try package_report.compare(arena.allocator(), &old, &packages)).known);
 }
 
 test "a writer refuses a package set or storage that disagrees with itself" {

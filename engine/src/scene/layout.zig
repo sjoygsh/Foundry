@@ -105,6 +105,24 @@ pub const Layout = struct {
     offsets: []const u32,
     size: u32,
     alignment: u32,
+
+    /// Writes the struct at `bytes` into `block`, laid against `fields`. Refuses a `bool`
+    /// byte past 1 and a non-finite float (`ValueTypeMismatch`).
+    pub fn write(self: Layout, bytes: [*]const u8, block: data.fpk.Block) component.SerializeError!void {
+        for (self.fields, self.offsets, 0..) |f, at, i| {
+            if (i >= block.fields.len) break;
+            try writeField(f.type, bytes + at, block, i);
+        }
+    }
+
+    /// Fills the struct at `out` from `fields`, leaving any field the block lacks as it was.
+    pub fn read(self: Layout, fields: data.fpk.Fields, out: [*]u8) component.DeserializeError!void {
+        const count = fields.count();
+        for (self.fields, self.offsets, 0..) |f, at, i| {
+            if (i >= count) break;
+            try readField(f.type, out + at, fields, @intCast(i));
+        }
+    }
 };
 
 /// Validates a native layout against `fields`, the schema's, for a component of `size` bytes.
@@ -169,20 +187,11 @@ const Codec = struct {
     }
 
     fn serialize(ctx: ?*anyopaque, bytes: [*]const u8, block: data.fpk.Block) component.SerializeError!void {
-        const self = of(ctx);
-        for (self.layout.fields, self.layout.offsets, 0..) |f, at, i| {
-            if (i >= block.fields.len) break;
-            try writeField(f.type, bytes + at, block, i);
-        }
+        return of(ctx).layout.write(bytes, block);
     }
 
     fn deserialize(ctx: ?*anyopaque, fields: data.fpk.Fields, out: [*]u8) component.DeserializeError!void {
-        const self = of(ctx);
-        const count = fields.count();
-        for (self.layout.fields, self.layout.offsets, 0..) |f, at, i| {
-            if (i >= count) break;
-            try readField(f.type, out + at, fields, @intCast(i));
-        }
+        return of(ctx).layout.read(fields, out);
     }
 };
 

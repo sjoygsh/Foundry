@@ -30,6 +30,7 @@ const rhi = @import("rhi");
 const asset = @import("asset");
 const input = @import("input");
 const locale = @import("locale");
+const mod = @import("mod");
 
 const log_sink = @import("log_sink.zig");
 const input_bindings = @import("input_bindings.zig");
@@ -1005,6 +1006,28 @@ pub fn EngineOf(comptime P: type, comptime G: type) type {
         /// saw last frame and derive again when it differs.
         pub fn contentGeneration(self: *const Self) u64 {
             return self.content_generation;
+        }
+
+        /// The packages loaded now, in load order, as a save records them (`saves.md` §8):
+        /// content ID, spelling, version, and whether the package's manifest names a native
+        /// library. Never a path. A host hands it to `scene`'s save and compares a load's
+        /// set against it.
+        ///
+        /// Allocated in `gpa`, which the caller frees; the spellings borrow the packages'
+        /// bytes, so the list is good until the next content reload.
+        pub fn packageSet(self: *const Self, gpa: Allocator) Allocator.Error![]data.package_set.Package {
+            const order = self.store.loadOrder();
+            const out = try gpa.alloc(data.package_set.Package, order.len);
+            for (out, order) |*p, handle| {
+                const loaded = self.store.package(handle).?;
+                p.* = .{
+                    .id = loaded.id,
+                    .name = loaded.name,
+                    .version = loaded.version,
+                    .native = namesNativeLibrary(loaded.reader),
+                };
+            }
+            return out;
         }
 
         /// Re-reads every package and every loaded asset, now.
@@ -2244,6 +2267,20 @@ pub fn environment(gpa: Allocator, init: std.process.Init) Allocator.Error![]pla
     return out.toOwnedSlice(gpa);
 }
 
+/// Whether a package's own manifest names a native library. A package with no manifest,
+/// as package zero and a sample's content may be, carries none.
+fn namesNativeLibrary(reader: *const data.fpk.Reader) bool {
+    const schema = reader.schemaFor(mod.schemas.manifest.id) orelse return false;
+    const index = schema.fieldIndex(mod.schemas.native_field) orelse return false;
+    var i: u32 = 0;
+    while (i < reader.record_count) : (i += 1) {
+        const view = reader.record(i) orelse return false;
+        if (!view.schema_id.eql(mod.schemas.manifest.id) or !view.id.eql(reader.id)) continue;
+        return reader.fieldsOf(view, schema.*).present(index);
+    }
+    return false;
+}
+
 // -- tests ---------------------------------------------------------------------------
 //
 // Always against the null backends, whatever the build selected: the loop must be tested
@@ -2305,6 +2342,7 @@ const ContentFixture = struct {
         try asset.schemas.registerAll(gpa, &registry);
         try input.schemas.registerAll(gpa, &registry);
         try locale.schemas.registerAll(gpa, &registry);
+        try mod.schemas.registerAll(gpa, &registry);
         var diags: data.Diagnostics = .init(gpa, .default);
         defer diags.deinit(gpa);
 
@@ -2342,6 +2380,7 @@ const ContentFixture = struct {
         try asset.schemas.registerAll(gpa, &registry);
         try input.schemas.registerAll(gpa, &registry);
         try locale.schemas.registerAll(gpa, &registry);
+        try mod.schemas.registerAll(gpa, &registry);
         var diags: data.Diagnostics = .init(gpa, .default);
         defer diags.deinit(gpa);
 
@@ -2423,6 +2462,34 @@ test "a user file round-trips by bare name, and a name that would leave its dire
         engine.writeUserFile(name, "x");
         try testing.expectEqual(@as(?[]u8, null), engine.readUserFile(testing.allocator, name, 64));
     }
+}
+
+test "the package set is the load order, with each version and whether it is native" {
+    var fx = try ContentFixture.init(content_source);
+    defer fx.deinit();
+    const engine = try testEngine(.{
+        .content_dir = fx.dir,
+        .content = &.{.{ .file = "core.fpk", .root = "." }},
+    });
+    defer engine.deinit();
+
+    const plain = try engine.packageSet(testing.allocator);
+    defer testing.allocator.free(plain);
+    try testing.expectEqual(@as(usize, 1), plain.len);
+    try testing.expectEqualStrings("foundry:core", plain[0].name);
+    try testing.expect(plain[0].id.eql(core.ContentId.fromString("foundry:core")));
+    try testing.expectEqual(@as(u32, 1), plain[0].version);
+    try testing.expect(!plain[0].native);
+    try testing.expect(plain[0].loaded);
+
+    try fx.rewrite(content_source ++
+        \\
+        \\foundry:mod foundry:core { name "Core" version 1 license "Apache-2.0" native "orbit" }
+    );
+    engine.reloadContent();
+    const native = try engine.packageSet(testing.allocator);
+    defer testing.allocator.free(native);
+    try testing.expect(native[0].native);
 }
 
 test "a changed package is picked up, and the generation says so" {

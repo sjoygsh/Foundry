@@ -1,7 +1,20 @@
 # Foundry Project State
 
-**Last updated:** 2026-12-19
-**Current handoff: M47 Steps 1–2 of 9 are complete (`.fsav` v2 and migration; layouts and record components). Stop before Step 3** (`scene`, `app`: a mod's storage and the package report). No storage registration, `Engine.packageSet`, `compare` or v9 call exists yet. The owner accepted the design on 2026-12-19 by asking to begin. M46 and everything before it are pushed. The PC holds no Foundry checkout.
+**Last updated:** 2026-12-22
+**Current handoff: M47 Steps 1–3 of 9 are complete (`.fsav` v2 and migration; layouts and record components; storage and the package report). Stop before Step 4** (`abi`: `FoundryApi_v9`). No v9 call, script binding or sample change exists yet. The owner accepted the design on 2026-12-19 by asking to begin. M46 and everything before it are pushed; M47's steps are not. The PC holds no Foundry checkout.
+
+**M47 Step 3, storage and the package report (2026-12-22):**
+- **`scene.storage.Storages`**, a value beside the world:
+  - one struct per package, registered with a schema, a Step 2 layout and converters;
+  - refusals: `StorageRegisteredTwice`, `StorageTooLarge` past 64 KiB;
+  - filled by `restore` (which takes the `Saved` over) or at registration, migrating by Step 1's rules;
+  - a record whose package registered nothing is kept and written again.
+- **Carried packages:** an absent package's kept storage is written with its package listed as `loaded = false`. `foundry:save_packages` v1 gains `loaded`, because Step 1's writer refuses storage for an unlisted package.
+- **`scene.save.compare`** returns a `PackageReport`: missing (with the components skipped under its namespace, from the new `Saved.skipped`), added, changed version, carried and reordered. It is `known = false` for a v1 save or a save with no set.
+- **`Engine.packageSet`:** the store's load order, with `native` read from each package's manifest.
+- **`data.package_set.Package`:** moved into `data`, since `app` cannot see `scene`.
+- **Eight guards** were each broken and seen to fail. The gap and namespace tests were sharpened after their first mutations passed.
+- **Bar (Mac):** `zig build test` 3,544/3,554 (ten skips), and null 3,526/3,536. These also pass: `zig fmt`, all four `check` variants (Metal included), the four samples' thirty-frame runs, and `fdt-check`.
 
 **M47 Step 2, layouts and record components (2026-12-19):**
 - **`scene/layout.zig`:** native `FieldLayout`s validated, with seven named refusals: missing, unknown, twice, out of bounds, misaligned, overlap and variable size. There is also C's natural layout, and a codec that makes any type savable under a layout while forwarding the mod's own `ctx`, `construct` and `destruct`. A nested field takes C's natural layout inside its offset.

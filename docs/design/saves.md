@@ -1,6 +1,6 @@
 # Design: M47 — Saves II: saved mod components, versioned migration, a mod's own storage and the package set per save
 
-**Status:** Accepted 2026-12-19, when the owner asked to begin (proposed 2026-12-18). Steps 1–2 are done; Steps 3–9 remain.
+**Status:** Accepted 2026-12-19, when the owner asked to begin (proposed 2026-12-18). Steps 1–3 are done; Steps 4–9 remain.
 **Date:** 2026-12-18
 **Baseline:** `78a9d6c`, tag `m46` (pushed). M0–M46 are complete. M45's headphone unplug is
 held for M48 and touches nothing here.
@@ -657,3 +657,96 @@ sandbox3d's M34 pacer fixture, a real v1 file, still carries on in its thirty-fr
 - `fpack` refusing a string field and a foreign schema at the line.
 
 **Bar:** see `PROJECT_STATE.md`'s Step 2 paragraph.
+
+## Resolution — Step 3: storage and the package report (2026-12-22)
+
+**What the step pinned:**
+- **`data.package_set.Package`** is the package type, re-exported as `scene.save.Package`.
+  `app` produces the list and cannot see `scene`, so the type sits in `data` for the reason
+  `data.Migration` does.
+- **`Engine.packageSet(gpa)`** returns the store's load order with each package's ID,
+  spelling, version and `native`. `native` is true when the package's own `foundry:mod`
+  manifest names a native library; package zero and a sample's content have no manifest
+  and are not native. The spellings borrow package bytes, so the list is good until the
+  next content reload.
+- **`scene.storage.Storages`** is a value a host owns beside its world, not a field of
+  `World`. A world is entities, and the host already gives a save its package set. Its API:
+  - `register(Registration{ package, schema, layout, size, migrations })` validates the
+    layout with Step 2's `layout.build`. It refuses `StorageRegisteredTwice`, and
+    `StorageTooLarge` past 64 KiB of struct or of block.
+  - `bytes(package)` hands back the struct, aligned to eight bytes.
+  - `extras(arena, loaded)` builds the next save's `Extras`.
+  - `restore(&saved)` fills from a load.
+
+  Step 4's `mod_storage_register`/`mod_storage_bytes` will be a host handing `abi` its
+  `Storages` (ADR-0026).
+- **`restore` takes the `Saved` over** (its arena moves in, and the caller's is left empty).
+  Kept records must outlive the read, and a schema's fields cannot be copied without a
+  deep clone `data` does not have. A host compares the package set first, or reads it
+  afterwards from `lastRestored()`.
+- **Storage registered after a restore is filled from it at once,** so a mod may register
+  before or after the host loads.
+- **Fill rules:**
+  - A record is filled under Step 1's rules: the same chain walk, the gap rule, and
+    agreement for an additive read.
+  - A record under another schema ID, or with no way across, leaves the struct zeroed and
+    counts in `Restored.unmigrated`. A registered package owns its storage, so that record
+    is not written again.
+  - Registered storage the save has no record for is zeroed (`reset`).
+  - A value that does not fit is read into a copy first, so the struct is never left half
+    filled.
+- **`Summary`'s counts gained a list:** `Saved.skipped` holds each component type the load
+  left out (spelling, version, component count, and whether it was unmigrated).
+  `compare(arena, &saved, current)`, also exported as `scene.save.compare`, sets each
+  `Missing` package's `types` and `components` from the skipped types whose namespace is
+  exactly the package ID's namespace.
+
+**Where implementation corrected §7 and Step 1:**
+- **An absent package's storage would have been refused by Step 1's own writer**, which
+  refuses storage for a package the set does not list (`SaveStorageUnlisted`). Listing the
+  absent package as if loaded would misreport the set the save was written under. The
+  answer: `Package` gains `loaded: bool = true`, and `foundry:save_packages` v1 gains a fifth
+  field, `loaded`.
+
+  The v1 schema changed in place because no v2 file exists outside this milestone's tests
+  (nothing is pushed). `extras` appends each carried package after the loaded ones, with
+  `loaded = false` and its saved version.
+- **The report treats carried packages apart.** A carried package is not part of the set
+  the save was written under, so it is never `missing`. If it is still absent it is listed
+  in `carried`; if it is loaded again it is `added`, and its storage is restored. `same()`
+  is false while anything is carried, since the save holds state for a package the player
+  does not have.
+- **`reordered`** is whether the packages in both sets, walked in today's order, appear in
+  increasing order in the save. `missing` is in the save's order, and `added` and `changed`
+  in today's. A save with no set (version 1, or a writer that gave none) reports
+  `known = false`, and its lists mean nothing.
+
+**Guards broken and seen to fail:**
+- the kept record being written again;
+- the carried flag;
+- the storage gap rule;
+- the reorder check;
+- the exact-namespace match;
+- the version comparison;
+- the second registration;
+- the bound.
+
+The gap and namespace mutations first passed. Their tests were sharpened, with an agreeing
+shape across a gap and a namespace that has the package's as a prefix, and then failed.
+
+**Tests:**
+- storage round-trips through a save;
+- storage registered after the restore is filled;
+- an absent package's storage is kept across a re-save, reported as carried, and back when
+  the package returns;
+- unrecorded storage is zeroed;
+- the refusals: registered twice, too large, a bad layout;
+- a `bool` past 1 is not serializable;
+- a two-version migration;
+- a gap, and a foreign schema, are unmigrated;
+- two saves in either registration order are byte-identical;
+- the report: each difference alone, all of them together, carried packages, unknown sets,
+  and a real load's skipped types counted against the missing package;
+- `Engine.packageSet` gives the load order, with `native` from a manifest.
+
+**Bar:** see `PROJECT_STATE.md`'s Step 3 paragraph.
