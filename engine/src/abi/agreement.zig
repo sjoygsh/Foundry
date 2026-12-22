@@ -24,6 +24,7 @@ const input_types = @import("input_types.zig");
 const save_types = @import("save_types.zig");
 const policy_types = @import("policy_types.zig");
 const work_types = @import("work_types.zig");
+const frame_types = @import("frame_types.zig");
 const mod = @import("mod");
 const platform = @import("platform");
 const input = @import("input");
@@ -583,6 +584,15 @@ test "the v10 job and request values are the shapes and numbers the header state
         const line = try std.fmt.bufPrint(&buf, "#define FOUNDRY_WORK_{s} {d}u\n", .{ d[0], d[1] });
         try testing.expect(std.mem.indexOf(u8, header, line) != null);
     }
+}
+
+test "the v10 frame values are the shapes the header states" {
+    try testing.expectEqual(@as(usize, 32), @sizeOf(frame_types.Frame));
+    try testing.expectEqual(@as(usize, 4), @offsetOf(frame_types.Frame, "delta"));
+    try testing.expectEqual(@as(usize, 16), @offsetOf(frame_types.Frame, "extent"));
+    try testing.expectEqual(@as(usize, 24), @offsetOf(frame_types.Frame, "index"));
+    try testing.expectEqual(@as(usize, 24), @sizeOf(frame_types.FrameCallbackDesc));
+    try testing.expectEqual(@as(usize, 16), @offsetOf(frame_types.FrameCallbackDesc, "run"));
 }
 
 /// The text of `typedef struct FoundryApi_vN { ... } FoundryApi_vN;`, comments and all.

@@ -154,6 +154,7 @@ pub fn Of(comptime H: type) type {
         /// Creates one body and copies the descriptor before returning. The world owns the
         /// body; the descriptor and every value it contains may be stack storage in the mod.
         pub fn physicsCreateBody(desc: ?*const wire.BodyDesc, out: ?*Body) callconv(.c) Result {
+            if (H.inFrame()) return .refused;
             const supplied = desc orelse return .invalid_argument;
             const destination = out orelse return .invalid_argument;
 
@@ -170,6 +171,7 @@ pub fn Of(comptime H: type) type {
         }
 
         pub fn physicsDestroyBody(handle: Body) callconv(.c) Result {
+            if (H.inFrame()) return .refused;
             const h = H.current() orelse return .unavailable;
             const world = h.collision orelse return .unavailable;
             const gpa = h.collision_allocator orelse return .unavailable;
@@ -189,6 +191,7 @@ pub fn Of(comptime H: type) type {
             capacity: u32,
             out: ?*wire.MoveResult,
         ) callconv(.c) Result {
+            if (H.inFrame()) return .refused;
             const destination = out orelse return .invalid_argument;
             const h = H.current() orelse return .unavailable;
             const world = h.collision orelse return .unavailable;

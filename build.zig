@@ -1854,7 +1854,9 @@ pub fn build(b: *std.Build) void {
     const policy_client = testNativeLibrary(b, target, optimize, "policy_client", "engine/tests/fixtures/policy_client.c", c_mod_flags);
     // v10's jobs and asynchronous acquisition, from C (`public-api-v10.md` §4).
     const job_client = testNativeLibrary(b, target, optimize, "job_client", "engine/tests/fixtures/job_client.c", c_mod_flags);
-    for ([_]*std.Build.Step.Compile{ pipeline_mod, shutdown_mod, no_init_mod, refused_mod, unknown_mod, no_shutdown_mod, callback_refused_mod, author_mod, author_job_mod, hostile3d_mod, render3d_client, input_client, saves_client, policy_client, job_client }) |library| {
+    // v10's frame callback, from C (`public-api-v10.md` §4.3).
+    const frame_client = testNativeLibrary(b, target, optimize, "frame_client", "engine/tests/fixtures/frame_client.c", c_mod_flags);
+    for ([_]*std.Build.Step.Compile{ pipeline_mod, shutdown_mod, no_init_mod, refused_mod, unknown_mod, no_shutdown_mod, callback_refused_mod, author_mod, author_job_mod, hostile3d_mod, render3d_client, input_client, saves_client, policy_client, job_client, frame_client }) |library| {
         check_step.dependOn(&library.step);
     }
 
@@ -1874,6 +1876,7 @@ pub fn build(b: *std.Build) void {
     pipeline_options.addOptionPath("saves_client_path", saves_client.getEmittedBin());
     pipeline_options.addOptionPath("policy_client_path", policy_client.getEmittedBin());
     pipeline_options.addOptionPath("job_client_path", job_client.getEmittedBin());
+    pipeline_options.addOptionPath("frame_client_path", frame_client.getEmittedBin());
     // M30 Step 5 measures a stream's margin against the gallery's decodes (`music.md` §6.2).
     pipeline_options.addOptionPath("gallery_dir", b.path("samples/sandbox3d/content/models"));
     // M41 Step 4 pins the bytes the shipped environments prefilter to (`environment.md` §7.2).
@@ -1907,10 +1910,10 @@ pub fn build(b: *std.Build) void {
     const public3d_proof = b.addTest(.{ .root_module = public3d_mod, .filters = &.{ "M25 v6 C99", "M25 v6 hostile native", "M25 v6 seeded" } });
     b.step("abi-public3d-proof", "Run M25 native conformance, hostile init and three 10,000-call sweeps").dependOn(&b.addRunArtifact(public3d_proof).step);
     // v10's behaviour tests on their own (also in `zig build test`), for M48's steps.
-    const abi_v10_mod = b.createModule(.{ .root_source_file = b.path("engine/tests/abi_policy.zig"), .target = target, .optimize = optimize });
+    const abi_v10_mod = b.createModule(.{ .root_source_file = b.path("engine/tests/abi_v10.zig"), .target = target, .optimize = optimize });
     for ([_][]const u8{ "core", "data", "platform", "rhi", "asset", "author", "render3d", "render2d", "ui", "app", "abi", "scene", "physics3d", "mod" }) |name| abi_v10_mod.addImport(name, modules.get(name).?);
     abi_v10_mod.addImport("mod_pipeline_options", pipeline_options.createModule());
-    const abi_v10_tests = b.addTest(.{ .root_module = abi_v10_mod, .filters = &.{"abi_policy"} });
+    const abi_v10_tests = b.addTest(.{ .root_module = abi_v10_mod, .filters = &.{ "abi_policy", "abi_frame" } });
     b.step("abi-v10-test", "Run FoundryApi_v10's behaviour tests").dependOn(&b.addRunArtifact(abi_v10_tests).step);
 
     // Real native windows on this machine's own window system (`vulkan.md` §4, M13 Step 2).

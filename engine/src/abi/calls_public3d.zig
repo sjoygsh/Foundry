@@ -235,6 +235,7 @@ pub fn Of(comptime H: type) type {
             return .ok;
         }
         pub fn worldTransformSet(entity: types.Entity, value: ?*const d3.Transform) callconv(.c) Result {
+            if (H.inFrame()) return .refused;
             const supplied = value orelse return .invalid_argument;
             const h = H.current() orelse return .unavailable;
             const w = h.world orelse return .unavailable;
@@ -261,6 +262,7 @@ pub fn Of(comptime H: type) type {
             return .ok;
         }
         pub fn worldParentSet(entity: types.Entity, parent: types.Entity, mode: i32) callconv(.c) Result {
+            if (H.inFrame()) return .refused;
             const h = H.current() orelse return .unavailable;
             const w = h.world orelse return .unavailable;
             if (!scene.hierarchy.enabled(w)) return .unavailable;
@@ -339,6 +341,7 @@ pub fn Of(comptime H: type) type {
             return .ok;
         }
         pub fn physics3dBodyCreate(self: types.Mod, desc: ?*const d3.Body3DDesc, out: ?*d3.Body3D) callconv(.c) Result {
+            if (H.inFrame()) return .refused;
             const v = desc orelse return .invalid_argument;
             const dst = out orelse return .invalid_argument;
             const h = H.current() orelse return .unavailable;
@@ -362,6 +365,7 @@ pub fn Of(comptime H: type) type {
             return .ok;
         }
         pub fn physics3dBodyDestroy(body: d3.Body3D) callconv(.c) Result {
+            if (H.inFrame()) return .refused;
             const h = H.current() orelse return .unavailable;
             const w = h.collision3d orelse return .unavailable;
             const gpa = h.collision3d_allocator orelse return .unavailable;
@@ -375,6 +379,7 @@ pub fn Of(comptime H: type) type {
             return .ok;
         }
         pub fn physics3dBodySetPose(body: d3.Body3D, value: ?*const d3.Pose3D) callconv(.c) Result {
+            if (H.inFrame()) return .refused;
             const supplied = value orelse return .invalid_argument;
             const h = H.current() orelse return .unavailable;
             const w = h.collision3d orelse return .unavailable;
@@ -386,6 +391,7 @@ pub fn Of(comptime H: type) type {
             return .ok;
         }
         pub fn physics3dBodySetFilter(body: d3.Body3D, layer: u32, mask: u32) callconv(.c) Result {
+            if (H.inFrame()) return .refused;
             const h = H.current() orelse return .unavailable;
             const w = h.collision3d orelse return .unavailable;
             const status = bodyOwner(h, body);
@@ -406,6 +412,7 @@ pub fn Of(comptime H: type) type {
             return .ok;
         }
         pub fn physics3dCharacterCreate(self: types.Mod, config: ?*const d3.CharacterConfig, feet: d3.Vec3, user: u64, out: ?*d3.Character) callconv(.c) Result {
+            if (H.inFrame()) return .refused;
             const supplied = config orelse return .invalid_argument;
             const dst = out orelse return .invalid_argument;
             const h = H.current() orelse return .unavailable;
@@ -424,6 +431,7 @@ pub fn Of(comptime H: type) type {
             return .ok;
         }
         pub fn physics3dCharacterDestroy(character: d3.Character) callconv(.c) Result {
+            if (H.inFrame()) return .refused;
             const h = H.current() orelse return .unavailable;
             const w = h.collision3d orelse return .unavailable;
             const gpa = h.collision3d_allocator orelse return .unavailable;
@@ -437,6 +445,7 @@ pub fn Of(comptime H: type) type {
             return .ok;
         }
         pub fn physics3dCharacterMove(character: d3.Character, displacement: d3.Vec3, out: ?*d3.CharacterMove) callconv(.c) Result {
+            if (H.inFrame()) return .refused;
             const dst = out orelse return .invalid_argument;
             const h = H.current() orelse return .unavailable;
             const w = h.collision3d orelse return .unavailable;
@@ -465,6 +474,7 @@ pub fn Of(comptime H: type) type {
             return .ok;
         }
         pub fn physics3dCharacterSetFeet(character: d3.Character, feet: d3.Vec3) callconv(.c) Result {
+            if (H.inFrame()) return .refused;
             const h = H.current() orelse return .unavailable;
             const w = h.collision3d orelse return .unavailable;
             const gpa = h.collision3d_allocator orelse return .unavailable;

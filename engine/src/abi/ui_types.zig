@@ -49,6 +49,9 @@ pub const State = struct {
 
     ids: [max_id_depth]Id = @splat(.{}),
     depth: u32 = 0,
+    /// Ids below this are the boundary's own, and no pop reaches them: a frame callback's
+    /// package seed (`frame.zig`).
+    id_floor: u32 = 0,
     containers: [max_container_depth]Container = @splat(.{}),
     container_depth: u32 = 0,
     disabled_depth: u32 = 0,
@@ -56,6 +59,7 @@ pub const State = struct {
     pub fn reset(self: *State) void {
         self.ids = @splat(.{});
         self.depth = 0;
+        self.id_floor = 0;
         self.containers = @splat(.{});
         self.container_depth = 0;
         self.disabled_depth = 0;

@@ -25,7 +25,7 @@ const gpa = testing.allocator;
 
 /// The selected device, as `abi_render_pipeline.zig` explains.
 const Engine = app.EngineOf(platform.null_backend.Platform, rhi.Device);
-const Host = abi.HostOf(Engine);
+pub const Host = abi.HostOf(Engine);
 const Table = abi.TableOf(Host);
 
 /// The table exactly as a native mod receives it.
@@ -568,7 +568,7 @@ const base_style: ui.Style = .{
 
 /// An engine loading one package from disk, so a content reload is a real one; a renderer
 /// with the texture loader; and a host lending both, with a UI context, to the table.
-const Themes = struct {
+pub const Themes = struct {
     tmp: testing.TmpDir,
     dir: []u8,
     os: *platform.Os,
@@ -577,7 +577,7 @@ const Themes = struct {
     context: ui.Context,
     host: Host = .{},
 
-    fn init() !*Themes {
+    pub fn init() !*Themes {
         const self = try gpa.create(Themes);
         errdefer gpa.destroy(self);
         self.tmp = testing.tmpDir(.{});
@@ -616,7 +616,7 @@ const Themes = struct {
         return self;
     }
 
-    fn deinit(self: *Themes) void {
+    pub fn deinit(self: *Themes) void {
         self.host.unbind();
         self.context.deinit();
         _ = self.engine.assets.unregisterLoader(gpa, asset.schemas.texture.id);

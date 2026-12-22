@@ -197,6 +197,7 @@ pub fn LoaderOf(comptime H: type) type {
                 }
                 // Whether or not it had a callback, or remembered: the host's own come back.
                 self.host.endHoldsOf(item.self);
+                if (self.host.frameCallback(item.self)) |callback| callback.* = .{};
                 self.host.work.releaseOwner(self.host, item.self);
                 item.shutdown = null;
             }

@@ -59,6 +59,9 @@ pub const TestEngine = struct {
     /// Names in the order they were opened, so a test can see what the profiler was told.
     scope_names: std.ArrayList([]const u8) = .empty,
 
+    has_pointer: bool = true,
+    pointer_captured: bool = false,
+
     gpa: Allocator,
 
     pub fn init(gpa: Allocator) !Self {
@@ -182,6 +185,12 @@ pub const TestEngine = struct {
     pub fn nextFrame(self: *Self) void {
         self.frame_index += 1;
         self.arena.reset();
+    }
+
+    /// As `app.Engine`'s: refused where there is no window to hold a pointer in.
+    pub fn setPointerCapture(self: *Self, captured: bool) platform.PointerCaptureError!void {
+        if (!self.has_pointer) return error.Unsupported;
+        self.pointer_captured = captured;
     }
 
     pub fn beginScope(self: *Self, name: []const u8) Scope {

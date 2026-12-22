@@ -8400,7 +8400,49 @@ typedef struct FoundryAssetStatus {
     FoundryAsset asset;
 } FoundryAssetStatus;
 
-/* v9 unchanged followed by 12 calls; version=10, size=sizeof(FoundryApi_v10). */
+/* == A mod's turn in the frame (v10) ==================================================== */
+
+/*
+ * What a frame callback is given (public-api-v10.md §4.3; ADR-0107), 32 bytes, for the length of
+ * the call. The host sets `size`.
+ */
+typedef struct FoundryFrame {
+    uint32_t size;
+    /* Seconds since the last frame. For motion on the screen, never for simulation. */
+    float delta;
+    /* How far this frame is between the last tick and the next, 0 to 1. */
+    float alpha;
+    uint32_t reserved;
+    /* The frame, in the logical points v1's drawing calls use. */
+    FoundryRenderVec2 extent;
+    uint64_t index;
+} FoundryFrame;
+
+/*
+ * Called once a frame, after the game's own 2D and before its overlays, mods in load order. The
+ * renderer's frame and the UI's are already open.
+ *
+ * **Draw here, and decide nothing.** Sprites, text, UI, and your own instances, lights and sounds
+ * are all yours to change. Calls that change entities, components, bodies or characters answer
+ * FOUNDRY_ERR_REFUSED: remember what the player chose, and act on it in a system.
+ *
+ * **Close what you open.** Panels, rows, scrolls, ids, disabled scopes and profiler scopes left
+ * open are closed for you; three frames in a row of it turns the callback off. `ui_begin`, `ui_end`
+ * and theme changes are the host's here, and refused. Your widget ids are your own: another mod's
+ * "ok" button is a different one. A render view you select lasts until you return.
+ */
+typedef void (*FoundryFrameFn)(void *ctx, const FoundryFrame *frame);
+
+/* 24 bytes. */
+typedef struct FoundryFrameCallbackDesc {
+    uint32_t size;
+    uint32_t reserved;
+    /* Handed back to `run`. Yours, and alive until you unregister or stop. */
+    void *ctx;
+    FoundryFrameFn run;
+} FoundryFrameCallbackDesc;
+
+/* v9 unchanged followed by 16 calls; version=10, size=sizeof(FoundryApi_v10). */
 typedef struct FoundryApi_v10 {
     /* Always 10, and `sizeof(FoundryApi_v10)` as the host built it. Both are redundant with
      * `get_api`, and both are here for the case the query cannot reach: a crash dump on a
@@ -9386,6 +9428,26 @@ typedef struct FoundryApi_v10 {
     FoundryResult (*asset_acquire_poll)(FoundryAssetRequest request, FoundryAssetStatus *out);
     /* Ends the request. An asset it handed over stays yours; one it did not is let go. */
     FoundryResult (*asset_acquire_release)(FoundryAssetRequest request);
+
+    /* -- A turn in the frame, the camera and the pointer (v10) ------------------------- */
+
+    /* One callback a mod; registering again replaces it. FOUNDRY_ERR_UNAVAILABLE on a host that
+     * never calls one. FOUNDRY_ERR_REFUSED once it was turned off for leaving things open. */
+    FoundryResult (*frame_callback_register)(FoundryMod self, const FoundryFrameCallbackDesc *desc);
+    /* FOUNDRY_ERR_NOT_FOUND when there is none. */
+    FoundryResult (*frame_callback_unregister)(FoundryMod self);
+
+    /* Places the camera, from the next frame until the hold ends. Needs the camera hold
+     * (FOUNDRY_GRANT_CAMERA), and FOUNDRY_ERR_REFUSED without it. `width` and `height` are
+     * ignored: the size of the frame is the game's. FOUNDRY_ERR_INVALID_ARGUMENT for a position
+     * that is not finite, a rotation that is not a unit quaternion, a field of view outside 0 to
+     * pi, or a near plane not between 0 and the far one. */
+    FoundryResult (*render3d_camera_set)(FoundryMod self, const FoundryCamera3D *camera);
+    /* Hides the pointer and holds it in the window, or lets it go. Needs the pointer hold
+     * (FOUNDRY_GRANT_POINTER), and FOUNDRY_ERR_REFUSED without it. FOUNDRY_ERR_UNSUPPORTED where
+     * the window system cannot: a normal answer. The player leaving the window releases the
+     * pointer and not the hold, so read `input_mouse` for what is true and ask again. */
+    FoundryResult (*pointer_capture_set)(FoundryMod self, FoundryBool on);
 } FoundryApi_v10;
 
 

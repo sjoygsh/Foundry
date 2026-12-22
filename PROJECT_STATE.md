@@ -1,7 +1,16 @@
 # Foundry Project State
 
 **Last updated:** 2026-12-22
-**Current handoff: M48 Step 2 of 15 is complete ([`public-api-v10.md`](docs/design/public-api-v10.md), accepted 2026-12-22 with ADR-0105 to ADR-0109). Stop before Step 3**, which is the frame callback, the camera and the pointer; none of them exists yet. M47 is complete (tag `m47`). M46 and everything before it are pushed; M47's nine commits, its tag, M48's design and its first two steps are not. The PC holds no Foundry checkout. The owner dropped M45's headphone unplug check on 2026-12-22, so nothing waits for hardware.
+**Current handoff: M48 Step 3 of 15 is complete ([`public-api-v10.md`](docs/design/public-api-v10.md), accepted 2026-12-22 with ADR-0105 to ADR-0109). Stop before Step 4**, which is runtime geometry for mods; none of it is published yet. M47 is complete (tag `m47`). M46 and everything before it are pushed; M47's nine commits, its tag, M48's design and its first three steps are not. The PC holds no Foundry checkout. The owner dropped M45's headphone unplug check on 2026-12-22, so nothing waits for hardware.
+
+**M48 Step 3, the frame callback, the camera and the pointer (2026-12-22):**
+- **Four calls,** 309 in all: `frame_callback_register`, `frame_callback_unregister`, `render3d_camera_set` and `pointer_capture_set`.
+- **A host sets `Host.calls_frames` and calls `Host.frame(view)`** with its 2D frame and its UI open. Mods run in load order, each with its own ids, containers and scopes; what one leaves open is closed for it, and three frames in a row turns it off.
+- **Thirty calls that change the simulation answer `REFUSED` there.** A new `world_` or `physics` call that nobody has classed as a change or a read does not compile.
+- **`Host.heldCamera()`** is the holder's camera once placed. Ending a hold drops the camera or lets the pointer go, however it ends.
+- **No sample calls either yet.** sandbox3d never has its UI and its 2D open together; Step 13 must bring them together for `tinker`.
+- **Twenty guards** were broken. One was missed at first, and its test was fixed to catch it.
+- **Bar (Mac):** `zig build test` 3,606/3,616 (ten skips), and null 3,588/3,598. These also pass: `zig fmt`, all four `check` variants (Metal included), the four samples' thirty-frame runs, `fdt-check`, `zig build`, and the three v10 fixtures as C99 and C++17 on three targets.
 
 **M48 Step 2, jobs and asynchronous acquisition (2026-12-22):**
 - **Six calls,** 305 in all: `job_start`, `job_poll`, `job_release`, and `asset_acquire_start`, `_poll` and `_release`. A result is for presentation, or for a tick chosen as the work starts; a system sees it on exactly that tick.

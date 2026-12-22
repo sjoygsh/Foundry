@@ -41,6 +41,7 @@ pub fn Of(comptime H: type) type {
         // -- Component types -----------------------------------------------------------
 
         pub fn worldRegisterComponent(self: Mod, desc: ?*const ComponentDesc, out: ?*ComponentType) callconv(.c) Result {
+            if (H.inFrame()) return .refused;
             const supplied = desc orelse return .invalid_argument;
             const destination = out orelse return .invalid_argument;
             const h = H.current() orelse return .unavailable;
@@ -156,6 +157,7 @@ pub fn Of(comptime H: type) type {
         // -- Entities ------------------------------------------------------------------
 
         pub fn worldCreateEntity(out: ?*Entity) callconv(.c) Result {
+            if (H.inFrame()) return .refused;
             const destination = out orelse return .invalid_argument;
             const h = H.current() orelse return .unavailable;
             const world = h.world orelse return .unavailable;
@@ -166,6 +168,7 @@ pub fn Of(comptime H: type) type {
         }
 
         pub fn worldDestroyEntity(entity: Entity) callconv(.c) Result {
+            if (H.inFrame()) return .refused;
             const world = boundWorld() orelse return .unavailable;
             if (!world.destroy(entity.unwrap(scene.Entity))) return .invalid_handle;
             return .ok;
@@ -212,6 +215,7 @@ pub fn Of(comptime H: type) type {
             initial: ?[*]const u8,
             initial_size: u32,
         ) callconv(.c) Result {
+            if (H.inFrame()) return .refused;
             const world = boundWorld() orelse return .unavailable;
             const component = t.unwrap(scene.ComponentType);
             const info = world.componentInfo(component) orelse return .invalid_handle;
@@ -229,6 +233,7 @@ pub fn Of(comptime H: type) type {
         }
 
         pub fn worldRemoveComponent(entity: Entity, t: ComponentType) callconv(.c) Result {
+            if (H.inFrame()) return .refused;
             const world = boundWorld() orelse return .unavailable;
             const component = t.unwrap(scene.ComponentType);
             _ = world.componentInfo(component) orelse return .invalid_handle;
@@ -251,6 +256,7 @@ pub fn Of(comptime H: type) type {
         // -- Systems and queries -------------------------------------------------------
 
         pub fn worldRegisterSystem(self: Mod, desc: ?*const SystemDesc) callconv(.c) Result {
+            if (H.inFrame()) return .refused;
             const supplied = desc orelse return .invalid_argument;
             const h = H.current() orelse return .unavailable;
             const world = h.world orelse return .unavailable;
@@ -313,6 +319,7 @@ pub fn Of(comptime H: type) type {
         // -- Content-backed components -------------------------------------------------
 
         pub fn worldSpawn(template: ContentId, out: ?*Entity) callconv(.c) Result {
+            if (H.inFrame()) return .refused;
             const destination = out orelse return .invalid_argument;
             const h = H.current() orelse return .unavailable;
             const world = h.world orelse return .unavailable;
@@ -325,6 +332,7 @@ pub fn Of(comptime H: type) type {
         }
 
         pub fn worldSpawnScene(scene_id: ContentId, out: ?*u32) callconv(.c) Result {
+            if (H.inFrame()) return .refused;
             const destination = out orelse return .invalid_argument;
             const h = H.current() orelse return .unavailable;
             const world = h.world orelse return .unavailable;
@@ -366,6 +374,7 @@ pub fn Of(comptime H: type) type {
             out: ?*?*anyopaque,
             size: ?*u32,
         ) callconv(.c) Result {
+            if (H.inFrame()) return .refused;
             const destination = out orelse return .invalid_argument;
             const extent = size orelse return .invalid_argument;
             const h = H.current() orelse return .unavailable;

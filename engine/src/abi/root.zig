@@ -246,6 +246,8 @@ pub const api_version_8 = types.api_version_8;
 pub const api_version_9 = types.api_version_9;
 pub const api_version_10 = types.api_version_10;
 pub const work_types = @import("work_types.zig");
+pub const frame_types = @import("frame_types.zig");
+pub const Frame = frame_types.Frame;
 pub const init_symbol = types.init_symbol;
 pub const shutdown_symbol = types.shutdown_symbol;
 
@@ -272,5 +274,6 @@ test {
     _ = render_types;
     _ = ui_types;
     _ = @import("work_tests.zig");
+    _ = @import("frame_tests.zig");
     _ = @import("sweep.zig");
 }

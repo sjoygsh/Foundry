@@ -24,8 +24,10 @@ const save_calls = @import("calls_save.zig");
 const save_types = @import("save_types.zig");
 const policy_calls = @import("calls_policy.zig");
 const work_calls = @import("calls_work.zig");
+const frame_calls = @import("calls_frame.zig");
 const policy_types = @import("policy_types.zig");
 const work_types = @import("work_types.zig");
+const frame_types = @import("frame_types.zig");
 const mod_calls = @import("calls_mods.zig");
 const net_calls = @import("calls_net.zig");
 const net_types = @import("net_types.zig");
@@ -750,6 +752,10 @@ const Api_v10_tail = extern struct {
     asset_acquire_start: *const fn (Mod, ContentId, u32, ?*work_types.AssetRequest) callconv(.c) Result,
     asset_acquire_poll: *const fn (work_types.AssetRequest, ?*work_types.AssetStatus) callconv(.c) Result,
     asset_acquire_release: *const fn (work_types.AssetRequest) callconv(.c) Result,
+    frame_callback_register: *const fn (Mod, ?*const frame_types.FrameCallbackDesc) callconv(.c) Result,
+    frame_callback_unregister: *const fn (Mod) callconv(.c) Result,
+    render3d_camera_set: *const fn (Mod, ?*const d3.Camera3D) callconv(.c) Result,
+    pointer_capture_set: *const fn (Mod, Bool) callconv(.c) Result,
 };
 const api_v9_fields = @typeInfo(Api_v9).@"struct".fields;
 const api_v10_tail_fields = @typeInfo(Api_v10_tail).@"struct".fields;
@@ -793,6 +799,7 @@ pub fn TableOf(comptime H: type) type {
     const saves = save_calls.Of(H);
     const policy = policy_calls.Of(H);
     const work = work_calls.Of(H);
+    const frames = frame_calls.Of(H);
 
     return struct {
         pub const v1: Api_v1 = .{
@@ -1159,6 +1166,10 @@ pub fn TableOf(comptime H: type) type {
             .asset_acquire_start = work.assetAcquireStart,
             .asset_acquire_poll = work.assetAcquirePoll,
             .asset_acquire_release = work.assetAcquireRelease,
+            .frame_callback_register = frames.frameCallbackRegister,
+            .frame_callback_unregister = frames.frameCallbackUnregister,
+            .render3d_camera_set = frames.render3dCameraSet,
+            .pointer_capture_set = frames.pointerCaptureSet,
         });
 
         pub fn getApi(version: u32) callconv(.c) ?*const anyopaque {

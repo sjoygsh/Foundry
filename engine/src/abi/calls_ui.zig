@@ -243,6 +243,7 @@ pub fn Of(comptime H: type) type {
         /// image table, so changing either halfway through a list would make its earlier
         /// commands ambiguous.
         pub fn uiThemePush(handle: types.Theme) callconv(.c) Result {
+            if (H.inFrame()) return .refused;
             const h = H.current() orelse return .unavailable;
             const ctx = h.ui_context orelse return .unavailable;
             if (handle.isNone()) return .invalid_handle;
@@ -262,6 +263,7 @@ pub fn Of(comptime H: type) type {
         }
 
         pub fn uiThemePop() callconv(.c) Result {
+            if (H.inFrame()) return .refused;
             const h = H.current() orelse return .unavailable;
             const ctx = h.ui_context orelse return .unavailable;
             if (ctx.in_frame or h.ui_theme_depth == 0) return .refused;
@@ -288,6 +290,7 @@ pub fn Of(comptime H: type) type {
         /// only frame argument a mod supplies because the host owns platform input and keeps
         /// the platform-shaped snapshot out of the public ABI.
         pub fn uiBegin(viewport: ?*const Rect) callconv(.c) Result {
+            if (H.inFrame()) return .refused;
             const view = viewport orelse return .invalid_argument;
             const h = H.current() orelse return .unavailable;
             const ctx = h.ui_context orelse return .unavailable;
@@ -306,6 +309,7 @@ pub fn Of(comptime H: type) type {
         /// Ends the mod's UI description. An unbalanced id, region or clip stack refuses the
         /// frame after finalising the context; the host must not walk that draw list.
         pub fn uiEnd() callconv(.c) Result {
+            if (H.inFrame()) return .refused;
             const h = H.current() orelse return .unavailable;
             const ctx = h.ui_context orelse return .unavailable;
             if (!ctx.in_frame) return .refused;
@@ -343,7 +347,7 @@ pub fn Of(comptime H: type) type {
 
         pub fn uiPopId() callconv(.c) Result {
             const active = frame() orelse return frameFailure();
-            if (active.host.ui_state.depth == 0) return .refused;
+            if (active.host.ui_state.depth == active.host.ui_state.id_floor) return .refused;
             active.host.ui_state.depth -= 1;
             active.host.ui_state.ids[active.host.ui_state.depth] = .{};
             return .ok;
@@ -714,6 +718,7 @@ pub fn Of(comptime H: type) type {
         }
 
         pub fn uiStyleSet(value: ?*const Style) callconv(.c) Result {
+            if (H.inFrame()) return .refused;
             const source = value orelse return .invalid_argument;
             const ctx = context() orelse return if (H.current() == null) .unavailable else .unavailable;
             if (ctx.in_frame) return .refused;

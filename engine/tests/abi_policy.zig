@@ -359,3 +359,43 @@ test "a C mod's jobs run on the real pool, reach their tick, and end before its 
     try t.expectEqual(@as(u32, 1), report[3]);
     try t.expectEqual(@as(u64, 0), f.host.used(item.self, .jobs));
 }
+
+test "the camera's holder places it, badly placed is refused, and the host's comes back" {
+    const f = try Fixture.init();
+    defer f.deinit();
+    var view: d3.Camera3D = .{ .position = .{ .x = 1, .y = 2, .z = 3 }, .rotation = q, .fov_y = 1, .near = 0.1, .far = 100, .width = 0, .height = 0 };
+    const As = struct {
+        fn set(fx: *Fixture, who: abi.Mod, camera_in: ?*const d3.Camera3D) R {
+            const scope = fx.host.enterCaller(who);
+            defer scope.restore();
+            return api.render3d_camera_set(who, camera_in);
+        }
+    };
+    try t.expectEqual(R.refused, As.set(f, f.a, &view));
+    try t.expectEqual(R.ok, f.acquire(f.a, camera));
+    // Held, and not yet placed: the host's own still draws.
+    try t.expect(f.host.heldCamera() == null);
+    try t.expectEqual(R.refused, As.set(f, f.b, &view));
+    try t.expectEqual(R.invalid_argument, As.set(f, f.a, null));
+    try t.expectEqual(R.ok, As.set(f, f.a, &view));
+
+    const nan = std.math.nan(f32);
+    var bad = [_]d3.Camera3D{view} ** 6;
+    bad[0].position.y = nan;
+    bad[1].rotation.w = 2;
+    bad[2].fov_y = nan;
+    bad[3].fov_y = 4;
+    bad[4].near = 0;
+    bad[5].far = 0.05;
+    for (&bad) |*b| try t.expectEqual(R.invalid_argument, As.set(f, f.a, b));
+    // A refused camera leaves the last good one.
+    const held = f.host.heldCamera().?;
+    try t.expectEqual(@as(f32, 2), held.position.y);
+    try t.expectEqual(@as(f32, 100), held.far);
+
+    try t.expectEqual(R.ok, f.release(f.a, camera));
+    try t.expect(f.host.heldCamera() == null);
+    // The next holder does not inherit it.
+    try t.expectEqual(R.ok, f.acquire(f.b, camera));
+    try t.expect(f.host.heldCamera() == null);
+}

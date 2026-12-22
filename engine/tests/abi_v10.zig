@@ -1,0 +1,6 @@
+//! `zig build abi-v10-test`: v10's behaviour tests alone. All of them are in `root.zig` too.
+
+test {
+    _ = @import("abi_policy.zig");
+    _ = @import("abi_frame.zig");
+}

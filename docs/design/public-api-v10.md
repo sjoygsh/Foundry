@@ -1,6 +1,6 @@
 # Design: M48 — Public API v10: what M27–M47 built, by grant and within limits
 
-**Status:** Accepted 2026-12-22 as written (§17). Steps 1 and 2 are done; Step 3 is next.
+**Status:** Accepted 2026-12-22 as written (§17). Steps 1 to 3 are done; Step 4 is next.
 **Date:** 2026-12-22
 **Baseline:** `d8a6078`, tag `m47` (not pushed). M0–M47 are complete.
 **Decisions:**
@@ -702,5 +702,46 @@ its tick, was missed, because the test had no tick between the finish and the du
 catches it.
 
 **Also:** merging a save into a live world was listed under both M60 and M103. The owner chose M60.
+
+**Bar:** in `PROJECT_STATE.md`.
+
+## Resolution — Step 3: the frame callback, the camera and the pointer (2026-12-22)
+
+**Four calls,** 309 in all: `frame_callback_register`, `frame_callback_unregister`, `render3d_camera_set`
+and `pointer_capture_set`. The turn itself is `abi/frame.zig`, the calls `calls_frame.zig`. A host sets
+`Host.calls_frames` and calls `Host.frame(view)` with its `render2d` frame and its UI open. Without the flag,
+registering answers `UNAVAILABLE`.
+
+**What the design had not settled, or had wrong:**
+- **`FoundryFrame` starts with `size`,** as §12 asks of every v10 struct, so §4.3's sketch changed: the frame's
+  size is `extent`, and the struct is 32 bytes. Registering takes a `FoundryFrameCallbackDesc`.
+- **A mod gets boundary state of its own,** not a mark in the host's: a fresh id stack, container stack and
+  scope count. So it cannot close what the host or another mod opened, and what it leaves open is known
+  exactly. Its package's seed is an id that `ui_pop_id` cannot reach.
+- **Every simulation call is refused by name.** Thirty `world_`, `physics` and storage-registration calls check
+  for it first. `world_component_bytes` is one, because it hands out writable memory. `frame_tests.zig` lists every
+  `world_` and `physics` call as a change or a read, and **a new one in neither list does not compile.**
+- **Theme and style changes are refused too,** with `ui_begin` and `ui_end`. The UI is already open, and a draw
+  list has one theme.
+- **A selected 2D view is put back,** and does not count as left open: the table has no call to put it back.
+- **Turned off is for the mod's life.** Registering again answers `REFUSED`. Only three frames in a row count.
+- **Load order is issue order.** Identities are issued in load order and their generations rise, so the order
+  does not depend on which slots they landed in, nor on who registered first.
+- **`render3d_camera_set` ignores `width` and `height`:** the frame's size is the game's. `Host.heldCamera()` is
+  null until the holder places it, so taking the hold alone does not move the view.
+- **However a hold ends, its effect ends with it:** released, refused, shut down or unbound, the camera is
+  dropped and the pointer let go. A capture the game made itself is left alone.
+
+**Not wired into a sample yet.** No sample calls `Host.frame` or reads `heldCamera()`. sandbox3d describes its UI
+before its steps and records its 2D while drawing, so the two are never open together. Step 13 does this for
+`tinker`, and must bring them together. Until then a mod in sandbox3d is told `UNAVAILABLE`.
+
+**Tests:** `abi/frame_tests.zig` has the rules, over a test engine. `engine/tests/abi_frame.zig` is the exit: over
+a real engine, renderer and UI, `fixtures/frame_client.c` draws a line of text and a button, is clicked once,
+and is refused a spawn every frame. The camera's test is in `abi_policy.zig`.
+
+**Guards:** twenty were broken. Eighteen were caught at once. One mutation did not compile and was rewritten,
+then caught. One was missed, a callback closing the host's own profiler scope, because the test's host had
+none open. It has now, and catches it.
 
 **Bar:** in `PROJECT_STATE.md`.

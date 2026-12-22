@@ -47,6 +47,7 @@ pub fn Of(comptime H: type) type {
             converter_count: u32,
             out: ?*ComponentType,
         ) callconv(.c) Result {
+            if (H.inFrame()) return .refused;
             const supplied = desc orelse return .invalid_argument;
             const destination = out orelse return .invalid_argument;
             const h = H.current() orelse return .unavailable;
@@ -139,12 +140,14 @@ pub fn Of(comptime H: type) type {
         }
 
         pub fn worldComponentSetBool(self: Mod, entity: Entity, t: ComponentType, field: u32, value: Bool) callconv(.c) Result {
+            if (H.inFrame()) return .refused;
             const at = writeField(self, entity, t, field, .bool) catch |err| return refusal(err);
             at[0] = @intFromBool(value != 0);
             return .ok;
         }
 
         pub fn worldComponentSetI64(self: Mod, entity: Entity, t: ComponentType, field: u32, value: i64) callconv(.c) Result {
+            if (H.inFrame()) return .refused;
             const kind = fieldTypeOf(t, field);
             const at = writeField(self, entity, t, field, .signed) catch |err| return refusal(err);
             switch (kind orelse return .internal) {
@@ -156,6 +159,7 @@ pub fn Of(comptime H: type) type {
         }
 
         pub fn worldComponentSetU64(self: Mod, entity: Entity, t: ComponentType, field: u32, value: u64) callconv(.c) Result {
+            if (H.inFrame()) return .refused;
             const kind = fieldTypeOf(t, field);
             const at = writeField(self, entity, t, field, .unsigned) catch |err| return refusal(err);
             switch (kind orelse return .internal) {
@@ -167,6 +171,7 @@ pub fn Of(comptime H: type) type {
         }
 
         pub fn worldComponentSetF64(self: Mod, entity: Entity, t: ComponentType, field: u32, value: f64) callconv(.c) Result {
+            if (H.inFrame()) return .refused;
             if (!std.math.isFinite(value)) return .invalid_argument;
             const kind = fieldTypeOf(t, field);
             const at = writeField(self, entity, t, field, .float) catch |err| return refusal(err);
@@ -183,6 +188,7 @@ pub fn Of(comptime H: type) type {
         }
 
         pub fn worldComponentSetId(self: Mod, entity: Entity, t: ComponentType, field: u32, value: ContentId) callconv(.c) Result {
+            if (H.inFrame()) return .refused;
             const at = writeField(self, entity, t, field, .id) catch |err| return refusal(err);
             std.mem.writeInt(u64, at[0..8], value.hash, .little);
             return .ok;
@@ -212,6 +218,7 @@ pub fn Of(comptime H: type) type {
             converters: ?[*]const Converter,
             converter_count: u32,
         ) callconv(.c) Result {
+            if (H.inFrame()) return .refused;
             const h = H.current() orelse return .unavailable;
             const world = h.world orelse return .unavailable;
             if (self.isNone()) return .invalid_argument;
@@ -249,6 +256,7 @@ pub fn Of(comptime H: type) type {
             converters: ?[*]const Converter,
             converter_count: u32,
         ) callconv(.c) Result {
+            if (H.inFrame()) return .refused;
             const h = H.current() orelse return .unavailable;
             const storages = h.storages orelse return .unavailable;
             const world = h.world orelse return .unavailable;

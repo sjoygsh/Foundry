@@ -44,6 +44,8 @@ const public3d = @import("public3d_types.zig");
 const author_types = @import("author_types.zig");
 const policy_mod = @import("policy.zig");
 const work_mod = @import("work.zig");
+const frame_mod = @import("frame.zig");
+const frame_types = @import("frame_types.zig");
 const render_calls = @import("calls_render.zig");
 const types = @import("types.zig");
 const ui_types = @import("ui_types.zig");
@@ -318,6 +320,13 @@ pub fn HostWithMixer(comptime E: type, comptime M: type) type {
         tasks: ?core.Tasks = null,
         tasks_allocator: ?Allocator = null,
         work: work_mod.Work = .{},
+        /// Set by a host that calls `frame` every frame. Without it registering a frame callback
+        /// answers `unavailable`, so a mod learns that it will never be drawn (ADR-0107).
+        calls_frames: bool = false,
+        /// The camera the holder last set, which `heldCamera` hands the host.
+        held_camera: ?render3d.Camera = null,
+        /// The holder has the pointer captured, for `endHold` to release.
+        pointer_captured: bool = false,
         /// What a mod may learn about this program (ADR-0108), from `Engine.hostInfo`. Absent,
         /// `host_info` answers `unavailable`.
         info: ?app.HostInfo = null,
@@ -399,7 +408,7 @@ pub fn HostWithMixer(comptime E: type, comptime M: type) type {
         pub fn openNested(
             self: *Self,
             content_generation: u64,
-            frame: ?u64,
+            at_frame: ?u64,
             fields: data.fpk.Fields,
             schema: data.Schema,
         ) types.Record {
@@ -410,7 +419,7 @@ pub fn HostWithMixer(comptime E: type, comptime M: type) type {
             view.generation +%= 1;
             if (view.generation == 0) view.generation = 1;
             view.content_generation = content_generation;
-            view.frame = frame;
+            view.frame = at_frame;
             view.fields = fields;
             view.schema = schema;
 
@@ -432,7 +441,7 @@ pub fn HostWithMixer(comptime E: type, comptime M: type) type {
             self: *Self,
             handle: types.Record,
             content_generation: u64,
-            frame: u64,
+            at_frame: u64,
         ) ?*const NestedView {
             const unpacked = handle.unwrap(core.Handle(NestedView));
             if (unpacked.index & nested_flag == 0) return null;
@@ -444,7 +453,7 @@ pub fn HostWithMixer(comptime E: type, comptime M: type) type {
             if (view.generation == 0 or view.generation != unpacked.generation) return null;
             if (view.content_generation != content_generation) return null;
             if (view.frame) |opened| {
-                if (opened != frame) return null;
+                if (opened != at_frame) return null;
             }
             return view;
         }
@@ -494,7 +503,7 @@ pub fn HostWithMixer(comptime E: type, comptime M: type) type {
             inner: scene.Query = undefined,
         };
 
-        const ModSlot = struct {
+        pub const ModSlot = struct {
             active: bool = false,
             generation: u32 = 0,
             id: core.ContentId = .none,
@@ -503,6 +512,9 @@ pub fn HostWithMixer(comptime E: type, comptime M: type) type {
             policy: policy_mod.Policy = .{},
             /// Times a tick had to wait for work this mod asked for too soon.
             waits: u64 = 0,
+            frame: frame_mod.Callback = .{},
+            /// `mod.frame:<name>`, kept because a profiler may borrow a scope's name.
+            scope_buffer: [frame_mod.scope_prefix.len + data.id.max_bytes]u8 = @splat(0),
         };
 
         pub const ThemeSlot = struct {
@@ -631,6 +643,9 @@ pub fn HostWithMixer(comptime E: type, comptime M: type) type {
                 @memcpy(slot.name_buffer[0..name.len], name);
                 slot.name_len = name.len;
                 slot.waits = 0;
+                slot.frame = .{};
+                slot.scope_buffer[0..frame_mod.scope_prefix.len].* = frame_mod.scope_prefix.*;
+                @memcpy(slot.scope_buffer[frame_mod.scope_prefix.len..][0..name.len], name);
                 slot.policy = if (self.policy) |source| source.of(source.ctx, id) else .{};
                 return .wrap(core.Handle(ModSlot){ .index = index, .generation = slot.generation });
             }
@@ -731,6 +746,45 @@ pub fn HostWithMixer(comptime E: type, comptime M: type) type {
         /// learns when its next call that needed it answers `refused`.
         pub fn endHold(self: *Self, grant: mod.Grant) void {
             self.holds.set(grant, null);
+            switch (grant) {
+                .camera => self.held_camera = null,
+                .pointer => if (self.pointer_captured) {
+                    self.pointer_captured = false;
+                    // The window went, or never could: either way nothing holds the pointer.
+                    if (self.engine) |engine| engine.setPointerCapture(false) catch {};
+                },
+                else => {},
+            }
+        }
+
+        /// The camera to draw the next frame with, when a mod holds it and has placed it. Null
+        /// is the host's own.
+        pub fn heldCamera(self: *const Self) ?render3d.Camera {
+            return self.held_camera;
+        }
+
+        /// Calls every registered frame callback, in load order. **Between the host's own 2D and
+        /// its overlays, with its `render2d` frame and its UI both open;** whichever is not, the
+        /// calls that need it are refused. Once a frame, and never inside a step.
+        pub fn frame(self: *Self, view: frame_types.Frame) void {
+            var given = view;
+            given.size = @sizeOf(frame_types.Frame);
+            frame_mod.Of(Self).run(self, given);
+        }
+
+        /// Whether a frame callback is running here: what makes a call that changes the
+        /// simulation answer `refused`. A job has no table at all, wherever it runs.
+        pub fn inFrame() bool {
+            return frame_mod.inFrame() and !work_mod.inJob();
+        }
+
+        pub fn frameCallback(self: *Self, who: types.Mod) ?*frame_mod.Callback {
+            return &@constCast(self.modSlot(who) orelse return null).frame;
+        }
+
+        pub fn modHandle(self: *const Self, slot: *const ModSlot) types.Mod {
+            const index: u32 = @intCast(slot - &self.mods[0]);
+            return .wrap(core.Handle(ModSlot){ .index = index, .generation = slot.generation });
         }
 
         /// Ends every hold `who` has: after a refused init, and after a shutdown.
@@ -738,9 +792,6 @@ pub fn HostWithMixer(comptime E: type, comptime M: type) type {
             for (std.enums.values(mod.Grant)) |grant| if (self.hasHold(who, grant)) self.endHold(grant);
         }
 
-        /// Neutralizes everything a library registered before refusing initialization.
-        /// World registrations cannot be removed, so their stable host slots stay reserved
-        /// but lose every foreign pointer. Counters can be unregistered outright.
         /// Begins a tick: work due on it is finished and becomes visible. The host calls this
         /// before each fixed step, and never otherwise.
         pub fn pump(self: *Self) void {
@@ -764,6 +815,9 @@ pub fn HostWithMixer(comptime E: type, comptime M: type) type {
             return if (self.modSlot(who)) |slot| slot.waits else self.work.client_waits;
         }
 
+        /// Neutralizes everything a library registered before refusing initialization.
+        /// World registrations cannot be removed, so their stable host slots stay reserved
+        /// but lose every foreign pointer. Counters can be unregistered outright.
         pub fn refuseMod(self: *Self, handle: types.Mod) void {
             const mod_slot = @constCast(self.modSlot(handle) orelse return);
             self.endHoldsOf(handle);
@@ -841,7 +895,7 @@ pub fn HostWithMixer(comptime E: type, comptime M: type) type {
             self.mods_generation = 1;
             self.releaseMods();
             self.mod_next = 0;
-            self.holds = .initFill(null);
+            for (std.enums.values(mod.Grant)) |grant| self.endHold(grant);
             if (bound == self) bound = null;
         }
 
