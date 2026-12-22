@@ -23,6 +23,7 @@ const author_types = @import("author_types.zig");
 const input_types = @import("input_types.zig");
 const save_types = @import("save_types.zig");
 const policy_types = @import("policy_types.zig");
+const work_types = @import("work_types.zig");
 const mod = @import("mod");
 const platform = @import("platform");
 const input = @import("input");
@@ -564,6 +565,22 @@ test "the v10 policy and host values are the shapes and numbers the header state
         .{ "RENDERER_VULKAN", policy_types.renderer_vulkan },
     }) |d| {
         const line = try std.fmt.bufPrint(&buf, "#define FOUNDRY_{s} {d}u\n", .{ d[0], d[1] });
+        try testing.expect(std.mem.indexOf(u8, header, line) != null);
+    }
+}
+
+test "the v10 job and request values are the shapes and numbers the header states" {
+    inline for (.{ .{ work_types.JobDesc, 40, "output_size", 32 }, .{ work_types.JobStatus, 32, "output", 16 }, .{ work_types.AssetStatus, 24, "asset", 16 } }) |s| {
+        try testing.expectEqual(@as(usize, s[1]), @sizeOf(s[0]));
+        try testing.expectEqual(@as(usize, s[3]), @offsetOf(s[0], s[2]));
+    }
+    var buf: [64]u8 = undefined;
+    for ([_]struct { []const u8, u32 }{
+        .{ "PENDING", work_types.pending },
+        .{ "SUCCEEDED", work_types.succeeded },
+        .{ "FAILED", work_types.failed },
+    }) |d| {
+        const line = try std.fmt.bufPrint(&buf, "#define FOUNDRY_WORK_{s} {d}u\n", .{ d[0], d[1] });
         try testing.expect(std.mem.indexOf(u8, header, line) != null);
     }
 }

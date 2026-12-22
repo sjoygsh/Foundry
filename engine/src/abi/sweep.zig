@@ -60,6 +60,7 @@ const table_v7 = api.TableOf(Host).v7;
 const table_v8 = api.TableOf(Host).v8;
 const table_v9 = api.TableOf(Host).v9;
 const table_v10 = api.TableOf(Host).v10;
+const work_types = @import("work_types.zig");
 
 const testing = std.testing;
 
@@ -225,6 +226,54 @@ test "an absent subsystem answers unavailable, not not_found and not a crash" {
                 };
             }
         }
+    }
+}
+
+/// A job that makes every call in the table, and counts what did not refuse it.
+const Trespass = struct {
+    var answered: u32 = 0;
+    var made: u32 = 0;
+
+    fn run(_: ?*const anyopaque, _: u64, _: ?*anyopaque, _: u64) callconv(.c) i32 {
+        @setEvalBranchQuota(64 * @typeInfo(Api_v10).@"struct".fields.len);
+        inline for (@typeInfo(Api_v10).@"struct".fields) |field| {
+            // The one call with no result to refuse with: it names a code and reads nothing.
+            if (comptime isCall(field.type) and !std.mem.eql(u8, field.name, "result_name")) {
+                made += 1;
+                if (callWith(table_v10, field, wellFormed) != .unavailable) {
+                    std.debug.print("{s} answered a job\n", .{field.name});
+                    answered += 1;
+                }
+            }
+        }
+        return 0;
+    }
+};
+
+test "no call of any version works inside a job, on a pool thread or on this one" {
+    var engine: TestEngine = try .init(testing.allocator);
+    defer engine.deinit();
+    engine.settle();
+    const pool = try engine.os.startBackground(testing.allocator, .{ .count = 1 });
+    defer pool.deinit();
+
+    var host: Host = .{ .engine = &engine, .tasks_allocator = testing.allocator };
+    host.bind();
+    defer host.unbind();
+    // v1 to v9's calls are these same functions: the test below holds each table to that.
+    for ([_]core.Tasks{ pool.tasks(), core.tasks.immediate }) |tasks| {
+        host.tasks = tasks;
+        Trespass.made = 0;
+        var job: work_types.Job = .none;
+        try testing.expectEqual(Result.ok, table_v10.job_start(.none, &.{ .run = Trespass.run }, &job));
+        tasks.wait();
+        var status: work_types.JobStatus = .{};
+        try testing.expectEqual(Result.ok, table_v10.job_poll(job, &status));
+        try testing.expectEqual(work_types.succeeded, status.state);
+        try testing.expectEqual(@as(u32, 304), Trespass.made);
+        try testing.expectEqual(@as(u32, 0), Trespass.answered);
+        // And this thread has its table back.
+        try testing.expectEqual(Result.ok, table_v10.job_release(job));
     }
 }
 
@@ -397,12 +446,12 @@ test "get_api hands out v1 to v10 side by side and refuses unknown versions" {
             try testing.expectEqual(@offsetOf(Api_v9, field.name), @offsetOf(Api_v10, field.name));
         }
     }
-    // 299 entries so far (`public-api-v10.md` §12): v9's 293 and the six policy and host calls.
+    // 305 entries so far (`public-api-v10.md` §12): v9's 293, and Steps 1 and 2's twelve.
     var calls_v10: usize = 0;
     inline for (@typeInfo(Api_v10).@"struct".fields) |field| {
         if (comptime isCall(field.type)) calls_v10 += 1;
     }
-    try testing.expectEqual(@as(usize, 299), calls_v10);
+    try testing.expectEqual(@as(usize, 305), calls_v10);
 
     // Refused legibly rather than by crashing, which is the whole reason the entry point
     // takes a query function instead of the table.

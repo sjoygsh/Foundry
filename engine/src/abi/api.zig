@@ -23,7 +23,9 @@ const input_types = @import("input_types.zig");
 const save_calls = @import("calls_save.zig");
 const save_types = @import("save_types.zig");
 const policy_calls = @import("calls_policy.zig");
+const work_calls = @import("calls_work.zig");
 const policy_types = @import("policy_types.zig");
+const work_types = @import("work_types.zig");
 const mod_calls = @import("calls_mods.zig");
 const net_calls = @import("calls_net.zig");
 const net_types = @import("net_types.zig");
@@ -742,6 +744,12 @@ const Api_v10_tail = extern struct {
     mod_hold_release: *const fn (Mod, u32) callconv(.c) Result,
     host_info: *const fn (?*policy_types.HostInfo) callconv(.c) Result,
     render3d_stats: *const fn (?*policy_types.Render3DStats) callconv(.c) Result,
+    job_start: *const fn (Mod, ?*const work_types.JobDesc, ?*work_types.Job) callconv(.c) Result,
+    job_poll: *const fn (work_types.Job, ?*work_types.JobStatus) callconv(.c) Result,
+    job_release: *const fn (work_types.Job) callconv(.c) Result,
+    asset_acquire_start: *const fn (Mod, ContentId, u32, ?*work_types.AssetRequest) callconv(.c) Result,
+    asset_acquire_poll: *const fn (work_types.AssetRequest, ?*work_types.AssetStatus) callconv(.c) Result,
+    asset_acquire_release: *const fn (work_types.AssetRequest) callconv(.c) Result,
 };
 const api_v9_fields = @typeInfo(Api_v9).@"struct".fields;
 const api_v10_tail_fields = @typeInfo(Api_v10_tail).@"struct".fields;
@@ -784,6 +792,7 @@ pub fn TableOf(comptime H: type) type {
     const inputs = input_calls.Of(H);
     const saves = save_calls.Of(H);
     const policy = policy_calls.Of(H);
+    const work = work_calls.Of(H);
 
     return struct {
         pub const v1: Api_v1 = .{
@@ -1144,6 +1153,12 @@ pub fn TableOf(comptime H: type) type {
             .mod_hold_release = policy.modHoldRelease,
             .host_info = policy.hostInfo,
             .render3d_stats = policy.render3dStats,
+            .job_start = work.jobStart,
+            .job_poll = work.jobPoll,
+            .job_release = work.jobRelease,
+            .asset_acquire_start = work.assetAcquireStart,
+            .asset_acquire_poll = work.assetAcquirePoll,
+            .asset_acquire_release = work.assetAcquireRelease,
         });
 
         pub fn getApi(version: u32) callconv(.c) ?*const anyopaque {

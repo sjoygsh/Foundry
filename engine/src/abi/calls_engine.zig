@@ -27,6 +27,7 @@ const app = @import("app");
 
 const host_mod = @import("host.zig");
 const types = @import("types.zig");
+const work = @import("work.zig");
 
 const ContentId = types.ContentId;
 const Cursor = types.Cursor;
@@ -76,6 +77,8 @@ pub fn Of(comptime H: type) type {
             // costs a mod nothing it wanted.
             if (text.len == 0) return .invalid_argument;
 
+            // The one check `Host.current` does not make for it: a job has no table (ADR-0106).
+            if (work.inJob()) return .unavailable;
             const name = if (H.current()) |h| h.modName(self) else null;
             switch (severity) {
                 .err => if (name) |n| mod_log.err("[{s}] {s}", .{ n, text }) else mod_log.err("{s}", .{text}),
@@ -132,6 +135,7 @@ pub fn Of(comptime H: type) type {
         /// form: a string this refuses is one the content compiler would have refused too,
         /// which is the only useful definition of "valid" here.
         pub fn idFromString(text: Str, out: ?*ContentId) callconv(.c) Result {
+            if (work.inJob()) return .unavailable;
             const dst = out orelse return .invalid_argument;
             const bytes = text.utf8() orelse return .invalid_argument;
             const id = data.contentId(bytes) catch return .invalid_argument;

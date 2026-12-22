@@ -4429,7 +4429,31 @@ FOUNDRY_AGREE(offsetof(FoundryApi_v10, mod_hold_acquire) == sizeof(FoundryApi_v9
 FOUNDRY_AGREE(offsetof(FoundryApi_v10, mod_hold_release) == sizeof(FoundryApi_v9) + 3 * sizeof(void (*)(void)));
 FOUNDRY_AGREE(offsetof(FoundryApi_v10, host_info) == sizeof(FoundryApi_v9) + 4 * sizeof(void (*)(void)));
 FOUNDRY_AGREE(offsetof(FoundryApi_v10, render3d_stats) == sizeof(FoundryApi_v9) + 5 * sizeof(void (*)(void)));
-FOUNDRY_AGREE(sizeof(FoundryApi_v10) == sizeof(FoundryApi_v9) + 6 * sizeof(void (*)(void)));
+FOUNDRY_AGREE(offsetof(FoundryApi_v10, job_start) == sizeof(FoundryApi_v9) + 6 * sizeof(void (*)(void)));
+FOUNDRY_AGREE(offsetof(FoundryApi_v10, job_poll) == sizeof(FoundryApi_v9) + 7 * sizeof(void (*)(void)));
+FOUNDRY_AGREE(offsetof(FoundryApi_v10, job_release) == sizeof(FoundryApi_v9) + 8 * sizeof(void (*)(void)));
+FOUNDRY_AGREE(offsetof(FoundryApi_v10, asset_acquire_start) == sizeof(FoundryApi_v9) + 9 * sizeof(void (*)(void)));
+FOUNDRY_AGREE(offsetof(FoundryApi_v10, asset_acquire_poll) == sizeof(FoundryApi_v9) + 10 * sizeof(void (*)(void)));
+FOUNDRY_AGREE(offsetof(FoundryApi_v10, asset_acquire_release) == sizeof(FoundryApi_v9) + 11 * sizeof(void (*)(void)));
+FOUNDRY_AGREE(sizeof(FoundryApi_v10) == sizeof(FoundryApi_v9) + 12 * sizeof(void (*)(void)));
+FOUNDRY_AGREE(sizeof(FoundryJobDesc) == 40);
+FOUNDRY_AGREE(offsetof(FoundryJobDesc, size) == 0);
+FOUNDRY_AGREE(offsetof(FoundryJobDesc, after_ticks) == 4);
+FOUNDRY_AGREE(offsetof(FoundryJobDesc, run) == 8);
+FOUNDRY_AGREE(offsetof(FoundryJobDesc, input) == 16);
+FOUNDRY_AGREE(offsetof(FoundryJobDesc, input_size) == 24);
+FOUNDRY_AGREE(offsetof(FoundryJobDesc, output_size) == 32);
+FOUNDRY_AGREE(sizeof(FoundryJobStatus) == 32);
+FOUNDRY_AGREE(offsetof(FoundryJobStatus, size) == 0);
+FOUNDRY_AGREE(offsetof(FoundryJobStatus, state) == 4);
+FOUNDRY_AGREE(offsetof(FoundryJobStatus, result) == 8);
+FOUNDRY_AGREE(offsetof(FoundryJobStatus, output) == 16);
+FOUNDRY_AGREE(offsetof(FoundryJobStatus, output_size) == 24);
+FOUNDRY_AGREE(sizeof(FoundryAssetStatus) == 24);
+FOUNDRY_AGREE(offsetof(FoundryAssetStatus, size) == 0);
+FOUNDRY_AGREE(offsetof(FoundryAssetStatus, state) == 4);
+FOUNDRY_AGREE(offsetof(FoundryAssetStatus, result) == 8);
+FOUNDRY_AGREE(offsetof(FoundryAssetStatus, asset) == 16);
 FOUNDRY_AGREE(sizeof(FoundryLimit) == 16);
 FOUNDRY_AGREE(offsetof(FoundryLimit, limit) == 0);
 FOUNDRY_AGREE(offsetof(FoundryLimit, used) == 8);
@@ -4478,6 +4502,6 @@ FOUNDRY_AGREE(offsetof(FoundryRender3DStats, particles) == 36);
 FOUNDRY_AGREE(offsetof(FoundryRender3DStats, particles_dropped) == 40);
 uint64_t foundry_agreement_api_v10_size(void) { return sizeof(FoundryApi_v10); }
 uint64_t foundry_agreement_api_v10_offset(uint64_t i) {
-    static const uint64_t offsets[] = { offsetof(FoundryApi_v10, mod_granted), offsetof(FoundryApi_v10, mod_limits), offsetof(FoundryApi_v10, mod_hold_acquire), offsetof(FoundryApi_v10, mod_hold_release), offsetof(FoundryApi_v10, host_info), offsetof(FoundryApi_v10, render3d_stats) };
-    return i < 6 ? offsets[i] : UINT64_MAX;
+    static const uint64_t offsets[] = { offsetof(FoundryApi_v10, mod_granted), offsetof(FoundryApi_v10, mod_limits), offsetof(FoundryApi_v10, mod_hold_acquire), offsetof(FoundryApi_v10, mod_hold_release), offsetof(FoundryApi_v10, host_info), offsetof(FoundryApi_v10, render3d_stats), offsetof(FoundryApi_v10, job_start), offsetof(FoundryApi_v10, job_poll), offsetof(FoundryApi_v10, job_release), offsetof(FoundryApi_v10, asset_acquire_start), offsetof(FoundryApi_v10, asset_acquire_poll), offsetof(FoundryApi_v10, asset_acquire_release) };
+    return i < 12 ? offsets[i] : UINT64_MAX;
 }

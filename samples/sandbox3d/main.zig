@@ -1483,6 +1483,8 @@ const Sample = struct {
         }
         // The game translates `app`'s step into `scene`'s tick: the number and the fixed
         // delta, and nothing a system could read a device through.
+        // What a mod's job promised this tick is ready before its systems run (ADR-0106).
+        if (self.native) |native| native.host.pump();
         self.orrery.step(.{ .tick = s.tick, .delta = s.delta });
         if (self.pacer.entity != null) {
             // The tour proves the pose replays to the bit, so it has no camera to look at.

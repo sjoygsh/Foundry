@@ -83,7 +83,8 @@ four gaps, and each is a line of this row.
 - the answers to "settings migrations" and "whether `f64` stays".
 
 **Not in, each with its owner (rule 17):**
-- **Merging a save into a live world** (`entity-storage.md` §13, question 5): M103, Prefabs,
+- **Merging a save into a live world** (`entity-storage.md` §13, question 5): M60, Streaming, since
+  2026-12-22, when the owner moved it there. As written: M103, Prefabs,
   which instantiates nested scenes into a populated world. That is the same remap.
 - **Applying a save's package set as a profile,** "load with this save's mods": M50, which
   brings the mod screen and profiles to a 3D sample. M47 reports the difference, and a profile is
@@ -499,7 +500,7 @@ Then:
 
 ## 14. What stays open, deliberately
 
-- **Merging a save into a live world:** M103 (§1).
+- **Merging a save into a live world:** M60 (§1).
 - **A save's package set applied as a profile, and a save screen:** M50.
 - **Cloud saves:** M147.
 - **Variable-size fields in a layout component:** not planned (§5). A component holds what a
@@ -525,7 +526,7 @@ Then:
 | 11 | Settings migrations are recorded as answered by M14 | §9 |
 | 12 | `f64` stays a field type | §9 |
 | 13 | M47 publishes `FoundryApi_v9` (about fourteen calls, frozen at its close); M48 becomes v10 and M49 binds v6 to v10, correcting ADR-0090's numbering by its own precedent | §10 |
-| 14 | Merging into a live world is M103's; a save's set as a profile and save screens are M50's; cloud saves are M147's | §1, §14 |
+| 14 | Merging into a live world is M60's (M103's as accepted; moved 2026-12-22); a save's set as a profile and save screens are M50's; cloud saves are M147's | §1, §14 |
 | 15 | The runnable result is sandbox3d's orbiter and the 2D sandbox's encounter, on Metal and Windows/Vulkan, with a save portable between them | §1, §13 |
 
 Nothing blocks Step 1 once these are accepted.

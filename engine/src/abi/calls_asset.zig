@@ -153,7 +153,7 @@ pub fn Of(comptime H: type) type {
 /// each one is a different fix: `not_found` is a content id nothing declares, `unsupported`
 /// is a package this build cannot read, and `unavailable` is a loader the host never
 /// registered — which for a mod usually means the subsystem it wanted is not in this game.
-fn acquireFailure(err: asset.AcquireError) Result {
+pub fn acquireFailure(err: asset.AcquireError) Result {
     return switch (err) {
         error.AssetNotFound, error.SourceMissing => .not_found,
         error.WrongSchema, error.SourceRejected => .invalid_argument,

@@ -8331,7 +8331,76 @@ typedef struct FoundryRender3DStats {
     uint32_t reserved;
 } FoundryRender3DStats;
 
-/* v9 unchanged followed by 6 calls; version=10, size=sizeof(FoundryApi_v10). */
+/* == Work a mod collects later (v10) ===================================================== */
+
+/*
+ * A job, and an asset asked for without waiting (public-api-v10.md §4; ADR-0106).
+ *
+ * **Say when you need the result as you start it,** in `after_ticks`:
+ *   0  for something the player sees or hears. It is there as soon as it is done, and polling it
+ *      from a system is FOUNDRY_ERR_REFUSED, because when that is differs between machines.
+ *   N  for the simulation. It stays pending until the start of the Nth tick from now, even if it
+ *      finished long before. If it has not finished by then, the game waits for it. Ask far
+ *      enough ahead: the player feels the wait, and the log names your mod.
+ *
+ * What is in flight ends with the program, and a save does not hold it. After a load, start again
+ * what your restored state still needs.
+ */
+typedef struct FoundryJob { uint64_t bits; } FoundryJob;
+typedef struct FoundryAssetRequest { uint64_t bits; } FoundryAssetRequest;
+
+/*
+ * The work itself. It runs once, usually on another thread, with these two buffers and nothing
+ * else. Both are aligned to 16 bytes, NULL when empty, and yours alone until it returns; `output`
+ * starts as zeros. Return FOUNDRY_OK, or the error `job_poll` should answer.
+ *
+ * **No table call works in here,** of any version: each answers FOUNDRY_ERR_UNAVAILABLE, except
+ * `result_name`, which only names a code. Leave your mod's own globals alone too, unless nothing
+ * else touches them. The same input must give the same output. It cannot be stopped, so it must
+ * return.
+ */
+typedef FoundryResult (*FoundryJobFn)(const void *input, uint64_t input_size, void *output, uint64_t output_size);
+
+/* 40 bytes. */
+typedef struct FoundryJobDesc {
+    uint32_t size;
+    uint32_t after_ticks;
+    FoundryJobFn run;
+    /* Copied before job_start returns. NULL only when `input_size` is 0. */
+    const void *input;
+    uint64_t input_size;
+    uint64_t output_size;
+} FoundryJobDesc;
+
+#define FOUNDRY_WORK_PENDING 0u
+#define FOUNDRY_WORK_SUCCEEDED 1u
+#define FOUNDRY_WORK_FAILED 2u
+
+/* 32 bytes. */
+typedef struct FoundryJobStatus {
+    uint32_t size;
+    /* FOUNDRY_WORK_*. */
+    uint32_t state;
+    /* When it failed, what the job returned; FOUNDRY_ERR_INTERNAL if that was no result code. */
+    FoundryResult result;
+    uint32_t reserved;
+    /* When it succeeded, what it wrote, borrowed until job_release. */
+    const void *output;
+    uint64_t output_size;
+} FoundryJobStatus;
+
+/* 24 bytes. */
+typedef struct FoundryAssetStatus {
+    uint32_t size;
+    /* FOUNDRY_WORK_*. */
+    uint32_t state;
+    /* When it failed, what asset_acquire would have answered. */
+    FoundryResult result;
+    uint32_t reserved;
+    FoundryAsset asset;
+} FoundryAssetStatus;
+
+/* v9 unchanged followed by 12 calls; version=10, size=sizeof(FoundryApi_v10). */
 typedef struct FoundryApi_v10 {
     /* Always 10, and `sizeof(FoundryApi_v10)` as the host built it. Both are redundant with
      * `get_api`, and both are here for the case the query cannot reach: a crash dump on a
@@ -9292,6 +9361,31 @@ typedef struct FoundryApi_v10 {
     FoundryResult (*host_info)(FoundryHostInfo *out);
     /* The last frame's 3D counts. FOUNDRY_ERR_UNAVAILABLE on a host that draws no 3D. */
     FoundryResult (*render3d_stats)(FoundryRender3DStats *out);
+
+    /* -- Work collected later (v10) ---------------------------------------------------- */
+
+    /* Starts a job. FOUNDRY_ERR_LIMIT when this mod has too many in flight, or too many bytes
+     * in them. A job counts from here until it is released, and one released before its tick
+     * counts until that tick. */
+    FoundryResult (*job_start)(FoundryMod self, const FoundryJobDesc *desc, FoundryJob *out);
+    /* How it is going. FOUNDRY_OK is this call's answer; the job's is in `out`.
+     * FOUNDRY_ERR_REFUSED for another mod's job, and for one with `after_ticks` 0 from a
+     * system. */
+    FoundryResult (*job_poll)(FoundryJob job, FoundryJobStatus *out);
+    /* Frees the job and its output. One that has not finished is abandoned: it may still run,
+     * and nobody sees the result. */
+    FoundryResult (*job_release)(FoundryJob job);
+
+    /* asset_acquire, without holding up the caller. What needs no file is answered now, such as
+     * FOUNDRY_ERR_NOT_FOUND for an id nothing declares; the rest arrives in the status. Each
+     * request counts as a job until it is released. */
+    FoundryResult (*asset_acquire_start)(FoundryMod self, FoundryContentId id, uint32_t after_ticks, FoundryAssetRequest *out);
+    /* The first poll that answers FOUNDRY_WORK_SUCCEEDED hands over one reference, as
+     * asset_acquire would: give it back with asset_release. Polling again hands over no more.
+     * Refused as job_poll is. */
+    FoundryResult (*asset_acquire_poll)(FoundryAssetRequest request, FoundryAssetStatus *out);
+    /* Ends the request. An asset it handed over stays yours; one it did not is let go. */
+    FoundryResult (*asset_acquire_release)(FoundryAssetRequest request);
 } FoundryApi_v10;
 
 

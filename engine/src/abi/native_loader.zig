@@ -188,6 +188,8 @@ pub fn LoaderOf(comptime H: type) type {
             while (i > 0) {
                 i -= 1;
                 const item = &self.loaded.items[i];
+                // Its jobs run in its code, so they stop before that code tears itself down.
+                self.host.work.finishOwner(self.host, item.self);
                 if (item.shutdown) |callback| {
                     const scope = self.host.enterCaller(item.self);
                     defer scope.restore();
@@ -195,6 +197,7 @@ pub fn LoaderOf(comptime H: type) type {
                 }
                 // Whether or not it had a callback, or remembered: the host's own come back.
                 self.host.endHoldsOf(item.self);
+                self.host.work.releaseOwner(self.host, item.self);
                 item.shutdown = null;
             }
         }

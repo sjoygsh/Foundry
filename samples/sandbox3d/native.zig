@@ -69,7 +69,7 @@ pub const Native = struct {
         self.input = engine.inputSources();
         self.storages = .init(engine.gpa);
         self.report_arena = .init(engine.gpa);
-        self.host = .{ .engine = engine, .world = world, .render3d_content = content, .render3d_instances = &self.instances, .collision3d = collision, .collision3d_allocator = engine.gpa, .input = &self.input, .storages = &self.storages, .info = engine.hostInfo(.fromString("sandbox3d:content")) };
+        self.host = .{ .engine = engine, .world = world, .render3d_content = content, .render3d_instances = &self.instances, .collision3d = collision, .collision3d_allocator = engine.gpa, .input = &self.input, .storages = &self.storages, .tasks = engine.tasks(), .tasks_allocator = engine.gpa, .info = engine.hostInfo(.fromString("sandbox3d:content")) };
         self.host.bind();
         self.loader = .init(engine.gpa, &self.host);
     }

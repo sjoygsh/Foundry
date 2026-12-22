@@ -1,7 +1,16 @@
 # Foundry Project State
 
 **Last updated:** 2026-12-22
-**Current handoff: M48 Step 1 of 15 is complete ([`public-api-v10.md`](docs/design/public-api-v10.md), accepted 2026-12-22 with ADR-0105 to ADR-0109). Stop before Step 2**, which is background jobs for native mods and asynchronous acquisition; neither exists yet. M47 is complete (tag `m47`). M46 and everything before it are pushed; M47's nine commits, its tag, M48's design and this step are not. The PC holds no Foundry checkout. The owner dropped M45's headphone unplug check on 2026-12-22, so nothing waits for hardware.
+**Current handoff: M48 Step 2 of 15 is complete ([`public-api-v10.md`](docs/design/public-api-v10.md), accepted 2026-12-22 with ADR-0105 to ADR-0109). Stop before Step 3**, which is the frame callback, the camera and the pointer; none of them exists yet. M47 is complete (tag `m47`). M46 and everything before it are pushed; M47's nine commits, its tag, M48's design and its first two steps are not. The PC holds no Foundry checkout. The owner dropped M45's headphone unplug check on 2026-12-22, so nothing waits for hardware.
+
+**M48 Step 2, jobs and asynchronous acquisition (2026-12-22):**
+- **Six calls,** 305 in all: `job_start`, `job_poll`, `job_release`, and `asset_acquire_start`, `_poll` and `_release`. A result is for presentation, or for a tick chosen as the work starts; a system sees it on exactly that tick.
+- **A host lends `Host.tasks` and `tasks_allocator`, and calls `Host.pump()` before each fixed step.** sandbox3d does. `pump` counts its own calls, because a loaded save can move a tick number.
+- **No table call works inside a job,** of any version, except `result_name`.
+- **`core.Tasks.finish(done)`** is new: it waits for one task, or runs it if no thread has begun it.
+- **Merging a save into a live world is M60's alone;** the owner took it out of M103.
+- **Twelve guards** were broken. One was missed at first, and its test was fixed to catch it.
+- **Bar (Mac):** `zig build test` 3,596/3,606 (ten skips), and null 3,578/3,588. These also pass: `zig fmt`, all four `check` variants (Metal included), the four samples' thirty-frame runs, `fdt-check`, `zig build`, and `policy_client.c` and `job_client.c` as C99 and C++17 on three targets.
 
 **M48 Step 1, the policy and v10's skeleton (2026-12-22):**
 - **`FoundryApi_v10`** is v9 unchanged and six calls, 299 in all: `mod_granted`, `mod_limits`, `mod_hold_acquire`, `mod_hold_release`, `host_info` and `render3d_stats`. It is not frozen until the close.

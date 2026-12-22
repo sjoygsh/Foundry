@@ -8,10 +8,12 @@ const std = @import("std");
 const abi = @import("abi");
 const app = @import("app");
 const core = @import("core");
+const data = @import("data");
 const mod = @import("mod");
 const physics = @import("physics3d");
 const platform = @import("platform");
 const render = @import("render3d");
+const scene = @import("scene");
 const models = @import("model_content.zig");
 const options = @import("mod_pipeline_options");
 
@@ -314,4 +316,46 @@ test "a C mod reads its policy, holds the camera, and leaves nothing held when i
     loader.shutdown();
     try t.expect(f.host.holder(.camera) == null);
     try t.expectEqual(R.ok, f.acquire(f.b, camera));
+}
+
+test "a C mod's jobs run on the real pool, reach their tick, and end before its shutdown" {
+    const f = try Fixture.init();
+    defer f.deinit();
+    f.host.refuseMod(f.a);
+    const pool = try f.stack.os.startBackground(t.allocator, .{ .count = 1 });
+    defer pool.deinit();
+    f.host.tasks = pool.tasks();
+    f.host.tasks_allocator = t.allocator;
+    var schemas: data.Registry = .init(t.allocator, .default);
+    defer schemas.deinit(t.allocator);
+    var world: scene.World = .init(t.allocator, &schemas, .default);
+    defer world.deinit();
+    f.host.world = &world;
+
+    const name = try abi.libraryFileNameAlloc(t.allocator, "job_client");
+    defer t.allocator.free(name);
+    const relative = try std.fmt.allocPrint(t.allocator, "native/{s}", .{name});
+    defer t.allocator.free(relative);
+    const bytes = try f.stack.os.readFile(t.allocator, options.job_client_path, 64 << 20);
+    defer t.allocator.free(bytes);
+    try f.stack.writeUnder(f.stack.out, relative, bytes);
+
+    var loader = abi.NativeLoaderOf(abi.Host).init(t.allocator, &f.host);
+    defer loader.deinit();
+    try loader.load(&.{.{ .id = models.id("a:mod"), .name = "a:mod", .base_dir = f.stack.out, .file = "", .root = "native", .version = 1, .abi = .{ .min = 10, .max = 10 }, .native = "job_client" }}, &f.stack.diags);
+    try t.expectEqual(@as(usize, 1), loader.loaded.items.len);
+    const item = &loader.loaded.items[0];
+    try t.expect(f.host.modId(item.self) != null);
+    const report = item.library.symbol(*const [4]u32, "job_client_report").?;
+
+    for (0..3) |tick| {
+        f.host.pump();
+        world.update(.{ .tick = tick, .delta = .{ .ns = 16_666_667 } });
+    }
+    // The first tick after init, and 1² + … + 10².
+    try t.expectEqual([4]u32{ 3, 1, 385, 0 }, report.*);
+
+    loader.shutdown();
+    try t.expectEqual(@as(u32, 1), report[3]);
+    try t.expectEqual(@as(u64, 0), f.host.used(item.self, .jobs));
 }

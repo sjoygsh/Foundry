@@ -1,6 +1,6 @@
 # Design: M48 — Public API v10: what M27–M47 built, by grant and within limits
 
-**Status:** Accepted 2026-12-22 as written (§17). Step 1 is done; Step 2 is next.
+**Status:** Accepted 2026-12-22 as written (§17). Steps 1 and 2 are done; Step 3 is next.
 **Date:** 2026-12-22
 **Baseline:** `d8a6078`, tag `m47` (not pushed). M0–M47 are complete.
 **Decisions:**
@@ -207,7 +207,7 @@ system is `REFUSED`. A value N means a system sees it from the start of tick now
 even if it finished long before. If it is not done by then, `Host.pump` waits. The wait is counted per mod
 and logged with the mod's name.
 
-`Host.pump(tick)` is one new thing a host calls, before each fixed step. The bound host is process-wide, so
+`Host.pump()` is one new thing a host calls, before each fixed step (it takes no tick number: Step 2). The bound host is process-wide, so
 the pool thread sets a thread-local that makes `Host.current()` return null. Every call in every version
 then answers `UNAVAILABLE` from a job, through the check it already has.
 
@@ -656,5 +656,51 @@ frees. Nothing outside a test read them. They are copied now.
 one at a time and each was caught: the grant check, the single holder, holds ending on refusal and on
 shutdown, the asker, the client, release by the holder, dead bodies, counting by owner, the struct size,
 the limit's edge, and held grants only.
+
+**Bar:** in `PROJECT_STATE.md`.
+
+## Resolution — Step 2: jobs and asynchronous acquisition (2026-12-22)
+
+**Six calls,** 305 in all: `job_start`, `job_poll`, `job_release`, `asset_acquire_start`,
+`asset_acquire_poll` and `asset_acquire_release`. The state is `abi/work.zig`, the calls
+`calls_work.zig`. A host lends `Host.tasks` and `tasks_allocator` and calls `Host.pump` before each fixed
+step; sandbox3d does. Without them the job calls answer `UNAVAILABLE`.
+
+**What the design had not settled, or had wrong:**
+- **`pump` takes no tick number.** It counts its own calls. Loading a save moves a host's tick either way,
+  which would strand a job or make it due at once. "Now + N" is the Nth pump from now.
+- **`core.Tasks` gained `finish(done)`.** Its `wait` drains the whole pool, so a late job would have waited
+  for every queued asset decode too. `finish` waits for one task, and runs it on the caller if no thread
+  has begun it. All three executors have it.
+- **A full queue is not an error.** The job stays pending and is offered again at each pump and poll. At its
+  tick it runs on the main thread, and that counts as a wait.
+- **A released tick job keeps its slot and bytes until its tick.** Freed when its thread finished, thread
+  timing would decide whether a system's next `job_start` answers `LIMIT`. Presentation jobs share the same
+  limit and do free on arrival, so a mod near its limit can still see the difference.
+- **An asset request counts as a job** until it is released.
+- **The first successful poll hands over one asset reference;** later polls hand over none. The mod then
+  owes `asset_release` and `asset_acquire_release`.
+- **The output starts as zeros,** and both buffers are aligned to 16 bytes, so a byte a job forgot to write
+  reads the same everywhere.
+- **"Every call" is every call that returns a result.** `log_write` and `id_from_string` never asked for a
+  host, so they check for a job themselves. `result_name` returns a string and still works.
+- **Waits** are logged at 1, 2, 4, 8 and so on, by mod. `Host.waitsOf` has the count.
+- **At shutdown** a mod's running jobs finish before its callback, and all it has left is freed after. One
+  that never returns blocks there, as ADR-0106 accepts; the log names the mod first.
+
+**One leak of timing this does not close:** `asset_find` and `asset_next`, in v1, can show an asset that
+another request has only begun loading. A system that acts on them acts on timing. They are frozen, and
+have done this since M27.
+
+**Tests:** `abi/work_tests.zig` starts a job a tick and compares what a system sees on every tick, with
+work finishing at once, in order, in reverse, only when due, with no queue at all, and on two real threads.
+Asset requests run in the first orders, a missing file included. The sweep makes 304 calls from a pool
+thread. `fixtures/job_client.c` does it from C, with a job in flight at shutdown.
+
+**Guards:** twelve were broken. Eleven were caught at once. The twelfth, a released job keeping its slot to
+its tick, was missed, because the test had no tick between the finish and the due one. It has now, and
+catches it.
+
+**Also:** merging a save into a live world was listed under both M60 and M103. The owner chose M60.
 
 **Bar:** in `PROJECT_STATE.md`.

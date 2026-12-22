@@ -477,7 +477,7 @@ isn't: a merge would be a remap pass over a load, and the type table gives it wh
 > version 1 still reads. A load may also go over a world that has had entities
 > (`World.loadOver`): it validates the whole file, then destroys every entity and puts the save's
 > slots in place, keeping types and systems. That replaces the world's entities and is not a
-> merge, which stays §13's fifth question, owned by M103.
+> merge, which stays §13's fifth question, owned by M60 (moved from M103 on 2026-12-22).
 
 ---
 
@@ -579,7 +579,7 @@ Recorded rather than resolved, each with what would force it.
    *Forced by:* profiling showing sparse-set iteration is the bottleneck at the entity counts a
    real game needs.
 5. **Merging a save into a live world** (§9). *Forced by:* streaming, or an editor that loads a
-   fragment. *Owned by M103, Prefabs, since M47 closed (2026-12-22, [`saves.md`](saves.md) §1):
+   fragment. *Owned by M60, Streaming (the owner, 2026-12-22; M103 when M47 closed, [`saves.md`](saves.md) §1):
    instancing a nested scene into a populated world is the same remap.*
 6. **Whether a world holds its own `data.Registry` or borrows the engine's.** Borrowing is
    simpler and matches how `asset` takes a store; owning makes a world self-contained, which a

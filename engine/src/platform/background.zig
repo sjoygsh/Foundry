@@ -68,7 +68,7 @@ pub const Background = struct {
     mutex: Io.Mutex = .init,
     /// Workers wait here for a task, or to stop.
     work: Io.Condition = .init,
-    /// `wait` waits here for the queue to empty and every running task to finish.
+    /// `wait` and `finish` wait here; every finished task wakes them to look again.
     settled: Io.Condition = .init,
 
     // Guarded by `mutex`.
@@ -134,7 +134,7 @@ pub const Background = struct {
         return self.started;
     }
 
-    const vtable: Tasks.VTable = .{ .start = start, .wait = wait };
+    const vtable: Tasks.VTable = .{ .start = start, .wait = wait, .finish = finish };
 
     fn start(ptr: *anyopaque, task: Task, done: *Done) core.tasks.StartError!void {
         const self: *Background = @ptrCast(@alignCast(ptr));
@@ -164,6 +164,35 @@ pub const Background = struct {
         while (self.queued != 0 or self.running != 0) self.settled.waitUncancelable(self.io, &self.mutex);
     }
 
+    /// Takes the task out of the queue and runs it here, or, when a thread already has it,
+    /// waits for that thread.
+    fn finish(ptr: *anyopaque, done: *Done) void {
+        const self: *Background = @ptrCast(@alignCast(ptr));
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        const len: u32 = @intCast(self.ring.len);
+        for (0..self.queued) |i| {
+            const at = (self.head + @as(u32, @intCast(i))) % len;
+            if (self.ring[at].done != done) continue;
+            const entry = self.ring[at];
+            // Close the gap, so the others keep their order.
+            for (i + 1..self.queued) |j| {
+                const from = (self.head + @as(u32, @intCast(j))) % len;
+                self.ring[(from + len - 1) % len] = self.ring[from];
+            }
+            self.queued -= 1;
+            self.running += 1;
+            self.mutex.unlock(self.io);
+            entry.task.call(entry.task.context);
+            entry.done.set();
+            self.mutex.lockUncancelable(self.io);
+            self.running -= 1;
+            self.settled.broadcast(self.io);
+            return;
+        }
+        while (!done.isSet()) self.settled.waitUncancelable(self.io, &self.mutex);
+    }
+
     fn workerMain(self: *Background) void {
         self.mutex.lockUncancelable(self.io);
         defer self.mutex.unlock(self.io);
@@ -184,7 +213,7 @@ pub const Background = struct {
 
             self.mutex.lockUncancelable(self.io);
             self.running -= 1;
-            if (self.queued == 0 and self.running == 0) self.settled.broadcast(self.io);
+            self.settled.broadcast(self.io);
         }
     }
 };
@@ -236,6 +265,40 @@ test "every task runs exactly once across real threads, start after start" {
         }
         for (counts) |c| try testing.expectEqual(@as(u32, 50), c.hits.load(.monotonic));
     }
+}
+
+test "finish runs a queued task ahead of the queue, and waits for one a thread has" {
+    var pool: TestPool = undefined;
+    try pool.start(.{ .count = 1, .capacity = 4 });
+    defer pool.stop();
+    const Gate = struct {
+        entered: std.atomic.Value(bool) = .init(false),
+        open: std.atomic.Value(bool) = .init(false),
+        fn call(erased: *anyopaque) void {
+            const self: *@This() = @ptrCast(@alignCast(erased));
+            self.entered.store(true, .release);
+            while (!self.open.load(.acquire)) std.atomic.spinLoopHint();
+        }
+    };
+    var gate: Gate = .{};
+    defer gate.open.store(true, .release);
+    const t = pool.pool.tasks();
+    var gate_done: Done = .{};
+    try t.start(.{ .context = &gate, .call = Gate.call }, &gate_done);
+    while (!gate.entered.load(.acquire)) std.atomic.spinLoopHint();
+
+    // The only thread is held, so finishing the middle one has to happen here.
+    var counts: [3]Count = @splat(.{});
+    var done: [3]Done = @splat(.{});
+    for (&counts, &done) |*c, *d| try t.start(.{ .context = c, .call = Count.call }, d);
+    t.finish(&done[1]);
+    try testing.expect(done[1].isSet() and !done[0].isSet() and !done[2].isSet());
+
+    gate.open.store(true, .release);
+    t.finish(&gate_done);
+    try testing.expect(gate_done.isSet());
+    t.wait();
+    for (&counts) |*c| try testing.expectEqual(@as(u32, 1), c.hits.load(.monotonic));
 }
 
 test "a full queue refuses, and accepts again once a task is taken" {

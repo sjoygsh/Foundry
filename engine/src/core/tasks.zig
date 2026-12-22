@@ -76,6 +76,9 @@ pub const Tasks = struct {
         /// Returns when every task started through this executor has set its flag. For
         /// teardown and quiescing, never on a frame's path.
         wait: *const fn (ptr: *anyopaque) void,
+        /// Returns when the one task started with `done` has run. If no thread has begun it,
+        /// the caller runs it now, ahead of whatever is queued before it.
+        finish: *const fn (ptr: *anyopaque, done: *Done) void,
     };
 
     pub fn start(self: Tasks, task: Task, done: *Done) StartError!void {
@@ -85,6 +88,13 @@ pub const Tasks = struct {
     pub fn wait(self: Tasks) void {
         self.vtable.wait(self.ptr);
     }
+
+    /// For a result that is due now (`public-api-v10.md` §4.1): it waits for that task alone,
+    /// where `wait` would also wait for everybody else's. `done` must be one `start` accepted.
+    pub fn finish(self: Tasks, done: *Done) void {
+        if (done.isSet()) return;
+        self.vtable.finish(self.ptr, done);
+    }
 };
 
 /// Runs each task inside `start`, on the calling thread. The default everywhere a `Tasks` is
@@ -93,7 +103,7 @@ pub const Tasks = struct {
 /// Named `immediate` because `inline` is a Zig keyword (Step 1's Resolution).
 pub const immediate: Tasks = .{ .ptr = undefined, .vtable = &immediate_vtable };
 
-const immediate_vtable: Tasks.VTable = .{ .start = startImmediate, .wait = waitNothing };
+const immediate_vtable: Tasks.VTable = .{ .start = startImmediate, .wait = waitNothing, .finish = finishNothing };
 
 fn startImmediate(_: *anyopaque, task: Task, done: *Done) StartError!void {
     task.call(task.context);
@@ -101,6 +111,9 @@ fn startImmediate(_: *anyopaque, task: Task, done: *Done) StartError!void {
 }
 
 fn waitNothing(_: *anyopaque) void {}
+
+/// Unreachable in practice: `start` ran it, so `Tasks.finish` found the flag set.
+fn finishNothing(_: *anyopaque, _: *Done) void {}
 
 /// Holds started tasks until the test runs them. **For tests.**
 ///
@@ -154,7 +167,7 @@ pub const Manual = struct {
         while (self.pending() > 0) self.runNext();
     }
 
-    const manual_vtable: Tasks.VTable = .{ .start = startManual, .wait = waitManual };
+    const manual_vtable: Tasks.VTable = .{ .start = startManual, .wait = waitManual, .finish = finishManual };
 
     fn startManual(ptr: *anyopaque, task: Task, done: *Done) StartError!void {
         const self: *Manual = @ptrCast(@alignCast(ptr));
@@ -166,6 +179,14 @@ pub const Manual = struct {
     fn waitManual(ptr: *anyopaque) void {
         const self: *Manual = @ptrCast(@alignCast(ptr));
         self.runAll();
+    }
+
+    fn finishManual(ptr: *anyopaque, done: *Done) void {
+        const self: *Manual = @ptrCast(@alignCast(ptr));
+        for (self.held.items, 0..) |held, i| {
+            if (held.done == done) return self.runAt(@intCast(i));
+        }
+        assert.always(false, "finish was asked for a task this executor never started", .{});
     }
 };
 
@@ -471,6 +492,30 @@ const Probe = struct {
 fn pollOnce(graph: *Graph) Status {
     var budget: Budget = .unlimited;
     return graph.poll(&budget);
+}
+
+test "finish runs one held task and leaves the rest" {
+    var manual: Manual = try .init(testing.allocator, 3);
+    defer manual.deinit();
+    var log: std.ArrayList(u8) = try .initCapacity(testing.allocator, 3);
+    defer log.deinit(testing.allocator);
+    const Note = struct {
+        tag: u8,
+        log: *std.ArrayList(u8),
+        fn call(erased: *anyopaque) void {
+            const self: *@This() = @ptrCast(@alignCast(erased));
+            self.log.appendAssumeCapacity(self.tag);
+        }
+    };
+    var notes = [_]Note{ .{ .tag = 'a', .log = &log }, .{ .tag = 'b', .log = &log }, .{ .tag = 'c', .log = &log } };
+    var done: [3]Done = @splat(.{});
+    for (&notes, &done) |*n, *d| try manual.tasks().start(.{ .context = n, .call = Note.call }, d);
+    manual.tasks().finish(&done[1]);
+    try testing.expectEqualStrings("b", log.items);
+    try testing.expect(!done[0].isSet() and done[1].isSet() and !done[2].isSet());
+    manual.tasks().finish(&done[1]);
+    manual.runAll();
+    try testing.expectEqualStrings("bac", log.items);
 }
 
 test "a graph runs each node once, after its prerequisites, and in one poll under immediate" {

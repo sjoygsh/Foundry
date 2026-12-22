@@ -43,6 +43,7 @@ const public3d = @import("public3d_types.zig");
 
 const author_types = @import("author_types.zig");
 const policy_mod = @import("policy.zig");
+const work_mod = @import("work.zig");
 const render_calls = @import("calls_render.zig");
 const types = @import("types.zig");
 const ui_types = @import("ui_types.zig");
@@ -311,6 +312,12 @@ pub fn HostWithMixer(comptime E: type, comptime M: type) type {
         /// host itself, whose own camera, look, music and mix are then in force. Written only by
         /// `acquireHold` and `endHold`; a subsystem that honours a hold reads `holder`.
         holds: std.EnumArray(mod.Grant, ?types.Mod) = .initFill(null),
+        /// Where mods' jobs run (ADR-0106), usually `Engine.tasks`, and what holds their bytes on
+        /// the main thread. Both or neither: absent, the job calls answer `unavailable`. **A
+        /// host that lends them calls `pump` before every fixed step.**
+        tasks: ?core.Tasks = null,
+        tasks_allocator: ?Allocator = null,
+        work: work_mod.Work = .{},
         /// What a mod may learn about this program (ADR-0108), from `Engine.hostInfo`. Absent,
         /// `host_info` answers `unavailable`.
         info: ?app.HostInfo = null,
@@ -494,6 +501,8 @@ pub fn HostWithMixer(comptime E: type, comptime M: type) type {
             name_buffer: [data.id.max_bytes]u8 = @splat(0),
             name_len: usize = 0,
             policy: policy_mod.Policy = .{},
+            /// Times a tick had to wait for work this mod asked for too soon.
+            waits: u64 = 0,
         };
 
         pub const ThemeSlot = struct {
@@ -621,6 +630,7 @@ pub fn HostWithMixer(comptime E: type, comptime M: type) type {
                 slot.id = id;
                 @memcpy(slot.name_buffer[0..name.len], name);
                 slot.name_len = name.len;
+                slot.waits = 0;
                 slot.policy = if (self.policy) |source| source.of(source.ctx, id) else .{};
                 return .wrap(core.Handle(ModSlot){ .index = index, .generation = slot.generation });
             }
@@ -687,7 +697,9 @@ pub fn HostWithMixer(comptime E: type, comptime M: type) type {
                 },
                 .geometry_bytes, .meshes, .textures, .materials, .particles, .emitters => 0,
                 .nav_meshes, .crowds, .agents, .animated_instances => 0,
-                .voices, .screens, .jobs, .job_bytes => 0,
+                .voices, .screens => 0,
+                .jobs => self.work.used(who).count,
+                .job_bytes => self.work.used(who).bytes,
             };
         }
 
@@ -729,9 +741,33 @@ pub fn HostWithMixer(comptime E: type, comptime M: type) type {
         /// Neutralizes everything a library registered before refusing initialization.
         /// World registrations cannot be removed, so their stable host slots stay reserved
         /// but lose every foreign pointer. Counters can be unregistered outright.
+        /// Begins a tick: work due on it is finished and becomes visible. The host calls this
+        /// before each fixed step, and never otherwise.
+        pub fn pump(self: *Self) void {
+            self.work.advance(self);
+        }
+
+        /// A tick waited for work that was not ready. Said at 1, 2, 4, 8…, so a mod that asks
+        /// too soon every tick is named without filling the log.
+        pub fn countWait(self: *Self, who: types.Mod, what: []const u8) void {
+            const slot = @constCast(self.modSlot(who));
+            const waits = if (slot) |s| &s.waits else &self.work.client_waits;
+            waits.* += 1;
+            if (std.math.isPowerOfTwo(waits.*)) {
+                log.warn("tick {d} waited for {s}'s {s}; it has made {d} tick(s) wait", .{
+                    self.work.ticks, self.modName(who) orelse "the application", what, waits.*,
+                });
+            }
+        }
+
+        pub fn waitsOf(self: *const Self, who: types.Mod) u64 {
+            return if (self.modSlot(who)) |slot| slot.waits else self.work.client_waits;
+        }
+
         pub fn refuseMod(self: *Self, handle: types.Mod) void {
             const mod_slot = @constCast(self.modSlot(handle) orelse return);
             self.endHoldsOf(handle);
+            self.work.releaseOwner(self, handle);
             if (self.render3d_instances) |instances| {
                 instances.releaseOwner(self.render3d_content, handle.bits);
             }
@@ -789,6 +825,7 @@ pub fn HostWithMixer(comptime E: type, comptime M: type) type {
                 if (ctx.in_frame) ctx.end();
                 ctx.clearInteraction();
             }
+            self.work.releaseOwner(self, null);
             self.releaseUiThemes();
             self.releaseRenderTextures();
             self.releaseAuthoring();
@@ -863,6 +900,8 @@ pub fn HostWithMixer(comptime E: type, comptime M: type) type {
         /// stays loaded for the life of the process (§14), so a call after teardown is a
         /// case that can actually happen.
         pub fn current() ?*Self {
+            // A job's thread has no table, whatever version its mod kept (ADR-0106).
+            if (work_mod.inJob()) return null;
             return bound;
         }
 

@@ -1338,7 +1338,7 @@ Every tool stays a client of the public API (I4). Ends with the whole product re
 
 | # | Milestone | Intent |
 | --- | --- | --- |
-| M103 | Prefabs | Nested, overridable scenes as content; also a hierarchy authored in content, `@patch`/`@remove` and per-instance overrides, and an engine "draws this model" component, and one that carries a particle emitter on an entity; also changing one message of another package's string table by `@patch`, instead of replacing the table whole (M46); also merging a save into a live world, the same remap (M47) |
+| M103 | Prefabs | Nested, overridable scenes as content; also a hierarchy authored in content, `@patch`/`@remove` and per-instance overrides, and an engine "draws this model" component, and one that carries a particle emitter on an entity; also changing one message of another package's string table by `@patch`, instead of replacing the table whole (M46) |
 | M104 | Scene editor I | A 3D viewport, selection and gizmos; also docking, multiple windows, tables, a colour picker, plots and drag-and-drop; also editor-wide undo (M44) |
 | M105 | Scene editor II | Placement, hierarchy editing and saving scenes; also a child index, and editing poses |
 | M106 | Scene editor III | 2D scenes and tile maps; also the tile grid out of `render2d` into its own module, the 2D layer's depth type, and particles drawn by `render2d` |
