@@ -474,8 +474,8 @@ test "crowd: sixteen pawns go round, one by the drop and the ladder, keeping apa
         }
     }
     try testing.expect(pressed <= 40);
-    // Some pawn found itself stuck and moved on, which is the policy this sample shows.
-    try testing.expect(demo.gave_up >= 1 and demo.gave_up <= demo.corners_reached);
+    // Nobody is stuck on the way.
+    try testing.expectEqual(@as(u32, 0), demo.gave_up);
     try testing.expect(demo.corners_reached >= 16 * 8);
     try testing.expect(demo.crossed[@intFromEnum(nav.LinkKind.drop)] >= 3);
     try testing.expect(demo.crossed[@intFromEnum(nav.LinkKind.ladder)] >= 3);
@@ -489,6 +489,16 @@ test "crowd: sixteen pawns go round, one by the drop and the ladder, keeping apa
     // Open floor keeps Step 5's bound. The 0.3 m strip between the table and the crate is narrower
     // than two pawns, so walls press a pair together there, for a few ticks in two minutes.
     try testing.expect(closest >= 0.75 * 2 * s.radius);
+
+    // One whose body will not move says so and goes another way, which is the policy this sample
+    // shows.
+    const held = demo.pawns[5].handle;
+    const where = crowd.agent(held).?.position;
+    for (0..200) |_| {
+        crowd.place(held, where);
+        _ = demo.step(crowd_dt);
+    }
+    try testing.expect(demo.gave_up >= 1);
 }
 
 test "crowd: the climber's figure replays to the bit, and without a rig it is a crate" {
@@ -723,5 +733,6 @@ test "crowd: the climber's feet land on the course within 1 cm, and on the floor
     }
     try testing.expect(worst < 0.01);
     try testing.expect(raised >= 20 and floor >= 200 and landed == raised + floor);
-    try testing.expect(early * 25 < landed);
+    // A few each time it goes over the platform.
+    try testing.expect(early <= 16 * demo.crossed[@intFromEnum(nav.LinkKind.ladder)]);
 }

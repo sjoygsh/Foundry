@@ -37,8 +37,56 @@ pub fn contains(mesh: *const Mesh, pi: u32, point: Vec3) bool {
     return true;
 }
 
+/// How near a corner counts as at it, and what a move must gain to have got anywhere, in metres.
+const at_corner: f32 = 1e-3;
+
 /// From `from`, in polygon `start`, toward `to`. Answers where it stopped, on the surface.
+///
+/// **From a wall's corner the way on may lie in another polygon than the one it is in,** and the
+/// walk below then slides to the end of the wall it is already at. So a move that gets nowhere is
+/// tried again from the other polygons round that corner, and the one that ends nearest is taken.
 pub fn move(mesh: *const Mesh, start: u32, from: Vec3, to: Vec3) Moved {
+    const first = walk(mesh, start, from, to);
+    if (!first.slid or flat(first.point, from) > at_corner) return first;
+    var best = first;
+    var nearest = flat(first.point, to) - at_corner;
+    var round: [max_visits]u32 = undefined;
+    round[0] = start;
+    var count: usize = 1;
+    var next: usize = 0;
+    while (next < count) : (next += 1) {
+        const p = &mesh.polygons[round[next]];
+        for (p.neighbours[0..p.count], 0..) |other, e| {
+            if (other == poly.none_polygon or count == max_visits) continue;
+            if (std.mem.indexOfScalar(u32, round[0..count], other) != null) continue;
+            if (!touches(mesh.position(p.vertices[e]), mesh.position(p.vertices[(e + 1) % p.count]), from)) continue;
+            round[count] = other;
+            count += 1;
+            const again = walk(mesh, other, from, to);
+            const left = flat(again.point, to);
+            if (left >= nearest) continue;
+            nearest = left;
+            best = again;
+        }
+    }
+    return best;
+}
+
+fn flat(a: Vec3, b: Vec3) f32 {
+    return std.math.hypot(a.x - b.x, a.z - b.z);
+}
+
+/// Whether `p` is on the edge from `a` to `b`, from above.
+fn touches(a: Vec3, b: Vec3, p: Vec3) bool {
+    const ex = b.x - a.x;
+    const ez = b.z - a.z;
+    const len2 = ex * ex + ez * ez;
+    if (len2 == 0) return false;
+    const along = std.math.clamp(((p.x - a.x) * ex + (p.z - a.z) * ez) / len2, 0, 1);
+    return flat(p, .init(a.x + along * ex, 0, a.z + along * ez)) <= at_corner;
+}
+
+fn walk(mesh: *const Mesh, start: u32, from: Vec3, to: Vec3) Moved {
     var polygon = start;
     var at = from;
     var goal = to;

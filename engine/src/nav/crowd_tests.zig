@@ -361,6 +361,51 @@ test "a move into a wall slides along it, and a long move crosses polygons" {
     try testing.expectEqual(@as(f32, 8), across.point.x);
 }
 
+test "from a corner of the mesh every way that is floor can be walked, whichever polygon it is in" {
+    var scene: scenes.Scene = .{};
+    scene.floor(.init(0, 0, 0), .init(12, 0, 6), false);
+    scene.box(.init(5.8, 0, 0), .init(6.2, 2, 3.8));
+    scene.box(.init(2, 0, 3), .init(3, 2, 4));
+    var m = try built(&scene, .{});
+    defer m.deinit(gpa);
+    var walked: u32 = 0;
+    var stuck: u32 = 0;
+    for (m.polygons, 0..) |*p, pi| for (p.vertices[0..p.count]) |vertex| {
+        const from = m.position(vertex);
+        for (0..32) |k| {
+            const angle = @as(f32, @floatFromInt(k)) * std.math.tau / 32.0 + 0.01;
+            // A tick at 1.4 metres a second.
+            const to = from.add(.init(@cos(angle) * 0.0233, 0, @sin(angle) * 0.0233));
+            const floor = for (0..m.polygons.len) |q| {
+                if (surface.contains(&m, @intCast(q), to)) break true;
+            } else false;
+            const moved = surface.move(&m, @intCast(pi), from, to);
+            try testing.expect(surface.contains(&m, moved.polygon, moved.point));
+            if (!floor) continue;
+            walked += 1;
+            if (moved.point.sub(to).length() > 0.005) stuck += 1;
+        }
+    };
+    try testing.expect(walked > 200);
+    try testing.expectEqual(@as(u32, 0), stuck);
+}
+
+test "pressed square against a thin wall, a body stays on its side" {
+    var scene: scenes.Scene = .{};
+    scene.floor(.init(0, 0, 0), .init(12, 0, 6), false);
+    scene.box(.init(5.8, 0, 0), .init(6.2, 2, 3.8));
+    var m = try built(&scene, .{});
+    defer m.deinit(gpa);
+    const near = m.locate(.init(5.45, 0, 2), .init(0.2, 1, 0.2)).?;
+    const at = surface.move(&m, near.polygon, near.point, .init(5.9, 0, 2));
+    try testing.expect(at.point.x < 5.6);
+    // Two metres on is floor again, through the wall.
+    const over: Vec3 = .init(at.point.x + 2, 0, at.point.z);
+    try testing.expect(m.locate(over, .init(0.1, 1, 0.1)) != null);
+    const pressed = surface.move(&m, at.polygon, at.point, over);
+    try testing.expect(pressed.point.sub(at.point).length() < 0.01);
+}
+
 test "a rebuilt mesh re-paths every agent, within the search budget, and a crossing finishes first" {
     var a_scene: scenes.Scene = .{};
     a_scene.floor(.init(0, 0, 0), .init(5, 0, 30), false);

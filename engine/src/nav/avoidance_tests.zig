@@ -294,7 +294,7 @@ test "the ring on the course is the same every time, and pinned" {
     const first = try ringOnCourse(&m);
     try testing.expectEqual(first, try ringOnCourse(&m));
     // Recorded at M33 Step 5, equal in Debug, ReleaseSafe and x86_64 under Rosetta.
-    try testing.expectEqual(@as(u64, 9298260793551547065), first);
+    try testing.expectEqual(@as(u64, 16635287422071172862), first);
 }
 
 test "crowd step time: 32 agents in a ring, single-threaded, printed" {

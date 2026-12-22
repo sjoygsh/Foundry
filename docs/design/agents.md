@@ -1237,7 +1237,7 @@ this step was finding out what it holds:
 - **Key C is the canvas's,** so the crate is **M**.
 - **The gap beside the glass is 0.1 m of mesh.** With the mud across the whole south floor, every
   pawn queued for it: 95 corners in two minutes. The mud now leaves a dry lane by the wall, and the
-  crate slides into the lane: 446 corners.
+  crate slides into the lane: 446 corners. (785 since the correction of 2026-12-23, at the end.)
 - **All sixteen cannot climb.** The platform's mesh is about 0.3 m wide. Pawns are spread round each
   corner, circulate one way, and one climbs. **Pawns are 0.15 m in radius,** not the 0.3 m the mesh
   allows for, because this room is 6 m wide.
@@ -1584,3 +1584,23 @@ inside a frame's budget. M60's line gains the second.
 
 Bar **2,621/2,631** (ten skips), 128/128 steps, unchanged. The full bar, all exit 0. `dist` was not
 rerun, since no content changed after Step 10's.
+
+## Correction (2026-12-23, found in M48 Step 7): an agent on a wall's corner
+
+**An agent standing exactly on a wall's corner could stay there for ever.** `surface.move` left a polygon by
+the first edge the move crossed. On a corner a wall edge and an open one are crossed at once, and when the
+wall came first the move slid to that wall's end, which is where the agent already was. The way on lay in
+the next polygon round the corner. The agent went on wishing, its neighbours went on making room, and after
+`blocked_ticks` it said `blocked`.
+
+**The fix:** a move that slid and got nowhere is tried again from the other polygons that touch the same corner,
+at most `max_visits` of them, and the one that ends nearest is taken. Every other move is what it was. A test
+walks out of every corner of a mesh in 32 directions; 83 of those ways were stuck before.
+
+**What moved:**
+- the ring's pin (Step 5) and `sandbox3d`'s crowd. The court's warden is unchanged;
+- Step 8's figures. In two minutes `sandbox3d`'s pawns reach **785 corners, not 446, and none gives up, where 118
+  did**. The bug was in every one of them, and the policy of moving on when `blocked` hid it;
+- two tests of that crowd. One expected somebody to be stuck, and now holds a pawn still to see it give up. The
+  other compared the climber's early landings (M36) with a count that was mostly the climber standing stuck,
+  and now bounds them for each trip over the platform. The rate per trip is what it was.
