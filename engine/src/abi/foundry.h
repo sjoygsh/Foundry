@@ -8613,7 +8613,162 @@ typedef struct FoundryLight3DDesc {
     uint8_t reserved[3];
 } FoundryLight3DDesc;
 
-/* v9 unchanged followed by 44 calls; version=10, size=sizeof(FoundryApi_v10). */
+/* == Bodies (v10) ====================================================================== */
+
+/* FoundryShape3D's kinds. The last three are for physics3d_body_create_ex alone, and leave the
+ * shape's own numbers zero. */
+#define FOUNDRY_SHAPE_SPHERE 0
+#define FOUNDRY_SHAPE_CAPSULE 1
+#define FOUNDRY_SHAPE_BOX 2
+/* The convex hull of 4 to FOUNDRY_MAX_HULL_POINTS `positions`. */
+#define FOUNDRY_SHAPE_HULL 3
+/* The triangles of `positions` and `indices`, solid from both sides. Only on a static body. */
+#define FOUNDRY_SHAPE_MESH 4
+/* The foundry:collision_hull or foundry:collision_mesh `content` names. */
+#define FOUNDRY_SHAPE_CONTENT 5
+
+#define FOUNDRY_MAX_HULL_POINTS 64u
+
+/* 136 bytes. Start from foundry_body3d(), since all zeroes has no rotation and no scale. */
+typedef struct FoundryBody3DDescEx {
+    uint32_t size;
+    /* 0 static, 1 kinematic. */
+    int32_t kind;
+    FoundryShape3D shape;
+    FoundryPose3D pose;
+    /* For a hull or a mesh, compiled or not: 0.01 to 100 an axis. 1 for the other shapes. */
+    FoundryVec3 scale;
+    uint32_t layer;
+    uint32_t mask;
+    /* How far a character walking into it pushes it: 0 not at all, 1 as far as it walks. Only a
+     * kinematic body. */
+    float push;
+    uint32_t reserved;
+    uint64_t user;
+    /* What it is made of, which every hit on it answers. Any ID you like: Foundry gives it no
+     * meaning. A compiled mesh's triangle may have its own, which wins. */
+    FoundryContentId surface;
+    FoundryContentId content;
+    /* Copied. Metres, counter-clockwise from outside. */
+    const FoundryVec3 *positions;
+    const uint32_t *indices;
+    uint32_t position_count;
+    uint32_t index_count;
+} FoundryBody3DDescEx;
+
+/* A static body at the origin, on layer 1, meeting every layer. Give it a shape. */
+static inline FoundryBody3DDescEx foundry_body3d(void)
+{
+    FoundryBody3DDescEx d;
+    uint8_t *bytes = (uint8_t *)&d;
+    uint32_t i;
+    for (i = 0; i < (uint32_t)sizeof d; i++) bytes[i] = 0;
+    d.size = (uint32_t)sizeof d;
+    d.pose.rotation.w = 1.0f;
+    d.scale.x = d.scale.y = d.scale.z = 1.0f;
+    d.layer = 1u;
+    d.mask = UINT32_MAX;
+    d.positions = 0;
+    d.indices = 0;
+    return d;
+}
+
+/* 16 bytes: what a body did to the characters in its way. Set `size` before the call. */
+typedef struct FoundryBodyMove3D {
+    uint32_t size;
+    /* Characters it moved aside. The ones standing on it are not among them. */
+    uint32_t pushed;
+    /* Characters it is still inside of, as many as were written, and as many as there are. */
+    uint32_t crushed;
+    uint32_t crushed_total;
+} FoundryBodyMove3D;
+
+/* 80 bytes. Set `size` before the call. Zero but for that when nothing was hit. */
+typedef struct FoundryHit3DEx {
+    uint32_t size;
+    /* UINT32_MAX when it was not a mesh. */
+    uint32_t triangle;
+    /* Metres along the way, and the part of it in 0 to 1. */
+    float distance;
+    float fraction;
+    FoundryVec3 point;
+    /* Toward what was cast, and the surface's own. */
+    FoundryVec3 normal;
+    FoundryVec3 surface_normal;
+    FoundryBool started_inside;
+    /* The triangle is solid from its front alone. */
+    FoundryBool one_sided;
+    uint8_t reserved[2];
+    FoundryBody3D body;
+    uint64_t user;
+    /* The triangle's, or its body's when it has none. Zero for neither. */
+    FoundryContentId surface;
+} FoundryHit3DEx;
+
+/* 64 bytes. */
+typedef struct FoundryContact3D {
+    FoundryBody3D body;
+    uint64_t user;
+    FoundryContentId surface;
+    /* On the body's surface. */
+    FoundryVec3 point;
+    /* The way out of the body, and how many metres of it. */
+    FoundryVec3 normal;
+    float depth;
+    uint32_t triangle;
+    FoundryBool one_sided;
+    uint8_t reserved[7];
+} FoundryContact3D;
+
+/* 40 bytes. Set `size` to sizeof(FoundryCharacterConfigEx). */
+typedef struct FoundryCharacterConfigEx {
+    uint32_t size;
+    /* How far another character walking into this one pushes it, as a body's. */
+    float push;
+    FoundryCharacterConfig config;
+} FoundryCharacterConfigEx;
+
+/* 104 bytes. Set `size` before the call. */
+typedef struct FoundryCharacterMoveEx {
+    uint32_t size;
+    /* How far what it stands on turned it about the world's up, radians. */
+    float carried_yaw;
+    FoundryCharacterMove move;
+    /* What it stands on. Zero for nothing, or for something with no surface. */
+    FoundryContentId ground_surface;
+    /* What it pushed last, a character's own body where that was one, and how far. */
+    FoundryBody3D pushed_body;
+    float pushed_distance;
+    /* How far what it stands on carried it, before its own move. */
+    FoundryVec3 carried;
+} FoundryCharacterMoveEx;
+
+/* 96 bytes. Set `size` before the call. What the collision world holds, and the work done since
+ * the game last took the counts. */
+typedef struct FoundryPhysics3DReport {
+    uint32_t size;
+    uint32_t bodies_static;
+    /* Characters' own included. */
+    uint32_t bodies_kinematic;
+    uint32_t characters;
+    uint32_t meshes;
+    uint32_t meshes_baked;
+    uint32_t hulls;
+    uint32_t hull_faces;
+    uint64_t triangles;
+    uint32_t tree_nodes;
+    uint32_t tree_height;
+    /* Rays, casts, sweeps, overlaps, contacts and character moves. */
+    uint32_t queries[6];
+    uint32_t bodies_visited;
+    uint32_t bodies_tested;
+    uint32_t triangles_tested;
+    uint32_t pairs_closed;
+    uint32_t pairs_gjk;
+    uint32_t refits;
+} FoundryPhysics3DReport;
+
+/* v9 unchanged followed by 57 calls; version=10, size=sizeof(FoundryApi_v10). */
 typedef struct FoundryApi_v10 {
     /* Always 10, and `sizeof(FoundryApi_v10)` as the host built it. Both are redundant with
      * `get_api`, and both are here for the case the query cannot reach: a crash dump on a
@@ -9707,6 +9862,43 @@ typedef struct FoundryApi_v10 {
     /* The exposure the last frame drew with, in EV100. FOUNDRY_ERR_NOT_FOUND when it had none.
      * FOUNDRY_ERR_REFUSED in a system: it can follow the picture, which no simulation may. */
     FoundryResult (*frame_exposure)(float *ev100);
+
+    /* -- Bodies (v10) ------------------------------------------------------------------ */
+
+    /* physics3d_body_create, by the fuller description: a body like any other, which v6's calls
+     * may also move and destroy. A compiled shape loads here and is shared by the bodies that have
+     * it. It is a copy, so a reload changes only bodies made later. FOUNDRY_ERR_LIMIT past the
+     * body limit; a mesh from an array counts its bytes as runtime geometry until its body goes. */
+    FoundryResult (*physics3d_body_create_ex)(FoundryMod self, const FoundryBody3DDescEx *desc, FoundryBody3D *out);
+    /* Any body, the game's too. Set out->size. The arrays come back as their counts alone, and
+     * `content` only for a body a mod made from it. */
+    FoundryResult (*physics3d_body_get_ex)(FoundryBody3D body, FoundryBody3DDescEx *out);
+    FoundryResult (*physics3d_body_set_scale)(FoundryBody3D body, FoundryVec3 scale);
+    FoundryResult (*physics3d_body_set_push)(FoundryBody3D body, float push);
+    /* Moves your kinematic body and whoever it meets: one standing on it is carried when it next
+     * moves, turn included, and one in its way is pushed aside, along the walls. One it cannot push
+     * clear is crushed: written to `crushed`, up to `capacity`, for you to decide what that means.
+     * The body is moved either way. physics3d_body_set_pose is a teleport and meets nobody. */
+    FoundryResult (*physics3d_body_move)(FoundryBody3D body, const FoundryPose3D *to, FoundryCharacter *crushed, uint32_t capacity, FoundryBodyMove3D *out);
+
+    /* physics3d_character_create, for a character others may push. FOUNDRY_ERR_LIMIT past the
+     * character limit. */
+    FoundryResult (*physics3d_character_create_ex)(FoundryMod self, const FoundryCharacterConfigEx *config, FoundryVec3 feet, uint64_t user, FoundryCharacter *out);
+    /* physics3d_character_move, saying also what it stands on, what carried it and what it pushed. */
+    FoundryResult (*physics3d_character_move_ex)(FoundryCharacter character, FoundryVec3 displacement, FoundryCharacterMoveEx *out);
+
+    /* Prefer these to v6's: the same questions, and a hit says what it hit is made of. Set
+     * out->size. `shape` is a sphere, a capsule or a box. */
+    FoundryResult (*physics3d_raycast_ex)(FoundryVec3 origin, FoundryVec3 direction, float max_distance, const FoundryFilter3D *filter, FoundryHit3DEx *out, FoundryBool *hit);
+    FoundryResult (*physics3d_shape_cast_ex)(const FoundryShape3D *shape, const FoundryPose3D *pose, FoundryVec3 displacement, const FoundryFilter3D *filter, FoundryHit3DEx *out, FoundryBool *hit);
+    /* A cast that turns as it goes, from one pose to the other. */
+    FoundryResult (*physics3d_shape_sweep)(const FoundryShape3D *shape, const FoundryPose3D *from, const FoundryPose3D *to, const FoundryFilter3D *filter, FoundryHit3DEx *out, FoundryBool *hit);
+    /* Everything `shape` is inside of, and the way out of each: a mesh once for each triangle. */
+    FoundryResult (*physics3d_contacts)(const FoundryShape3D *shape, const FoundryPose3D *pose, const FoundryFilter3D *filter, FoundryContact3D *out, uint32_t capacity, uint32_t *count, uint32_t *total);
+    /* The way characters stand, a unit vector: +Y unless the game chose another. */
+    FoundryResult (*physics3d_world_up)(FoundryVec3 *out);
+    /* FOUNDRY_ERR_REFUSED in a system: when the game takes the counts is not the simulation's. */
+    FoundryResult (*physics3d_report)(FoundryPhysics3DReport *out);
 } FoundryApi_v10;
 
 

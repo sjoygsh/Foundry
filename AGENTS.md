@@ -260,7 +260,7 @@ calls the three v7 background-job entries and runs as a native mod in the integr
 (M27 Step 7). `engine/tests/fixtures/saves_client.c` calls the eighteen v9 save entries and every
 refusal, and its converters run inside real loads in the integration graph (M47 Steps 4–5).
 `engine/tests/fixtures/policy_client.c` calls the v10 policy and host entries and their refusals
-(M48 Step 1), `job_client.c` its jobs and asset requests (Step 2), `frame_client.c` its frame callback (Step 3), `geometry_client.c` its runtime geometry (Step 4), and `effects_client.c` its lights, look and particles (Step 5). `zig build abi-v10-test` runs v10's behaviour tests on their own; **run it with `-Drhi=metal` too**, since its readbacks check nothing on the null device.
+(M48 Step 1), `job_client.c` its jobs and asset requests (Step 2), `frame_client.c` its frame callback (Step 3), `geometry_client.c` its runtime geometry (Step 4), `effects_client.c` its lights, look and particles (Step 5), and `bodies_client.c` its bodies (Step 6). `zig build abi-v10-test` runs v10's behaviour tests on their own; **run it with `-Drhi=metal` too**, since its readbacks check nothing on the null device.
 Compile the affected consumer as both C99 and C++17 on all three targets. `zig build abi-public3d-proof` runs the two native fixtures
 and the three 10,000-call sweeps on their own (also covered by `zig build test`).
 

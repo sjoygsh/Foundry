@@ -32,6 +32,8 @@ const frame_types = @import("frame_types.zig");
 const geometry_types = @import("geometry_types.zig");
 const effects_calls = @import("calls_effects.zig");
 const effects_types = @import("effects_types.zig");
+const body_calls = @import("calls_bodies.zig");
+const body_types = @import("body_types.zig");
 const mod_calls = @import("calls_mods.zig");
 const net_calls = @import("calls_net.zig");
 const net_types = @import("net_types.zig");
@@ -788,6 +790,19 @@ const Api_v10_tail = extern struct {
     frame_environment_set: *const fn (Mod, ContentId) callconv(.c) Result,
     frame_tone_set: *const fn (Mod, ContentId) callconv(.c) Result,
     frame_exposure: *const fn (?*f32) callconv(.c) Result,
+    physics3d_body_create_ex: *const fn (Mod, ?*const body_types.BodyDesc, ?*d3.Body3D) callconv(.c) Result,
+    physics3d_body_get_ex: *const fn (d3.Body3D, ?*body_types.BodyDesc) callconv(.c) Result,
+    physics3d_body_set_scale: *const fn (d3.Body3D, d3.Vec3) callconv(.c) Result,
+    physics3d_body_set_push: *const fn (d3.Body3D, f32) callconv(.c) Result,
+    physics3d_body_move: *const fn (d3.Body3D, ?*const d3.Pose3D, ?[*]d3.Character, u32, ?*body_types.BodyMove) callconv(.c) Result,
+    physics3d_character_create_ex: *const fn (Mod, ?*const body_types.CharacterConfig, d3.Vec3, u64, ?*d3.Character) callconv(.c) Result,
+    physics3d_character_move_ex: *const fn (d3.Character, d3.Vec3, ?*body_types.CharacterMove) callconv(.c) Result,
+    physics3d_raycast_ex: *const fn (d3.Vec3, d3.Vec3, f32, ?*const d3.Filter3D, ?*body_types.Hit, ?*Bool) callconv(.c) Result,
+    physics3d_shape_cast_ex: *const fn (?*const d3.Shape3D, ?*const d3.Pose3D, d3.Vec3, ?*const d3.Filter3D, ?*body_types.Hit, ?*Bool) callconv(.c) Result,
+    physics3d_shape_sweep: *const fn (?*const d3.Shape3D, ?*const d3.Pose3D, ?*const d3.Pose3D, ?*const d3.Filter3D, ?*body_types.Hit, ?*Bool) callconv(.c) Result,
+    physics3d_contacts: *const fn (?*const d3.Shape3D, ?*const d3.Pose3D, ?*const d3.Filter3D, ?[*]body_types.Contact, u32, ?*u32, ?*u32) callconv(.c) Result,
+    physics3d_world_up: *const fn (?*d3.Vec3) callconv(.c) Result,
+    physics3d_report: *const fn (?*body_types.Report) callconv(.c) Result,
 };
 const api_v9_fields = @typeInfo(Api_v9).@"struct".fields;
 const api_v10_tail_fields = @typeInfo(Api_v10_tail).@"struct".fields;
@@ -834,6 +849,7 @@ pub fn TableOf(comptime H: type) type {
     const frames = frame_calls.Of(H);
     const geometry = geometry_calls.Of(H);
     const effects = effects_calls.Of(H);
+    const bodies = body_calls.Of(H);
 
     return struct {
         pub const v1: Api_v1 = .{
@@ -1232,6 +1248,19 @@ pub fn TableOf(comptime H: type) type {
             .frame_environment_set = effects.frameEnvironmentSet,
             .frame_tone_set = effects.frameToneSet,
             .frame_exposure = effects.frameExposure,
+            .physics3d_body_create_ex = bodies.physics3dBodyCreateEx,
+            .physics3d_body_get_ex = bodies.physics3dBodyGetEx,
+            .physics3d_body_set_scale = bodies.physics3dBodySetScale,
+            .physics3d_body_set_push = bodies.physics3dBodySetPush,
+            .physics3d_body_move = bodies.physics3dBodyMove,
+            .physics3d_character_create_ex = bodies.physics3dCharacterCreateEx,
+            .physics3d_character_move_ex = bodies.physics3dCharacterMoveEx,
+            .physics3d_raycast_ex = bodies.physics3dRaycastEx,
+            .physics3d_shape_cast_ex = bodies.physics3dShapeCastEx,
+            .physics3d_shape_sweep = bodies.physics3dShapeSweep,
+            .physics3d_contacts = bodies.physics3dContacts,
+            .physics3d_world_up = bodies.physics3dWorldUp,
+            .physics3d_report = bodies.physics3dReport,
         });
 
         pub fn getApi(version: u32) callconv(.c) ?*const anyopaque {

@@ -150,6 +150,8 @@ const changes = [_][]const u8{
     "physics3d_character_move",  "physics3d_character_set_feet",   "mod_storage_register",
     "particles_create",          "particles_destroy",              "particles_set_transform",
     "particles_play",            "particles_stop",                 "particles_clear",
+    "physics3d_body_create_ex",  "physics3d_body_set_scale",       "physics3d_body_set_push",
+    "physics3d_body_move",       "physics3d_character_create_ex",  "physics3d_character_move_ex",
     // Not the simulation's: the UI's own frame, which the host has open.
     "ui_begin",                  "ui_end",                         "ui_theme_push",
     "ui_theme_pop",              "ui_style_set",
@@ -169,7 +171,9 @@ const reads = [_][]const u8{
     "physics_query_point",        "physics_query_aabb",           "physics_query_ray",
     "physics_body_contacts",      "physics3d_raycast",            "physics3d_shape_cast",
     "physics3d_overlap",          "physics3d_body_get",           "physics3d_character_feet",
-    "physics3d_character_body",   "particles_count",
+    "physics3d_character_body",   "particles_count",              "physics3d_body_get_ex",
+    "physics3d_raycast_ex",       "physics3d_shape_cast_ex",      "physics3d_shape_sweep",
+    "physics3d_contacts",         "physics3d_world_up",           "physics3d_report",
 };
 
 fn named(comptime list: []const []const u8, comptime name: []const u8) bool {

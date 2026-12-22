@@ -27,6 +27,7 @@ const work_types = @import("work_types.zig");
 const frame_types = @import("frame_types.zig");
 const geometry_types = @import("geometry_types.zig");
 const effects_types = @import("effects_types.zig");
+const body_types = @import("body_types.zig");
 const mod = @import("mod");
 const platform = @import("platform");
 const input = @import("input");
@@ -615,6 +616,23 @@ test "the v10 geometry values are the shapes the header states" {
 test "the v10 light description is the shape the header states" {
     try testing.expectEqual(@as(usize, 72), @sizeOf(effects_types.LightDesc));
     inline for (.{ .{ "size", 0 }, .{ "kind", 4 }, .{ "color", 8 }, .{ "intensity", 20 }, .{ "range", 24 }, .{ "inner_cone", 28 }, .{ "outer_cone", 32 }, .{ "position", 36 }, .{ "rotation", 48 }, .{ "source_radius", 64 }, .{ "casts_shadow", 68 } }) |field| try testing.expectEqual(@as(usize, field[1]), @offsetOf(effects_types.LightDesc, field[0]));
+}
+
+test "the v10 body values are the shapes the header states" {
+    try testing.expectEqual(@as(usize, 136), @sizeOf(body_types.BodyDesc));
+    inline for (.{ .{ "size", 0 }, .{ "kind", 4 }, .{ "shape", 8 }, .{ "pose", 32 }, .{ "scale", 60 }, .{ "layer", 72 }, .{ "mask", 76 }, .{ "push", 80 }, .{ "reserved", 84 }, .{ "user", 88 }, .{ "surface", 96 }, .{ "content", 104 }, .{ "positions", 112 }, .{ "indices", 120 }, .{ "position_count", 128 }, .{ "index_count", 132 } }) |field| try testing.expectEqual(@as(usize, field[1]), @offsetOf(body_types.BodyDesc, field[0]));
+    try testing.expectEqual(@as(usize, 16), @sizeOf(body_types.BodyMove));
+    inline for (.{ .{ "size", 0 }, .{ "pushed", 4 }, .{ "crushed", 8 }, .{ "crushed_total", 12 } }) |field| try testing.expectEqual(@as(usize, field[1]), @offsetOf(body_types.BodyMove, field[0]));
+    try testing.expectEqual(@as(usize, 80), @sizeOf(body_types.Hit));
+    inline for (.{ .{ "size", 0 }, .{ "triangle", 4 }, .{ "distance", 8 }, .{ "fraction", 12 }, .{ "point", 16 }, .{ "normal", 28 }, .{ "surface_normal", 40 }, .{ "started_inside", 52 }, .{ "one_sided", 53 }, .{ "reserved", 54 }, .{ "body", 56 }, .{ "user", 64 }, .{ "surface", 72 } }) |field| try testing.expectEqual(@as(usize, field[1]), @offsetOf(body_types.Hit, field[0]));
+    try testing.expectEqual(@as(usize, 64), @sizeOf(body_types.Contact));
+    inline for (.{ .{ "body", 0 }, .{ "user", 8 }, .{ "surface", 16 }, .{ "point", 24 }, .{ "normal", 36 }, .{ "depth", 48 }, .{ "triangle", 52 }, .{ "one_sided", 56 }, .{ "reserved", 57 } }) |field| try testing.expectEqual(@as(usize, field[1]), @offsetOf(body_types.Contact, field[0]));
+    try testing.expectEqual(@as(usize, 40), @sizeOf(body_types.CharacterConfig));
+    inline for (.{ .{ "size", 0 }, .{ "push", 4 }, .{ "config", 8 } }) |field| try testing.expectEqual(@as(usize, field[1]), @offsetOf(body_types.CharacterConfig, field[0]));
+    try testing.expectEqual(@as(usize, 104), @sizeOf(body_types.CharacterMove));
+    inline for (.{ .{ "size", 0 }, .{ "carried_yaw", 4 }, .{ "move", 8 }, .{ "ground_surface", 72 }, .{ "pushed_body", 80 }, .{ "pushed_distance", 88 }, .{ "carried", 92 } }) |field| try testing.expectEqual(@as(usize, field[1]), @offsetOf(body_types.CharacterMove, field[0]));
+    try testing.expectEqual(@as(usize, 96), @sizeOf(body_types.Report));
+    inline for (.{ .{ "size", 0 }, .{ "bodies_static", 4 }, .{ "bodies_kinematic", 8 }, .{ "characters", 12 }, .{ "meshes", 16 }, .{ "meshes_baked", 20 }, .{ "hulls", 24 }, .{ "hull_faces", 28 }, .{ "triangles", 32 }, .{ "tree_nodes", 40 }, .{ "tree_height", 44 }, .{ "queries", 48 }, .{ "bodies_visited", 72 }, .{ "bodies_tested", 76 }, .{ "triangles_tested", 80 }, .{ "pairs_closed", 84 }, .{ "pairs_gjk", 88 }, .{ "refits", 92 } }) |field| try testing.expectEqual(@as(usize, field[1]), @offsetOf(body_types.Report, field[0]));
 }
 
 /// The text of `typedef struct FoundryApi_vN { ... } FoundryApi_vN;`, comments and all.

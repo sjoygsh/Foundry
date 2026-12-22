@@ -1,6 +1,6 @@
 # Design: M48 — Public API v10: what M27–M47 built, by grant and within limits
 
-**Status:** Accepted 2026-12-22 as written (§17). Steps 1 to 5 are done; Step 6 is next.
+**Status:** Accepted 2026-12-22 as written (§17). Steps 1 to 6 are done; Step 7 is next.
 **Date:** 2026-12-22
 **Baseline:** `d8a6078`, tag `m47` (not pushed). M0–M47 are complete.
 **Decisions:**
@@ -829,5 +829,46 @@ byte, when it releases the hold. Read back on Metal.
 **Guards:** twenty-one were broken, and all are caught. The emitter limit was missed at first, because the particle
 limit was always reached before it; the test now reaches each alone. Two mutations did not compile and were
 rewritten, then caught.
+
+**Bar:** in `PROJECT_STATE.md`.
+
+## Resolution — Step 6: bodies (2026-12-22)
+
+**Thirteen calls,** 350 in all: `physics3d_body_create_ex`, `_body_get_ex`, `_body_set_scale`, `_body_set_push` and
+`_body_move`; `physics3d_character_create_ex` and `_character_move_ex`; `physics3d_raycast_ex`, `_shape_cast_ex`,
+`_shape_sweep` and `_contacts`; `physics3d_world_up` and `physics3d_report`. They are `abi/calls_bodies.zig`.
+`physics3d` did not change.
+
+**Four calls §7 did not list,** because the step left a hole without them:
+- **`physics3d_body_get_ex`.** v6's answers `UNSUPPORTED` for a hull or a mesh, which a mod can now make.
+- **`physics3d_body_set_scale`,** M37's scale at run time, which §13's row names.
+- **`physics3d_character_create_ex` and `_move_ex`.** M37's character has a push, and its move says what carried
+  it, what it pushed and the surface it stands on. v6 can say none of these. §3.2's **character limit was also
+  enforced by no call at all**: v6 may not start to refuse, and v10 had no creation.
+
+**What else the design had not settled:**
+- **One struct for every hit,** `FoundryHit3DEx`: the ray's, the cast's and the sweep's, with the distance in metres
+  and as a fraction. Whether a face is one-sided is read from the mesh, since `physics3d`'s hit does not say.
+- **Queries take v6's three shapes.** A hull or mesh as the thing cast would need geometry with no body to own it.
+- **Compiled shapes are shared.** Bodies made from one content ID have one copy in the world, two mods' included,
+  and it goes with the last. It is a copy, so a hot reload changes only bodies made later, and it does not count
+  toward the mod's geometry. The asset is held only while it is copied.
+- **An array's mesh counts its positions and indices** until its body goes. A hull does not count: 64 points and
+  the body limit bound it already.
+- **The byte limit is asked before the array is read,** so a wrong count is refused and not followed.
+- **A mesh from an array is two-sided, and has its body's surface.** Per-triangle surfaces and one-sided faces
+  are a compiled mesh's.
+- **`physics3d_report` is refused in a system.** The game takes its counters when it likes, once a frame for one,
+  so a simulation that read them would follow the frame rate.
+- **A crushed character is named, and stays its owner's.** What crushing means is the game's or the mod's.
+
+**A bug found in v6:** `physics3d_character_feet` assumed that up is +Y. M37 let a game choose another, and the
+answer was then wrong. It now uses the world's up. With +Y it answers what it did.
+
+**Tests:** `abi/body_tests.zig` call by call, with real `.fcol` and `.fhul` files, and `engine/tests/abi_bodies.zig` for
+the exit. `fixtures/bodies_client.c` moves and turns its platform for twenty ticks, and the game's own character
+ends two metres on and turned with it. Its rays name steel, stone and grass.
+
+**Guards:** twenty-seven were broken, and all are caught. Two mutations did not compile and were rewritten.
 
 **Bar:** in `PROJECT_STATE.md`.

@@ -1,7 +1,15 @@
 # Foundry Project State
 
-**Last updated:** 2026-12-22
-**Current handoff: M48 Step 5 of 15 is complete ([`public-api-v10.md`](docs/design/public-api-v10.md), accepted 2026-12-22 with ADR-0105 to ADR-0109). Stop before Step 6**, which is bodies: scale, hulls, meshes, platforms and what a hit names; none of it is published yet. M47 is complete (tag `m47`). M46 and everything before it are pushed; M47's nine commits, its tag, M48's design and its first five steps are not. The PC holds no Foundry checkout. The owner dropped M45's headphone unplug check on 2026-12-22, so nothing waits for hardware.
+**Last updated:** 2026-12-23
+**Current handoff: M48 Step 6 of 15 is complete ([`public-api-v10.md`](docs/design/public-api-v10.md), accepted 2026-12-22 with ADR-0105 to ADR-0109). Stop before Step 7**, which is navigation: meshes from a recipe, paths and crowds, with both samples moved onto one shared piece in `app`; none of it is published yet. M47 is complete (tag `m47`). M46 and everything before it are pushed; M47's nine commits, its tag, M48's design and its first six steps are not. The PC holds no Foundry checkout. The owner dropped M45's headphone unplug check on 2026-12-22, so nothing waits for hardware.
+
+**M48 Step 6, bodies (2026-12-22):**
+- **Thirteen calls,** 350 in all: a mod's body may be a hull, a mesh or a compiled shape, with a scale, a surface and a push; its platform carries and pushes characters; and a ray, cast, sweep or contact names the surface it met.
+- **Bodies of one compiled shape share one copy,** freed with the last. A mesh from an array counts as runtime geometry until its body goes.
+- **Two gaps closed on the way:** the character limit was enforced by no call, and v6's `physics3d_character_feet` was wrong where a game's up is not +Y.
+- **`physics3d_report` is refused in a system,** because the game chooses when its counters restart.
+- **Twenty-seven guards** were broken and all are caught.
+- **Bar (Mac):** `zig build test` 3,631/3,641 (ten skips), null 3,613/3,623, and `-Drhi=metal` 3,646/3,667 (21 skips). These also pass: `zig fmt`, all four `check` variants (Metal included), the four samples' thirty-frame runs, `fdt-check`, `zig build`, and the six v10 fixtures as C99 and C++17 on three targets.
 
 **M48 Step 5, particles, lights and the look (2026-12-22):**
 - **Thirteen calls,** 337 in all: a mod runs particle emitters, makes lights that cast and lights with a size, makes the lights a model places, and chooses the frame's environment and tone while it holds the look.

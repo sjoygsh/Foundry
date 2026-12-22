@@ -9,7 +9,7 @@ const d3 = @import("public3d_types.zig");
 const Result = types.Result;
 pub const max_hits: u32 = 4096;
 
-fn vec(v: d3.Vec3) core.math.Vec3 {
+pub fn vec(v: d3.Vec3) core.math.Vec3 {
     return @bitCast(v);
 }
 fn quat(q: d3.Quat) core.math.Quat {
@@ -22,11 +22,11 @@ pub fn affine(m: d3.Mat4) bool {
     for (m.elements) |v| if (!std.math.isFinite(v)) return false;
     return m.elements[3] == 0 and m.elements[7] == 0 and m.elements[11] == 0 and m.elements[15] == 1;
 }
-fn pose(p: d3.Pose3D) ?physics.Pose {
+pub fn pose(p: d3.Pose3D) ?physics.Pose {
     if (!vec(p.position).isFinite() or !quat(p.rotation).isUnit()) return null;
     return .{ .position = vec(p.position), .rotation = quat(p.rotation) };
 }
-fn shape(s: d3.Shape3D) ?physics.Shape {
+pub fn shape(s: d3.Shape3D) ?physics.Shape {
     // Check unused floats too: a NaN in a dormant union member is still untrusted input.
     if (!std.math.isFinite(s.radius) or !std.math.isFinite(s.half_height) or !vec(s.half_extents).isFinite()) return null;
     const zero_extents = s.half_extents.x == 0 and s.half_extents.y == 0 and s.half_extents.z == 0;
@@ -38,7 +38,7 @@ fn shape(s: d3.Shape3D) ?physics.Shape {
     };
     return if (result.dimensionsValid()) result else null;
 }
-fn shapeOut(s: physics.Shape) ?d3.Shape3D {
+pub fn shapeOut(s: physics.Shape) ?d3.Shape3D {
     var result = std.mem.zeroes(d3.Shape3D);
     switch (s) {
         .sphere => |v| {
@@ -58,7 +58,7 @@ fn shapeOut(s: physics.Shape) ?d3.Shape3D {
     }
     return result;
 }
-fn filter(f: d3.Filter3D) ?physics.Filter {
+pub fn filter(f: d3.Filter3D) ?physics.Filter {
     if (f.reserved != 0) return null;
     return .{ .mask = f.mask, .ignore = if (f.ignore.isNone()) null else f.ignore.unwrap(physics.BodyHandle) };
 }
@@ -89,7 +89,7 @@ pub fn failure(err: anyerror) Result {
         error.TooDeep, error.TooManyInstances, error.TooManyLights, error.TooManyEmitters, error.TooManyOverrides, error.EntityLimit, error.TooLarge, error.TextureTooLarge => .limit,
         error.Unsupported => .unsupported,
         error.NotFound, error.ModelNotFound, error.MaterialNotFound, error.TextureNotFound, error.UnknownShadingModel, error.EnvironmentNotFound, error.ToneNotFound, error.EmitterNotFound => .not_found,
-        error.InvalidLight, error.NotAnEnvironment, error.InvalidEnvironmentRecord, error.NotATone, error.InvalidToneRecord, error.NotAnEmitter, error.InvalidEmitter, error.InvalidTransform, error.InvalidOverride, error.InvalidShape, error.InvalidPose, error.InvalidQuery, error.InvalidCharacter, error.InvalidMove, error.NotAModel, error.NotAMaterial, error.InvalidModelRecord, error.InvalidModel, error.InvalidMaterial, error.InvalidMaterialCount, error.InvalidMaterialValue, error.InvalidTexture, error.WrongColorSpace, error.InvalidRegion, error.InvalidPixelLength => .invalid_argument,
+        error.InvalidMesh, error.NotKinematic, error.InvalidLight, error.NotAnEnvironment, error.InvalidEnvironmentRecord, error.NotATone, error.InvalidToneRecord, error.NotAnEmitter, error.InvalidEmitter, error.InvalidTransform, error.InvalidOverride, error.InvalidShape, error.InvalidPose, error.InvalidQuery, error.InvalidCharacter, error.InvalidMove, error.NotAModel, error.NotAMaterial, error.InvalidModelRecord, error.InvalidModel, error.InvalidMaterial, error.InvalidMaterialCount, error.InvalidMaterialValue, error.InvalidTexture, error.WrongColorSpace, error.InvalidRegion, error.InvalidPixelLength => .invalid_argument,
         else => blk: {
             core.log.scoped(.abi).warn("unmapped public 3D ABI error: {s}", .{@errorName(err)});
             break :blk .internal;
@@ -120,7 +120,7 @@ pub fn Of(comptime H: type) type {
             const caller = h.caller() orelse return .refused;
             return if (actual == caller.bits) .ok else .refused;
         }
-        fn bodyOwner(h: *H, body: d3.Body3D) Result {
+        pub fn bodyOwner(h: *H, body: d3.Body3D) Result {
             const w = h.collision3d orelse return .unavailable;
             if (w.body(body.unwrap(physics.BodyHandle)) == null) return .invalid_handle;
             // Character backing bodies cannot bypass controller invariants, even by their owner.
@@ -360,6 +360,8 @@ pub fn Of(comptime H: type) type {
                 if (entry.handle.isNone() or w.body(entry.handle.unwrap(physics.BodyHandle)) == null) break entry;
             } else return .limit;
             const handle = w.addBody(gpa, .{ .shape = s, .pose = p, .kind = kind, .layer = v.layer, .mask = v.mask, .user = v.user }) catch |err| return failure(err);
+            // The host may have taken the last body here away itself, and left its geometry.
+            h.dropBody3d(slot);
             slot.* = .{ .handle = .wrap(handle), .owner = self };
             dst.* = slot.handle;
             return .ok;
@@ -367,13 +369,11 @@ pub fn Of(comptime H: type) type {
         pub fn physics3dBodyDestroy(body: d3.Body3D) callconv(.c) Result {
             if (H.inFrame()) return .refused;
             const h = H.current() orelse return .unavailable;
-            const w = h.collision3d orelse return .unavailable;
-            const gpa = h.collision3d_allocator orelse return .unavailable;
+            if (h.collision3d == null or h.collision3d_allocator == null) return .unavailable;
             const status = bodyOwner(h, body);
             if (status != .ok) return status;
-            _ = w.removeBody(gpa, body.unwrap(physics.BodyHandle));
             for (&h.bodies3d) |*entry| if (entry.handle.eql(body)) {
-                entry.* = .{};
+                h.dropBody3d(entry);
                 break;
             };
             return .ok;
@@ -413,12 +413,16 @@ pub fn Of(comptime H: type) type {
         }
         pub fn physics3dCharacterCreate(self: types.Mod, config: ?*const d3.CharacterConfig, feet: d3.Vec3, user: u64, out: ?*d3.Character) callconv(.c) Result {
             if (H.inFrame()) return .refused;
+            return makeCharacter(self, config, 0, feet, user, out);
+        }
+        /// v6's creation, and v10's once it has asked for room.
+        pub fn makeCharacter(self: types.Mod, config: ?*const d3.CharacterConfig, push: f32, feet: d3.Vec3, user: u64, out: ?*d3.Character) Result {
             const supplied = config orelse return .invalid_argument;
             const dst = out orelse return .invalid_argument;
             const h = H.current() orelse return .unavailable;
             const w = h.collision3d orelse return .unavailable;
             const gpa = h.collision3d_allocator orelse return .unavailable;
-            const c: physics.CharacterConfig = .{ .radius = supplied.radius, .height = supplied.height, .max_slope = supplied.max_slope, .step_height = supplied.step_height, .snap_distance = supplied.snap_distance, .max_move = supplied.max_move, .layer = supplied.layer, .mask = supplied.mask };
+            const c: physics.CharacterConfig = .{ .radius = supplied.radius, .height = supplied.height, .max_slope = supplied.max_slope, .step_height = supplied.step_height, .snap_distance = supplied.snap_distance, .max_move = supplied.max_move, .layer = supplied.layer, .mask = supplied.mask, .push = push };
             if (!c.valid() or !vec(feet).isFinite()) return .invalid_argument;
             const status = creator(h, self);
             if (status != .ok) return status;
@@ -446,7 +450,11 @@ pub fn Of(comptime H: type) type {
         }
         pub fn physics3dCharacterMove(character: d3.Character, displacement: d3.Vec3, out: ?*d3.CharacterMove) callconv(.c) Result {
             if (H.inFrame()) return .refused;
-            const dst = out orelse return .invalid_argument;
+            var all: physics.CharacterMove = undefined;
+            return moveCharacter(character, displacement, out orelse return .invalid_argument, &all);
+        }
+        /// Moves it, and says what happened as v6 does and whole. Both are left alone unless `ok`.
+        pub fn moveCharacter(character: d3.Character, displacement: d3.Vec3, dst: *d3.CharacterMove, all: *physics.CharacterMove) Result {
             const h = H.current() orelse return .unavailable;
             const w = h.collision3d orelse return .unavailable;
             const gpa = h.collision3d_allocator orelse return .unavailable;
@@ -471,6 +479,7 @@ pub fn Of(comptime H: type) type {
             result.depenetrated = types.boolOut(moved.depenetrated);
             result.stuck = types.boolOut(moved.stuck);
             dst.* = result;
+            all.* = moved;
             return .ok;
         }
         pub fn physics3dCharacterSetFeet(character: d3.Character, feet: d3.Vec3) callconv(.c) Result {
@@ -490,7 +499,7 @@ pub fn Of(comptime H: type) type {
             const w = h.collision3d orelse return .unavailable;
             const c = w.character(character.unwrap(physics.CharacterHandle)) orelse return .invalid_handle;
             const b = w.body(c.body) orelse return .invalid_handle;
-            dst.* = @bitCast(b.pose.position.sub(.init(0, c.config.height * 0.5, 0)));
+            dst.* = @bitCast(b.pose.position.sub(w.up.scale(c.config.height * 0.5)));
             return .ok;
         }
         pub fn physics3dCharacterBody(character: d3.Character, out: ?*d3.Body3D) callconv(.c) Result {

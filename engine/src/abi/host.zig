@@ -46,6 +46,7 @@ const policy_mod = @import("policy.zig");
 const work_mod = @import("work.zig");
 const frame_mod = @import("frame.zig");
 const look_mod = @import("look.zig");
+const body_calls = @import("calls_bodies.zig");
 const frame_types = @import("frame_types.zig");
 const render_calls = @import("calls_render.zig");
 const types = @import("types.zig");
@@ -348,11 +349,20 @@ pub fn HostWithMixer(comptime E: type, comptime M: type) type {
         pub const OwnedBody3D = struct {
             handle: public3d.Body3D = .none,
             owner: types.Mod = .none,
+            geometry: body_calls.Geometry = .{},
         };
         pub const OwnedCharacter3D = struct {
             handle: public3d.Character = .none,
             owner: types.Mod = .none,
         };
+        /// Empties a slot: its body, and the geometry this boundary made for it.
+        pub fn dropBody3d(self: *Self, entry: *OwnedBody3D) void {
+            defer entry.* = .{};
+            const w = self.collision3d orelse return;
+            const gpa = self.collision3d_allocator orelse return;
+            _ = w.removeBody(gpa, entry.handle.unwrap(physics3d.BodyHandle));
+            entry.geometry.release(w, gpa);
+        }
         pub const CallerScope = struct {
             host: ?*Self,
             mod: types.Mod,
@@ -715,11 +725,19 @@ pub fn HostWithMixer(comptime E: type, comptime M: type) type {
                     }
                     break :blk n;
                 },
-                .geometry_bytes, .meshes, .textures, .materials => blk: {
+                // A body's mesh is geometry as much as a drawn one is.
+                .geometry_bytes => blk: {
+                    var n: u64 = if (self.geometry()) |set| set.countOwned(who.bits).bytes else 0;
+                    const w = self.collision3d orelse break :blk n;
+                    for (self.bodies3d) |entry| {
+                        if (entry.geometry.bytes != 0 and entry.owner.eql(who) and entry.geometry.live(w)) n += entry.geometry.bytes;
+                    }
+                    break :blk n;
+                },
+                .meshes, .textures, .materials => blk: {
                     const set = self.geometry() orelse break :blk 0;
                     const owned = set.countOwned(who.bits);
                     break :blk switch (resource) {
-                        .geometry_bytes => owned.bytes,
                         .meshes => owned.meshes,
                         .textures => owned.textures,
                         else => owned.materials,
@@ -870,8 +888,7 @@ pub fn HostWithMixer(comptime E: type, comptime M: type) type {
                     }
                     for (&self.bodies3d) |*entry| {
                         if (!entry.owner.eql(handle)) continue;
-                        _ = world.removeBody(gpa, entry.handle.unwrap(physics3d.BodyHandle));
-                        entry.* = .{};
+                        self.dropBody3d(entry);
                     }
                 }
             }
