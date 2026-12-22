@@ -19,6 +19,7 @@ const core = @import("core");
 const data = @import("data");
 const layout_mod = @import("layout.zig");
 const save = @import("save.zig");
+const component = @import("component.zig");
 
 const Allocator = std.mem.Allocator;
 const Field = data.Field;
@@ -36,6 +37,8 @@ pub const Registration = struct {
     size: u32,
     /// One per older version of `schema`, oldest first (`saves.md` §4).
     migrations: []const data.Migration = &.{},
+    /// A native mod's converters, each from one old version straight to the struct.
+    upgrades: []const component.Upgrade = &.{},
 };
 
 pub const RegisterError = error{
@@ -70,6 +73,7 @@ const Entry = struct {
     schema: data.Schema,
     layout: layout_mod.Layout,
     migrations: []const data.Migration,
+    upgrades: []const component.Upgrade,
     bytes: []u8,
 };
 
@@ -116,6 +120,7 @@ pub const Storages = struct {
             .schema = reg.schema,
             .layout = layout,
             .migrations = reg.migrations,
+            .upgrades = reg.upgrades,
             .bytes = buffer,
         });
         const e = &self.entries.items[self.entries.items.len - 1];
@@ -224,9 +229,12 @@ pub const Storages = struct {
         var fields = st.schema.fields;
         var values = st.values;
         var migrated = false;
+        var upgrade: ?component.Upgrade = null;
         const version = st.schema.version;
         if (version < e.schema.version) {
-            if (data.migration.chainFrom(e.migrations, e.schema, version)) |chain| {
+            if (component.Upgrade.find(e.upgrades, version)) |up| {
+                upgrade = up;
+            } else if (data.migration.chainFrom(e.migrations, e.schema, version)) |chain| {
                 if (!prefixAgrees(fields, chain[0].from.fields)) return .unmigrated;
                 values = try data.migration.walk(arena, chain, e.schema, values);
                 fields = e.schema.fields;
@@ -234,6 +242,7 @@ pub const Storages = struct {
             } else {
                 // A converter at or after the save's version means the meaning changed
                 // there, so an agreeing shape is no licence to read it (Step 1's gap rule).
+                for (e.upgrades) |u| if (u.from_version >= version) return .unmigrated;
                 for (e.migrations) |m| if (m.from.version >= version) return .unmigrated;
                 if (!prefixAgrees(fields, e.schema.fields)) return .unmigrated;
             }
@@ -258,7 +267,16 @@ pub const Storages = struct {
         // Into a copy, so a value that does not fit leaves the struct untouched.
         const out = try arena.alignedAlloc(u8, .fromByteUnits(max_align), e.bytes.len);
         @memset(out, 0);
-        e.layout.read(view, out.ptr) catch return .unmigrated;
+        if (upgrade) |up| {
+            if (!up.convert(up.ctx, view, st.schema, out.ptr)) return .unmigrated;
+            // What the converter wrote is checked as any value a save would write.
+            var check: data.BlockWriter = .{ .gpa = arena };
+            const written = try check.begin(e.schema.fields);
+            e.layout.write(out.ptr, written) catch return .unmigrated;
+            migrated = true;
+        } else {
+            e.layout.read(view, out.ptr) catch return .unmigrated;
+        }
         @memcpy(e.bytes, out);
         return if (migrated) .migrated else .filled;
     }
@@ -581,4 +599,43 @@ test "two saves of the same storage are byte-identical, in either registration o
         try world.saveWith(try s.extras(arena.allocator(), &.{ base, orbiter }), out);
     }
     try testing.expectEqualSlices(u8, outs[0].items, outs[1].items);
+}
+
+fn countUpgrade(_: ?*anyopaque, old: data.fpk.Fields, old_schema: data.Schema, out: [*]u8) bool {
+    if (old_schema.version != 1) return false;
+    const count = (old.intAt(0) catch return false) orelse return false;
+    const c: *align(1) Counter = @ptrCast(out);
+    c.* = .{ .seed = 2, .launches = @intCast(count), .lucky = true };
+    return true;
+}
+
+fn countBadBool(_: ?*anyopaque, _: data.fpk.Fields, _: data.Schema, out: [*]u8) bool {
+    out[@offsetOf(Counter, "lucky")] = 9;
+    return true;
+}
+
+test "storage upgrades straight to the struct, and what the converter wrote is checked" {
+    var reg = counterRegistration();
+    reg.schema = counterSchema(2, &counter_fields);
+    const good = [_]component.Upgrade{.{ .from_version = 1, .convert = countUpgrade }};
+    reg.upgrades = &good;
+
+    var saved = try oldSave(6);
+    defer saved.deinit();
+    var s: Storages = .init(testing.allocator);
+    defer s.deinit();
+    try s.register(reg);
+    try testing.expectEqual(@as(u32, 1), s.restore(&saved).migrated);
+    try testing.expectEqual(@as(u32, 6), counterOf(&s).launches);
+    try testing.expectEqual(@as(u64, 2), counterOf(&s).seed);
+
+    const bad = [_]component.Upgrade{.{ .from_version = 1, .convert = countBadBool }};
+    reg.upgrades = &bad;
+    var again = try oldSave(6);
+    defer again.deinit();
+    var t: Storages = .init(testing.allocator);
+    defer t.deinit();
+    try t.register(reg);
+    try testing.expectEqual(@as(u32, 1), t.restore(&again).unmigrated);
+    try testing.expect(!counterOf(&t).lucky);
 }

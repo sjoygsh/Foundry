@@ -257,7 +257,9 @@ is one such consumer, kept for this: it calls every v4 authoring entry point and
 entries and, since M25 Step 3, runs as a native mod in the integration graph. That in-tree
 proof is not the later out-of-repository guide consumer. `engine/tests/fixtures/author_job_mod.c`
 calls the three v7 background-job entries and runs as a native mod in the integration graph
-(M27 Step 7). Compile the affected consumer as both C99 and C++17 on all three targets. `zig build abi-public3d-proof` runs the two native fixtures
+(M27 Step 7). `engine/tests/fixtures/saves_client.c` calls the fifteen v9 save entries and every
+refusal, and its converters run inside real loads in the integration graph (M47 Step 4).
+Compile the affected consumer as both C99 and C++17 on all three targets. `zig build abi-public3d-proof` runs the two native fixtures
 and the three 10,000-call sweeps on their own (also covered by `zig build test`).
 
 ```sh

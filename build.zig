@@ -1838,7 +1838,9 @@ pub fn build(b: *std.Build) void {
     const render3d_client = testNativeLibrary(b, target, optimize, "render3d_client", "engine/tests/fixtures/render3d_client.c", c_mod_flags);
     // Every v8 input call and refusal, from C (`input.md` §10).
     const input_client = testNativeLibrary(b, target, optimize, "input_client", "engine/tests/fixtures/input_client.c", c_mod_flags);
-    for ([_]*std.Build.Step.Compile{ pipeline_mod, shutdown_mod, no_init_mod, refused_mod, unknown_mod, no_shutdown_mod, callback_refused_mod, author_mod, author_job_mod, hostile3d_mod, render3d_client, input_client }) |library| {
+    // Every v9 save call and refusal, from C, round-tripped through saves (`saves.md` §10).
+    const saves_client = testNativeLibrary(b, target, optimize, "saves_client", "engine/tests/fixtures/saves_client.c", c_mod_flags);
+    for ([_]*std.Build.Step.Compile{ pipeline_mod, shutdown_mod, no_init_mod, refused_mod, unknown_mod, no_shutdown_mod, callback_refused_mod, author_mod, author_job_mod, hostile3d_mod, render3d_client, input_client, saves_client }) |library| {
         check_step.dependOn(&library.step);
     }
 
@@ -1855,6 +1857,7 @@ pub fn build(b: *std.Build) void {
     pipeline_options.addOptionPath("hostile3d_mod_path", hostile3d_mod.getEmittedBin());
     pipeline_options.addOptionPath("render3d_client_path", render3d_client.getEmittedBin());
     pipeline_options.addOptionPath("input_client_path", input_client.getEmittedBin());
+    pipeline_options.addOptionPath("saves_client_path", saves_client.getEmittedBin());
     // M30 Step 5 measures a stream's margin against the gallery's decodes (`music.md` §6.2).
     pipeline_options.addOptionPath("gallery_dir", b.path("samples/sandbox3d/content/models"));
     // M41 Step 4 pins the bytes the shipped environments prefilter to (`environment.md` §7.2).

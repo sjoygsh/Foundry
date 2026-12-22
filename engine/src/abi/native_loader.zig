@@ -41,6 +41,7 @@ const offered_api_versions = [_]u32{
     types.api_version_6,
     types.api_version_7,
     types.api_version_8,
+    types.api_version_9,
 };
 
 fn acceptsOffered(range: mod.Range) bool {
@@ -250,5 +251,7 @@ test "native compatibility considers every offered table version" {
     try testing.expect(acceptsOffered(.{ .min = 7, .max = 7 }));
     // v8 is published in the same commit as its table (`input.md` §10).
     try testing.expect(acceptsOffered(.{ .min = 8, .max = 8 }));
-    try testing.expect(!acceptsOffered(.{ .min = 9 }));
+    // v9 is published in the same commit as its table (`saves.md` §10).
+    try testing.expect(acceptsOffered(.{ .min = 9, .max = 9 }));
+    try testing.expect(!acceptsOffered(.{ .min = 10 }));
 }

@@ -293,6 +293,7 @@ pub const World = struct {
             .deserialize = info.deserialize,
             .serialize = info.serialize,
             .migrations = info.migrations,
+            .upgrades = info.upgrades,
         });
         self.by_schema.putAssumeCapacity(info.schema.id.hash, handle);
         // Nothing is ever unregistered, so `handle.index` is the next position and the

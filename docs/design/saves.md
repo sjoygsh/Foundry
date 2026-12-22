@@ -1,6 +1,6 @@
 # Design: M47 — Saves II: saved mod components, versioned migration, a mod's own storage and the package set per save
 
-**Status:** Accepted 2026-12-19, when the owner asked to begin (proposed 2026-12-18). Steps 1–3 are done; Steps 4–9 remain.
+**Status:** Accepted 2026-12-19, when the owner asked to begin (proposed 2026-12-18). Steps 1–4 are done; Steps 5–9 remain.
 **Date:** 2026-12-18
 **Baseline:** `78a9d6c`, tag `m46` (pushed). M0–M46 are complete. M45's headphone unplug is
 held for M48 and touches nothing here.
@@ -750,3 +750,76 @@ shape across a gap and a namespace that has the package's as a prefix, and then 
 - `Engine.packageSet` gives the load order, with `native` from a manifest.
 
 **Bar:** see `PROJECT_STATE.md`'s Step 3 paragraph.
+
+## Resolution — Step 4: `FoundryApi_v9` (2026-12-22)
+
+**What the step pinned:**
+- **v9 is v8 unchanged, then fifteen calls**, 290 in all. v8 is now frozen beside v1–v7: its
+  declaration's hash is pinned in `agreement.zig`, and `FOUNDRY_API_VERSION` names v9. The
+  native loader offers v9 and refuses 10.
+- **The calls:**
+  - `world_register_saved_component(self, desc, layout, count, converters, count, out)`;
+  - `world_component_get_{bool,i64,u64,f64,id}` and `world_component_set_*`, by field index;
+  - `mod_storage_register(self, schema, layout, count, size, converters, count)` and
+    `mod_storage_bytes(self, out, size)`;
+  - `save_package_report(out)` and `save_package_report_entry(list, index, out)`.
+- **The values** are `FoundryFieldLayout` (a name and an offset), `FoundryConverter` (a
+  version, a context and a function), `FoundryPackageReport` (`known`, `reordered` and four
+  counts) and `FoundryPackageEntry`. `FoundryPackageList` names the four lists: missing,
+  added, changed and carried.
+- **The host owns the storage and the report,** as it owns the world (ADR-0026): `Host`
+  gained `storages: ?*scene.Storages` and `package_report: ?*const scene.PackageReport`.
+  Without them the calls answer `UNAVAILABLE`. A mod's storage is keyed by its own package
+  ID, so a mod reaches only its own.
+- **Limits:** 256 layout entries, 16 converters a type, and 64 converter slots a host, freed
+  when the host unbinds.
+
+**Where implementation sharpened §5, §7 and §10:**
+- **A native converter goes from one old version straight to today's struct**, rather than
+  walking a chain of records. A C mod cannot describe the intermediate schemas across the
+  table, so a chain had nothing to walk. `scene.component.Upgrade` and
+  `Storages.Registration.upgrades` carry it. The old block reaches the converter as a
+  `FoundryRecord`, read with the ordinary `record_*` calls, and the converter fills the
+  struct. The type's own codec then writes the result, so a converter that leaves a NaN or a
+  `bool` past 1 makes the type unmigrated, not saved. The gap rule counts upgrades: an old
+  version that is neither a chain's start nor an upgrade's is refused as before. This
+  sharpens ADR-0103's "walked in order" for native mods. Content and script components keep
+  the chain.
+- **Getters work on any savable type** through its codec; **setters only on the caller's own
+  layout types**. A value written through a setter must stay valid for the codec. So a setter
+  checks the integer range, finiteness, and that an `f64` narrowed to `f32` stays finite, and
+  any other type is `REFUSED`. A layout that does not match its schema is
+  `INVALID_ARGUMENT`, with the reason logged.
+- **The report is read by index within each list** (`save_package_report_entry(list,
+  index)`), not by a cursor. The lists are fixed for one load, and an index needs no state
+  in the host.
+
+**Guards broken and seen to fail:**
+- a converter given twice;
+- a converter from the current version;
+- a `u32` set out of range;
+- an `f64` that narrows to infinity;
+- a set on a type with no layout;
+- a report index past its list;
+- the gap rule counting upgrades;
+- an upgrade's output being checked;
+- a storage upgrade's output being checked.
+
+**Tests:**
+- in `scene`: an upgrade, a declining converter and a NaN all handled in a load, and the same
+  for storage;
+- in `abi`: the sweeps over v9, the header and Zig tails agreeing with every earlier offset
+  unchanged, the save values' shapes, and v8's pin;
+- **in `engine/tests/abi_saves.zig`**, `fixtures/saves_client.c`, a C99 library compiled
+  against `foundry.h` alone:
+  - at init, it calls every refusal: lying layouts six ways, a string schema, bad converters
+    five ways, an unknown schema, storage before it exists, and no report yet;
+  - it registers `t:spin` by layout with a converter from version 1, and its storage the
+    same way;
+  - its host loads a version 1 save, written in Zig under a set holding `gone:content`. Both
+    converters run, the report says one package is missing and the client changed, and the
+    client writes through the setters;
+  - a second session loads the re-save with nothing to convert or report, and a re-save of
+    that is byte for byte the file it loaded.
+
+**Bar:** see `PROJECT_STATE.md`'s Step 4 paragraph.

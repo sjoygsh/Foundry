@@ -978,10 +978,40 @@ fn planFor(
         }
     }
 
+    // A native mod's converter goes from the file's version straight to the struct.
+    if (version < registered.version) {
+        if (component.Upgrade.find(reg.upgrades, version)) |up| {
+            const old_schema: data.Schema = .{ .id = schema_id, .version = version, .fields = fields };
+            const base = upgradeBlocks(arena.allocator(), migrated, up, reg.*, registered.*, old_schema, blocks, blocks_offset, count) catch |err| switch (err) {
+                error.OutOfMemory => return error.OutOfMemory,
+                error.DoesNotFit => {
+                    log.warn("component type '{s}' v{d} did not convert to v{d}; skipping {d}", .{ name, version, registered.version, count });
+                    return .{ .unmigrated = true };
+                },
+            };
+            return .{
+                .type = handle,
+                .ctx = reg.ctx,
+                .deserialize = deserialize,
+                .fields = registered.fields,
+                .count = count,
+                .owners_offset = owners_offset,
+                .blocks_offset = base,
+                .migrated = true,
+            };
+        }
+    }
+
     // A converter registered at or after the file's version means the meaning changed
     // somewhere on the way, so reading the old block additively would be wrong even where
     // the shape agrees. With no chain to walk, the type is unmigrated.
     if (version < registered.version) {
+        for (reg.upgrades) |u| {
+            if (u.from_version >= version) {
+                log.warn("component type '{s}' is at v{d} in the save, and no converter reads that version; skipping {d}", .{ name, version, count });
+                return .{ .unmigrated = true };
+            }
+        }
         for (reg.migrations) |m| {
             if (m.from.version >= version) {
                 log.warn("component type '{s}' is at v{d} in the save, and its chain to v{d} has a gap; skipping {d}", .{ name, version, registered.version, count });
@@ -1059,6 +1089,46 @@ fn migrate(
     return base;
 }
 
+/// Converts `count` blocks written against `old_schema` through a native `Upgrade` into the
+/// struct, then lays each against `target` with the type's own `serialize`, so what the
+/// converter wrote is checked as any value is. `DoesNotFit` when the converter declines, or
+/// its struct does not serialize.
+fn upgradeBlocks(
+    arena: Allocator,
+    out: *data.BlockWriter,
+    up: component.Upgrade,
+    reg: component.Registration,
+    target: data.Schema,
+    old_schema: data.Schema,
+    blocks: data.Blocks,
+    blocks_offset: u32,
+    count: u32,
+) (error{DoesNotFit} || Allocator.Error)!u32 {
+    const serialize = reg.serialize orelse return error.DoesNotFit;
+    const base = out.beginArray(target.fields, count) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => return error.DoesNotFit,
+    };
+    const len = @max(reg.size, 1);
+    const temp_ptr = arena.rawAlloc(len, .fromByteUnits(reg.alignment), @returnAddress()) orelse return error.OutOfMemory;
+    const temp = temp_ptr[0..len];
+    var dense: u32 = 0;
+    while (dense < count) : (dense += 1) {
+        // In bounds: `planFor` checked every block before asking.
+        const view = blocks.blockInArray(blocks_offset, old_schema.fields, dense).?;
+        if (reg.construct) |construct| construct(reg.ctx, temp.ptr) else @memset(temp, 0);
+        const converted = up.convert(up.ctx, view, old_schema, temp.ptr);
+        const written = if (converted) serialize(reg.ctx, temp.ptr, out.blockIn(base, target.fields, dense)) else {};
+        if (reg.destruct) |destruct| destruct(reg.ctx, temp.ptr);
+        if (!converted) return error.DoesNotFit;
+        written catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => return error.DoesNotFit,
+        };
+    }
+    return base;
+}
+
 /// Whether two field lists agree everywhere they overlap.
 ///
 /// A schema may only append, so the shorter one being a prefix of the longer is exactly
@@ -1092,6 +1162,7 @@ fn stringAt(strings: []const u8, ref: *const [8]u8) ?[]const u8 {
 const testing = std.testing;
 const derive = @import("derive.zig");
 const package_report = @import("package_report.zig");
+const layout_mod = @import("layout.zig");
 
 const Pos = struct {
     pub const component = "test:pos";
@@ -2061,4 +2132,77 @@ test "a converter after the file's version stops an additive read" {
             try testing.expectEqual(@as(i32, 100), got.max);
         }
     }{ .a = a });
+}
+
+// -- native upgrades (`saves.md` Step 4's Resolution) ---------------------------------
+
+/// Version 1's `hp` straight to version 3's fraction, as a C mod's converter would.
+fn meterUpgrade(_: ?*anyopaque, old: data.fpk.Fields, old_schema: data.Schema, out: [*]u8) bool {
+    if (old_schema.version != 1) return false;
+    const hp = (old.intAt(0) catch return false) orelse return false;
+    const m: MeterV3 = .{ .health = @as(f32, @floatFromInt(hp)) / 200, .max = 200 };
+    @memcpy(out[0..@sizeOf(MeterV3)], std.mem.asBytes(&m));
+    return true;
+}
+
+fn meterDecline(_: ?*anyopaque, _: data.fpk.Fields, _: data.Schema, _: [*]u8) bool {
+    return false;
+}
+
+/// Writes a NaN, which the type's own codec must refuse.
+fn meterNan(_: ?*anyopaque, _: data.fpk.Fields, _: data.Schema, out: [*]u8) bool {
+    const m: MeterV3 = .{ .health = std.math.nan(f32), .max = 200 };
+    @memcpy(out[0..@sizeOf(MeterV3)], std.mem.asBytes(&m));
+    return true;
+}
+
+test "a native upgrade converts an old component straight to the current struct" {
+    const gpa = testing.allocator;
+    var old = try meterSave(gpa);
+    defer old.bytes.deinit(gpa);
+
+    const upgrades = [_]component.Upgrade{.{ .from_version = 1, .convert = meterUpgrade }};
+    var info = derive.componentType(MeterV3);
+    info.migrations = &.{};
+    info.upgrades = &upgrades;
+    try meterLoad(gpa, old.bytes.items, info, struct {
+        a: Entity,
+        fn run(self: @This(), world: *World, meter: component.ComponentType, _: component.ComponentType, summary: Summary) !void {
+            try testing.expectEqual(@as(u32, 1), summary.migrated_types);
+            try testing.expectEqual(@as(u32, 3), summary.components);
+            var got: MeterV3 = undefined;
+            @memcpy(std.mem.asBytes(&got), world.getComponent(self.a, meter).?);
+            try testing.expectEqual(@as(f32, 0.75), got.health);
+            try testing.expectEqual(@as(f32, 200), got.max);
+        }
+    }{ .a = old.a });
+
+    const Unmigrated = struct {
+        fn run(_: @This(), world: *World, meter: component.ComponentType, pos: component.ComponentType, summary: Summary) !void {
+            try testing.expectEqual(@as(u32, 1), summary.unmigrated_types);
+            try testing.expectEqual(@as(u32, 0), world.componentCount(meter));
+            try testing.expectEqual(@as(u32, 1), world.componentCount(pos));
+        }
+    };
+    // A converter that declines, one whose struct does not serialize, and one for version 2
+    // only, which stands in the way of an additive read of version 1.
+    // The NaN is refused by a layout type's codec, which is what a native mod's type has.
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const meter_v3_fields = [_]Field{ .{ .name = "health", .type = .f32 }, .{ .name = "max", .type = .f32 } };
+    const laid = try layout_mod.build(arena.allocator(), &meter_v3_fields, &.{
+        .{ .name = "health", .offset = @offsetOf(MeterV3, "health") },
+        .{ .name = "max", .offset = @offsetOf(MeterV3, "max") },
+    }, @sizeOf(MeterV3));
+    for ([_]component.Upgrade{
+        .{ .from_version = 1, .convert = meterDecline },
+        .{ .from_version = 1, .convert = meterNan },
+        .{ .from_version = 2, .convert = meterUpgrade },
+    }) |up| {
+        const one = [_]component.Upgrade{up};
+        var bad = try layout_mod.componentType(arena.allocator(), derive.componentType(MeterV3), laid);
+        bad.migrations = &.{};
+        bad.upgrades = &one;
+        try meterLoad(gpa, old.bytes.items, bad, Unmigrated{});
+    }
 }

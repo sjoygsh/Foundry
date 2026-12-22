@@ -118,6 +118,31 @@ pub const ComponentTypeInfo = struct {
     /// is converted through the chain before `deserialize` sees it. Borrowed for the
     /// world's life; a derived type's is a `comptime` constant.
     migrations: []const data.Migration = &.{},
+    /// Native converters, each from one older version straight into the component's bytes
+    /// (`Upgrade`). Borrowed for the world's life.
+    upgrades: []const Upgrade = &.{},
+};
+
+/// A converter a native mod supplies: one older version's block, read as the save carries
+/// it, straight into the component's (or a storage struct's) bytes (`saves.md` Step 4's
+/// Resolution).
+///
+/// A C mod cannot describe the intermediate versions of its schema across the table, so it
+/// cannot walk a `data.Migration` chain; it converts from each old version it still reads
+/// to the current struct in one step. `out` arrives constructed (or zeroed), and the
+/// engine then serializes it under the type's own codec, so whatever the converter wrote is
+/// checked as any untrusted value is. Pure, as a `data.Migration` is.
+pub const Upgrade = struct {
+    from_version: u32,
+    ctx: ?*anyopaque = null,
+    /// False when the block cannot be converted; the type is then unmigrated.
+    convert: *const fn (ctx: ?*anyopaque, old: data.fpk.Fields, old_schema: data.Schema, out: [*]u8) bool,
+
+    /// The upgrade from `version`, if one is listed.
+    pub fn find(upgrades: []const Upgrade, version: u32) ?Upgrade {
+        for (upgrades) |u| if (u.from_version == version) return u;
+        return null;
+    }
 };
 
 /// A component type as the world holds it, after registration.
@@ -145,6 +170,7 @@ pub const Registration = struct {
     serialize: ?SerializeFn,
     /// Borrowed, as `ComponentTypeInfo.migrations` is.
     migrations: []const data.Migration = &.{},
+    upgrades: []const Upgrade = &.{},
 
     /// Whether a save carries this type. Both halves are required: a type that can be
     /// written and not read back would produce a file this build cannot open, which is a

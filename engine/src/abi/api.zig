@@ -20,6 +20,8 @@ const author_types = @import("author_types.zig");
 const content_calls = @import("calls_content.zig");
 const input_calls = @import("calls_input.zig");
 const input_types = @import("input_types.zig");
+const save_calls = @import("calls_save.zig");
+const save_types = @import("save_types.zig");
 const mod_calls = @import("calls_mods.zig");
 const net_calls = @import("calls_net.zig");
 const net_types = @import("net_types.zig");
@@ -681,6 +683,50 @@ fn extendV7(v7: Api_v7, tail: Api_v8_tail) Api_v8 {
     return v8;
 }
 
+/// v9 (`saves.md` §10, ADR-0102 to ADR-0104): native components saved by layout, fields of
+/// any savable component, each package's storage and the last load's package report.
+/// Additive; v1-v8 are unchanged.
+const Api_v9_tail = extern struct {
+    world_register_saved_component: *const fn (Mod, ?*const ComponentDesc, ?[*]const save_types.FieldLayout, u32, ?[*]const save_types.Converter, u32, ?*ComponentType) callconv(.c) Result,
+    world_component_get_bool: *const fn (Entity, ComponentType, u32, ?*Bool) callconv(.c) Result,
+    world_component_get_i64: *const fn (Entity, ComponentType, u32, ?*i64) callconv(.c) Result,
+    world_component_get_u64: *const fn (Entity, ComponentType, u32, ?*u64) callconv(.c) Result,
+    world_component_get_f64: *const fn (Entity, ComponentType, u32, ?*f64) callconv(.c) Result,
+    world_component_get_id: *const fn (Entity, ComponentType, u32, ?*ContentId) callconv(.c) Result,
+    world_component_set_bool: *const fn (Mod, Entity, ComponentType, u32, Bool) callconv(.c) Result,
+    world_component_set_i64: *const fn (Mod, Entity, ComponentType, u32, i64) callconv(.c) Result,
+    world_component_set_u64: *const fn (Mod, Entity, ComponentType, u32, u64) callconv(.c) Result,
+    world_component_set_f64: *const fn (Mod, Entity, ComponentType, u32, f64) callconv(.c) Result,
+    world_component_set_id: *const fn (Mod, Entity, ComponentType, u32, ContentId) callconv(.c) Result,
+    mod_storage_register: *const fn (Mod, SchemaId, ?[*]const save_types.FieldLayout, u32, u32, ?[*]const save_types.Converter, u32) callconv(.c) Result,
+    mod_storage_bytes: *const fn (Mod, ?*?*anyopaque, ?*u32) callconv(.c) Result,
+    save_package_report: *const fn (?*save_types.PackageReport) callconv(.c) Result,
+    save_package_report_entry: *const fn (u32, u32, ?*save_types.PackageEntry) callconv(.c) Result,
+};
+const api_v8_fields = @typeInfo(Api_v8).@"struct".fields;
+const api_v9_tail_fields = @typeInfo(Api_v9_tail).@"struct".fields;
+pub const Api_v9 = blk: {
+    var names: [api_v8_fields.len + api_v9_tail_fields.len][:0]const u8 = undefined;
+    var field_types: [names.len]type = undefined;
+    for (api_v8_fields, 0..) |f, i| {
+        names[i] = f.name;
+        field_types[i] = f.type;
+    }
+    for (api_v9_tail_fields, api_v8_fields.len..) |f, i| {
+        names[i] = f.name;
+        field_types[i] = f.type;
+    }
+    break :blk @Struct(.@"extern", null, &names, &field_types, &@splat(.{}));
+};
+fn extendV8(v8: Api_v8, tail: Api_v9_tail) Api_v9 {
+    var v9: Api_v9 = undefined;
+    inline for (api_v8_fields) |f| @field(v9, f.name) = @field(v8, f.name);
+    inline for (api_v9_tail_fields) |f| @field(v9, f.name) = @field(tail, f.name);
+    v9.version = types.api_version_9;
+    v9.size = @sizeOf(Api_v9);
+    return v9;
+}
+
 /// The table for one host type, and the `get_api` that hands it out.
 pub fn TableOf(comptime H: type) type {
     const engine = engine_calls.Of(H);
@@ -696,6 +742,7 @@ pub fn TableOf(comptime H: type) type {
     const networking = net_calls.Of(H);
     const public3d = public3d_calls.Of(H);
     const inputs = input_calls.Of(H);
+    const saves = save_calls.Of(H);
 
     return struct {
         pub const v1: Api_v1 = .{
@@ -1028,6 +1075,24 @@ pub fn TableOf(comptime H: type) type {
             .input_context_enabled = inputs.contextEnabled,
         });
 
+        pub const v9: Api_v9 = extendV8(v8, .{
+            .world_register_saved_component = saves.worldRegisterSavedComponent,
+            .world_component_get_bool = saves.worldComponentGetBool,
+            .world_component_get_i64 = saves.worldComponentGetI64,
+            .world_component_get_u64 = saves.worldComponentGetU64,
+            .world_component_get_f64 = saves.worldComponentGetF64,
+            .world_component_get_id = saves.worldComponentGetId,
+            .world_component_set_bool = saves.worldComponentSetBool,
+            .world_component_set_i64 = saves.worldComponentSetI64,
+            .world_component_set_u64 = saves.worldComponentSetU64,
+            .world_component_set_f64 = saves.worldComponentSetF64,
+            .world_component_set_id = saves.worldComponentSetId,
+            .mod_storage_register = saves.modStorageRegister,
+            .mod_storage_bytes = saves.modStorageBytes,
+            .save_package_report = saves.savePackageReport,
+            .save_package_report_entry = saves.savePackageReportEntry,
+        });
+
         pub fn getApi(version: u32) callconv(.c) ?*const anyopaque {
             if (version == types.api_version_1) return @ptrCast(&v1);
             if (version == types.api_version_2) return @ptrCast(&v2);
@@ -1037,6 +1102,7 @@ pub fn TableOf(comptime H: type) type {
             if (version == types.api_version_6) return @ptrCast(&v6);
             if (version == types.api_version_7) return @ptrCast(&v7);
             if (version == types.api_version_8) return @ptrCast(&v8);
+            if (version == types.api_version_9) return @ptrCast(&v9);
             return null;
         }
     };
@@ -1049,6 +1115,8 @@ test {
     _ = content_calls;
     _ = input_calls;
     _ = input_types;
+    _ = save_calls;
+    _ = save_types;
     _ = mod_calls;
     _ = net_calls;
     _ = net_types;

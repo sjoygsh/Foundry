@@ -1,7 +1,15 @@
 # Foundry Project State
 
 **Last updated:** 2026-12-22
-**Current handoff: M47 Steps 1–3 of 9 are complete (`.fsav` v2 and migration; layouts and record components; storage and the package report). Stop before Step 4** (`abi`: `FoundryApi_v9`). No v9 call, script binding or sample change exists yet. The owner accepted the design on 2026-12-19 by asking to begin. M46 and everything before it are pushed; M47's steps are not. The PC holds no Foundry checkout.
+**Current handoff: M47 Steps 1–4 of 9 are complete (`.fsav` v2 and migration; layouts and record components; storage and the package report; `FoundryApi_v9`). Stop before Step 5** (`script`: script components and saved state). No script binding over v9 or sample change exists yet. The owner accepted the design on 2026-12-19 by asking to begin. M46 and everything before it are pushed; M47's steps are not. The PC holds no Foundry checkout.
+
+**M47 Step 4, `FoundryApi_v9` (2026-12-22):**
+- **v9 is v8 plus fifteen calls** (290 in all): registering a saved component by layout with converters, typed component getters (any savable type) and setters (the caller's own layout types only), mod storage register/bytes, and the last load's package report by list and index. v8 is pinned frozen; the loader offers v9.
+- **Native converters** go from one old version straight to today's struct (`scene.component.Upgrade`, and the same for storage), reading the old block as a `FoundryRecord`. The codec then checks what they wrote. This sharpens ADR-0103's chain for native mods.
+- **The host** hands `abi` its `Storages` and `PackageReport` (ADR-0026).
+- **`fixtures/saves_client.c`**, C99 against `foundry.h` alone, calls every refusal, and its component, storage and converters round-trip through two saves (`engine/tests/abi_saves.zig`).
+- **Nine guards** were each broken and seen to fail.
+- **Bar (Mac):** `zig build test` 3,550/3,560 (ten skips), and null 3,532/3,542. These also pass: `zig fmt`, all four `check` variants (Metal included), the four samples' thirty-frame runs, `fdt-check`, and the saves and input clients as C99 and C++17 on three targets.
 
 **M47 Step 3, storage and the package report (2026-12-22):**
 - **`scene.storage.Storages`**, a value beside the world:

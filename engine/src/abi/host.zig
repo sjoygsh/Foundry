@@ -43,6 +43,7 @@ const author_types = @import("author_types.zig");
 const render_calls = @import("calls_render.zig");
 const types = @import("types.zig");
 const ui_types = @import("ui_types.zig");
+const save_types = @import("save_types.zig");
 
 const Allocator = std.mem.Allocator;
 const log = core.log.scoped(.abi);
@@ -66,6 +67,9 @@ pub const max_counter_name: u32 = 48;
 /// lifetime of the world. The bounds are intentionally below the world's limits: this is
 /// metadata only for types and systems a native mod registered through this ABI.
 pub const max_component_callbacks: u32 = 64;
+/// Native converters across every saved component type and storage record (`saves.md` §10).
+/// Registered at startup and never released, as component types are.
+pub const max_converters: u32 = 64;
 pub const max_system_callbacks: u32 = 64;
 pub const max_queries: u32 = 64;
 /// M7 leaves native libraries mapped for the life of the process. This is therefore the
@@ -253,6 +257,16 @@ pub fn HostWithMixer(comptime E: type, comptime M: type) type {
         /// next call of the same kind.
         input_label: [input_label_capacity]u8 = @splat(0),
         input_source_text: [input_source_capacity]u8 = @splat(0),
+        /// Each package's own storage, behind `mod_storage_register` and `mod_storage_bytes`
+        /// (`saves.md` §7, §10). Absent, both answer `unavailable`. The host saves and loads
+        /// it beside its world.
+        storages: ?*scene.Storages = null,
+        /// The last load's package report, borrowed, behind `save_package_report`. The host
+        /// sets it after a load and keeps what it borrows (both package sets) alive until the
+        /// next; absent, the report answers `unavailable`.
+        package_report: ?*const scene.PackageReport = null,
+        /// Native converters, whose slots are the `ctx` of each `scene.Upgrade`.
+        converters: [max_converters]Converter = @splat(.{}),
         mixer: ?*M = null,
         collision: ?*physics2d.World = null,
         /// Must be the allocator the host uses for this collision world's storage.
@@ -433,6 +447,16 @@ pub fn HostWithMixer(comptime E: type, comptime M: type) type {
             ctx: ?*anyopaque = null,
             construct: ?types.ComponentConstruct = null,
             destruct: ?types.ComponentDestruct = null,
+            /// Set for a type registered with a layout (v9), which `world_component_set_*`
+            /// writes through.
+            layout: ?scene.layout.Layout = null,
+        };
+
+        pub const Converter = struct {
+            active: bool = false,
+            owner: types.Mod = .none,
+            ctx: ?*anyopaque = null,
+            convert: ?save_types.ConvertFn = null,
         };
 
         pub const System = struct {
@@ -667,6 +691,7 @@ pub fn HostWithMixer(comptime E: type, comptime M: type) type {
             self.nested = @splat(.{});
             self.nested_next = 0;
             self.components = @splat(.{});
+            self.converters = @splat(.{});
             self.systems = @splat(.{});
             self.queries = @splat(.{});
             self.query_next = 0;
@@ -1140,6 +1165,44 @@ pub fn HostWithMixer(comptime E: type, comptime M: type) type {
             const scope = h.enterCaller(slot.owner);
             defer scope.restore();
             construct(slot.ctx, @ptrCast(out));
+        }
+
+        /// Claims `count` converter slots for `owner`, or null when too few are free. The
+        /// caller releases them with `closeConverters` if its registration then fails.
+        pub fn openConverters(self: *Self, owner: types.Mod, given: []const save_types.Converter, out: []scene.component.Upgrade) bool {
+            var free: usize = 0;
+            for (self.converters) |c| {
+                if (!c.active) free += 1;
+            }
+            if (free < given.len) return false;
+            var next: usize = 0;
+            for (given, out) |g, *up| {
+                while (self.converters[next].active) next += 1;
+                const slot = &self.converters[next];
+                slot.* = .{ .active = true, .owner = owner, .ctx = g.ctx, .convert = g.convert };
+                up.* = .{ .from_version = g.from_version, .ctx = slot, .convert = &converterRun };
+            }
+            return true;
+        }
+
+        pub fn closeConverters(_: *Self, ups: []const scene.component.Upgrade) void {
+            for (ups) |up| {
+                const slot: *Converter = @ptrCast(@alignCast(up.ctx.?));
+                slot.* = .{};
+            }
+        }
+
+        /// A native converter, run inside a load: the old block as a record the mod reads
+        /// with the `record_*` calls, valid for the length of the call.
+        fn converterRun(ctx: ?*anyopaque, old: data.fpk.Fields, old_schema: data.Schema, out: [*]u8) bool {
+            const slot: *Converter = @ptrCast(@alignCast(ctx.?));
+            const convert = slot.convert orelse return false;
+            const h = current() orelse return false;
+            const engine = h.engine orelse return false;
+            const record = h.openNested(engine.contentGeneration(), engine.frame_index, old, old_schema);
+            const scope = h.enterCaller(slot.owner);
+            defer scope.restore();
+            return convert(slot.ctx, record, old_schema.version, @ptrCast(out)) == .ok;
         }
 
         pub fn componentDestruct(ctx: ?*anyopaque, bytes: [*]u8) void {

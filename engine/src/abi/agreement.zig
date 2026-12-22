@@ -21,6 +21,7 @@ const data = @import("data");
 const api = @import("api.zig");
 const author_types = @import("author_types.zig");
 const input_types = @import("input_types.zig");
+const save_types = @import("save_types.zig");
 const platform = @import("platform");
 const input = @import("input");
 const mod_types = @import("mod_types.zig");
@@ -471,6 +472,47 @@ test "the header numbers every key, button, axis, kind and label as the platform
     }
 }
 
+extern fn foundry_agreement_api_v9_size() u64;
+extern fn foundry_agreement_api_v9_offset(u64) u64;
+test "v9 header and Zig tails agree; every previous offset is unchanged" {
+    @setEvalBranchQuota(40000);
+    try testing.expectEqual(@as(u64, @sizeOf(api.Api_v9)), foundry_agreement_api_v9_size());
+    inline for (@typeInfo(api.Api_v8).@"struct".fields) |f| {
+        try testing.expectEqual(@offsetOf(api.Api_v8, f.name), @offsetOf(api.Api_v9, f.name));
+    }
+    const tail = @typeInfo(api.Api_v9).@"struct".fields[@typeInfo(api.Api_v8).@"struct".fields.len..];
+    try testing.expectEqual(@as(usize, 15), tail.len);
+    var at = std.mem.indexOf(u8, header, "typedef struct FoundryApi_v9 {").?;
+    inline for (@typeInfo(api.Api_v9).@"struct".fields) |f| {
+        if (comptime @typeInfo(f.type) == .pointer) {
+            at = std.mem.indexOfPos(u8, header, at, "*" ++ f.name ++ ")") orelse return error.TestUnexpectedResult;
+        }
+    }
+    inline for (tail, 0..) |f, i| {
+        try testing.expectEqual(@as(u64, @offsetOf(api.Api_v9, f.name)), foundry_agreement_api_v9_offset(i));
+    }
+    try testing.expectEqual(@as(u64, std.math.maxInt(u64)), foundry_agreement_api_v9_offset(tail.len));
+}
+
+test "the v9 save values are the shapes and numbers the header states" {
+    try testing.expectEqual(@as(usize, 24), @sizeOf(save_types.FieldLayout));
+    try testing.expectEqual(@as(usize, 16), @offsetOf(save_types.FieldLayout, "offset"));
+    try testing.expectEqual(@as(usize, 24), @sizeOf(save_types.Converter));
+    try testing.expectEqual(@as(usize, 16), @offsetOf(save_types.Converter, "convert"));
+    try testing.expectEqual(@as(usize, 24), @sizeOf(save_types.PackageReport));
+    try testing.expectEqual(@as(usize, 16), @offsetOf(save_types.PackageReport, "carried"));
+    try testing.expectEqual(@as(usize, 48), @sizeOf(save_types.PackageEntry));
+    try testing.expectEqual(@as(usize, 8), @offsetOf(save_types.PackageEntry, "name"));
+    try testing.expectEqual(@as(usize, 40), @offsetOf(save_types.PackageEntry, "native"));
+    inline for (@typeInfo(save_types.PackageList).@"enum".fields) |f| {
+        var upper: [f.name.len]u8 = undefined;
+        _ = std.ascii.upperString(&upper, f.name);
+        var buf: [64]u8 = undefined;
+        const line = try std.fmt.bufPrint(&buf, "    FOUNDRY_PACKAGES_{s} = {d}", .{ &upper, f.value });
+        try testing.expect(std.mem.indexOf(u8, header, line) != null);
+    }
+}
+
 /// The text of `typedef struct FoundryApi_vN { ... } FoundryApi_vN;`, comments and all.
 fn tableText(comptime n: u32) []const u8 {
     const open = std.fmt.comptimePrint("typedef struct FoundryApi_v{d} {{", .{n});
@@ -480,13 +522,13 @@ fn tableText(comptime n: u32) []const u8 {
     return header[start .. end + close.len];
 }
 
-/// Wyhash of each frozen table's declaration, as M45 Step 7 found it.
+/// Wyhash of each frozen table's declaration, as M45 Step 7 found it (v8 as M47 Step 4 froze it).
 const frozen_tables = [_]u64{
     0x1afae4d7c9a7dedd, 0x5072dd7ddf094eef, 0xb76c5bd90f9f4d64, 0x92e5de40e0a6d7c6,
-    0xf14692240f041ffe, 0x126b3f7f29827ee9, 0xc5e12b6608b98223,
+    0xf14692240f041ffe, 0x126b3f7f29827ee9, 0xc5e12b6608b98223, 0xf92010628f5d7792,
 };
 
-test "v1 to v7 are byte-identical to the tables they were frozen as" {
+test "v1 to v8 are byte-identical to the tables they were frozen as" {
     // An additive table is a sibling, never an edit, and the offsets above would not notice a
     // changed comment or a renamed parameter: a C author reads both.
     var changed = false;
@@ -520,7 +562,8 @@ test "the header declares the version and the entry points this build publishes"
     try testing.expect(std.mem.indexOf(u8, header, "#define FOUNDRY_API_VERSION_6 6u") != null);
     try testing.expect(std.mem.indexOf(u8, header, "#define FOUNDRY_API_VERSION_7 7u") != null);
     try testing.expect(std.mem.indexOf(u8, header, "#define FOUNDRY_API_VERSION_8 8u") != null);
-    try testing.expect(std.mem.indexOf(u8, header, "#define FOUNDRY_API_VERSION FOUNDRY_API_VERSION_8") != null);
+    try testing.expect(std.mem.indexOf(u8, header, "#define FOUNDRY_API_VERSION_9 9u") != null);
+    try testing.expect(std.mem.indexOf(u8, header, "#define FOUNDRY_API_VERSION FOUNDRY_API_VERSION_9") != null);
     try testing.expect(std.mem.indexOf(u8, header, types.init_symbol) != null);
     try testing.expect(std.mem.indexOf(u8, header, types.shutdown_symbol) != null);
 }
