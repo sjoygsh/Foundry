@@ -1,7 +1,7 @@
 # Foundry Project State
 
 **Last updated:** 2026-12-22
-**Current handoff: M47 is complete (2026-12-22, tag `m47`, not pushed). Stop before M48's design** (Public API v10, `docs/ROADMAP.md`). M46 and everything before it are pushed; M47's nine commits and its tag are not. The PC holds no Foundry checkout, and the Mac's scratch is clean. Headphones (M45's unplug check) still wait for M48.
+**Current handoff: M48's design is proposed ([`public-api-v10.md`](docs/design/public-api-v10.md), ADR-0105 to ADR-0109); awaiting the owner's acceptance of its §17. Stop before Step 1.** M47 is complete (2026-12-22, tag `m47`). M46 and everything before it are pushed; M47's nine commits, its tag and this design are not. The PC holds no Foundry checkout, and the Mac's scratch is clean. The owner dropped M45's headphone unplug check on 2026-12-22, so nothing waits for hardware.
 
 **M47 closed (2026-12-22):**
 - **The documents:** each discrepancy got a dated note, in `entity-storage.md` (§9, §11, §13's fifth question now M103's), `scripting.md` (§11, §15's first limit answered), `content-schemas.md` (§10, `f64` stays), `distribution.md` (settings migrations answered by M14), `public-abi.md` (v9, 293 calls) and ADR-0090 (M48 is v10). The modding guides (`native-mods.md`, the README, `script-mods.md`) also said mod components and script state are not saved, and each gained a note.

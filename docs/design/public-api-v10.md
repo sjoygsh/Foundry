@@ -1,0 +1,613 @@
+# Design: M48 — Public API v10: what M27–M47 built, by grant and within limits
+
+**Status:** Proposed 2026-12-22; awaiting the owner's acceptance of §17. No step has begun.
+**Date:** 2026-12-22
+**Baseline:** `d8a6078`, tag `m47` (not pushed). M0–M47 are complete.
+**Decisions:**
+- **Constraining it:**
+  - I1, I2, I4, I8 and I9;
+  - ADR-0004 and ADR-0026 (one public table; `abi` translates, and the host lends its subsystems);
+  - ADR-0059 (3D is retained, and a mod changes only what it created);
+  - ADR-0061 and ADR-0062 (background work, and assets in two phases);
+  - ADR-0063 (runtime geometry is owned by handle), ADR-0070 (agents are values a game ticks),
+    ADR-0071 to ADR-0074 (animation), ADR-0087 to ADR-0090 (input), ADR-0096 to ADR-0098 (game UI)
+    and ADR-0099 (strings).
+- **Proposed:**
+  - [ADR-0105](../adr/0105-one-table-with-a-policy-per-mod.md): one table, with a policy per mod:
+    grants, limits and holds.
+  - [ADR-0106](../adr/0106-a-mods-job-is-bytes-in-and-bytes-out.md): a mod's job is bytes in and
+    bytes out, and a tick sees a result only on the tick chosen when it started.
+  - [ADR-0107](../adr/0107-mods-draw-2d-in-a-frame-callback.md): mods draw 2D and UI in a frame
+    callback, and 3D stays retained.
+  - [ADR-0108](../adr/0108-what-a-mod-may-learn-about-its-host.md): a mod may learn which game it is
+    in, and nothing about whose machine.
+  - [ADR-0109](../adr/0109-abi-sees-anim-nav-and-locale.md): `abi` sees `anim`, `nav` and `locale`.
+
+## 1. Purpose and boundary
+
+For twenty milestones each design has ended its section on the public ABI with "nothing yet; M48
+publishes it". This is that milestone. A capability a mod cannot reach through the table does not exist
+for mods (`CLAUDE.md` §5), and most of what makes Foundry's 3D worth using is currently in that state.
+
+**The runnable result: `tinker`, a consented C99 mod in sandbox3d.** It sees only `foundry.h`. It builds
+its own corner of the room and uses every group this milestone publishes:
+- a tinker, an animated figure with a state machine, walks between points on a navigation mesh built
+  from the mod's own recipe, steps around the room's own figures, keeps its feet on the ground and looks
+  at the player;
+- its bench is a mesh the mod computes in a background job, with a texture it paints;
+- its lamp casts a shadow, and its forge throws particles and sound from where it stands;
+- a panel, laid out in the mod's content and worded from its own string table in English and Polish,
+  shows what the mod was granted and has buttons for each granted thing: take the camera, change the
+  frame's look, play a stinger, rumble the pad, and rebind its own action;
+- a cart on a moving platform carries the player.
+
+**The exit:**
+- `tinker` runs on Metal and on Windows/Vulkan, clean under validation;
+- **with no grants** it still runs: every granted call answers `FOUNDRY_ERR_REFUSED`, and its panel says so;
+- **with limits set below its needs** it still runs: creation answers `FOUNDRY_ERR_LIMIT`, and no other
+  mod or the host loses anything;
+- its simulation gives the same result, tick for tick, whichever order background work finishes in;
+- v1 to v9 are byte-identical to their frozen declarations, and the orbiter, a v9 mod, runs beside it
+  unchanged;
+- a C99 client outside the repository calls every v10 entry point through the installed header;
+- the modding guides describe all of it.
+
+**In,** from the roadmap's row: everything listed there, grouped in §§4–12. §13 maps each item to its
+section, so that nothing in the row is lost between here and the close.
+
+**Not in, each with its owner (rule 17):**
+- **Lua:** M49, whose binding covers v6 to v10. The script host keeps binding 1 and 2 as they are.
+- **The screen that asks the player to grant something:** M50, which brings the mod screen to a 3D sample.
+  M48 gives it the manifest's `wants` list and the policy to set. sandbox3d takes its grants from the
+  environment, as it takes native consent now.
+- **Physics with forces, and joints:** M51 onward. Mods get what `physics3d` does today.
+- **Mod-authored shaders:** M71. A mod's material names one of the engine's shading models.
+- **A component that draws a model:** M103.
+- **HDR environments and other content formats:** a mod ships content exactly as the game does.
+
+**Dropped by the owner:** M45's check of a real headphone unplug mid-music (2026-12-22, "headphones stay
+dropped"). It had been held for this milestone. What stands in its place is the null backend's scripted
+loss and the `sequencedMix` pin, neither of which is a real device disappearing. `input.md`, `audio.md`
+and the roadmap's row say so at the close.
+
+**It is one milestone.** ADR-0060 lets a milestone that proves too large be split, paid for by a merge.
+This one is wide, but each group is a translation of code that exists and is tested, and the groups share
+the policy, the sweep and the sample. Splitting it would mean two frozen tables and two consumers. If a
+step in §15 does not fit a session, the step is split, not the milestone.
+
+## 2. What exists
+
+- **The table.** `foundry.h` (8,247 lines) declares v1 to v9, each a full struct that repeats the one
+  before and adds a tail. v9 has 293 calls. `api.zig` builds them, `agreement.zig` and `agreement.c` check
+  every offset and signature, and nine Wyhash pins hold the frozen declarations.
+- **The sweep.** `sweep.zig` walks the newest table with `inline for`, calling every entry with no host,
+  with empty hosts and with garbage. A call with no refusal path, or a type the sweep has no value for,
+  does not compile or does not pass. It covers v10's calls as they are added.
+- **The host** (`host.zig`) holds optional pointers to lent subsystems and fixed arrays of slots: 256 3D
+  bodies, 16 characters, 256 render textures, 64 mods, 64 systems. It is process-wide: `Host.current()`
+  returns the one bound host.
+- **Who is calling.** `Host.enterCaller` marks the calling mod for init, shutdown, systems and component
+  hooks, in a thread-local. `Host.caller()` reads it. v6's calls already use it to refuse one mod changing
+  another's instance.
+- **Grants today** are host-wide: `mods_write` (M14), workspace roots inside `author_service` (M15) and
+  `net_grants` (M16).
+- **Result codes** already include `REFUSED` (-8) and `LIMIT` (-7). v10 needs no new one.
+- **What is to be published,** all of it tested in its own module:
+
+| Where | What |
+| --- | --- |
+| `core/tasks.zig`, `Engine.tasks` | the background pool's capability, `Graph`, and `Manual` for tests |
+| `render3d/renderer.zig`, `uploads.zig` | runtime meshes, textures and materials; uploads from the pool |
+| `render3d/particles.zig` | emitters by handle: create, place, play, stop, clear |
+| `render3d/instances.zig` | the retained set, 1,024 instances, each naming a content model |
+| `render3d/exposure.zig`, `tone.zig` | the measured luminance, and tones named by content ID |
+| `physics3d/world.zig` | `moveBody`, `setPush`, `setScale`, `setUp`, `setSurface`, `shapeSweep`, `contacts`, `addHull`, `addMesh`, `report` |
+| `nav/` | `Meshes`, `locate`, search, `Crowd`, area costs, `Report` |
+| `scene/animation.zig`, `anim/` | `foundry:animator`, its events, `Machine`, `Stack`, blend spaces, `Feet`, `Aim` |
+| `audio/mixer.zig`, `music.zig` | the sample clock, scheduled starts, fades, spatial voices, buses, `Music` |
+| `render2d/renderer.zig` | `drawFaceText`, wrapping, distance glyphs |
+| `ui/` | `Screen` over a layout, focus and `Nav`, popups, modals, tooltips, editing, motion |
+| `input/actions.zig`, `app/input_bindings.zig` | enabling contexts, and saving rebindings |
+| `platform` | pointer capture, rumble, audio outputs |
+| `locale/strings.zig`, `Engine.setLocale` | lookup, formatting, and the language preference |
+
+- **Three gaps that are engine work, not translation:**
+  - `render3d.Instances` can draw a content model only. A mod's runtime mesh and an animated instance
+    both need it to hold more (§§5, 8).
+  - The code that turns a navigation recipe into sources is written twice, in `samples/sandbox3d/nav.zig`
+    and `samples/court/nav.zig` (§7).
+  - Nothing calls a mod once a frame (§4.3).
+
+## 3. The policy (`abi`, ADR-0105)
+
+### 3.1 Grants
+
+A host sets `Host.policy`, a function from a mod's content ID to its `Policy`. It is read when the mod is
+given its identity. A host that sets none grants nothing.
+
+| Grant | What it allows | Held |
+| --- | --- | --- |
+| `FOUNDRY_GRANT_CAMERA` | placing the frame's 3D camera | yes |
+| `FOUNDRY_GRANT_POINTER` | capturing the pointer | yes |
+| `FOUNDRY_GRANT_LOOK` | choosing the frame's environment and tone | yes |
+| `FOUNDRY_GRANT_MUSIC` | playing and stopping playlists, stingers and the music's gain | yes |
+| `FOUNDRY_GRANT_MIX` | the listener, bus gains and effect settings | yes |
+| `FOUNDRY_GRANT_SHADOWS` | lights that cast, within a limit | no |
+| `FOUNDRY_GRANT_INPUT_CONTEXTS` | enabling and disabling contexts of other packages | no |
+| `FOUNDRY_GRANT_BINDINGS` | changing the player's bindings | no |
+| `FOUNDRY_GRANT_RUMBLE` | rumbling a pad | no |
+| `FOUNDRY_GRANT_AUDIO_OUTPUTS` | reading output names, and choosing one | no |
+| `FOUNDRY_GRANT_LANGUAGE` | changing the language | no |
+
+The numbers are written out in the header and only ever appended to.
+
+**What needs no grant** is anything a mod does to itself. That includes its own instances, sounds, crowds
+and panels, and also enabling an input context that its own package declares. A mod has always been able to
+declare an action; needing the player's permission to listen to it would make the common case the awkward one.
+
+**Five of them are held** (ADR-0105, decision 5). `mod_hold_acquire(self, grant)` succeeds for one mod at a
+time, and `mod_hold_release` gives it back. The host's own camera, look, music and mix are what a frame has
+when nobody holds them, so a mod that is refused, faults in init or shuts down leaves nothing behind. The
+host can end a hold at any time. The next call that needed it answers `REFUSED`, which is how a mod learns.
+
+### 3.2 Limits
+
+`Policy.limits` bounds what one mod owns at once. Where v6 has a shared bound, the default is
+half of it, so one mod cannot take everything. A host raises or lowers any of them.
+
+| Limit | Default | Counted |
+| --- | --- | --- |
+| instances | 512 | v6's and v10's |
+| lights, and casting lights | 8, 2 | casting ones also need the grant |
+| bodies, and characters | 128, 8 | v6's and v10's |
+| runtime geometry | 32 MiB | mesh, index and texture bytes at full size |
+| runtime meshes, textures, materials | 64, 32, 64 | |
+| particles, and emitters | 8,192, 32 | each emitter's declared capacity |
+| navigation meshes, crowds, agents | 2, 2, 32 | |
+| animated instances | 16 | |
+| voices | 16 | the sounds it is playing |
+| UI screens | 8 | |
+| jobs in flight, and their bytes | 4, 16 MiB | input and output together |
+
+`mod_limits` answers both columns, the limit and the use. What v1 to v9 create counts toward the use but is
+bounded only as it always was, since a frozen call may not start refusing what it accepted.
+
+**A limit is not a budget of time.** Nothing here stops a mod from being slow. The profiler names the mod
+(§4.3), and the player decides.
+
+### 3.3 The manifest's `wants`
+
+`foundry:mod` gains an optional list, `wants`, of grant names such as `"camera"` and `"rumble"`. It is
+read by `mod` and carried in the entry, so a host can show it before any code runs. An unknown name is a
+warning and not an error, because a manifest written for a later Foundry should still load. It grants nothing.
+
+### 3.4 What a mod learns (ADR-0108)
+
+- `host_info` fills a `FoundryHostInfo`: the application package's ID and version, Foundry's version, the
+  operating system's and renderer's kind, and whether there is a window.
+- `mod_granted(self, grant, *out)` and `mod_limits(self, *out)`.
+- `render3d_stats` publishes the last frame's counts: instances, draws, triangles, lights, shadow tiles
+  granted and dropped, and particles.
+
+## 4. Jobs, frames, the camera and the pointer (`abi`)
+
+### 4.1 Jobs (ADR-0106)
+
+```c
+typedef FoundryResult (*FoundryJobFn)(const void *input, uint64_t input_size,
+                                      void *output, uint64_t output_size);
+```
+
+- `job_start(self, desc, *out)`: the function, its input (copied), the output's size and `after_ticks`.
+- `job_poll(job, *status)`: pending, succeeded or failed, with a borrowed view of the output.
+- `job_release(job)`: frees the output, or abandons a job that has not finished.
+
+**`after_ticks` is what keeps a tick honest.** Zero means the result is for presentation: `job_poll` from a
+system is `REFUSED`. A value N means a system sees it from the start of tick now + N and never earlier,
+even if it finished long before. If it is not done by then, `Host.pump` waits. The wait is counted per mod
+and logged with the mod's name.
+
+`Host.pump(tick)` is one new thing a host calls, before each fixed step. The bound host is process-wide, so
+the pool thread sets a thread-local that makes `Host.current()` return null. Every call in every version
+then answers `UNAVAILABLE` from a job, through the check it already has.
+
+### 4.2 Asynchronous acquisition
+
+`asset_acquire_start(self, id, after_ticks, *out)`, `asset_acquire_poll` and `asset_acquire_release`, over
+`asset.Registry.request`. A finished request yields an ordinary `FoundryAsset`, which the caller owns as if
+`asset_acquire` had returned it. `asset_acquire` stays synchronous, as `background.md` §6.6 promised.
+
+### 4.3 The frame callback (ADR-0107)
+
+`frame_callback_register(self, ctx, fn)` and `_unregister`. The host calls `Host.frame(view)` once a frame.
+Each callback runs inside its own profiler scope, `mod.frame:<package>`, and receives:
+
+```c
+typedef struct FoundryFrame {
+    FoundryVec2 size;       /* the frame, in the units v1's drawing calls use */
+    float delta;            /* seconds since the last frame: for motion, never for simulation */
+    float alpha;            /* how far between the last tick and the next */
+    uint64_t index;
+} FoundryFrame;
+```
+
+- **It may** draw sprites and text, describe UI, write its instances' transforms, start and stop its own
+  sounds and particles, and poll jobs meant for presentation.
+- **It may not** spawn, destroy or write entities, step a crowd, or move a body or a character. Those calls
+  answer `REFUSED` there. This is a check on a new state, so no v1 to v9 mod can meet it without asking for
+  a frame callback.
+- **The UI is already open.** `ui_begin` and `ui_end` are refused inside the callback. The mod's widgets sit
+  in an identity scope seeded with its package's ID, so two mods that both name a button "ok" do not collide.
+- **Input** answers the frame's view, as it does everywhere outside a system (ADR-0090).
+
+### 4.4 The camera and the pointer
+
+- `render3d_camera_set(self, camera)`, under the camera hold. The host reads the held camera when it builds
+  its next `FrameView`. Validation is `render3d`'s own.
+- `pointer_capture_set(self, on)`, under the pointer hold. Losing window focus releases the capture and not
+  the hold, as it does for the game.
+
+## 5. Making things to see (`render3d`, `abi`)
+
+**Runtime geometry.** Meshes, textures and materials that a mod computes, named by handle and never by
+content ID (ADR-0063):
+- `runtime_mesh_create`, `_update` and `_destroy`, from a `FoundryMeshDesc` of attribute pointers in
+  ADR-0054's slots, an index array and sub-meshes. The bytes are copied on the call and uploaded from the
+  pool, so a call costs a copy and not an upload.
+- `runtime_texture_create`, `_write` (a region) and `_destroy`.
+- `runtime_material_create`, `_set` and `_destroy`: a shading model by content ID, its fields by name, and
+  textures by content ID or handle.
+- `runtime_upload_state(handle, *out)`: whether the new contents are what draws yet.
+
+A write inside the frame's submission window is refused, as it is for a game. A mod's callbacks all run
+outside it, so a mod meets this only if a host calls it from the wrong place.
+
+**`render3d.Instances` grows.** An instance's source becomes a content model or a runtime mesh with its
+materials. `render3d_instance_create_mesh` makes the second kind. The submission order stays slot order.
+
+**Moving many at once.** `render3d_instances_set_worlds(self, instances, worlds, count)` validates all of
+them, then writes all of them or none. It is ADR-0107's answer to thousands of objects in 3D, with runtime
+meshes and particles.
+
+**Particles:** `particles_create` from a `foundry:particle_emitter` ID, then `_set_transform`, `_play`,
+`_stop`, `_clear`, `_count` and `_destroy`. The host steps every emitter at its tick, so a mod's are as
+deterministic as the game's.
+
+## 6. Lights and the frame's look (`render3d`, `abi`)
+
+- **`render3d_light_create_ex` and `_set_ex`** take a new `FoundryLight3DDesc` with `source_radius` and
+  `casts_shadow`. Casting needs the grant and counts against its limit. A caster still competes for atlas
+  tiles by distance and coverage like any other (ADR-0080), so a grant does not promise a shadow.
+- **Cones are ignored for a light that has none.** A point or directional light with zero cones is accepted,
+  the relaxation `public3d.md` §14 set aside. v6's calls keep refusing it, since they are frozen.
+- **`render3d_model_lights_create`** makes one owned light for each light a `foundry:model` places, at an
+  instance's transform (ADR-0085).
+- **`frame_environment_set`** and **`frame_tone_set`**, by content ID, under the look hold. Zero asks for
+  the host's own.
+- **`frame_exposure`** reads the exposure in force, in EV100. It is presentation, so it is refused in a
+  system: a simulation that read the picture would depend on the renderer.
+
+## 7. Bodies, and finding a way (`physics3d`, `nav`, `app`, `abi`)
+
+**Bodies.** v6 made spheres, capsules and boxes. v10 adds:
+- **shapes:** `physics3d_body_create_ex`, whose shape may also be a `foundry:collision_hull` or
+  `foundry:collision_mesh` by content ID, a hull from at most 64 points, or a triangle mesh from bytes that
+  count toward runtime geometry. A body has a scale and a surface;
+- **movement:** `physics3d_body_move`, which carries whoever stands on it and pushes whoever is in its way
+  (ADR-0075), reporting who was crushed, and `physics3d_body_set_push`;
+- **answers:** `physics3d_raycast_ex` and `_shape_cast_ex`, whose hits carry the surface's content ID and
+  whether the face is one-sided; `physics3d_shape_sweep`; `physics3d_contacts`; `physics3d_world_up`;
+  `physics3d_report`.
+
+A mod still moves only its own bodies. It can read and push the player's character through the controller,
+as any platform does. The world's up is read-only.
+
+**Navigation.**
+- **`nav_mesh_build(self, recipe, extra, count, after_ticks, *out)`** names a `foundry:nav_mesh` and may add
+  boxes of its own. It is a background build, under §4.1's rule. The recipe is gathered by one new piece in
+  `app`, `nav_recipe.zig`, which replaces the two samples' copies (ADR-0109).
+- **Asking:** `nav_locate`, `nav_path` (into a caller's buffer, with the total), `nav_mesh_state`.
+- **Crowds:** `nav_crowd_create` over a mesh, `_destroy`, `_set_mesh`, `_add`, `_remove`, `_set_target`,
+  `_clear_target`, `_set_speed`, `_set_area_cost`, `_step`, `_wish`, `_place` and `_report`.
+
+A crowd is the mod's, stepped by the mod in its own system, and it moves the bodies itself. That is
+ADR-0070's shape, unchanged. A mod's agents avoid each other, and it can add the host's figures as moving
+obstacles with `_add` and `_place`. Two owners' crowds do not see each other, as two crowds in a game do not.
+
+## 8. Animation (`scene`, `render3d`, `abi`)
+
+**The animator is a component, and a mod works on entities.** `foundry:animator` is a value that a world
+saves (ADR-0071), so a mod's figure survives a save with no work:
+- `animator_add(entity, set, machine)`, `_play`, `_seek`, `_stop` and `_state`;
+- `animator_param_get` and `_set`, by name, for the machine's parameters; blend spaces are placed through
+  them, as the machine's `axes` say (ADR-0074);
+- `animator_events(entity, buffer, capacity, *count)`: the events that fired on this tick, for a system to
+  read. Reading is chosen over a callback because an event is already a value the tick reports, and a second
+  way into native code would need its own rules;
+- `animator_root_motion`, the wish the mod's own movement carries out.
+
+**An animated instance.** `render3d_instance_follow(self, instance, entity)` draws an instance in the pose of
+an entity's animator. Evaluating an animator into a palette is written per sample today and becomes one
+function in `scene`. Before `submit`, `Host.prepareFrame` evaluates each following instance, interpolated by
+the frame's alpha, and gives `render3d.Instances` the palette. `render3d` never learns what an entity is.
+
+**Feet and aims** correct the pose and are never state (ADR-0073). The mod finds the targets with its own
+queries, as the design intended: `render3d_instance_foot(instance, leg, point, normal)` and
+`render3d_instance_aim(instance, chain, point)`, set at each tick, with a clear for both.
+
+## 9. Sound (`audio`, `abi`)
+
+- **The clock and scheduled starts.** `audio_clock` answers the sample clock and rate.
+  `audio_play_ex(self, desc, *out)` takes a `FoundryPlayDesc` with a start time on that clock, an offset into
+  the sound, a loop, an envelope, a bus, a priority, and a position with an attenuation record.
+- **The voice afterwards:** `audio_voice_set_position`, `_set_occlusion` and `_fade`. A mod may change only
+  the voices it started.
+- **The mix, under its hold:** `audio_listener_set`, `audio_bus_set_gain` (ramped) and
+  `audio_effect_set`, by the bus's content ID and slot.
+- **Music, under its hold:** `music_play`, `music_stop`, `music_stinger`, `music_set_gain` and
+  `music_current`, over the host's one `audio.Music`.
+
+The clock is refused in a system, since it advances with a device and not with ticks. A sound may be started
+from either.
+
+## 10. Words and panels (`render2d`, `ui`, `locale`, `abi`)
+
+**Scalable text.** `render_draw_face_text` and `render_measure_face_text`, taking a `FoundryTextStyle`: a
+`foundry:font` by ID, a pixel size, a wrap width, an alignment and a flag for distance glyphs. The locale's
+fallback fonts follow the named face, as they do for the game (ADR-0100).
+
+**Strings.** `string_format(domain, key, args, count, buffer, capacity, *length)` formats a message in the
+chosen language, with typed arguments. `locale_current` answers its tag, `locale_next` walks the languages
+the content offers, and `locale_choose` changes it under the grant. A mod's own tables are content, so its
+words need no call to register.
+
+**Screens.** A mod's panel is a `foundry:ui_layout` in its package, run by `ui.Screen` (ADR-0096):
+- `ui_screen_open(self, layout, *out)` and `_close`;
+- `ui_screen_begin(screen)`, then values by node name: `_text`, `_value`, `_checked`, `_choice`, `_field`,
+  `_visible`, `_enabled` and `_count`;
+- `ui_screen_run(screen)`, then answers by node name: `_clicked`, `_changed` and `_item`.
+
+Node names and not numbers, because the layout is content that another mod can override, and a name is what
+survives that.
+
+**The kernel's later parts,** for a mod that builds its panel in code:
+- wrapped, aligned and distance text (`ui_text_ex`);
+- the multi-line field (`ui_text_area`), the drop-down, radio and progress widgets that M44 added;
+- popups, modals and tooltips, as open, begin and end;
+- `ui_focus_set` and `ui_focus_get`, and `ui_animate`, which eases a value by the frame's delta.
+
+**Navigation intents belong to the host.** It already turns a pad into `Nav` for the one UI a frame has, and
+a mod's widgets join that focus order. A mod does not feed intents in, or two of them would fight over focus.
+
+## 11. Input that changes something (`input`, `app`, `platform`, `abi`)
+
+- **`input_context_set(self, context, on)`:** free for a context from the mod's own package, granted for others.
+- **`input_binding_set(self, action, bindings, count)`** and **`input_binding_clear`:** replace an action's
+  bindings whole, as a rebinding does (ADR-0088), and save them to the player's file through
+  `Engine.saveBindings`. The same conflicts are refused. A mod's own action also needs the grant, because the
+  file is the player's.
+- **`input_rumble(self, pad, low, high, milliseconds)`.** The mod's rumble stops when the mod shuts down.
+- **`audio_output_count`, `_name` and `_choose`,** under one grant. The engine never logs a name, and the
+  guide asks a mod not to.
+
+## 12. The header and the versions
+
+- `FoundryApi_v10` is v9 unchanged, followed by about 140 calls: about 430 in all, frozen at the close.
+  The count is settled by the steps, as M47's was. What is fixed here is the groups, their names and rules.
+- `get_api(10)` and the native loader's `offered_api_versions` gain 10. v1 to v9 are untouched.
+- **New structs carry their size.** Each `FoundryXDesc` that v10 introduces begins with `uint32_t size`. A
+  later version can then add a field without an `_ex` call, which v10 needs wherever an
+  older struct cannot grow. A size the table does not know is `INVALID_ARGUMENT`.
+- **Names:** `_ex` marks a v10 call that supersedes an older one with the same job. The header says at each
+  older call which one to prefer.
+
+## 13. Every item in the roadmap's row
+
+| The row's item | Section |
+| --- | --- |
+| A granted camera write; pointer capture by grant | §4.4 |
+| Per-mod quotas; per-mod tables and policy | §3 |
+| Jobs for native mods; asynchronous acquisition (M27) | §4.1, §4.2 |
+| Frame-callback drawing | §4.3 |
+| `render3d_stats`; what a mod may learn about its host | §3.4 |
+| Runtime geometry (M28); particles (M29) | §5 |
+| Hull and mesh shapes and contacts; M37's bodies, hits, sweeps, scale and up; M38's hulls and `Report` | §7 |
+| The zero-cone relaxation; casting lights and source radius (M40); environments and model lights (M41); tone and exposure (M42) | §6 |
+| Music (M30); the mix (M31) | §9 |
+| Navigation (M32); paths, crowds, areas and `Report` (M33) | §7 |
+| The animator, events and skinned instances (M34); machines (M35); blend spaces, feet and aims (M36) | §8 |
+| Scalable text (M43); layouts, navigation, layers, widgets, editing, wrapping, distance text and motion (M44) | §10 |
+| Input's writes and audio outputs (M45) | §11 |
+| String tables, locales and the language choice (M46) | §10 |
+| M45's hardware check | dropped by the owner (§1) |
+
+## 14. Platforms and verification
+
+### 14.1 Platform assessment
+
+- **Nothing here is platform code.** The calls reach subsystems that Metal, Vulkan, Windows and Linux already
+  run.
+- **Windows/Vulkan is needed.** `tinker` is a DLL there, its job function runs on that system's threads, and
+  its shadows, runtime meshes and particles go through Vulkan under validation.
+- **Linux is compile-only.** `3d.md` §10.2's triggers are not met: no window, input or Vulkan code changes.
+  The header is compiled for it as C99 and C++17.
+
+### 14.2 Tests
+
+- **Every call,** through the sweep and by name: each documented refusal, another mod's handle, a stale
+  handle, a NaN, an oversized count, and a missing subsystem.
+- **The policy:**
+  - each granted call refused without its grant;
+  - a hold refused to a second mod, returned on release, on shutdown and on a failed init, and taken back by
+    the host;
+  - each limit reached, and then creation working again after a release, which proves the uncounting;
+  - two mods with different policies in one process.
+- **Jobs:**
+  - every table version refused on a pool thread;
+  - presentation results refused in a system;
+  - a tick result invisible one tick early and visible on its tick, with `core.tasks.Manual` finishing work
+    in forward and reverse order, and on the real pool;
+  - a wait counted, and a shutdown with a job in flight.
+- **Frames:** unbalanced clips, containers and scopes unwound; the third unbalanced frame disabling the
+  callback; each simulation call refused; two mods naming the same button.
+- **Determinism:** `tinker`'s ticks hashed over 1,800, equal across a rerun, both completion orders and the
+  pool. Its save loads and re-saves byte for byte.
+- **Freezing:** v1 to v9's nine pins hold, and v10's is added at the close.
+- **Shared code moved, not changed:** both samples' navigation hashes and the pacer's pose pins stay as they
+  are when their copies are replaced.
+
+**A hostile mod:** `hostile3d_mod.c` gains a v10 sibling that does each forbidden thing on purpose: uses
+another mod's handles, calls the table from a job, leaves UI open, asks for everything at once and lies about
+sizes. The host must keep running and stay correct.
+
+**Guards, each broken once and seen to fail:** the grant check, the uncounting, the job thread's refusal, the
+tick rule, the frame callback's refusals and the unwinding.
+
+### 14.3 Runs and budgets
+
+Runs, each with and without validation on Windows: `tinker` with every grant; with none; with limits below its
+needs; beside the orbiter and `plinth`; and saved, restarted and loaded.
+
+Budgets, read inside the paced loop at ReleaseSafe:
+
+| What | M5 | A750 |
+| --- | --- | --- |
+| `tinker`'s system, p95 | 0.30 ms | 0.60 ms |
+| `tinker`'s frame callback, p95 | 0.25 ms | 0.50 ms |
+| `Host.prepareFrame` and `submit` with one figure, p95 | 0.15 ms | 0.30 ms |
+
+The sample with no mods must not get measurably slower: its frame work stays within its own run-to-run spread.
+
+## 15. Implementation order — 15 bounded steps
+
+Each step ends with a Resolution here, an updated `PROJECT_STATE.md`, the bar and a commit. There is no
+automatic chaining. Each step from 1 to 11 adds its calls to v10 with their tests, sweep values, header text
+and C agreement, so the table is whole at every commit.
+
+### Step 1 — `abi`, `mod`: the policy and v10's skeleton
+§3, §12 and ADR-0109's build grants: v10 as v9 plus the policy calls; grants, limits, holds; counting what v6
+creates; `wants`; `host_info` and `render3d_stats`.
+
+**Exit:** two mods in one host have different grants and limits, and every refusal and release in §14.2's
+policy list passes.
+
+### Step 2 — `abi`: jobs and asynchronous acquisition
+§4.1 and §4.2, `Host.pump`, and the thread guard over all ten versions.
+
+**Exit:** a tick sees a result on exactly its chosen tick, in every completion order.
+
+### Step 3 — `abi`: the frame callback, the camera and the pointer
+§4.3 and §4.4.
+
+**Exit:** a mod draws text and a button in a host that has no code for it, and cannot change the world from there.
+
+### Step 4 — `render3d`, `abi`: runtime geometry
+§5's meshes, textures and materials, the instance's second source, and the batch write.
+
+**Exit:** a mod's computed mesh draws with its painted texture, within its byte limit, pinned by a readback.
+
+### Step 5 — `render3d`, `abi`: particles, lights and the look
+The rest of §5, and §6.
+
+**Exit:** a mod's light casts a shadow only with the grant, and its chosen environment ends with its hold.
+
+### Step 6 — `abi`: bodies
+§7's shapes, movement and answers.
+
+**Exit:** a mod's platform carries the player's character, and its hits name surfaces.
+
+### Step 7 — `app`, `abi`: navigation
+§7's meshes, paths and crowds; `app/nav_recipe.zig`, with both samples moved onto it.
+
+**Exit:** a mod's agents cross a mesh built from its recipe, and both samples' navigation hashes are unchanged.
+
+### Step 8 — `scene`, `render3d`, `abi`: animation
+§8: the shared palette, `render3d_instance_follow`, the animator's calls, feet and aims.
+
+**Exit:** a mod's figure walks by its machine, plants its feet and survives a save, and the pacer's pins hold.
+
+### Step 9 — `abi`: sound
+§9.
+
+**Exit:** a mod's scheduled sound starts on its exact frame, and music is refused without the hold.
+
+### Step 10 — `abi`: text, strings and UI
+§10.
+
+**Exit:** a mod's layout runs in two languages, and its widgets join the host's focus order.
+
+### Step 11 — `abi`: input's writes, rumble and outputs
+§11.
+
+**Exit:** a mod's rebinding is in the player's file with the grant, and nothing is written without it.
+
+### Step 12 — the hostile mod, the external client and the guides
+§14.2's hostile mod over all of v10. A C99 client outside the repository that calls every v10 entry point
+against the installed header. `docs/modding/`: a new `policy.md`; `3d.md`, `input.md` and `native-mods.md`
+brought up to date; new guides for UI and strings, sound, and navigation with animation.
+
+**Exit:** the client builds as C99 and C++17 for three targets, and every example in the guides compiles.
+
+### Step 13 — sandbox3d: `tinker`, on Metal
+§1's mod, its content, `FOUNDRY_SANDBOX3D_GRANTS` and the runs of §14.3.
+
+**Exit:** §1's Metal runs pass within budget, and the owner has seen it.
+
+### Step 14 — Windows/Vulkan
+The same runs on the PC, the bar's Windows suites, `scripts/m48/` in M47's shape, and `tinker`'s save crossing
+between the machines.
+
+**Exit:** every run is clean under validation, and the tick hashes equal a second run's on that machine.
+
+### Step 15 — Close M48
+Freeze v10. Resolve each discrepancy by a dated note:
+- **`public-abi.md`:** v10, and §18's questions 4, 5 and 6 answered;
+- **`public3d.md`:** §14's rows, and §15's ninth (ADR-0109);
+- **`background.md` §6.6, `agents.md` §6.1, `runtime-geometry.md` §9, `shadows-local.md` §13:** what each
+  left to M48;
+- **`input.md` and `audio.md`:** the writes, and the headphone check dropped;
+- **ADR-0059:** a note that ADR-0107 kept its 3D rule.
+
+Then ADR-0105 to ADR-0109 to implemented and into `CLAUDE.md` §4.1; §4.3's `abi`, `app`, `scene` and
+`render3d` entries and "never `anim`"; §9's row; the roadmap; `AGENTS.md`'s runs; the design index and
+`PROJECT_STATE.md`. Clean the PC and the Mac's scratch, and tag `m48`. Push when asked.
+
+**Exit:** every document names M48 complete, and nothing names a contract the code does not have.
+
+## 16. What stays open, deliberately
+
+- **Asking the player for a grant:** M50.
+- **Everything here in Lua:** M49.
+- **A mod's work inside the frame's fork-join pool:** M99, which owns the pools. Its trigger is a mod with a
+  measured per-frame load that a background job cannot serve.
+- **Unloading a native mod, and reloading its code** (`public-abi.md` §18, question 2): M121, Native
+  reload.
+- **Immediate 3D:** not planned. ADR-0107's trigger is a need that a runtime mesh, particles and the batch
+  write cannot meet.
+- **Isolating a native mod in a process:** not planned. Grants are consent, not containment (ADR-0105).
+
+## 17. Decisions acceptance fixes
+
+Every choice is recommended as written.
+
+| # | Choice | Where |
+| --- | --- | --- |
+| 1 | M48 stays one milestone, in 15 steps; a step that is too big is split, not the milestone | §1, §15 |
+| 2 | One table for everyone, with a policy per mod: eleven grants, limits on what a mod owns, and nothing granted by default | §3, ADR-0105 |
+| 3 | The camera, pointer, look, music and mix are held by one mod at a time, and the host's own return when a hold ends | §3.1 |
+| 4 | Grants are consent and not security: a native mod is still trusted code | ADR-0105 |
+| 5 | A mod enables its own input contexts freely; changing any binding needs a grant, because the file is the player's | §3.1, §11 |
+| 6 | A manifest's `wants` list tells a host what to ask about; the screen that asks is M50's | §3.3 |
+| 7 | A job gets bytes and no table; a tick sees a result only on the tick chosen at the start, waiting if it must | §4.1, ADR-0106 |
+| 8 | Mods draw 2D and UI in a frame callback that cannot change the world; 3D stays retained, with a batch write, runtime meshes and particles for many short-lived objects | §4.3, §5, ADR-0107 |
+| 9 | A mod learns the game, the versions and the frame's counts; never device names, paths or the player's language list; output names by grant | §3.4, ADR-0108 |
+| 10 | `abi` is granted `anim`, `nav` and `locale`, amending M25's "never `anim`"; recipe gathering moves to `app`, and pose evaluation to `scene` | ADR-0109 |
+| 11 | Animation events are read each tick and not delivered by callback | §8 |
+| 12 | A mod finds its own foot and aim targets, with its own queries | §8 |
+| 13 | A mod's panel is a content layout bound by node name; the host alone feeds navigation intents | §10 |
+| 14 | About 140 calls, about 430 in all, frozen at the close; v10's new structs carry their size | §12 |
+| 15 | The result is `tinker`, a new C99 mod; the orbiter stays a v9 mod, to prove old mods still run | §1 |
+| 16 | The headphone unplug check is dropped, on the owner's word, and the documents say what stands in its place | §1 |
+| 17 | The Windows PC is needed for Step 14; Linux is compile-only | §14.1 |
+
+Nothing blocks Step 1 once these are accepted.

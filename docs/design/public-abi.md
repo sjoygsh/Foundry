@@ -791,7 +791,8 @@ must not settle them opportunistically. Question 1 was resolved by the M7 exit p
 > (typed for bool, i64, u64, f64 and content IDs). It also registers and reaches its package's
 > storage, reads a record's `f64` and reads the last load's package report. Its design is [`saves.md`](saves.md) §10 (ADR-0104). Since M45
 > took v8 and M47 took v9, M48's table is `FoundryApi_v10`, and its asynchronous acquisition and
-> jobs land there.
+> jobs land there. *M48's design ([`public-api-v10.md`](public-api-v10.md), proposed 2026-12-22)
+> answers questions 4, 5 and 6.*
 
 ## 19. Implementation order
 
