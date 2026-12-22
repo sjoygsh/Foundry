@@ -784,6 +784,14 @@ must not settle them opportunistically. Question 1 was resolved by the M7 exit p
 > are the editor's client and `engine/tests/fixtures/author_job_mod.c`. A mod's `asset_acquire` is unchanged
 > and synchronous; asynchronous acquisition and jobs for native mods are M48's, in
 > `FoundryApi_v8`.
+>
+> **M47 closed, 2026-12-22:** `FoundryApi_v9` is v8 unchanged plus eighteen saves calls, 293
+> in all, and is frozen beside v1–v8. A native mod registers a saved component by its
+> `offsetof` layout, with its converters, and reads and writes such a component's fields by name
+> (typed for bool, i64, u64, f64 and content IDs). It also registers and reaches its package's
+> storage, reads a record's `f64` and reads the last load's package report. Its design is [`saves.md`](saves.md) §10 (ADR-0104). Since M45
+> took v8 and M47 took v9, M48's table is `FoundryApi_v10`, and its asynchronous acquisition and
+> jobs land there.
 
 ## 19. Implementation order
 

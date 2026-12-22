@@ -1,7 +1,14 @@
 # Foundry Project State
 
 **Last updated:** 2026-12-22
-**Current handoff: M47 Steps 1–8 of 9 are complete (`.fsav` v2 and migration; layouts and record components; storage and the package report; `FoundryApi_v9`; script components and saved state; the orbiter's save in sandbox3d; the encounter's save in the 2D sandbox; Windows/Vulkan). Stop before Step 9** (Close M47: the dated notes in `entity-storage.md`, `scripting.md`, `content-schemas.md`, `distribution.md`, `public-abi.md` and ADR-0090; ADR-0102 to ADR-0104 accepted into `CLAUDE.md`; the roadmap, `AGENTS.md`'s runs, the index; the PC and the Mac's scratch cleaned; the `m47` tag). The owner accepted the design on 2026-12-19 by asking to begin. M46 and everything before it are pushed; M47's steps are not. The PC holds Step 8's checkout and evidence under the user's `src\Foundry-m47` and `m47`, for Step 9 to remove.
+**Current handoff: M47 is complete (2026-12-22, tag `m47`, not pushed). Stop before M48's design** (Public API v10, `docs/ROADMAP.md`). M46 and everything before it are pushed; M47's nine commits and its tag are not. The PC holds no Foundry checkout, and the Mac's scratch is clean. Headphones (M45's unplug check) still wait for M48.
+
+**M47 closed (2026-12-22):**
+- **The documents:** each discrepancy got a dated note, in `entity-storage.md` (§9, §11, §13's fifth question now M103's), `scripting.md` (§11, §15's first limit answered), `content-schemas.md` (§10, `f64` stays), `distribution.md` (settings migrations answered by M14), `public-abi.md` (v9, 293 calls) and ADR-0090 (M48 is v10). The modding guides (`native-mods.md`, the README, `script-mods.md`) also said mod components and script state are not saved, and each gained a note.
+- **v9 is frozen:** `agreement.zig` pins its declaration beside v1–v8. A placeholder pin failed the test, and that was the guard's mutation.
+- **Records:** ADR-0102 to ADR-0104 are implemented, in their status lines and `CLAUDE.md` §4.1. §9's row and §4.3's `scene` entry name M47. The roadmap has M47 complete, M48 as "Public API v10" and M49 as v6 to v10, and M50, M55, M103 and M147 gain §1's items. `AGENTS.md` gains M47's runs, and the design index marks it complete.
+- **Cleanup:** the PC's checkout and evidence and the Mac's scratch were removed by explicit path.
+- **Bar (Mac):** `zig build test` 3,570/3,580 (ten skips), and null 3,552/3,562; `abi-test` 149/149 with v9's pin. These also pass: `zig fmt`, all four `check` variants (Metal included), the four samples' thirty-frame runs, `fdt-check` and `zig build`. The header itself did not change.
 
 **M47 Step 8, Windows/Vulkan (2026-12-22):**
 - **A save is the same bytes on both machines, both ways.** The Mac's sandbox3d save with the orbiter (10,037 bytes) loads on the PC and re-saves byte for byte, with and without validation. The PC's save, written with the orbiter as a DLL, loads on the Mac and re-saves byte for byte.

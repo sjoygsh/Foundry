@@ -88,6 +88,13 @@ optional construction hooks. A type registered through this ABI is transient in 
 serializer, `world_component_type_savable` reports false, and `world_read_component` returns
 `FOUNDRY_ERR_UNSUPPORTED` for it.
 
+> **Since M47 (2026-12-22),** a mod can have its component saved: register it with
+> `world_register_saved_component` in `FoundryApi_v9`, giving each field's `offsetof`
+> (fixed-size fields only) and the converters from its older versions. A package's own storage is `mod_storage_register` and
+> `mod_storage_bytes`. `samples/sandbox3d/testdata/mods/orbiter/orbiter.c` does all three; the
+> design is [`design/saves.md`](../design/saves.md). A type registered the old way is still
+> transient.
+
 ## 2. Write the C library
 
 Create `lanterns.c`:

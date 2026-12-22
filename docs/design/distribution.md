@@ -404,7 +404,9 @@ networking and scripting open questions stay open.
 
 Deferred work: actual Developer ID signing, Apple notarization and a quarantined launch of the
 exact public archive on a genuinely clean recipient Mac; older macOS support;
-storefront-specific signing; settings migrations once a second schema exists;
+storefront-specific signing; settings migrations once a second schema exists (answered by
+M14 Step 3, 2026-09-19, as M47 recorded on 2026-12-22, when `Migration` moved into `data` to
+be shared with saves; [`saves.md`](saves.md) §9);
 profiles/concurrent preference merging (both done in M14 Step 3, 2026-09-19); crash collection
 beyond OS reports; and a runtime
 container if measured file overhead warrants one. These are not silently answered by helper

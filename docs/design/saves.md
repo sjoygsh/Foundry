@@ -1,6 +1,6 @@
 # Design: M47 — Saves II: saved mod components, versioned migration, a mod's own storage and the package set per save
 
-**Status:** Accepted 2026-12-19, when the owner asked to begin (proposed 2026-12-18). Steps 1–8 are done; Step 9 remains.
+**Status:** Accepted 2026-12-19, when the owner asked to begin (proposed 2026-12-18). All nine steps are done: M47 is complete (2026-12-22, tag `m47`).
 **Date:** 2026-12-18
 **Baseline:** `78a9d6c`, tag `m46` (pushed). M0–M46 are complete. M45's headphone unplug is
 held for M48 and touches nothing here.
@@ -54,7 +54,8 @@ four gaps, and each is a line of this row.
 - **sandbox3d, F5 and F9:** the orbiter, the consented C99 mod, now on v9, saves its spinning
   body's component and a storage record of its own, and both come back after a restart.
 - **The package set is kept with each save:** with the orbiter disabled, F9 says the save was
-  written with `orbiter:content` 1, which is missing now. It loads the rest, keeps the
+  written with `orbiter:content` 1, which is missing now *(2, as built: the orbiter's package
+  went to version 2 with its component; Step 6)*. It loads the rest, keeps the
   orbiter's storage for a later save, and says what it dropped.
 - **Migration, both ways:** an orbiter save written at the component's first version (a
   committed fixture) loads into its second, through the mod's own converter. The M34 pacer save,
@@ -352,7 +353,8 @@ reachable only through the table, so the milestone that builds it must publish i
 unchanged followed by M47's calls, frozen at M47's close. The renumbering follows ADR-0090's
 precedent: M48 becomes "Public API v10", and M49 binds "v6 to v10".
 
-**The calls,** about fourteen, each validating as every call does:
+**The calls,** about fourteen, each validating as every call does *(eighteen as built, 293 in
+all; Steps 4–5)*:
 - `world_register_saved_component`: a v8 descriptor, a layout and converters;
 - `world_component_get_bool/i64/u64/f64/id` and `world_component_set_*`, by field index, for any
   layout type. Integers are widened to 64 bits at the boundary, as the record calls do;
@@ -1170,3 +1172,56 @@ was 0.26–0.42 ms; the PC has no budget of its own here.
 fails on any one-byte difference.
 
 **Bar:** see `PROJECT_STATE.md`'s Step 8 paragraph.
+
+## Resolution — Step 9: Close M47 (2026-12-22)
+
+**Each discrepancy, resolved by a dated note:**
+- **`entity-storage.md`:**
+  - §9: `.fsav` v2 and a load over a live world, which replaces the world's entities and is not a merge;
+  - §11: a mod's components are now saved;
+  - §13's fifth question: owned by M103.
+- **`scripting.md`:**
+  - §11's note: dated, and `migrate` runs when a save's version differs;
+  - §15's first limit: answered.
+- **`content-schemas.md` §10's second question** (the design called it §13): `f64` stays, with its
+  reason.
+- **`distribution.md`'s deferred list** (§13, which the design called §12): settings migrations,
+  answered by M14 Step 3.
+- **`public-abi.md`:** an "M47 closed" note gives v9's eighteen calls and 293 in all, and M48 as
+  v10.
+- **ADR-0090:** a dated note on the renumbering, with M48 as v10 and M49 as v6 to v10.
+
+**Found at the close and corrected the same way:**
+- **The modding guides** still said a mod's components and a script's state are not saved:
+  `native-mods.md` §1, the README's tier table and its two limits, and `script-mods.md` §12. Each
+  gains a dated note naming v9's calls, binding 2 and the samples that use them. A guide is the
+  contract a mod author reads, so leaving these stale would have broken this step's exit.
+- **This document:**
+  - §1 named `orbiter:content` 1 where the built orbiter is 2;
+  - §10 and ADR-0104 said "about fourteen" calls where there are eighteen.
+
+  Each gains an inline dated correction.
+
+**v9 is frozen.** `agreement.zig` pins its declaration's Wyhash (`0xea767853081d6abf`) beside v1–v8,
+and its test is now "v1 to v9 are byte-identical to the tables they were frozen as".
+- A placeholder pin failed that test with the real hash, and that was the guard's mutation.
+- Then the pin was set, and `abi-test` passed 149 of 149.
+
+**Records:**
+- **ADRs:** ADR-0102 to ADR-0104 are implemented in M47. Their status lines and `CLAUDE.md`
+  §4.1's three rows say so.
+- **`CLAUDE.md`:** §9's row gains M47, and §4.3's `scene` entry gains `.fsav` v2, converters,
+  layout and record components and the load over a live world.
+- **The roadmap:** M47 complete; M48 "Public API v10"; M49 "v6 to v10", with a dated Phase 6 note.
+  Four rows gain their items from §1:
+  - M50: a save's package set as a profile, and save slots, thumbnails and a screen;
+  - M55: whether and how a session through the network authority is saved;
+  - M103: merging into a live world;
+  - M147: cloud and platform saves.
+- **`AGENTS.md`** gains M47's runs. The design index marks M47 complete.
+
+**Cleanup:**
+- On the PC: Step 8's checkout and evidence, removed by explicit path.
+- On the Mac: its scratch, removed the same way.
+
+**Bar:** see `PROJECT_STATE.md`'s close paragraph.

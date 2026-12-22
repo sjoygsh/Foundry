@@ -663,6 +663,28 @@ Run them when `anim`, `scene.animation`, `asset.Rigs`, a machine or either sampl
     `en`, `pl`, `ka` with `kartuli`, `qps-ploc`, and `pl` with `compact`, each with and without
     validation.
 
+- **M47's saves.** Run them when `.fsav`, migration, layouts, record components, mod storage,
+  the package report, v9's saves calls, script binding 2 or either sample's F5/F9 change.
+  - **sandbox3d with the orbiter:** `FOUNDRY_SANDBOX3D_PACKAGES=orbiter:content`,
+    `FOUNDRY_SANDBOX3D_NATIVE=orbiter:content`, `FOUNDRY_SANDBOX3D_SAVE_DIR=<scratch>` and
+    `FOUNDRY_SANDBOX3D_KEYS`. Run a save (`f5@300`), a restart that loads it (`f9@60`), the
+    same save without the orbiter (it reports `orbiter:content 2 … missing now` and keeps its
+    storage), and `testdata/saves/orbiter_v1.fsav` (version 1 to 2, turn 35). F9 runs before
+    F5 within a frame, so `f9@60,f5@60` re-saves what it loaded; that file must be the loaded
+    one, byte for byte.
+  - **The budget** is a save and a load together within 2 ms on the M5, read from the
+    `f5: saved … made in` and `f9: loaded in` lines.
+  - **The 2D sandbox:** a session saved on exit, then `FOUNDRY_SANDBOX_LOAD`, brings its lit
+    beacons back (`beacon N came back lit at T`) and restores the encounter's state.
+  - **Across machines:** a save written on one machine re-saves byte for byte on the other. Two
+    windowed runs of the same keys do not write the same save, because frame and tick are not
+    locked.
+  - `scripts/m47/windows.ps1` runs them on the PC. `build` runs the suites under validation,
+    and sandbox3d's, the ABI's and the integration tests at ReleaseSafe with the real
+    `orbiter.dll`. `desktop`, through `m47-launch.ps1`, runs the five sandbox3d runs above from
+    a relocated read-only install, each with and without validation. The last one loads the
+    Mac's save and must re-save it as the same bytes.
+
 On the Windows target, `scripts/m31/windows.ps1` runs M30's and M31's, with M31's court runs,
 `scripts/m32/windows.ps1` runs M32's, with both samples' navigation runs,
 `scripts/m33/windows.ps1` runs M33's, with the crowd, `marsh` and the warden's endings, and

@@ -472,6 +472,13 @@ Merging a save into a populated world is a different operation with different ru
 collision above all — and it is not owed anything by M4 beyond not being designed out. It
 isn't: a merge would be a remap pass over a load, and the type table gives it what it needs.
 
+> **2026-12-22, M47 ([`saves.md`](saves.md) §3, ADR-0102):** `.fsav` is version 2. After the
+> world it carries the package set the save was written under and each package's own storage;
+> version 1 still reads. A load may also go over a world that has had entities
+> (`World.loadOver`): it validates the whole file, then destroys every entity and puts the save's
+> slots in place, keeping types and systems. That replaces the world's entities and is not a
+> merge, which stays §13's fifth question, owned by M103.
+
 ---
 
 ## 10. Determinism
@@ -515,6 +522,12 @@ what the design commits to making reachable at M7, and what it is careful not to
 * Anything about storage layout. Queries are the interface.
 * The save format's byte layout. It is versioned and it is the engine's; a mod reads a world
   through the API, not through the file.
+
+> **2026-12-22, M47 ([`saves.md`](saves.md) §5–§6, ADR-0103, ADR-0104):** a mod's components are
+> now saved. A native mod registers an `offsetof` field layout in `FoundryApi_v9`, fixed-size
+> fields only, and a script's component is a record component declared in content as a
+> `foundry:component_type`. A non-additive schema change migrates through converters registered
+> per old version. The save's byte layout is still the engine's.
 
 **Compatibility surface, named so it is treated as one:** component type IDs, their schemas'
 field names, entity template and scene schema IDs. Renaming any of them breaks saves and mods.
@@ -566,7 +579,8 @@ Recorded rather than resolved, each with what would force it.
    *Forced by:* profiling showing sparse-set iteration is the bottleneck at the entity counts a
    real game needs.
 5. **Merging a save into a live world** (§9). *Forced by:* streaming, or an editor that loads a
-   fragment. *M47's proposed design ([`saves.md`](saves.md), 2026-12-18) gives it to M103.*
+   fragment. *Owned by M103, Prefabs, since M47 closed (2026-12-22, [`saves.md`](saves.md) §1):
+   instancing a nested scene into a populated world is the same remap.*
 6. **Whether a world holds its own `data.Registry` or borrows the engine's.** Borrowing is
    simpler and matches how `asset` takes a store; owning makes a world self-contained, which a
    tool loading two worlds at once would want. M4 borrows. *Forced by:* the first tool that

@@ -21,7 +21,7 @@ they grant.
 | --- | --- | --- |
 | **1 — Content mods** | Data only: items, entities, rules, text, assets. No code, no compiler, no sandbox. | **Works.** See [`content-mods.md`](content-mods.md). |
 | **2 — Script mods** | Sandboxed, hot-reloadable code against the public API; script faults are contained. | **Works.** One restricted Lua 5.5.1 VM per package, bounded memory, instructions and engine calls, a 40-call binding over `FoundryApi_v2`, and code you can replace while the game runs — the state and the entities carry across. See [`script-mods.md`](script-mods.md). |
-| **3 — Native mods** | Dynamic libraries through the C ABI. Full speed, full power, no sandbox. | **ABI and loader work.** `foundry.h` is installed to `<prefix>/include/` and compiles as C99 and C++. `FoundryApi_v1` has 135 calls: content, records, packages, schemas, assets, world, rendering, UI, audio and collision. `FoundryApi_v3` (M14) adds reading and, with the host's grant, changing the player's mod selection and profiles, plus content themes and the game widget set, for 164 calls. `FoundryApi_v4` (M15) adds authoring — reading, editing, saving, compiling and previewing a content package — for 211, and Foundry's own editor is built on those and no others. `FoundryApi_v5` (M16) adds sessions over the host's network service — grants, channels, peers, the baseline, commands admitted by tick and complete state — for 233. `FoundryApi_v6` (M25) adds 3D — retained instances and lights the host draws, the camera read, the transform hierarchy, and 3D collision queries, bodies and characters — for 261. `FoundryApi_v8` (M45) adds input, read-only and as the tick sees it — keys, the mouse, gamepads and actions — for 275 ([`input.md`](input.md)). A native-capable host loads the library after content. See [`native-mods.md`](native-mods.md), [`3d.md`](3d.md), [`networking.md`](networking.md), [`authoring.md`](authoring.md) and [`design/public-abi.md`](../design/public-abi.md). |
+| **3 — Native mods** | Dynamic libraries through the C ABI. Full speed, full power, no sandbox. | **ABI and loader work.** `foundry.h` is installed to `<prefix>/include/` and compiles as C99 and C++. `FoundryApi_v1` has 135 calls: content, records, packages, schemas, assets, world, rendering, UI, audio and collision. `FoundryApi_v3` (M14) adds reading and, with the host's grant, changing the player's mod selection and profiles, plus content themes and the game widget set, for 164 calls. `FoundryApi_v4` (M15) adds authoring — reading, editing, saving, compiling and previewing a content package — for 211, and Foundry's own editor is built on those and no others. `FoundryApi_v5` (M16) adds sessions over the host's network service — grants, channels, peers, the baseline, commands admitted by tick and complete state — for 233. `FoundryApi_v6` (M25) adds 3D — retained instances and lights the host draws, the camera read, the transform hierarchy, and 3D collision queries, bodies and characters — for 261. `FoundryApi_v8` (M45) adds input, read-only and as the tick sees it — keys, the mouse, gamepads and actions — for 275 ([`input.md`](input.md)). `FoundryApi_v9` (M47) adds saves — a component saved by its field layout, its converters, a package's own storage and the package report — for 293 ([`design/saves.md`](../design/saves.md)). A native-capable host loads the library after content. See [`native-mods.md`](native-mods.md), [`3d.md`](3d.md), [`networking.md`](networking.md), [`authoring.md`](authoring.md) and [`design/public-abi.md`](../design/public-abi.md). |
 
 Tier 1 is first on purpose. It is where most mod value actually lives, and its requirements
 constrain the content model and the serialization format in ways that are impossible to add
@@ -77,13 +77,18 @@ Being honest about this is more useful than a feature list.
   spawns or removes what the package owns — no component writes, input, rendering, UI, audio or
   collision, because a capability becomes public before it becomes script-callable. One file
   per package, no imports, and no enabling or disabling a package without a restart.
-  [`script-mods.md` §12](script-mods.md) is the full list.
+  [`script-mods.md` §12](script-mods.md) is the full list. *Since M47 (2026-12-22), binding 2
+  saves a script's state with the world and reads and writes record components declared in
+  content; see [`design/saves.md`](../design/saves.md) §6.*
 * **Instances of a component type a mod registers are not saved or built from content — yet.**
   The engine reads a component through the type's own serializer rather than by casting its bytes,
   which is what lets it show a type it was never compiled against. A native type registered
   through the ABI supplies no serializer, so it holds runtime state and behaviour, and
   `world_component_type_savable` says false before you find out the hard way. The additive fix
-  is a later descriptor with serializer slots; nothing about today's shape blocks it.
+  is a later descriptor with serializer slots; nothing about today's shape blocks it. *Since M47
+  (2026-12-22) it exists: `FoundryApi_v9`'s `world_register_saved_component` saves a native
+  type by its field layout, and a script's is a record component declared in content
+  ([`native-mods.md`](native-mods.md) §1).*
 * **No signing and no trust model.** A content package is data and is validated as untrusted
   input. A script runs in a sandbox, but that sandbox is a **fault** boundary — it contains a
   script's own mistakes, not an unknown defect in the runtime underneath it. Native code is

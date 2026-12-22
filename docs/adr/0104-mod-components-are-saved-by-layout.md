@@ -1,6 +1,6 @@
 # ADR-0104: Mod components are saved by layout
 
-**Status:** Accepted 2026-12-19, when the owner asked to begin (proposed 2026-12-18)
+**Status:** Accepted 2026-12-19, when the owner asked to begin (proposed 2026-12-18); implemented in M47 (2026-12-22, tag `m47`)
 **Date:** 2026-12-18
 
 ## Context
@@ -29,6 +29,7 @@ ordinary save.
 6. **Layout types are read and written by field** through `world_component_get_*` and
    `world_component_set_*`. A layout type is savable, so `world_read_component` reads it too.
 7. **All of it is published in `FoundryApi_v9`,** about fourteen calls, frozen at M47's close.
+   *(2026-12-22: eighteen as built, 293 in all; `saves.md`'s Resolutions for Steps 4 and 5.)*
    M48's table becomes v10, following ADR-0090's precedent.
 
 ## Consequences

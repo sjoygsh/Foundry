@@ -516,6 +516,10 @@ A host may lower any of them. Nothing a mod writes can raise one.
 
 * **Script state does not survive the process.** It crosses a reload; it is not a save format,
   and it has no on-disk representation. Keep anything that must outlive a session in content.
+  *Since M47 (2026-12-22), under binding 2 (manifest `abi { min 9 max 9 }`), a host's save
+  carries the state and `migrate` runs when its version differs; `component_get` and
+  `component_set` reach record components declared in content. The 2D sandbox's
+  `encounter.lua` uses both ([`design/saves.md`](../design/saves.md) §6).*
 * **One file per package.** No `require`, no importing another package's code.
 * **Packages cannot be enabled or disabled while the game runs.** Changing the manifest, the
   binding, the enabled set or the dependency graph means restarting the host. Editing source and

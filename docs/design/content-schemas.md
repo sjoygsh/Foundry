@@ -615,8 +615,10 @@ a habit.
    quoting scheme before knowing whether prose lives in `.fdt` at all would be inventing.
    Due when the first content that wants a paragraph appears.
 2. **Whether `f64` earns its place.** I9 makes `f32` the simulation type; `f64` may be pure
-   surface area. Cheap to remove now, impossible once a package uses it. *M47's proposed
-   design ([`saves.md`](saves.md) §9, 2026-12-18) keeps it.*
+   surface area. Cheap to remove now, impossible once a package uses it. **Answered 2026-12-22 by M47
+   ([`saves.md`](saves.md) §9): it stays.** `FOUNDRY_FIELD_F64` has been published since v1,
+   so removing it would break the table's one compatibility promise, and it has honest uses
+   outside simulation; I9 still makes `f32` the simulation type.
 3. ~~**Schema extension across packages.**~~ **Answered 2026-09-07 by
    [`public-abi.md`](public-abi.md) §11.3**, at the milestone this entry named: **yes,
    additively and only additively** — new fields, all optional or defaulted, nothing removed,

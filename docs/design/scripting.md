@@ -409,8 +409,9 @@ schema IDs, unsigned-value userdata, explicit RNG state, and this package's owne
 Reject cycles, repeated table references (no alias preservation), functions, arbitrary
 userdata and excessive depth/size. Serialize keys in §9 order. Read the old state directly
 without invoking old script code or metamethods. The snapshot is not a save format. *Since
-M47 Step 5 it is one ([`saves.md`](saves.md) §6): a save carries it, after the package's
-ledger, as a `foundry:script_state` storage record.*
+M47 Step 5 (2026-12-22) it is one ([`saves.md`](saves.md) §6): a save carries it, after the
+package's ledger, as a `foundry:script_state` storage record, and `migrate` runs when a save's
+`state_version` differs.*
 
 Entity handle migration preserves generation and manager ownership; rewrap it in the new
 VM. Stale owned handles remain detectably stale, never rebound to another entity. The
@@ -520,7 +521,10 @@ No fixed new test count is promised. Keep the actual passing count in PROJECT_ST
 > trigger written here still shapes that milestone's design; it no longer decides whether the
 > item is built.
 
-1. Script-defined serializable components and durable script saves. Trigger: a real script
+1. ~~Script-defined serializable components and durable script saves.~~ **Answered
+   2026-12-22 by M47** ([`saves.md`](saves.md) §6): binding 2's `component_get`/`component_set`
+   over record components declared in content, a module `migrations` table, and the state saved
+   as the package's storage. Trigger: a real script
    must survive a process restart. Requires ABI serializer/migration design, not VM dumping.
 2. More bindings, especially foreign component writes, input, rendering, UI, collision and
    audio. Trigger: the next concrete scripted feature the current surface cannot express.

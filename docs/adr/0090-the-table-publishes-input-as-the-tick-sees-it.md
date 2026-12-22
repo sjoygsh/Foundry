@@ -39,6 +39,9 @@ The other parts of the decision:
 - **The renumbering:** M48 becomes "Public API v9" and M49 binds "v6 to v9", as M27's v7 once moved
   M48.
 
+> **2026-12-22, M47:** M47 published saves as `FoundryApi_v9` (ADR-0104), so by this same
+> precedent M48 is "Public API v10" and M49 binds "v6 to v10". The numbers above are history.
+
 ## Consequences
 
 - A native mod can declare an action in its own package and read it, and the editor's client

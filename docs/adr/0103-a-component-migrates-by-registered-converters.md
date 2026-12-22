@@ -1,6 +1,6 @@
 # ADR-0103: A component migrates by registered converters
 
-**Status:** Accepted 2026-12-19, when the owner asked to begin (proposed 2026-12-18)
+**Status:** Accepted 2026-12-19, when the owner asked to begin (proposed 2026-12-18); implemented in M47 (2026-12-22, tag `m47`)
 **Date:** 2026-12-18
 
 ## Context
