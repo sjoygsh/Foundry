@@ -1,6 +1,6 @@
 # Design: M47 — Saves II: saved mod components, versioned migration, a mod's own storage and the package set per save
 
-**Status:** Accepted 2026-12-19, when the owner asked to begin (proposed 2026-12-18). Steps 1–6 are done; Steps 7–9 remain.
+**Status:** Accepted 2026-12-19, when the owner asked to begin (proposed 2026-12-18). Steps 1–7 are done; Steps 8–9 remain.
 **Date:** 2026-12-18
 **Baseline:** `78a9d6c`, tag `m46` (pushed). M0–M46 are complete. M45's headphone unplug is
 held for M48 and touches nothing here.
@@ -1035,3 +1035,73 @@ the 2 ms budget for a save and a load together.
 - The host not filling storage on F9: all three orbiter save tests.
 
 **Bar:** see `PROJECT_STATE.md`'s Step 6 paragraph.
+
+## Resolution — Step 7: the encounter's save, on Metal (2026-12-22)
+
+**What the step pinned:**
+- **`sandbox:lit`** is declared in the sandbox's content: `order u32` (the beacon's place in the
+  ring, from 1) and `at u64` (the encounter's clock when it was lit). It is a
+  `foundry:component_type`, the first one a sample ships. Each beacon template carries
+  `sandbox:unlit`, all zeros, so a spawned beacon has the component for the script to write.
+  The field registers the content-declared types with `registerFromStore` after its own types
+  and before any entity.
+- **The encounter is binding 2.** Its manifest now declares `abi { min 9 max 9 }` and
+  `binding 2`.
+  - It stamps each beacon it lights with `component_set`.
+  - It keeps its own clock in its state, at `state_version` 2. The engine's tick starts
+    again at every launch, and a save outlives a launch, so a state counting the engine's tick
+    would stall for as long as the last session ran.
+  - Its `migrate` from version 1 keeps the lit beacons and starts the clock. Version 1 state
+    reaches it only across a hot reload.
+- **The field owns the save's storage and report**, not the script host. So a build without Lua
+  still carries a save's script state: `Storages` keeps what nothing claims.
+- **The script host:**
+  - registers each package's state at activation;
+  - puts the running state into storage before F5 (`stateIntoStorage`);
+  - gives it back after a load (`stateFromStorage`);
+  - publishes the report to the table.
+- **F5 and the save on exit** write the package set and storage. **F9 and the startup load**
+  go over the live world (`loadOver`).
+  - Then each lit beacon's stamp is logged, followed by the package report, the storage
+    counts and each package's state outcome.
+  - A refused save now leaves the field as it was, where the old rebuild left an empty world
+    to repopulate.
+- **`FOUNDRY_SANDBOX_LOAD`'s save loads after the scripts start** (`SpriteField.resumeSave`),
+  over the field `load` built. A script's converters and system must exist before the world it
+  loads, and its state is taken after.
+
+**Where implementation sharpened the design:**
+- **The manifest accepted only binding 1.** Step 5's tests built their script descriptors
+  directly, so nothing read a manifest naming binding 2, and fpack refused the sandbox's
+  manifest without a message.
+  - `mod.manifest` now accepts bindings 1 and 2.
+  - Binding 1 still needs a range that holds v2. Binding 2 needs one that holds v9, else
+    the new `ScriptRequiresAbiV9`.
+- **The loss of scripts on a load is gone.** The sandbox's old F9 rebuilt the world, so the
+  script host stopped for good with "they belong to the world they were activated in"
+  (`worldReplaced`). A load over the live world keeps the manager, its systems and its
+  converters, so `worldReplaced` and `rebuildWorld` are removed. `scripting.md` §3's "a
+  manager belongs to one world's lifetime" still holds: it is the same world.
+
+**Runs, on Metal (Apple M5, ReleaseSafe, `-Drhi=metal`, windowed):**
+1. **The first session** lit the ring twice and saved on exit, with beacon 1 lit at 330.
+2. **A restart loading that save** reports:
+   - "beacon 1 came back lit at 330";
+   - "exactly this run's packages";
+   - the storage filled, and the state restored, owning one entity.
+
+   The encounter then lit beacon 2 at 360, and so on round the ring. It put all four out at
+   450, the one from the save among them.
+
+Headless (null), the same pair of runs brought back beacons 1–3 at 180, 210 and 240, and
+carried on from 270.
+
+**Tests:**
+- **in `mod`:** a binding 2 manifest at v9 reads; one whose range stops at v8 is
+  `ScriptRequiresAbiV9`; binding 3 is refused.
+- The script mechanism itself was tested in Step 5. The sandbox has no test module of its own,
+  so its host wiring is proved by the runs above.
+
+**Guard broken and seen to fail:** binding 2 accepting a v2 range, in the manifest test.
+
+**Bar:** see `PROJECT_STATE.md`'s Step 7 paragraph.

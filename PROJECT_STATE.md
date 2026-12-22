@@ -1,7 +1,16 @@
 # Foundry Project State
 
 **Last updated:** 2026-12-22
-**Current handoff: M47 Steps 1–6 of 9 are complete (`.fsav` v2 and migration; layouts and record components; storage and the package report; `FoundryApi_v9`; script components and saved state; the orbiter's save in sandbox3d). Stop before Step 7** (the 2D sandbox: the encounter's save, on Metal). The 2D sandbox has no F5/F9 yet, and nothing has run on Windows. The owner accepted the design on 2026-12-19 by asking to begin. M46 and everything before it are pushed; M47's steps are not. The PC holds no Foundry checkout.
+**Current handoff: M47 Steps 1–7 of 9 are complete (`.fsav` v2 and migration; layouts and record components; storage and the package report; `FoundryApi_v9`; script components and saved state; the orbiter's save in sandbox3d; the encounter's save in the 2D sandbox). Stop before Step 8** (Windows/Vulkan: the orbiter DLL saving under validation, and the Mac's save re-saving byte for byte). Nothing has run on Windows yet. The owner accepted the design on 2026-12-19 by asking to begin. M46 and everything before it are pushed; M47's steps are not. The PC holds no Foundry checkout.
+
+**M47 Step 7, the encounter's save (2026-12-22):**
+- **`sandbox:lit`** (`order u32`, `at u64`) is declared in the sandbox's content as a `foundry:component_type`, the first a sample ships. Each beacon template carries it unlit. The field registers content-declared types with `registerFromStore` before any entity.
+- **The encounter is binding 2** (manifest `abi { min 9 max 9 }`). It stamps each beacon it lights with `component_set`. Its state, at version 2, keeps its own clock, because the engine's tick restarts at each launch. Its `migrate` from version 1 keeps the lit beacons.
+- **`mod.manifest` accepted only binding 1**, so fpack refused the sandbox's manifest without a message. It now accepts binding 2 with a range holding v9, else `ScriptRequiresAbiV9`.
+- **The field owns the save's `Storages` and report.** The script host registers each package's state, puts it in before a save and gives it back after a load. F5, F9, the save on exit and `FOUNDRY_SANDBOX_LOAD` carry the package set and storage. Loads go over the live world, so the scripts keep running: `worldReplaced` and `rebuildWorld` are gone, and a refused save leaves the field alone. The startup load now comes after the scripts start.
+- **Metal runs (M5, ReleaseSafe):** a session saved on exit with beacon 1 lit at 330. A restart brought it back lit at 330 and restored the state owning it, then lit beacon 2 at 360 and put the ring out at 450.
+- **One guard** was broken and seen to fail (binding 2 accepting v2).
+- **Bar (Mac):** `zig build test` 3,570/3,580 (ten skips), and null 3,552/3,562. These also pass: `zig fmt`, all four `check` variants (Metal included), the four samples' thirty-frame runs, `fdt-check` and `zig build`. The ABI header did not change.
 
 **M47 Step 6, the orbiter's save (2026-12-22):**
 - **The orbiter is a v9 mod** at package version 2:

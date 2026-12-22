@@ -644,8 +644,9 @@ fn run(
     // and the world has to outlive the systems registered into it — so this `defer` is
     // registered after the field's and therefore runs before it.
     defer scripts.deinit();
-    scripts.start(sample_memory.allocator(), engine, &field.world);
+    scripts.start(sample_memory.allocator(), engine, &field.world, &field.storages);
     field.scripts = &scripts;
+    field.resumeSave(engine);
 
     // **Connected, if the command line asked.** After the scripts, so a table they bound is
     // the one networking joins, and torn down before them for the same reason.
@@ -1964,6 +1965,14 @@ const SpriteField = struct {
     /// — which is the only honest way to check that a save survives a *restart* rather
     /// than merely a round trip in memory.
     save_path: ?[]const u8 = null,
+    /// Each package's own storage, the encounter's script state among them (`saves.md` §6,
+    /// §7). Owned by the field, beside the world it is saved with, and lent to the script
+    /// host's table; a build without Lua still carries a save's script state through it.
+    storages: scene.Storages,
+    /// How the last loaded save's packages differ from this run's, and the arena its lists
+    /// live in until the next load.
+    report: scene.PackageReport = .{ .known = false },
+    report_arena: std.heap.ArenaAllocator,
 
     /// The debug overlay's kernel: what the user was pointing at a frame ago, the widget
     /// ids it has seen, and the draw list this frame described. Described in `describeUi`
@@ -2038,6 +2047,8 @@ const SpriteField = struct {
             // this struct is returned by value, so the world is built in `load`.
             .schemas = undefined,
             .world = undefined,
+            .storages = .init(gpa),
+            .report_arena = .init(gpa),
             .camera = .{ .viewport = .init(0, 0, 1280, 720) },
         };
     }
@@ -2100,6 +2111,10 @@ const SpriteField = struct {
         self.jobs = engine.jobs();
         self.world.setJobs(self.jobs);
         try self.registerTypes();
+        // And the types the loaded packages declare in content, `sandbox:lit` among them
+        // (`saves.md` §6): the world's registry takes a copy of each schema.
+        const declared = try scene.record_component.registerFromStore(&self.world, &engine.store, &engine.schemas);
+        if (declared != 0) log.info("{d} component type(s) declared in content", .{declared});
         self.save_path = engine.os.envVar("FOUNDRY_SANDBOX_SAVE");
 
         const count = spriteCount(engine, self.settings.sprites);
@@ -2109,20 +2124,13 @@ const SpriteField = struct {
             count,                          self.settings.grid,
         });
 
-        // A save is a whole world, so it replaces the generated field rather than adding
-        // to it. Absent, unreadable or refused, the sample builds the field it always did
-        // — a missing save is a first run, not a failure.
-        const restored = if (engine.os.envVar("FOUNDRY_SANDBOX_LOAD")) |path|
-            self.loadWorld(engine, path)
-        else
-            false;
-        if (!restored) try self.populate(count);
+        // The field it always builds. A save named by `FOUNDRY_SANDBOX_LOAD` replaces it once
+        // the scripts are running (`resume`), because a script's state is taken after the
+        // world it describes, and a script must be running to take it (`saves.md` §6).
+        try self.populate(count);
 
-        // Either path leaves an entity with a collider in the world; this is what gives it
-        // a body. A restored save brought the entity back and nothing else, which is the
-        // whole reason the two are separate calls.
+        // This leaves an entity with a collider in the world; this is what gives it a body.
         self.adoptPlayer();
-        if (restored) self.reportAnimation("resumed");
 
         // Last, because it wants the settings the record named and the map the player
         // stands in the middle of.
@@ -2273,30 +2281,8 @@ const SpriteField = struct {
         });
     }
 
-    /// Throws the world away and builds an empty one with the same types registered.
-    ///
-    /// A save carries absolute entity handles and loads into a **fresh** world
-    /// (`entity-storage.md` §9), so reloading at runtime is a rebuild rather than a merge.
-    /// Merging one into a populated world is a different operation with different rules,
-    /// and it is not owed anything yet.
-    fn rebuildWorld(self: *SpriteField) !void {
-        // Before the world goes, because what it holds is a system pointing into a script
-        // manager. A manager belongs to one world's lifetime (`scripting.md` §3).
-        if (self.scripts) |scripts| scripts.worldReplaced();
-        self.world.deinit();
-        self.schemas.deinit(self.gpa);
-        self.schemas = .init(self.gpa, .default);
-        self.world = .init(self.gpa, &self.schemas, .default);
-        self.world.setJobs(self.jobs);
-        try self.registerTypes();
-        self.selected = null;
-        self.population = 0;
-        // The entity is gone with the world it lived in. Its body outlives it for a moment
-        // and is reclaimed by `adoptPlayer`, which every caller of this reaches next.
-        self.player = null;
-    }
-
-    /// Writes the world to `path`.
+    /// Writes the world to `path`, with the packages it was written under and each one's
+    /// storage, a script's state among them (`saves.md` §3).
     ///
     /// **`scene` cannot open a file**, so it produces bytes and the sample writes them.
     /// That is the same split `data` lives under and it is why every test of the save
@@ -2304,7 +2290,18 @@ const SpriteField = struct {
     fn saveWorld(self: *SpriteField, engine: *app.Engine, path: []const u8) void {
         var bytes: std.ArrayList(u8) = .empty;
         defer bytes.deinit(self.gpa);
-        self.world.save(&bytes) catch |err| {
+        var arena: std.heap.ArenaAllocator = .init(self.gpa);
+        defer arena.deinit();
+        if (self.scripts) |scripts| scripts.stateIntoStorage();
+        const packages = engine.packageSet(arena.allocator()) catch |err| {
+            log.warn("could not gather the package set: {t}", .{err});
+            return;
+        };
+        const extras = self.storages.extras(arena.allocator(), packages) catch |err| {
+            log.warn("could not gather the storage: {t}", .{err});
+            return;
+        };
+        self.world.saveWith(extras, &bytes) catch |err| {
             log.warn("could not build a save: {t}", .{err});
             return;
         };
@@ -2312,16 +2309,18 @@ const SpriteField = struct {
             log.warn("could not write '{s}': {t}", .{ path, err });
             return;
         };
-        log.info("saved {d} entities to '{s}' ({d} bytes)", .{
-            self.world.entityCount(), path, bytes.items.len,
+        log.info("saved {d} entities, {d} packages and {d} storage records to '{s}' ({d} bytes)", .{
+            self.world.entityCount(), packages.len, extras.storage.len, path, bytes.items.len,
         });
     }
 
-    /// Replaces the world with the one in `path`. False if there was nothing to load.
+    /// Replaces the world's entities with the ones in `path`. False if nothing was loaded,
+    /// in which case the world is as it was.
     ///
-    /// The file is read **before** the world is torn down, so a missing or unreadable save
-    /// leaves what is on screen alone. Once the rebuild has happened a refused save leaves
-    /// an empty world, and the caller repopulates.
+    /// **Over the live world** (`World.loadOver`): the types and systems stay registered,
+    /// the scripts' among them, so the encounter keeps running. The file is validated whole
+    /// before anything is destroyed, so a refused save leaves what is on screen alone. Then
+    /// each package's storage, and each script's state, comes from the save.
     fn loadWorld(self: *SpriteField, engine: *app.Engine, path: []const u8) bool {
         const bytes = engine.os.readFile(self.gpa, path, max_save_bytes) catch |err| {
             if (err != error.FileNotFound) log.warn("could not read '{s}': {t}", .{ path, err });
@@ -2329,22 +2328,69 @@ const SpriteField = struct {
         };
         defer self.gpa.free(bytes);
 
-        self.rebuildWorld() catch |err| {
-            log.warn("could not rebuild the world: {t}", .{err});
-            return false;
-        };
-        const summary = self.world.load(bytes, .default) catch |err| {
+        var saved: scene.save.Saved = .init(self.gpa);
+        defer saved.deinit();
+        const summary = self.world.loadOver(bytes, .default, &saved) catch |err| {
+            if (err == error.OutOfMemory) @panic("sandbox: a save ran out of memory partway through");
             log.warn("'{s}' was refused: {t}", .{ path, err });
             return false;
         };
         self.population = summary.entities;
+        self.selected = null;
         log.info("loaded {d} entities and {d} components from '{s}'{s}", .{
             summary.entities,
             summary.components,
             path,
             if (summary.skipped_types == 0) "" else " (some component types were skipped)",
         });
+
+        self.reportBeacons();
+
+        _ = self.report_arena.reset(.retain_capacity);
+        const restored = self.storages.restore(&saved);
+        self.report = blk: {
+            const current = engine.packageSet(self.report_arena.allocator()) catch break :blk .{ .known = false };
+            break :blk scene.save.compare(self.report_arena.allocator(), self.storages.lastRestored(), current) catch .{ .known = false };
+        };
+        if (self.scripts) |scripts| scripts.abiReport(&self.report);
+        if (!self.report.known) {
+            log.info("the save does not say which packages it was written under", .{});
+        } else if (self.report.same()) {
+            log.info("the save was written under exactly this run's packages", .{});
+        } else {
+            for (self.report.missing) |m| log.info("the save was written with {s} {d}, which is missing now", .{ m.package.name, m.package.version });
+            for (self.report.added) |p| log.info("{s} {d} is loaded now and was not in the save", .{ p.name, p.version });
+            for (self.report.changed) |c| log.info("{s} was version {d} in the save and is {d} now", .{ c.package.name, c.saved_version, c.package.version });
+        }
+        log.info("storage: {d} filled, {d} migrated, {d} started empty, {d} kept for packages not loaded", .{ restored.filled, restored.migrated, restored.reset, restored.kept });
+        if (self.scripts) |scripts| scripts.stateFromStorage();
         return true;
+    }
+
+    /// Each beacon the save brought back lit, as its `sandbox:lit` says: the stamp the
+    /// encounter wrote through binding 2, read through the layout the engine gave the type
+    /// (`saves.md` §6). The engine's tick starts again at every launch, so the stamp is the
+    /// encounter's own clock, which its saved state carries on from.
+    fn reportBeacons(self: *SpriteField) void {
+        const lit = self.world.findComponent(data.SchemaId.fromStringUnchecked("sandbox:lit")) orelse return;
+        const info = self.world.componentInfo(lit) orelse return;
+        const layout = scene.layout.layoutOf(info) orelse return;
+        var it = self.world.query(&.{lit});
+        while (it.next()) |e| {
+            const bytes = self.world.getComponent(e, lit) orelse continue;
+            const order = std.mem.readInt(u32, bytes[layout.offsets[0]..][0..4], .little);
+            const at = std.mem.readInt(u64, bytes[layout.offsets[1]..][0..8], .little);
+            if (order != 0) log.info("beacon {d} came back lit at {d}", .{ order, at });
+        }
+    }
+
+    /// `FOUNDRY_SANDBOX_LOAD`'s save, once the scripts are running: over the field `load`
+    /// built, which stays if the save is absent or refused — a missing save is a first run.
+    fn resumeSave(self: *SpriteField, engine: *app.Engine) void {
+        const path = engine.os.envVar("FOUNDRY_SANDBOX_LOAD") orelse return;
+        if (!self.loadWorld(engine, path)) return;
+        self.adoptPlayer();
+        self.reportAnimation("resumed");
     }
 
     /// What the player is showing, for the log line either side of a save.
@@ -2833,6 +2879,8 @@ const SpriteField = struct {
 
         self.world.deinit();
         self.schemas.deinit(self.gpa);
+        self.storages.deinit();
+        self.report_arena.deinit();
         self.ui.deinit();
         self.panel.ui.deinit();
         self.gpa.free(self.panel.paste);
@@ -2952,15 +3000,12 @@ const SpriteField = struct {
         if (self.save_path) |path| {
             if (in.wasPressed(.f5)) self.saveWorld(engine, path);
             if (in.wasPressed(.f9)) {
-                if (!self.loadWorld(engine, path)) {
-                    self.populate(spriteCount(engine, self.settings.sprites)) catch |err| {
-                        log.warn("could not rebuild the field: {t}", .{err});
-                    };
+                // A refused save changed nothing. A loaded one replaced every entity, and the
+                // body that was pointing at the old player has to be made again.
+                if (self.loadWorld(engine, path)) {
+                    self.adoptPlayer();
+                    self.reportAnimation("resumed");
                 }
-                // Either way the world is a new one, and the body that was pointing into
-                // the old one has to be made again.
-                self.adoptPlayer();
-                self.reportAnimation("resumed");
             }
         }
 

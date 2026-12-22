@@ -7,8 +7,13 @@
 //! reason — `script` never reads a manifest, and this is the code that owns both (§3).
 //!
 //! **There is no privileged path here.** Everything the manager does, it does through the
-//! same `FoundryApi_v2` table a native mod is handed, and everything the script does it does
-//! through binding 1 over that same table.
+//! same table a native mod is handed, and everything the script does it does through binding
+//! 2 over that same table.
+//!
+//! **A script's state is saved with the game** (`saves.md` §6, M47). The field owns the
+//! `Storages` a save carries; this host registers each package's state there once, puts the
+//! running state in before a save, and gives it back after a load over the live world, so a
+//! load no longer stops the scripts.
 //!
 //! This file exists only when the build has Lua. `scripting_absent.zig` answers the same
 //! calls when it does not, so `main.zig` never asks whether it was built with scripting —
@@ -80,7 +85,7 @@ pub const Host = struct {
     /// Publishes the engine's subsystems, issues an identity per package and activates
     /// each one (`scripting.md` §10). A failure to start any single package is reported
     /// and is not a reason for the sample to stop.
-    pub fn start(self: *Host, gpa: std.mem.Allocator, engine: *app.Engine, world: *scene.World) void {
+    pub fn start(self: *Host, gpa: std.mem.Allocator, engine: *app.Engine, world: *scene.World, storages: *scene.Storages) void {
         if (self.count == 0 or self.started) return;
         self.gpa = gpa;
 
@@ -95,6 +100,7 @@ pub const Host = struct {
             .engine = engine,
             .world = world,
             .script_source_loader = &self.loader,
+            .storages = storages,
         };
         self.abi_host.bind();
         self.bound = true;
@@ -117,6 +123,10 @@ pub const Host = struct {
                     continue;
                 };
                 package.self = issued.bits;
+                // Its state is saved as its storage (`saves.md` §6). Once: a slot is the
+                // package's for the host's life.
+                storagesOf(self).registerState(package.id) catch |err|
+                    log.warn("'{s}' has no saved state ({t}); a save will not keep it", .{ package.name(), err });
             }
             _ = manager.add(.{
                 .package = package.id,
@@ -150,19 +160,53 @@ pub const Host = struct {
         }
     }
 
-    /// **A manager belongs to one world's lifetime** (`scripting.md` §3), and loading a save
-    /// builds a new world. So the scripts stop, once, with a reason — rather than appearing
-    /// to be running while nothing calls them. Reactivating across a world swap is a
-    /// lifecycle M8 has not specified, and guessing at one here would be the wrong place.
-    pub fn worldReplaced(self: *Host) void {
-        if (!self.started or self.stopped_for_good) return;
-        self.stopped_for_good = true;
-        if (self.manager) |*manager| {
-            reportBudgets(manager);
-            manager.deinit();
+    /// Before a save: each running package's state and what it owns, into its storage, so the
+    /// save carries it (`saves.md` §6). A package with nothing to keep leaves what it had.
+    pub fn stateIntoStorage(self: *Host) void {
+        const manager = &(self.manager orelse return);
+        const storages = storagesOf(self);
+        for (self.packages[0..self.count]) |*package| {
+            const slot = slotOf(manager, package.id) orelse continue;
+            const saved = manager.saveState(slot) catch |err| {
+                log.warn("'{s}': its state could not be read for the save ({t})", .{ package.name(), err });
+                continue;
+            } orelse continue;
+            defer self.gpa.free(saved.bytes);
+            storages.setState(package.id, saved.version, saved.bytes) catch |err|
+                log.warn("'{s}': its state could not be kept ({t})", .{ package.name(), err });
         }
-        self.manager = null;
-        log.warn("scripts stopped: they belong to the world they were activated in", .{});
+    }
+
+    /// After a load over the world, its storage restored: each package's state from the save,
+    /// or `init`'s when the save had none. The world is the save's, and so are the entities a
+    /// package owns (`saves.md` §6). A package whose state cannot be taken stops.
+    pub fn stateFromStorage(self: *Host) void {
+        const manager = &(self.manager orelse return);
+        const storages = storagesOf(self);
+        for (self.packages[0..self.count]) |*package| {
+            const slot = slotOf(manager, package.id) orelse continue;
+            const state = storages.state(package.id);
+            const loaded = manager.loadState(slot, if (state) |st| st.version else 0, if (state) |st| st.bytes else null);
+            log.info("'{s}': state {t} from the save, owning {d}", .{ package.name(), loaded, slot.ownedCount() });
+        }
+    }
+
+    /// The last load's package report, published to the table (`save_package_report`).
+    pub fn abiReport(self: *Host, report: *const scene.PackageReport) void {
+        if (self.bound) self.abi_host.package_report = report;
+    }
+
+    fn storagesOf(self: *Host) *scene.Storages {
+        return self.abi_host.storages.?;
+    }
+
+    fn slotOf(manager: *script.Manager, package: core.ContentId) ?*script.Slot {
+        var index: u32 = 0;
+        while (index < manager.count) : (index += 1) {
+            const slot = manager.at(index) orelse continue;
+            if (slot.descriptor.package.eql(package)) return slot;
+        }
+        return null;
     }
 
     /// Teardown in §10's order: close the VMs and release their source references **while

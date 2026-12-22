@@ -43,10 +43,14 @@ pub const Error = error{
     /// Checked here rather than by whoever opens the library, because a manifest naming a
     /// path is a manifest to refuse, not a load to attempt carefully.
     InvalidNativeName,
-    /// M8 has one authored binding contract. A different number is not guessed at.
+    /// The authored binding contracts are 1 (M8) and 2 (M47). A different number is not
+    /// guessed at.
     UnsupportedScriptBinding,
     /// Binding 1 depends on the additive source-copy API and therefore declares ABI v2.
     ScriptRequiresAbiV2,
+    /// Binding 2 writes components and saves state through the saves table, and therefore
+    /// declares ABI v9 (`saves.md` §6).
+    ScriptRequiresAbiV9,
 } || Allocator.Error;
 
 pub const Range = struct {
@@ -154,9 +158,10 @@ pub fn read(arena: Allocator, reader: *const data.fpk.Reader) Error!Manifest {
     out.abi = try readAbi(schema.*, fields);
     out.native = try readNative(arena, schema.*, fields);
     out.script = try readScript(schema.*, fields);
-    if (out.script != null) {
-        const range = out.abi orelse return error.ScriptRequiresAbiV2;
-        if (!range.accepts(2)) return error.ScriptRequiresAbiV2;
+    if (out.script) |script| {
+        const needed: struct { u32, Error } = if (script.binding == 2) .{ 9, error.ScriptRequiresAbiV9 } else .{ 2, error.ScriptRequiresAbiV2 };
+        const range = out.abi orelse return needed[1];
+        if (!range.accepts(needed[0])) return needed[1];
     }
 
     return out;
@@ -254,7 +259,7 @@ fn readScript(schema: data.Schema, fields: data.fpk.Fields) Error!?Script {
     const nested = (fields.nestedAt(i) catch return error.ManifestMalformed) orelse return null;
     const entry = (nested.idAt(0) catch return error.ManifestMalformed) orelse return error.ManifestMalformed;
     const binding = (try u32At(nested, 1)) orelse return error.ManifestMalformed;
-    if (binding != 1) return error.UnsupportedScriptBinding;
+    if (binding != 1 and binding != 2) return error.UnsupportedScriptBinding;
     return .{ .entry = entry, .binding = binding };
 }
 
@@ -387,7 +392,7 @@ test "a schema-v1 package remains readable after manifest v2" {
     try testing.expect(parsed.script == null);
 }
 
-test "script metadata is complete, binding 1, and declares ABI v2" {
+test "script metadata is complete, binding 1 or 2, and declares the ABI its binding needs" {
     const good = try compileManifestForTest(schemas.manifest, "scripts:mod",
         \\foundry:mod scripts:mod { name "Scripts" version 1 license "MIT" abi { min 2 max 2 } script { entry scripts:main binding 1 } }
     );
@@ -401,7 +406,7 @@ test "script metadata is complete, binding 1, and declares ABI v2" {
     try testing.expectEqual(@as(u32, 1), parsed.script.?.binding);
 
     const wrong_binding = try compileManifestForTest(schemas.manifest, "binding:mod",
-        \\foundry:mod binding:mod { name "Binding" version 1 license "MIT" abi { min 2 } script { entry binding:main binding 2 } }
+        \\foundry:mod binding:mod { name "Binding" version 1 license "MIT" abi { min 2 } script { entry binding:main binding 3 } }
     );
     defer testing.allocator.free(wrong_binding);
     var binding_reader = try data.fpk.Reader.open(testing.allocator, wrong_binding, .default);
@@ -419,4 +424,25 @@ test "script metadata is complete, binding 1, and declares ABI v2" {
     var abi_arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer abi_arena.deinit();
     try testing.expectError(error.ScriptRequiresAbiV2, read(abi_arena.allocator(), &abi_reader));
+
+    // Binding 2 needs the saves table: v9, and v2 alone is not enough.
+    const saves = try compileManifestForTest(schemas.manifest, "saves:mod",
+        \\foundry:mod saves:mod { name "Saves" version 1 license "MIT" abi { min 9 max 9 } script { entry saves:main binding 2 } }
+    );
+    defer testing.allocator.free(saves);
+    var saves_reader = try data.fpk.Reader.open(testing.allocator, saves, .default);
+    defer saves_reader.deinit();
+    var saves_arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer saves_arena.deinit();
+    try testing.expectEqual(@as(u32, 2), (try read(saves_arena.allocator(), &saves_reader)).script.?.binding);
+
+    const old_table = try compileManifestForTest(schemas.manifest, "old:mod",
+        \\foundry:mod old:mod { name "Old" version 1 license "MIT" abi { min 2 max 8 } script { entry old:main binding 2 } }
+    );
+    defer testing.allocator.free(old_table);
+    var old_reader = try data.fpk.Reader.open(testing.allocator, old_table, .default);
+    defer old_reader.deinit();
+    var old_arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer old_arena.deinit();
+    try testing.expectError(error.ScriptRequiresAbiV9, read(old_arena.allocator(), &old_reader));
 }

@@ -189,10 +189,11 @@ foundry:tilemap sandbox:map.room {
 # version, the source is a file the compiler turns into a `foundry:script` asset exactly as
 # it turns a `.png` into a `foundry:texture`, and everything the script does is content.
 #
-# What the script may do is binding 1 (`scripting.md` §7): read content, look at the world,
-# spawn a template it was pointed at, and remove what it spawned. It cannot write a
-# component, reach a renderer or touch a file — so the *appearance* of what it spawns is
-# these records, and the script only decides when.
+# What the script may do is binding 2 (`scripting.md` §7, `saves.md` §6): read content, look
+# at the world, spawn a template it was pointed at, remove what it spawned, and write the
+# fields of a component type this package declares, on what it spawned. It cannot reach a
+# renderer or touch a file — so the *appearance* of what it spawns is these records, and the
+# script only decides when, and stamps each beacon it lights.
 
 # The window the sandbox opens in, and how loud it is, until a player says otherwise.
 # Deliberately *not* the size the sample is built with. The engine comes up on the
@@ -261,10 +262,23 @@ visual sandbox:look.east  { size 20  cell 3  tint { r 0.4  g 0.9   b 1.0   a 1 }
 visual sandbox:look.south { size 20  cell 3  tint { r 1.0  g 0.45  b 0.55  a 1 }  additive true  layer 5 }
 visual sandbox:look.west  { size 20  cell 3  tint { r 0.6  g 1.0   b 0.5   a 1 }  additive true  layer 5 }
 
-foundry:entity sandbox:beacon.north { components [ sandbox:at.north  sandbox:look.north ] }
-foundry:entity sandbox:beacon.east  { components [ sandbox:at.east   sandbox:look.east  ] }
-foundry:entity sandbox:beacon.south { components [ sandbox:at.south  sandbox:look.south ] }
-foundry:entity sandbox:beacon.west  { components [ sandbox:at.west   sandbox:look.west  ] }
+# What the encounter writes on a beacon it lights: its place in the ring, from 1, and the
+# encounter's own clock when it was lit. **A component type declared in content** (`saves.md`
+# §6), the first one with no code behind it: the engine lays it out from this schema, saves
+# it with the world, and lets only this package write it. A beacon is spawned unlit.
+@schema lit {
+    order u32
+    at    u64
+}
+
+foundry:component_type sandbox:lit { schema sandbox:lit }
+
+lit sandbox:unlit { order 0  at 0 }
+
+foundry:entity sandbox:beacon.north { components [ sandbox:at.north  sandbox:look.north  sandbox:unlit ] }
+foundry:entity sandbox:beacon.east  { components [ sandbox:at.east   sandbox:look.east   sandbox:unlit ] }
+foundry:entity sandbox:beacon.south { components [ sandbox:at.south  sandbox:look.south  sandbox:unlit ] }
+foundry:entity sandbox:beacon.west  { components [ sandbox:at.west   sandbox:look.west   sandbox:unlit ] }
 
 # **The connected demonstration's markers** (M16 Step 6). A marker is one participant's shared
 # object: the server moves it, every view draws it. Everything a person sees or presses is

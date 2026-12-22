@@ -30,16 +30,26 @@ pub const Host = struct {
         }
     }
 
-    pub fn start(self: *Host, gpa: std.mem.Allocator, engine: *app.Engine, world: *scene.World) void {
-        _ = .{ self, gpa, engine, world };
+    pub fn start(self: *Host, gpa: std.mem.Allocator, engine: *app.Engine, world: *scene.World, storages: *scene.Storages) void {
+        _ = .{ self, gpa, engine, world, storages };
     }
 
     pub fn poll(self: *Host) void {
         _ = self;
     }
 
-    pub fn worldReplaced(self: *Host) void {
+    /// No script runs, so there is no state to put into storage or take out of it. A save's
+    /// script state is still carried: the field's `Storages` keeps what nothing claims.
+    pub fn stateIntoStorage(self: *Host) void {
         _ = self;
+    }
+
+    pub fn stateFromStorage(self: *Host) void {
+        _ = self;
+    }
+
+    pub fn abiReport(self: *Host, report: *const scene.PackageReport) void {
+        _ = .{ self, report };
     }
 
     pub fn deinit(self: *Host) void {
