@@ -1,7 +1,16 @@
 # Foundry Project State
 
 **Last updated:** 2026-12-22
-**Current handoff: M47 Steps 1–7 of 9 are complete (`.fsav` v2 and migration; layouts and record components; storage and the package report; `FoundryApi_v9`; script components and saved state; the orbiter's save in sandbox3d; the encounter's save in the 2D sandbox). Stop before Step 8** (Windows/Vulkan: the orbiter DLL saving under validation, and the Mac's save re-saving byte for byte). Nothing has run on Windows yet. The owner accepted the design on 2026-12-19 by asking to begin. M46 and everything before it are pushed; M47's steps are not. The PC holds no Foundry checkout.
+**Current handoff: M47 Steps 1–8 of 9 are complete (`.fsav` v2 and migration; layouts and record components; storage and the package report; `FoundryApi_v9`; script components and saved state; the orbiter's save in sandbox3d; the encounter's save in the 2D sandbox; Windows/Vulkan). Stop before Step 9** (Close M47: the dated notes in `entity-storage.md`, `scripting.md`, `content-schemas.md`, `distribution.md`, `public-abi.md` and ADR-0090; ADR-0102 to ADR-0104 accepted into `CLAUDE.md`; the roadmap, `AGENTS.md`'s runs, the index; the PC and the Mac's scratch cleaned; the `m47` tag). The owner accepted the design on 2026-12-19 by asking to begin. M46 and everything before it are pushed; M47's steps are not. The PC holds Step 8's checkout and evidence under the user's `src\Foundry-m47` and `m47`, for Step 9 to remove.
+
+**M47 Step 8, Windows/Vulkan (2026-12-22):**
+- **A save is the same bytes on both machines, both ways.** The Mac's sandbox3d save with the orbiter (10,037 bytes) loads on the PC and re-saves byte for byte, with and without validation. The PC's save, written with the orbiter as a DLL, loads on the Mac and re-saves byte for byte.
+- **F9 comes before F5 within a frame** in sandbox3d, so `f9@n,f5@n` re-saves exactly what it loaded, with no tick between.
+- **`scripts/m47/`** (setup, `windows.ps1 -Mode build|desktop`, launch) ran ten windowed runs from a relocated read-only ReleaseSafe install on the A750, each with and without validation. The runs were save, restart, without the orbiter, the version 1 fixture and the Mac's save. All passed, and every validation log was clean.
+- **Two windowed runs of the same keys write different saves** on either machine, because frame and tick are not locked (turn 306 against 322). Portability is the re-save, as §12 asks.
+- **PC timing:** saves 0.11–0.20 ms; loads 0.40–0.99 ms, except three first reads at 4.8–5.5 ms while the gallery loaded. The 2 ms budget is the M5's, where loads stayed at 0.26–0.42 ms.
+- **PC suites (`-j2`, below normal):** null `zig build test` 3,543/3,562 (19 skips); Vulkan `test vulkan-test` under validation 3,845/3,875 (30 skips); `sandbox3d-test abi-test integration-test` at ReleaseSafe 423/428 (5 skips).
+- **Bar (Mac):** `zig build test` 3,570/3,580 (ten skips), and null 3,552/3,562. These also pass: `zig fmt`, all four `check` variants (Metal included), the four samples' thirty-frame runs, `fdt-check` and `zig build`. No guard was added, so none was broken; the proof is the byte comparison.
 
 **M47 Step 7, the encounter's save (2026-12-22):**
 - **`sandbox:lit`** (`order u32`, `at u64`) is declared in the sandbox's content as a `foundry:component_type`, the first a sample ships. Each beacon template carries it unlit. The field registers content-declared types with `registerFromStore` before any entity.

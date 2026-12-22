@@ -1,6 +1,6 @@
 # Design: M47 — Saves II: saved mod components, versioned migration, a mod's own storage and the package set per save
 
-**Status:** Accepted 2026-12-19, when the owner asked to begin (proposed 2026-12-18). Steps 1–7 are done; Steps 8–9 remain.
+**Status:** Accepted 2026-12-19, when the owner asked to begin (proposed 2026-12-18). Steps 1–8 are done; Step 9 remains.
 **Date:** 2026-12-18
 **Baseline:** `78a9d6c`, tag `m46` (pushed). M0–M46 are complete. M45's headphone unplug is
 held for M48 and touches nothing here.
@@ -1105,3 +1105,68 @@ carried on from 270.
 **Guard broken and seen to fail:** binding 2 accepting a v2 range, in the manifest test.
 
 **Bar:** see `PROJECT_STATE.md`'s Step 7 paragraph.
+
+## Resolution — Step 8: Windows/Vulkan (2026-12-22)
+
+**What the step pinned:**
+- **A save is the same bytes on both machines, both ways.** The Mac's save loads on Windows and
+  re-saves byte for byte, and the PC's save loads on the Mac and re-saves byte for byte. Both
+  saves were written by the same commit's sandbox3d with the orbiter, at ReleaseSafe: the Mac's
+  on Metal, the PC's on Vulkan with the orbiter as a DLL.
+  - The Mac's save (10,037 bytes, `c98014e0…`) re-saved on the PC as `c98014e0…` with and
+    without validation.
+  - The PC's save (10,037 bytes, `8f083a78…`) re-saved on the Mac as `8f083a78…`.
+- **F9 comes before F5 within a frame** in sandbox3d, so `FOUNDRY_SANDBOX3D_KEYS=f9@n,f5@n`
+  re-saves exactly what it loaded. In the old order the same keys saved and then loaded. Loading
+  one frame earlier is no substitute, since a fixed tick may run between and turn the orbiter.
+  No run, test or script relied on the old order.
+- **`scripts/m47/`** is M46's shape: `m47-setup.ps1` (clone, bundle, overlay with hashes),
+  `windows.ps1 -Mode build|desktop` and `m47-launch.ps1`, which also hands the desktop runs the
+  Mac's save.
+
+**Where implementation sharpened the design:**
+- **Two windowed runs of the same keys do not write the same save.** On either machine, a
+  windowed run's frame and its tick are not locked together: frame 300 lands on a different
+  tick from run to run, so the orbiter's turn and the poses differ (the PC's two save runs wrote
+  turn 306 and 322, poses `757e8d2d…` and `051d3926…`). That is pacing, not the format. The
+  portable claim is §12's: a save re-saves unchanged wherever it is loaded. The design asked for
+  exactly that, and this step does not claim a fresh run reproduces another machine's save.
+- **The orbiter's C layout is the same under the PC's ABI.** The DLL is built by `zig cc` for
+  `x86_64-windows`, and its `offsetof` layout gave the same component bytes as the Mac's. §11
+  predicted the layout would protect against padding differences; none appeared, and the byte
+  comparisons would have shown one.
+
+**Runs, on Windows/Vulkan (Intel Arc A750, ReleaseSafe, a relocated read-only install,
+windowed, from a scheduled task in the desktop session), each with and without synchronization
+validation, all ten passing:**
+1. **Save:** the orbiter makes its pair on its first tick; F5 at frame 300 writes 10 entities,
+   3 packages and 1 storage record.
+2. **Restart:** F9 says "exactly this run's packages", fills the storage, and the orbiter
+   carries on from turn 306 (322 under validation).
+3. **Without the orbiter:** that save reports `orbiter:content` 2 missing, one component type
+   (one component) left out, its storage kept. The F5 on the same frame carries it: 3 packages,
+   1 storage record.
+4. **The version 1 fixture:** version 1 in the save, 2 now, and the orbiter carries on from
+   turn 35.
+5. **The Mac's save:** loaded and re-saved on one frame, it is the Mac's bytes.
+
+Every validation log is empty of errors, warnings and hazards. The install's hashes were
+unchanged after the runs.
+
+**Timing on the PC:** saves took 0.11–0.20 ms. Loads took 0.40–0.99 ms, except three of
+4.8–5.5 ms. Each of those was a run's first file read, at frame 60, while the gallery's textures
+were still loading in the background; that cause is likely but was not traced. §12's 2 ms budget is the M5's, where every load in Steps 6–8
+was 0.26–0.42 ms; the PC has no budget of its own here.
+
+**Tests on the PC:** with `-j2` at below-normal priority:
+- `zig build test` (null): 3,543 of 3,562 passed, 19 skipped;
+- `zig build test vulkan-test -Drhi=vulkan`, under validation: 3,845 of 3,875 passed, 30
+  skipped;
+- `sandbox3d-test abi-test integration-test` at ReleaseSafe on Vulkan: 423 of 428 passed, 5
+  skipped. These include Step 6's orbiter save, migration and missing-package tests against the
+  real DLL.
+
+**Guards:** this step adds no check, so none was broken. Its proof is the byte comparison, which
+fails on any one-byte difference.
+
+**Bar:** see `PROJECT_STATE.md`'s Step 8 paragraph.

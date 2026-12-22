@@ -49,7 +49,8 @@
 //! - `FOUNDRY_SANDBOX3D_PANELS=1` starts with the debug overlay shown;
 //! - `FOUNDRY_SANDBOX3D_SAVE_DIR=path` redirects F5/F9 for a disposable evidence run;
 //! - `FOUNDRY_SANDBOX3D_KEYS=f5@120,f6@150,...` presses those keys on those frames, as if a
-//!   person had, so a run nobody watches still saves, loads and re-parents;
+//!   person had, so a run nobody watches still saves, loads and re-parents; F9 comes before F5
+//!   within a frame, so `f9@n,f5@n` re-saves what it loaded;
 //! - `FOUNDRY_SANDBOX3D_LOAD=background|sync|off` is how M27's gallery loads on its tick
 //!   (`background` when unset; `off` waits for G), and the frames around it are measured;
 //! - `FOUNDRY_SANDBOX3D_GENERATE=background|inline|off` is how M28's landmark is made on its
@@ -1773,8 +1774,10 @@ const Sample = struct {
         if ((in.wasPressed(.g) and !typing) or scripted.g) if (self.content) |*content| {
             if (self.gallery.model.isNone()) self.gallery.request(content, self.gallery.mode.onKey(), engine.frame_index, engine.os) else self.gallery.release(content);
         };
-        if (in.wasPressed(.f5) or scripted.f5) self.saveWorld(engine);
+        // A load before a save, so `f9@n,f5@n` re-saves exactly what it loaded, no tick between
+        // (`saves.md`, Step 8: the Mac's save re-saved on Windows).
         if (in.wasPressed(.f9) or scripted.f9) self.loadWorld(engine);
+        if (in.wasPressed(.f5) or scripted.f5) self.saveWorld(engine);
         if (in.wasPressed(.f6) or scripted.f6) {
             if (self.orrery.hopMoon()) |hop| {
                 const from = hop.from orelse scene.Entity.none;
