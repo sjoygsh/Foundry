@@ -23,6 +23,7 @@ A **workspace** is one directory a host decided to grant you. You do not open it
 cannot name a path anywhere in this API — `author_workspace_next` enumerates what the
 application already granted, and that is the whole of your reach into the filesystem.
 
+<!-- given: const FoundryApi_v4 *api; -->
 ```c
 FoundryCursor cursor = FOUNDRY_CURSOR_BEGIN;
 FoundryWorkspace workspace;
@@ -46,6 +47,7 @@ not a failure: it is where a new package starts.
 
 Every command carries the revision you believe you are editing:
 
+<!-- given: const FoundryApi_v4 *api; FoundryWorkspace workspace; -->
 ```c
 uint64_t revision;
 api->author_workspace_revision(workspace, &revision);
@@ -60,16 +62,16 @@ moves the revision, and hands the new one back in its result.
 
 Documents, records and their fields are all walked the same way:
 
+<!-- given: const FoundryApi_v4 *api; FoundryWorkspace workspace; -->
 ```c
 FoundryDocument document;
 FoundrySourceNode record;
 FoundryAuthorNodeInfo node;
 
-cursor = FOUNDRY_CURSOR_BEGIN;
-api->author_document_next(workspace, &cursor, &document);
-
-cursor = FOUNDRY_CURSOR_BEGIN;
-while (api->author_record_next(document, &cursor, &record) == FOUNDRY_OK) {
+FoundryCursor documents = FOUNDRY_CURSOR_BEGIN;
+FoundryCursor records = FOUNDRY_CURSOR_BEGIN;
+api->author_document_next(workspace, &documents, &document);
+while (api->author_record_next(document, &records, &record) == FOUNDRY_OK) {
     api->author_node_info(record, &node);   /* node.name is the record's spelling */
 }
 ```
@@ -92,6 +94,7 @@ write defaults into files nobody asked it to.
 
 ### Values are text
 
+<!-- given: const FoundryApi_v4 *api; FoundrySourceNode field; -->
 ```c
 FoundryAuthorValue value;
 api->author_node_scalar(field, &value);
@@ -127,9 +130,10 @@ buffer and a capacity, write the needed length into `*needed`, and answer
 You cannot write a record without naming a schema, and a registry holds hashes rather than
 words, so the words are published:
 
+<!-- given: const FoundryApi_v4 *api; FoundryWorkspace workspace; -->
 ```c
 FoundrySchemaNode schema;
-cursor = FOUNDRY_CURSOR_BEGIN;
+FoundryCursor cursor = FOUNDRY_CURSOR_BEGIN;
 while (api->author_schema_next(workspace, &cursor, &schema) == FOUNDRY_OK) {
     FoundryAuthorSchemaNodeInfo s;
     api->author_schema_node_info(schema, &s);   /* s.name is what goes in the file */
@@ -145,12 +149,14 @@ Schemas are inspected, never edited. M15 has no schema designer.
 
 ## Editing
 
+<!-- given: const FoundryApi_v4 *api; FoundrySourceNode field; uint64_t revision = 0; -->
 ```c
 FoundryAuthorValue set;
 FoundryAuthorEdit edit;
 memset(&set, 0, sizeof set);
 set.field_type = FOUNDRY_FIELD_U64;
-set.text = /* FoundryStr over "11" */;
+set.text.ptr = (const uint8_t *)"11";
+set.text.len = 2;
 
 if (api->author_value_set(field, revision, &set, &edit) == FOUNDRY_OK) {
     revision = edit.revision;
@@ -176,6 +182,7 @@ quietly made non-undoable.
 
 ## Saving
 
+<!-- given: const FoundryApi_v4 *api; FoundryDocument document; uint64_t revision = 0; -->
 ```c
 FoundryAuthorSaveResult saved;
 api->author_save_document(document, revision, &saved);
@@ -199,6 +206,7 @@ are kept. `author_document_discard` restores your last saved baseline, and then
 
 ## Building, exporting, previewing
 
+<!-- given: const FoundryApi_v4 *api; FoundryWorkspace workspace; uint64_t revision = 0; -->
 ```c
 FoundryBuild build;
 api->author_build(workspace, revision, &build);
@@ -215,9 +223,10 @@ configured with, so a `FOUNDRY_ERR_LIMIT` can be explained rather than guessed a
 
 Export writes a build somewhere the **host** configured:
 
+<!-- given: const FoundryApi_v4 *api; FoundryWorkspace workspace; FoundryBuild build; -->
 ```c
 FoundryAuthorExportInfo destination;
-cursor = FOUNDRY_CURSOR_BEGIN;
+FoundryCursor cursor = FOUNDRY_CURSOR_BEGIN;
 while (api->author_export_next(workspace, &cursor, &destination) == FOUNDRY_OK) {
     uint32_t written;
     api->author_build_export(build, destination.index, &written);
@@ -240,11 +249,12 @@ a draft.
 
 Every operation leaves a snapshot behind, readable until the next one replaces it:
 
+<!-- given: const FoundryApi_v4 *api; FoundryWorkspace workspace; uint64_t revision = 0; -->
 ```c
 api->author_validate(workspace, revision);   /* compiles the drafts, keeps nothing */
 
 FoundryAuthorDiagnostic d;
-cursor = FOUNDRY_CURSOR_BEGIN;
+FoundryCursor cursor = FOUNDRY_CURSOR_BEGIN;
 while (api->author_diagnostic_next(workspace, &cursor, &d) == FOUNDRY_OK) {
     /* d.file, d.line, d.column, d.message, d.source_line, and a note where there is one */
 }

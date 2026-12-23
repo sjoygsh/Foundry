@@ -3,8 +3,9 @@
 **Status:** works as of M45 Step 7. A content mod can declare an action and add it to a game's
 context. A native mod can then read that action, the keyboard, the mouse and gamepads through the
 eleven read-only calls `FoundryApi_v8` adds (275 in all). Script mods have no input calls yet
-(M49). Enabling contexts, writing bindings, capture, rumble and audio outputs are not published:
-each changes what a player experiences, and each waits for a host grant (M48).
+(M49). **As of M48, `FoundryApi_v10` adds what changes something** (§5): switching contexts,
+writing bindings, rumble, the pointer and the audio outputs. All but a context of your own need
+a grant from the host ([`policy.md`](policy.md)).
 
 This page was written from a mod built **outside** the Foundry checkout, against an installed
 `foundry.h` and nothing else. Every command below was run, and every listing is the file that
@@ -275,10 +276,8 @@ and later steps in the frame see only what is held. Anywhere else, such as in
 `foundry_mod_init`, a call answers the frame's view. Counting presses in a system therefore gives
 the same count at 30 and at 240 frames a second.
 
-**Read-only.** You can read the keyboard, the mouse, each gamepad slot, an action's state, its
-effective bindings and whether a context is enabled. You cannot enable a context, rebind, capture
-the next key, rumble a pad or learn the audio outputs. Those are M48's, by a grant the host
-gives.
+**These calls only read:** the keyboard, the mouse, each gamepad slot, an action's state, its
+effective bindings and whether a context is enabled. The ones that change something are v10's (§5).
 
 **Local input is still local.** A networked game carries input as commands (ADR-0044). The table
 cannot enforce that, so a mod that steers a shared simulation from a key is wrong in a way only
@@ -307,3 +306,157 @@ out. Bit `n % 64` of word `n / 64` is key `n`.
 **Bind by action, not by key.** Reading a key directly ignores what the player chose. Declare an
 action, read the action, and show its binding's label: then a player who rebinds it, and a player
 on another layout, see a prompt that is true for them.
+
+## 5. Changing something, with v10
+
+A second mod, `swap`: a context of its own that it switches on, and a key that asks to be the player's jump.
+
+```
+swap/
+  package/
+    mod.fdt
+    swap.fdt
+  swap.c
+  install/
+```
+
+`swap/package/mod.fdt`:
+
+```fdt
+foundry:mod swap:content {
+    name     "Swap"
+    version  1
+    license  "MIT"
+    summary  "Switches its own context on, and asks for a key."
+    requires [ { id sandbox3d:content } ]
+    native   "swap"
+    abi      { min 10 max 10 }
+    wants    [ "bindings" "rumble" ]
+}
+```
+
+`swap/package/swap.fdt`:
+
+```fdt
+foundry:input_context swap:context.extra { priority 20 }
+foundry:input_action swap:action.ask {
+    kind     "button"
+    contexts [ swap:context.extra ]
+    bindings [ { source "key.j" } { source "pad.north" } ]
+}
+```
+
+`swap/swap.c`:
+
+```c
+#include <foundry.h>
+#include <stdio.h>
+#include <string.h>
+
+static const FoundryApi_v10 *api;
+static FoundryMod self_mod;
+static FoundryBool asked;
+
+static FoundryContentId id(const char *s) { return foundry_content_id(s, strlen(s)); }
+static FoundryStr str(const char *s)
+{
+    FoundryStr out;
+    out.ptr = (const uint8_t *)s;
+    out.len = strlen(s);
+    return out;
+}
+static void say(const char *text) { (void)api->log_write(self_mod, FOUNDRY_LOG_INFO, str(text)); }
+
+/* The game's jump on K, whatever it was on. The player's own file changes, so never do this unasked. */
+static void rebind(void)
+{
+    const FoundryBinding key = foundry_binding(str("key.k"));
+    FoundryBindingChange change;
+    FoundryResult result;
+    char line[96];
+    memset(&change, 0, sizeof change);
+    change.size = (uint32_t)sizeof change;
+    result = api->input_binding_set(self_mod, id("sandbox3d:action.jump"), &key, 1, &change);
+    if (result == FOUNDRY_OK) say(change.saved == FOUNDRY_BINDINGS_SAVED ? "swap: jump is on K, and stays there" : "swap: jump is on K for this run");
+    else if (result == FOUNDRY_ERR_REFUSED) say("swap: may not change the player's keys");
+    else if (result == FOUNDRY_ERR_ALREADY_EXISTS) {
+        (void)snprintf(line, sizeof line, "swap: K belongs to another action, %016llx", (unsigned long long)change.conflict.hash);
+        say(line);
+    }
+}
+
+/* A system reads the press; a binding may not be written in one, so the frame callback does it. */
+static void update(void *ctx, const FoundryStep *step)
+{
+    FoundryActionState state;
+    (void)ctx;
+    (void)step;
+    if (api->input_action(id("swap:action.ask"), &state) != FOUNDRY_OK || !state.pressed) return;
+    asked = FOUNDRY_TRUE;
+    /* No pad, no motors and no grant are all normal answers. */
+    (void)api->input_rumble(self_mod, 0, 0.3f, 0.6f, 120);
+}
+
+static void answer(void *ctx, const FoundryFrame *frame)
+{
+    (void)ctx;
+    (void)frame;
+    if (asked) rebind();
+    asked = FOUNDRY_FALSE;
+}
+
+FOUNDRY_EXPORT FoundryResult foundry_mod_init(FoundryGetApi get_api, FoundryMod self)
+{
+    FoundryFrameCallbackDesc turn;
+    FoundrySystemDesc system;
+    FoundryResult result;
+
+    self_mod = self;
+    asked = FOUNDRY_FALSE;
+    api = (const FoundryApi_v10 *)get_api(FOUNDRY_API_VERSION_10);
+    if (api == NULL) return FOUNDRY_ERR_UNSUPPORTED;
+
+    /* Its own context needs no grant. The game's would. */
+    result = api->input_context_set(self, id("swap:context.extra"), FOUNDRY_TRUE);
+    if (result != FOUNDRY_OK) return result;
+    say("swap: its context is on");
+    if (api->input_context_set(self, id("sandbox3d:context.play"), FOUNDRY_TRUE) == FOUNDRY_ERR_REFUSED)
+        say("swap: the game's context is not its to switch");
+
+    memset(&turn, 0, sizeof turn);
+    turn.size = (uint32_t)sizeof turn;
+    turn.run = answer;
+    if (api->frame_callback_register(self, &turn) != FOUNDRY_OK) say("swap: no turn in the frame, so nothing to ask in");
+
+    memset(&system, 0, sizeof system);
+    system.name = str("swap:systems.update");
+    system.id = id("swap:systems.update");
+    system.update = update;
+    return api->world_register_system(self, &system);
+}
+```
+
+| Call | Needs | When your mod stops |
+| --- | --- | --- |
+| `input_context_set`, a context your package was the first to define | nothing | put back |
+| `input_context_set`, any other | `FOUNDRY_GRANT_INPUT_CONTEXTS` | put back |
+| `input_binding_set`, `input_binding_clear` | `FOUNDRY_GRANT_BINDINGS`, for your own actions too | **stays**: it is the player's file |
+| `input_rumble` | `FOUNDRY_GRANT_RUMBLE` | stops |
+| `pointer_capture_set` | `FOUNDRY_GRANT_POINTER`, and the hold | let go |
+| `audio_output_count`, `_name`, `_choose` | `FOUNDRY_GRANT_AUDIO_OUTPUTS` | put back |
+
+* **`input_binding_set` replaces every binding the action has.** To add one, read the others with
+  `input_action_binding` and give them back with it.
+* **A key that another action reads at the same time** is `FOUNDRY_ERR_ALREADY_EXISTS`. `conflict` names that action, and
+  nothing changes. An action whose record says `rebindable false` is `FOUNDRY_ERR_REFUSED`.
+* **Bindings and outputs are refused in a system,** since one is a file and the other is this machine. A context or a
+  rumble may come from one.
+* **Losing the window lets the pointer go, and not your hold.** Read `captured` in `input_mouse` and ask again.
+* **An output's name is often a person's.** Show it to the player, and write it nowhere.
+
+## Verification record
+
+`pulse` ran as §3 shows when this page was written. On 2026-12-23 `scripts/m48/guides.py` compiled `swap.c` as C99 and
+as C++17 for three targets, and its package with the installed `fpack`. It ran headless in the 3D sandbox: its own
+context came on, and the sandbox's was refused. The sandbox gives mods no turn in the frame until M48 Step 13, so its
+rebinding has not been run. `engine/tests/abi_controls.zig` runs the same calls from C, with the grant and without.

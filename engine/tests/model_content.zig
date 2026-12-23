@@ -498,6 +498,13 @@ pub const records =
 pub fn recordStack() !*Stack {
     const stack = try Stack.init(1);
     errdefer stack.deinit();
+    try installRecords(stack);
+    try stack.build();
+    return stack;
+}
+
+/// `recordStack`'s files, for a package with more in it.
+pub fn installRecords(stack: *Stack) !void {
     const quad = try quadFile(stack.gpa);
     defer stack.gpa.free(quad);
     try stack.install("meshes/quad.fmesh", quad);
@@ -508,8 +515,6 @@ pub fn recordStack() !*Stack {
     try stack.install("textures/crate.png", png);
     try stack.install("textures/mask.png", png);
     try stack.write("content.fdt", records);
-    try stack.build();
-    return stack;
 }
 
 test "a model resolves by content ID, drops what does not load, and draws its parts in order" {

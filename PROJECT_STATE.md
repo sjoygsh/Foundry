@@ -1,7 +1,17 @@
 # Foundry Project State
 
 **Last updated:** 2026-12-23
-**Current handoff: M48 Step 11 of 15 is complete ([`public-api-v10.md`](docs/design/public-api-v10.md), accepted 2026-12-22 with ADR-0105 to ADR-0109). Stop before Step 12**, which is the hostile mod over all of v10, the external C99 client that calls every entry point, and the modding guides; none of them is written yet. M47 is complete (tag `m47`). M46 and everything before it are pushed; M47's nine commits, its tag, M48's design, its first eleven steps and one fix to M33 are not. The PC holds no Foundry checkout. The owner dropped M45's headphone unplug check on 2026-12-22, so nothing waits for hardware.
+**Current handoff: M48 Step 12 of 15 is complete ([`public-api-v10.md`](docs/design/public-api-v10.md), accepted 2026-12-22 with ADR-0105 to ADR-0109). Stop before Step 13**, which is `tinker` in `sandbox3d`: the sample lends rigs, sound, music, its UI and a turn in the frame, and sets a policy. None of that is done yet; until it is, some of the guides' examples do not run in full there. M47 is complete (tag `m47`). M46 and everything before it are pushed; M47's nine commits, its tag, M48's design, its first twelve steps and one fix to M33 are not. The PC holds no Foundry checkout. The owner dropped M45's headphone unplug check on 2026-12-22, so nothing waits for hardware.
+
+**M48 Step 12, the hostile mod, the external client and the guides (2026-12-23):**
+- **No fault was found in the engine,** and nothing in it changed but one comment in `foundry.h`.
+- **A hostile C99 mod attacks all of v10** in a test host that lends every subsystem, beside an honest mod whose simulation must hash the same as when it is alone. Three seeds of 10,000 random calls go with it, over a quarter of them accepted.
+- **A client written outside the repository calls all 152 entry points,** built as C99 and C++17 for three targets and run on the Mac.
+- **Four new guides** (`policy.md`, `interface.md`, `sound.md`, `figures.md`), and the older ones brought up to v10. `scripts/m48/guides.py` compiles every C example and package in them.
+- **Three faults in published guides are fixed:** `beacon` made an entity in its init, which kept the next mod from registering a component; `authoring.md`'s cursor resets never compiled; and two examples failed the strict C99 and C++17 builds.
+- **Not run yet:** `swap`'s rebinding, and nobody has seen or heard the new examples. Both need Step 13's host.
+- **Twenty-four guards** were broken. Twenty-three are caught, four only after a test was made stricter; the last changes nothing, because the next frame does the same work.
+- **Bar (Mac):** `zig build test` 3,720/3,730 (ten skips), null 3,702/3,712, and `-Drhi=metal` 3,735/3,756 (21 skips). These also pass: `zig fmt`, all four `check` variants (Metal included), the four samples' thirty-frame runs, `fdt-check`, `zig build`, the twelve v10 fixtures as C99 and C++17 on three targets, and the guides' 142 checks.
 
 **M48 Step 11, input's writes, rumble and outputs (2026-12-23):**
 - **Seven calls,** 445 in all: a mod switches input contexts, changes the player's bindings, rumbles a pad, and lists and chooses the audio output. Each is by grant, but for contexts of the mod's own.

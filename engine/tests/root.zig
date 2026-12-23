@@ -30,6 +30,7 @@ pub const abi_animation = @import("abi_animation.zig");
 pub const abi_sound = @import("abi_sound.zig");
 pub const abi_words = @import("abi_words.zig");
 pub const abi_controls = @import("abi_controls.zig");
+pub const abi_hostile = @import("abi_hostile.zig");
 pub const abi_policy = @import("abi_policy.zig");
 pub const abi_saves = @import("abi_saves.zig");
 pub const abi_mod_manager = @import("abi_mod_manager.zig");
@@ -72,6 +73,7 @@ test {
     _ = abi_sound;
     _ = abi_words;
     _ = abi_controls;
+    _ = abi_hostile;
     _ = abi_policy;
     _ = abi_saves;
     _ = abi_mod_manager;

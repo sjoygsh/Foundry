@@ -1,9 +1,9 @@
 # Native mods
 
-**Status:** the native ABI and library lifecycle are implemented in M7. A native mod is a
-content package with one optional dynamic library. It is loaded after the package's content
-has been merged, receives one `FoundryApi_v1` table, and can register component types and
-systems. This is Tier 3: the library is not sandboxed and a faulty mod can crash the host.
+**Status:** the native ABI and library lifecycle are implemented in M7, and the newest table is
+`FoundryApi_v10` (M48, §12). A native mod is a content package with one optional dynamic library.
+It is loaded after the package's content has been merged, asks for the table version it wants, and
+can register component types and systems. The example here needs only `FoundryApi_v1`. This is Tier 3: the library is not sandboxed and a faulty mod can crash the host.
 
 This page is an author guide, not a second ABI specification. The installed
 [`foundry.h`](../../engine/src/abi/foundry.h) is the contract a C compiler sees; the design
@@ -137,6 +137,7 @@ FOUNDRY_EXPORT FoundryResult foundry_mod_init(FoundryGetApi get_api, FoundryMod 
     const FoundryContentId tuning_id = foundry_content_id("lanterns:config", 15);
     const FoundrySchemaId counter_schema = foundry_schema_id("lanterns:counter", 16);
     const FoundryStr amount_name = {(const uint8_t *)"amount", 6};
+    const FoundryStr loaded = {(const uint8_t *)"lanterns loaded", 15};
     const FoundryStr counter_name = {(const uint8_t *)"lanterns:counter", 16};
     const FoundryContentId system_id = foundry_content_id("lanterns:advance", 16);
     const FoundryStr system_name = {(const uint8_t *)"lanterns:advance", 16};
@@ -172,8 +173,7 @@ FOUNDRY_EXPORT FoundryResult foundry_mod_init(FoundryGetApi get_api, FoundryMod 
     result = api_v1->world_register_system(self, &system);
     if (result != FOUNDRY_OK) return result;
 
-    return api_v1->log_write(self, FOUNDRY_LOG_INFO,
-                             (FoundryStr){(const uint8_t *)"lanterns loaded", 15});
+    return api_v1->log_write(self, FOUNDRY_LOG_INFO, loaded);
 }
 
 FOUNDRY_EXPORT void foundry_mod_shutdown(FoundryMod self)
@@ -337,6 +337,7 @@ reverse shutdown and native refusal paths.
 Version 3 is version 2 unchanged, followed by 28 calls. Ask for the newest table you
 understand and fall back, as §2 does for v1:
 
+<!-- given: FoundryGetApi get_api; -->
 ```c
 const FoundryApi_v3 *v3 = (const FoundryApi_v3 *)get_api(FOUNDRY_API_VERSION_3);
 if (v3 == NULL) { /* an older host: keep to v1 or v2 */ }
@@ -426,9 +427,53 @@ A mod may change or destroy only what it created; anything else answers
 [`engine/tests/fixtures/render3d_client.c`](../../engine/tests/fixtures/render3d_client.c)
 calls every entry point against the installed header.
 
+## 11. Background builds, input and saves: `FoundryApi_v7` to `FoundryApi_v9`
+
+Each is the version before it unchanged, followed by its own calls.
+
+* **v7** (M27, 3 calls): validate and build an authored package without waiting. See [`authoring.md`](authoring.md).
+* **v8** (M45, 11 calls): the keyboard, the mouse, gamepads and actions, read as the tick sees them. See
+  [`input.md`](input.md).
+* **v9** (M47, 18 calls): a component saved by its field layout, converters from its older versions, a package's own
+  storage, and how a loaded save's packages differ from this run's. See [`design/saves.md`](../design/saves.md), and
+  `samples/sandbox3d/testdata/mods/orbiter/orbiter.c` for a mod that uses all of it.
+
+## 12. A mod's own things, and the player's: `FoundryApi_v10`
+
+Version 10 is version 9 unchanged, followed by 152 calls. It is not frozen until M48 closes. What it adds:
+
+| For | Guide |
+| --- | --- |
+| grants, limits, holds, jobs, and what the host is | [`policy.md`](policy.md) |
+| meshes, textures and materials you compute, particles, casting lights, bodies that carry and push, the camera | [`3d.md`](3d.md) §7 |
+| navigation, crowds, animation, feet | [`figures.md`](figures.md) |
+| sounds on an exact frame, the mix, music | [`sound.md`](sound.md) |
+| a turn in the frame, panels, messages, fonts | [`interface.md`](interface.md) |
+| contexts, bindings, rumble, audio outputs | [`input.md`](input.md) §5 |
+
+Four things are new for every call in it:
+
+1. **Set `size` first.** Every struct v10 adds starts with it, those the host fills too.
+2. **Expect `FOUNDRY_ERR_REFUSED` and `FOUNDRY_ERR_LIMIT`.** A host grants nothing by default, and bounds what a mod owns.
+3. **Where you are matters.** What differs from one machine to another is refused in a system, and what changes the
+   world is refused in a frame callback. The header says it at each call.
+4. **A call says which older one it replaces.** Names that end in `_ex` do the job of a frozen call, and more.
+
+This asks for v10 and still loads on an older host:
+
+<!-- given: FoundryGetApi get_api; -->
+```c
+const FoundryApi_v10 *v10 = (const FoundryApi_v10 *)get_api(FOUNDRY_API_VERSION_10);
+const FoundryApi_v6 *v6 = (const FoundryApi_v6 *)get_api(FOUNDRY_API_VERSION_6);
+if (v6 == NULL) return; /* nothing this mod can do here */
+if (v10 == NULL) { /* use v6 alone */ }
+```
+
+Its manifest says `abi { min 6 max 10 }`.
+
 ## Rules worth keeping visible
 
-* `FoundryApi_v1` is frozen, and so are `FoundryApi_v2` through `FoundryApi_v6`. Each is added alongside the one before. Do not depend on struct layout beyond the installed header, or call
+* `FoundryApi_v1` through `FoundryApi_v9` are frozen. Each is added alongside the one before. Do not depend on struct layout beyond the installed header, or call
   a version you did not request.
 * All API input is untrusted. Check pointers, capacities, result codes, handle validity and
   enum values in the same way the example checks its own calls. The host validates at the
@@ -437,8 +482,13 @@ calls every entry point against the installed header.
   ownership transfers to or from the mod.
 * Simulation uses `FoundryStep.tick` and `delta_ns`; `frame_delta_ns` is presentation timing,
   not simulation time.
-* Component types registered by a native mod are not serialized in M7. Keep persistent state in
-  content until the later serializer extension exists.
+* A component type registered with v1's call is not saved. Register it with v9's
+  `world_register_saved_component` to have it saved, and keep what belongs to no entity in your
+  package's own storage.
+* Register components in `foundry_mod_init` and make entities on your first tick. A world takes no
+  new component types once it has an entity, so making one early shuts out the mods after yours.
+* What you create is yours to destroy, and the host takes back what you leave. An entity is the
+  world's: destroy yours in `foundry_mod_shutdown`.
 * Native libraries stay mapped for the process lifetime. M7 does not unload or hot-reload
   native code; rebuild the library and restart the host.
 * Native mods are not sandboxed or signed. Only load code you trust.

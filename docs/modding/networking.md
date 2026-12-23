@@ -174,7 +174,7 @@ FOUNDRY_EXPORT int relay_start(FoundryGetApi get_api)
             fprintf(stderr, "relay: serving on %u.%u.%u.%u:%u\n", info.listen_endpoint.address[0],
                     info.listen_endpoint.address[1], info.listen_endpoint.address[2],
                     info.listen_endpoint.address[3], info.listen_endpoint.port);
-        heard_len = (uint32_t)sprintf(heard, "nothing yet");
+        heard_len = (uint32_t)snprintf(heard, sizeof heard, "nothing yet");
     } else {
         FoundryNetSession other;
         /* A refused operation: a grant this host never published is no session. */
@@ -215,7 +215,7 @@ static void client_event(const FoundryNetEvent *e)
         fprintf(stderr, "relay: admitted as participant %u\n", participant);
     } else if (e->kind == FOUNDRY_NET_EVENT_ACTIVATED) {
         char line[SAY_BYTES];
-        int n = sprintf(line, "hello from C99, participant %u", participant);
+        int n = snprintf(line, sizeof line, "hello from C99, participant %u", participant);
         FoundryResult r = api->net_command_send(peer, id("relay:say"), line, (uint32_t)n, &said);
         if (r != FOUNDRY_OK) { fail("net_command_send", r); return; }
         fprintf(stderr, "relay: active; said \"%s\" as command %llu\n", line, (unsigned long long)said);
@@ -238,7 +238,7 @@ static void server_tick(void)
             if (api->net_batch_command(session, i, &cmd) != FOUNDRY_OK) continue;
             if (api->net_batch_copy(session, i, (uint8_t *)text, SAY_BYTES, &needed) != FOUNDRY_OK) continue;
             text[needed] = 0;
-            heard_len = (uint32_t)sprintf(heard, "%u:%llu:%s", cmd.participant,
+            heard_len = (uint32_t)snprintf(heard, sizeof heard, "%u:%llu:%s", cmd.participant,
                                           (unsigned long long)cmd.number, text);
             fprintf(stderr, "relay: tick %llu admitted \"%s\" from participant %u\n",
                     (unsigned long long)tick, text, cmd.participant);
@@ -282,7 +282,7 @@ static void client_receive(void)
             fprintf(stderr, "relay: baseline at tick %llu: \"%s\"\n", (unsigned long long)d.tick, (char *)bytes);
             (void)api->net_baseline_acknowledge(peer, d.sequence, d.tick);
         } else if (d.kind == FOUNDRY_NET_DELIVERY_STATE && said != 0 && !saw_echo) {
-            sprintf(expect, "%u:%llu:", participant, (unsigned long long)said);
+            snprintf(expect, sizeof expect, "%u:%llu:", participant, (unsigned long long)said);
             if (strncmp((char *)bytes, expect, strlen(expect)) == 0) {
                 saw_echo = 1;
                 fprintf(stderr, "relay: the server's state at tick %llu says \"%s\"; leaving\n",

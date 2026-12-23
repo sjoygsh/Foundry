@@ -8604,6 +8604,7 @@ typedef struct FoundryLight3DDesc {
     float inner_cone;
     float outer_cone;
     FoundryVec3 position;
+    /* A unit quaternion, for a point light as well, which does nothing with it. */
     FoundryQuat rotation;
     /* How big the light is, which softens its shadow with distance: metres, or radians for a
      * directional light. 0 is a point. */

@@ -11,6 +11,7 @@ test {
     _ = @import("abi_sound.zig");
     _ = @import("abi_words.zig");
     _ = @import("abi_controls.zig");
+    _ = @import("abi_hostile.zig");
     // `render3d.Instances`' part of Step 8.
     _ = @import("instances.zig");
 }

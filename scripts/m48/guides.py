@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+"""Compiles every example in docs/modding (M48 Step 12; docs/design/public-api-v10.md §15).
+
+    python3 scripts/m48/guides.py --prefix <install> --out <empty directory> [--host]
+
+A block whose lead-in names a file ("`package/mod.fdt`:") is that file, written out as a reader would
+and built with the guide's own flags, and so is C with an #include. Any other C block is a fragment, put in a function with the
+declarations its "<!-- given: ... -->" comment names above it. C is checked as C99 and as C++17 for three
+targets, and each package with a manifest is compiled by the installed fpack. `--host` also builds
+each mod's library for this machine into its install directory, laid out for a host to load.
+
+Not checked: Lua, and `.fdt` blocks that name no file, which show part of a record.
+"""
+import argparse, concurrent.futures, pathlib, re, shutil, subprocess, sys
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+TARGETS = ("aarch64-macos", "x86_64-windows-gnu", "x86_64-linux-gnu")
+LANGUAGES = (("cc", "-std=c99", "c"), ("c++", "-std=c++17", "c++"))
+STRICT = ["-pedantic", "-Wall", "-Wextra", "-Werror"]
+FRAGMENT = "#include <string.h>\n#include <foundry.h>\n%s\nvoid example(void);\nvoid example(void)\n{\n%s\n}\n"
+BLOCK = re.compile(r"((?:[^\n]*\n){2})```(c|fdt)\n(.*?)\n```", re.S)
+NAMED = re.compile(r"`([\w./]+\.(?:c|fdt))`:\s*$")
+GIVEN = re.compile(r"<!-- given: (.*?) -->\s*$")
+COPY = re.compile(r"^cp /absolute/path/to/Foundry/(\S+)\s+(package/\S+)$", re.M)
+
+
+def run(command):
+    done = subprocess.run([str(c) for c in command], capture_output=True, text=True)
+    return done.returncode, done.stdout + done.stderr
+
+
+def extract(guide, out):
+    """Writes a guide's files under out/<guide>/<mod>, and returns its C sources and packages."""
+    text, sources, packages = guide.read_text(encoding="utf-8"), [], {}
+    # In a guide with two mods, the second's files are named from its own directory.
+    first = out / guide.stem / "first"
+    for n, (lead, kind, body) in enumerate(BLOCK.findall(text)):
+        named = NAMED.search(lead)
+        if named is None and kind == "fdt":
+            continue
+        if named is None:
+            whole = "#include" in body
+            given = GIVEN.search(lead)
+            path = out / guide.stem / f"fragment{n}.c"
+            # A fragment may declare what it does not go on to use.
+            body = body if whole else FRAGMENT % (given.group(1) if given else "", body)
+        else:
+            rel = pathlib.PurePosixPath(named.group(1))
+            own = len(rel.parts) > 1 and rel.parts[0] not in ("package", "scripts")
+            path = (out / guide.stem if own else first) / rel
+            if not own and kind == "fdt" and rel.parts[0] != "package":
+                path = first / "package" / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(body + "\n", encoding="utf-8")
+        if kind == "c":
+            sources.append((path, named is None and not whole))
+        elif path.name == "mod.fdt":
+            packages[path.parent] = re.search(r"foundry:mod\s+(\w+):", body).group(1)
+    for source, target in COPY.findall(text):
+        target = first / target
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / source, target)
+    return sources, packages
+
+
+def main():
+    args = argparse.ArgumentParser()
+    args.add_argument("--prefix", type=pathlib.Path, required=True)
+    args.add_argument("--out", type=pathlib.Path, required=True)
+    args.add_argument("--host", action="store_true")
+    args.add_argument("--zig", default="zig")
+    args = args.parse_args()
+    if args.out.exists() and any(args.out.iterdir()):
+        sys.exit(f"{args.out} is not empty")
+    include, jobs, counts = f"-I{args.prefix / 'include'}", [], [0, 0, 0]
+    for guide in sorted((ROOT / "docs/modding").glob("*.md")):
+        sources, packages = extract(guide, args.out)
+        for path, fragment in sources:
+            counts[fragment] += 1
+            unused = ["-Wno-unused"] if fragment else []
+            for driver, standard, language in LANGUAGES:
+                for target in TARGETS:
+                    jobs.append((f"{path.relative_to(args.out)} {standard} {target}",
+                                 [args.zig, driver, standard, "-x", language, "-target", target, *STRICT, *unused,
+                                  include, "-c", path, "-o", path.with_suffix(f".{language}.{target}.o")]))
+        for package, name in packages.items():
+            counts[2] += 1
+            install = package.parent / "install"
+            (install / name).mkdir(parents=True)
+            dependencies = [d for f in ("core.fpk", "sandbox.fpk", "sandbox3d.fpk") for d in ("--dependency", args.prefix / "content" / f)]
+            jobs.append((f"{package.relative_to(args.out)}",
+                         [args.prefix / "bin/fpack", "--out", install / f"{name}.fpk", "--assets-out", install / name,
+                          "--work", package.parent / "work", *dependencies, package]))
+            library = package.parent / f"{name}.c"
+            if args.host and library.exists():
+                suffix = {"darwin": ("lib", ".dylib"), "win32": ("", ".dll")}.get(sys.platform, ("lib", ".so"))
+                jobs.append((f"{library.relative_to(args.out)} library",
+                             [args.zig, "cc", "-std=c99", *STRICT, "-fPIC", "-shared", include,
+                              "-o", install / name / f"{suffix[0]}{name}{suffix[1]}", library, "-lm"]))
+    failed = 0
+    with concurrent.futures.ThreadPoolExecutor(4) as pool:
+        for (what, _), (code, output) in zip(jobs, pool.map(lambda job: run(job[1]), jobs)):
+            if code != 0:
+                failed += 1
+                print(f"FAILED {what}\n{output}")
+    print(f"guides: {counts[0]} C files, {counts[1]} C fragments, {counts[2]} packages; {len(jobs)} checks, {failed} failed")
+    sys.exit(failed != 0)
+
+
+if __name__ == "__main__":
+    main()

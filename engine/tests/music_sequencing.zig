@@ -27,7 +27,7 @@ const buffer = 256;
 
 /// A mono 16-bit WAV of `frames` frames: a sawtooth whose period is `period`, so each track
 /// sounds, and hashes, like itself.
-fn wavBytes(gpa: Allocator, frames: u32, period: u32) ![]u8 {
+pub fn wavBytes(gpa: Allocator, frames: u32, period: u32) ![]u8 {
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(gpa);
     const w = struct {

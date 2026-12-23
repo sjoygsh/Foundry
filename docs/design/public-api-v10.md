@@ -1,6 +1,6 @@
 # Design: M48 — Public API v10: what M27–M47 built, by grant and within limits
 
-**Status:** Accepted 2026-12-22 as written (§17). Steps 1 to 11 are done; Step 12 is next.
+**Status:** Accepted 2026-12-22 as written (§17). Steps 1 to 12 are done; Step 13 is next.
 **Date:** 2026-12-22
 **Baseline:** `d8a6078`, tag `m47` (not pushed). M0–M47 are complete.
 **Decisions:**
@@ -1105,5 +1105,54 @@ file and the next run starts with it; without them there is no file at all.
 **Guards:** forty-eight were broken, and all are caught, two of them only after a test was made stricter: a bad number
 beside a source that clashes, and an output the player chose between two of the mod's. Two more checks changed nothing
 when broken, because what followed them already held, and were taken out.
+
+**Bar:** in `PROJECT_STATE.md`.
+
+## Resolution — Step 12: the hostile mod, the external client and the guides (2026-12-23)
+
+**Nothing in the engine changed** but one comment in `foundry.h`. The hostile mod, the random calls and the external client
+found no fault in it. Writing the guides found three faults in the guides already published, below.
+
+**The hostile mod** is `engine/tests/fixtures/hostile_v10_mod.c`, against `engine/tests/whole_host.zig`: a host that
+lends every subsystem at once, which no fixture did before. It runs three ways: with every grant, with none, and refusing
+its own init. Beside it runs an honest neighbour with one of everything. The proof is the neighbour: its simulation hashes
+the same on every tick as when it is alone, its panel is what is left on the screen, and it owns what it owned. Afterwards
+nothing of the hostile mod is left, by each of the policy's own counts.
+
+**The sweep** is `abi_hostile_sweep.zig`: three seeds, 10,000 calls each, over the 152 v10 calls in turn, from a system, from a
+frame callback and from outside both. Every answer must be one the header documents, a refused call must write nothing,
+and no limit is ever passed. **The first version was too weak to mean anything:** about a tenth of its calls got past their first
+check, and sixty calls never did. It now starts most descriptions from a valid one with a field spoiled, and over a
+quarter are accepted. In one seed the neighbour has all five holds throughout, and none may be taken or used.
+Seven calls are never accepted there and are covered by name in their own steps' tests, among them rumble with no pad and
+an icon button with no theme.
+
+**The external client** was written outside the repository against the installed header alone, and calls all 152 entry points.
+It builds as strict C99 and as C++17 for three targets. It ran in the whole host with every call answering as the header
+says, and left nothing behind. Like M25's, it is not kept.
+
+**What the client taught:** a point light needs a unit rotation though it turns nowhere. The header now says so.
+
+**The guides:** `policy.md`, `interface.md` (panels and words), `sound.md` and `figures.md` (navigation with animation) are new.
+`3d.md`, `input.md`, `native-mods.md` and `README.md` are up to date with v10. Each new example is a whole mod.
+
+**`scripts/m48/guides.py` is what makes "every example compiles" a check.** It writes out each file a guide names, as a reader
+would, compiles every C example in `docs/modding/` as C99 and C++17 for three targets, fragments included, and every package with
+the installed `fpack`: 142 checks, and `--host` adds nine that build the macOS libraries. It does not check Lua, or `.fdt` that shows part of a record.
+
+**What it and the runs found in older guides:**
+- **`3d.md`'s `beacon` made an entity in `foundry_mod_init`.** A world takes no new component types once it has an entity, so
+  the next mod to register one was refused. `beacon` now makes it on its first tick, and both guides give the rule.
+- **`authoring.md` reset its cursors with `cursor = FOUNDRY_CURSOR_BEGIN;`,** which is an initialiser and never compiled.
+- **`networking.md`'s client used `sprintf`,** and `native-mods.md`'s a compound literal: neither passes both strict builds.
+
+**What ran, and what waits for Step 13:** `scout`, `ripple`, `swap`, `stroller` and `beacon` ran headless in the 3D sandbox as it
+is. It does not yet lend rigs, sound or a turn in the frame. So `stroller`'s figure and `scout`'s camera ran in a scratch
+copy that did, and `tally` and `chime` in the whole host. `swap`'s rebinding has not run from the guide. Each guide says so in
+its verification record, and nobody has seen or heard any of them yet. Step 13 lends the rest, and brings those records up to date.
+
+**Guards:** twenty-four were broken, each caught by the hostile tests alone, but for one. Four were caught only after the tests
+were made stricter: two ways of using another mod's hold, a callback turned off and registered again, and widget ids shared
+between mods. The one that is not caught changes nothing: the poses of a mod that has gone are also dropped by the next frame.
 
 **Bar:** in `PROJECT_STATE.md`.

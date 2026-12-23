@@ -102,6 +102,13 @@ fn installOwned(stack: *models.Stack, name: []const u8, bytes: []u8) !void {
 fn figure() !*models.Stack {
     const stack = try models.Stack.init(1);
     errdefer stack.deinit();
+    try installFigure(stack);
+    try stack.build();
+    return stack;
+}
+
+/// `figure`'s files, for a package with more in it.
+pub fn installFigure(stack: *models.Stack) !void {
     const parents = [_]u16{ asset.skeleton.no_parent, 0, 1, 0 };
     const rest = [_]Transform{
         .{ .translation = .init(0, 1, 0) },
@@ -125,9 +132,7 @@ fn figure() !*models.Stack {
     } }));
     try installOwned(stack, "hero.fmesh", try mesh(4));
     try installOwned(stack, "peg.fmesh", try mesh(1));
-    try stack.write("content.fdt", records);
-    try stack.build();
-    return stack;
+    try stack.write("figure.fdt", records);
 }
 
 /// One figure followed by a mod, and no more: `a:mod`'s.
