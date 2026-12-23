@@ -1,0 +1,10 @@
+foundry:mod tinker:content {
+    name     "Tinker"
+    version  1
+    license  "Apache-2.0"
+    summary  "Somebody who works at a bench and a forge in the room's corner, a cart that carries you, and a panel that asks before it touches anything of yours."
+    requires [ { id sandbox3d:content } ]
+    native   "tinker"
+    abi      { min 10 max 10 }
+    wants    [ "camera" "pointer" "look" "music" "mix" "shadows" "input_contexts" "bindings" "rumble" "audio_outputs" "language" ]
+}

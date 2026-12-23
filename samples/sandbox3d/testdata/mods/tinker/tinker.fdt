@@ -1,0 +1,126 @@
+# M48's consumer (`docs/design/public-api-v10.md` §1): everything here is read by `tinker.c`
+# through `foundry.h` alone. The figure, its clips and the particles' textures are the sandbox's.
+
+# What the tinker saves (`saves.md` §1): where they are in their round, on the figure itself.
+@schema work {
+    station u32
+    busy    u32
+    walked  u32
+    heat    u32
+    visits  u32
+    yaw     f32
+}
+# And the mod's own storage: which entity the figure is, how long the cart has run, and how many
+# strokes of paint the bench has.
+@schema memory {
+    figure  u64
+    cart    u32
+    strokes u32
+}
+
+# Their own way round the room: the room's floor and course, less what the mod puts in the corner,
+# which it hands over as boxes.
+foundry:nav_mesh tinker:nav.floor {
+    sources [ sandbox3d:models.room.collision sandbox3d:models.course.collision ]
+    agent_radius 0.3  agent_height 1.8  agent_climb 0.35  agent_slope 0.785398
+}
+
+# A walk that follows their speed, and over it a breath that deepens as they hammer.
+foundry:animation_machine tinker:machine.figure {
+    params [ { name "speed" } { name "effort" } ]
+    layers [
+        { name "body" entry "move" states [ { name "move" clip "move" } ] }
+        { name "breath" mode "additive" weight_param "effort" weight_fade 0.5 entry "pant"
+            states [ { name "pant" clip "pant" } ] }
+    ]
+    axes [ { blend "move" x "speed" } ]
+}
+
+foundry:particle_emitter tinker:effects.embers {
+    material        sandbox3d:materials.spark
+    capacity        96
+    rate            24
+    lifetime        { min 0.8  max 1.6 }
+    shape           { kind "cone"  radius 0.12  angle 0.35 }
+    speed           { min 0.2  max 0.5 }
+    acceleration    { x 0  y 0.35  z 0 }
+    drag            0.8
+    size            { min 0.01  max 0.02 }
+    color_over_life [ { t 0  color { r 1  g 0.7  b 0.3  a 1 } } { t 1  color { r 1  g 0.2  b 0  a 0 } } ]
+    additive        1
+    seed            48
+}
+foundry:particle_emitter tinker:effects.strike {
+    material        sandbox3d:materials.spark
+    capacity        64
+    bursts          [ { time 0  count 24 } ]
+    duration        0.5
+    lifetime        { min 0.2  max 0.45 }
+    speed           { min 0.8  max 2 }
+    acceleration    { x 0  y -9.81  z 0 }
+    size            { min 0.012  max 0.02 }
+    color_over_life [ { t 0  color { r 1  g 0.9  b 0.6  a 1 } } { t 1  color { r 1  g 0.3  b 0  a 0 } } ]
+    additive        1
+    facing          "velocity"
+    stretch         0.03
+    seed            49
+}
+
+# The forge is heard from the corner, and less through a wall.
+foundry:audio_attenuation tinker:attenuation.forge {
+    min_distance 0.8  max_distance 9  occluded_gain 0.4  occluded_cutoff 900
+}
+foundry:sound tinker:sounds.hum { source "sounds/hum.wav" bus sandbox3d:bus.world attenuation tinker:attenuation.forge }
+foundry:sound tinker:sounds.clank { source "sounds/clank.wav" bus sandbox3d:bus.world attenuation tinker:attenuation.forge }
+foundry:sound tinker:sounds.done { source "sounds/done.ogg" stream true bus sandbox3d:bus.music priority 255 }
+foundry:music_stinger tinker:music.done { sound tinker:sounds.done }
+
+# The room from under a blanket, for the mix's button.
+foundry:audio_filter tinker:fx.blanket { shape "lowpass"  frequency 500 }
+
+# What the look's button puts on: the forge's own light, warm and close.
+foundry:tone tinker:tones.forge {
+    curve "agx"
+    exposure { mode "auto" ev100 5 min_ev100 1 max_ev100 12 speed_up 3 speed_down 1 }
+    bloom { strength 0.08 radius 1.25 }
+    grade tinker:grades.forge
+}
+foundry:color_grade tinker:grades.forge { temperature 4000  contrast 1.1  saturation 1.15 }
+
+# Its own action in its own context, which it may switch on by itself. Q calls the tinker over.
+foundry:input_context tinker:context.shop { priority 20 }
+foundry:input_action tinker:action.call {
+    kind     "button"
+    contexts [ tinker:context.shop ]
+    bindings [ { source "key.q" } ]
+}
+
+# The panel. `#key` is a word from the tables; `@name` is one the code gives each frame.
+foundry:ui_layout tinker:layouts.panel {
+    strings tinker:words
+    root    "screen"
+    focus   "camera"
+    enter   "fade"
+    nodes [
+        { name "screen"   kind "overlay"  fill "both"  padding 0 }
+        { name "place"    parent "screen"  kind "overlay"  anchor "top_right"  offset_x -16  offset_y 16  width 340  padding 0 }
+        { name "backing"  parent "place"  kind "image"  image "backing"  fill "both" }
+        { name "panel"    parent "place"  kind "stack"  width 340  padding 8  gap 3  align "stretch" }
+        { name "title"    parent "panel"  kind "label"      text "#title"  scale 1.5 }
+        { name "doing"    parent "panel"  kind "paragraph"  text "@doing" }
+        { name "heat"     parent "panel"  kind "progress"   text "#heat" }
+        { name "granted"  parent "panel"  kind "paragraph"  text "@granted"  tone "dim" }
+        { name "left_out" parent "panel"  kind "paragraph"  text "@left_out"  tone "warning" }
+        { name "rule"     parent "panel"  kind "separator" }
+        { name "camera"   parent "panel"  kind "button"  text "@camera" }
+        { name "look"     parent "panel"  kind "button"  text "@look" }
+        { name "mix"      parent "panel"  kind "button"  text "@mix" }
+        { name "pointer"  parent "panel"  kind "button"  text "@pointer" }
+        { name "music"    parent "panel"  kind "button"  text "#music" }
+        { name "rumble"   parent "panel"  kind "button"  text "#rumble" }
+        { name "key"      parent "panel"  kind "button"  text "@key" }
+        { name "output"   parent "panel"  kind "button"  text "#output" }
+        { name "language" parent "panel"  kind "button"  text "#language" }
+        { name "note"     parent "panel"  kind "paragraph"  text "@note"  tone "accent" }
+    ]
+}

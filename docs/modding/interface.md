@@ -1,6 +1,6 @@
 # Panels and words
 
-**Status:** works as of M48 Step 12, through `FoundryApi_v10`, on a host that gives mods a turn in the frame. A native
+**Status:** works as of M48 Step 13, through `FoundryApi_v10`, on a host that gives mods a turn in the frame. A native
 mod can lay out its own panels as content, write them in the player's language, and draw text in a scalable font.
 A content mod can already replace a game's layouts and add a language to it with no code.
 
@@ -9,9 +9,9 @@ Read [`native-mods.md`](native-mods.md) and [`policy.md`](policy.md) first. The 
 [`design/game-ui.md`](../design/game-ui.md) for layouts and [`design/localization.md`](../design/localization.md) for
 messages.
 
-**Which hosts:** a host has to lend its UI and its 2D renderer, and call mods' frame callbacks. No sample that loads
-native mods does so yet; the 3D sandbox will from M48 Step 13. Until then `frame_callback_register` answers
-`FOUNDRY_ERR_UNAVAILABLE` there, and this mod says so and does nothing else.
+**Which hosts:** a host has to lend its UI and its 2D renderer, and call mods' frame callbacks. The 3D sandbox does: Tab
+moves between a panel's controls and Enter presses one. With its 2D switched off (`FOUNDRY_SANDBOX3D_OVERLAY=0`),
+`frame_callback_register` answers `FOUNDRY_ERR_UNAVAILABLE`, and this mod says so and does nothing else.
 
 ## What you build
 
@@ -146,8 +146,8 @@ static void panel(const uint8_t *count, uint64_t length)
     if (api->ui_screen_changed(screen, str("hide"), &change) == FOUNDRY_OK && change.changed) hidden = change.checked;
 }
 
-/* Text with no panel around it, in the bottom left corner. */
-static void corner(const FoundryFrame *frame, const uint8_t *count, uint64_t length)
+/* Text with no panel around it, in the top left corner. */
+static void corner(const uint8_t *count, uint64_t length)
 {
     FoundryTextStyle style = foundry_text(id("tally:fonts.body"), 24);
     FoundryRenderTextOptions where;
@@ -156,7 +156,7 @@ static void corner(const FoundryFrame *frame, const uint8_t *count, uint64_t len
     words.len = length;
     memset(&where, 0, sizeof where);
     where.position.x = 24.0f;
-    where.position.y = frame->extent.y - 48.0f;
+    where.position.y = 24.0f;
     where.scale = 1.0f;
     where.tint.r = where.tint.g = 1.0f;
     where.tint.b = 0.6f;
@@ -170,9 +170,10 @@ static void draw(void *ctx, const FoundryFrame *frame)
     uint64_t length = 0;
     const FoundryStringArg arg = foundry_arg_int(str("lamps"), (int64_t)lamps);
     (void)ctx;
+    (void)frame;
     if (api->string_format(id("tally:words"), str("count"), &arg, 1, count, sizeof count, &length) != FOUNDRY_OK) return;
     panel(count, length);
-    corner(frame, count, length);
+    corner(count, length);
 }
 
 FOUNDRY_EXPORT FoundryResult foundry_mod_init(FoundryGetApi get_api, FoundryMod self)
@@ -276,4 +277,5 @@ compiled `tally.c` against the installed header as C99 and as C++17 for macOS, W
 
 The macOS library then ran in the engine's own test host, with this layout, these tables and the court's font. It drew
 "1 lamp is lit". After its button was pressed it drew "2 lamps are lit", and after the language was changed to Polish it
-drew "Świecą 2 lampy". No person has looked at it yet: that needs M48 Step 13's host.
+drew "Świecą 2 lampy". The 3D sandbox drew the same on Metal, checked in pictures of its own frames: the panel, "2 lamps
+are lit" once its button had been pressed, and "Świeci 1 lampa" when started in Polish.

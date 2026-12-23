@@ -1,0 +1,50 @@
+# What a mod draws and plays with here (`public-api-v10.md` §1, M48 Step 13). The sample itself
+# shows no themed screen and plays no sound: these are what it lends, so a mod's panel has a face
+# with every Latin letter in it and a mod's voice has a bus to go through.
+
+# The panel a mod's layout is drawn in. The debug overlay keeps its own style and font.
+foundry:ui_theme sandbox3d:ui.theme {
+    atlas       sandbox3d:textures.ui
+    face        { font sandbox3d:fonts.body  size 14 }
+    text_scale  1
+    line_height 28
+    padding_x   10
+    padding_y   6
+    spacing     5
+    separator   1
+    patch_scale 1
+    colors {
+        text     0xf4f4f5ff   text_dim    0x9a9aa2ff   surface        0x0b0b0ce6
+        control  0x1c1c20ff   control_hot 0x26262cff   control_active 0x7ee2b8ff
+        accent   0x7ee2b8ff
+        positive 0x7ee2b8ff   negative    0xf08a7bff   warning        0xf0c050ff
+        selection 0x7ee2b8ff
+    }
+    patches [
+        { part "panel"           x 0   y 0   w 12  h 12  left 4  top 4  right 4  bottom 4 }
+        { part "button"          x 12  y 0   w 12  h 12  left 4  top 4  right 4  bottom 4 }
+        { part "button_hot"      x 24  y 0   w 12  h 12  left 4  top 4  right 4  bottom 4 }
+        { part "button_active"   x 36  y 0   w 12  h 12  left 4  top 4  right 4  bottom 4 }
+        { part "button_disabled" x 48  y 0   w 12  h 12  left 4  top 4  right 4  bottom 4 }
+        { part "field"           x 0   y 12  w 12  h 12  left 4  top 4  right 4  bottom 4 }
+        { part "check_off"       x 12  y 12  w 12  h 12  left 4  top 4  right 4  bottom 4 }
+        { part "check_on"        x 24  y 12  w 12  h 12  left 4  top 4  right 4  bottom 4 }
+        { part "row"             x 36  y 12  w 12  h 12  left 4  top 4  right 4  bottom 4 }
+        { part "row_selected"    x 48  y 12  w 12  h 12  left 4  top 4  right 4  bottom 4 }
+        { part "tab"             x 0   y 24  w 12  h 12  left 4  top 4  right 4  bottom 4 }
+        { part "tab_on"          x 12  y 24  w 12  h 12  left 4  top 4  right 4  bottom 4 }
+        { part "scroll_track"    x 24  y 24  w 12  h 12  left 4  top 4  right 4  bottom 4 }
+        { part "scroll_thumb"    x 36  y 24  w 12  h 12  left 4  top 4  right 4  bottom 4 }
+    ]
+    # `backing` is what a mod's layout lays behind a panel, so its words read over the room.
+    icons [ { name "backing"  x 4  y 4  w 4  h 4 } ]
+}
+
+# The mix (`mixing.md` §4): the world and the music under a master whose limiter keeps many voices
+# from clipping. A mod that holds the mix moves these, and one that adds a sound names one.
+foundry:audio_bus sandbox3d:bus.master { effects [ sandbox3d:fx.limit ] }
+foundry:audio_limiter sandbox3d:fx.limit { ceiling_db -1 }
+foundry:audio_bus sandbox3d:bus.world { parent sandbox3d:bus.master  effects [ sandbox3d:fx.muffle ] }
+# Open until something muffles it.
+foundry:audio_filter sandbox3d:fx.muffle { shape "lowpass"  frequency 20000 }
+foundry:audio_bus sandbox3d:bus.music { parent sandbox3d:bus.master }

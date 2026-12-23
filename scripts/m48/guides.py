@@ -87,6 +87,9 @@ def main():
             counts[2] += 1
             install = package.parent / "install"
             (install / name).mkdir(parents=True)
+            # Sounds are named by the package and ship as they are: fpack copies none.
+            if (package / "sounds").is_dir():
+                shutil.copytree(package / "sounds", install / name / "sounds")
             dependencies = [d for f in ("core.fpk", "sandbox.fpk", "sandbox3d.fpk") for d in ("--dependency", args.prefix / "content" / f)]
             jobs.append((f"{package.relative_to(args.out)}",
                          [args.prefix / "bin/fpack", "--out", install / f"{name}.fpk", "--assets-out", install / name,

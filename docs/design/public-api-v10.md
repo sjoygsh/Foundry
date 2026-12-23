@@ -1,6 +1,6 @@
 # Design: M48 — Public API v10: what M27–M47 built, by grant and within limits
 
-**Status:** Accepted 2026-12-22 as written (§17). Steps 1 to 12 are done; Step 13 is next.
+**Status:** Accepted 2026-12-22 as written (§17). Steps 1 to 13 are done, but the owner has not yet seen Step 13's `tinker`; Step 14 is next.
 **Date:** 2026-12-22
 **Baseline:** `d8a6078`, tag `m47` (not pushed). M0–M47 are complete.
 **Decisions:**
@@ -1154,5 +1154,64 @@ its verification record, and nobody has seen or heard any of them yet. Step 13 l
 **Guards:** twenty-four were broken, each caught by the hostile tests alone, but for one. Four were caught only after the tests
 were made stricter: two ways of using another mod's hold, a callback turned off and registered again, and widget ids shared
 between mods. The one that is not caught changes nothing: the poses of a mod that has gone are also dropped by the next frame.
+
+**Bar:** in `PROJECT_STATE.md`.
+
+## Resolution — Step 13: `tinker` in sandbox3d, on Metal (2026-12-23)
+
+**sandbox3d now lends everything a mod can use:** its rigs and the pacer's events, a mixer and a music sequencer, a UI of
+its own for mods, a turn in the frame, and the camera and the look to whoever holds them. It grants nothing unless the
+player says so: `FOUNDRY_SANDBOX3D_GRANTS=tinker:content=camera+look` and `FOUNDRY_SANDBOX3D_LIMITS=tinker:content=instances:2`.
+A list it cannot read is refused whole.
+
+**`tinker`** is about 1,300 lines of C99 against `foundry.h`, in `samples/sandbox3d/testdata/mods/tinker`. It is §1's list and
+nothing more. It names everything it goes without, and counts it on its panel.
+
+**What the design had not settled:**
+- **Mods draw in a UI kernel of their own.** The debug overlay is described before a key is read, so that its filter box
+  takes a key before the walk does. A mod's turn comes when the frame's 2D is open, which is later. The theme is
+  `sandbox3d:ui.theme`. Tab and Enter work a panel while the pointer is captured.
+- **`FOUNDRY_SANDBOX3D_OVERLAY=0` switches off all 2D,** so there is no turn to lend, and a mod is told so.
+- **A layout cannot fill its own background.** Grey text over the room could not be read, so the theme has a plain image,
+  `backing`, that a layout lays behind a panel. A fill on a container would be simpler; it belongs to M122, which looks at
+  every screen.
+- **The shop stands where nothing else goes.** The room's tour walks the east wall and the north strip, and `plinth`'s own
+  proof the strip before the west wall. The bench is on the west wall, the forge on the south one, and the cart runs
+  beside the player's start.
+- **A mod's navigation recipe cannot know what another mod put down.** `tinker` keeps off the place `plinth` uses with a
+  box of its own. A mod that has to know asks `physics3d_overlap`.
+
+**One fault in the engine is fixed.** A refused content package location freed the list of packages before reading it, so
+`Engine.init` crashed where it should have answered `ContentUnavailable`. It dates from M3 for a failed copy, and a test
+covers it now.
+
+**Two gaps in the guides are closed.** `sound.md` never said to copy its sounds beside the library, and without them `chime`
+does not load. `tally`'s big text lay on the sandbox's own status lines. `policy.md` now shows how to grant things here,
+and every "Which hosts" paragraph and verification record is up to date. `swap`'s rebinding has now run, with the grant
+and without.
+
+**Not done:** nobody has listened to it, no pad was there to rumble, and the owner has not seen it. The last is this step's exit.
+
+**Determinism** (§14.2): 1,800 ticks hash the same across a rerun, with background work finished oldest first, newest first,
+only when waited for, and on two threads. A save loads into a fresh run and re-saves byte for byte. The orbiter's
+poses are the same with `tinker` beside it and without, at the default limits and at low ones, and the room's tour keeps its pins.
+
+**Runs on Metal** at ReleaseSafe, in a window: every grant, none, limits below its needs, beside the orbiter and `plinth`, every
+button pressed, and saved, restarted and loaded. All ended cleanly.
+
+| What | Worst p95 of seven runs, M5 | Budget |
+| --- | --- | --- |
+| `tinker`'s system | 0.192 ms | 0.30 ms |
+| `tinker`'s frame callback | 0.199 ms | 0.25 ms |
+| `Host.prepareFrame` and `submit` with one figure | 0.102 ms | 0.15 ms |
+
+With no mods, frame work was 4.81 and 4.83 ms (median of two runs) against 4.77 and 4.83 ms for Step 12's build, taken in
+turn. That is within the run-to-run spread.
+
+**How it was looked at without a screen capture:** a scratch copy of the engine wrote its own frames to files. That is what
+found the unreadable panel and a camera that stood among the crates.
+
+**Guards:** seven were broken, and all are caught, two only after a test was made stricter: a tick's result seen as soon as
+it was ready, which the replay had not hashed, and a load that left the agent behind.
 
 **Bar:** in `PROJECT_STATE.md`.

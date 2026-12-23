@@ -528,10 +528,10 @@ L5  abi         -> core, data, physics2d, physics3d, platform, ui, asset, render
 
 Games, samples and tools depend on `app`. A host that loads mods also imports `abi`; a
 native mod itself depends on the C header and never on a Zig module. `samples/sandbox3d` is
-granted `abi`, `anim`, `app`, `asset`, `core`, `data`, `debug`, `input`, `mod`, `nav`, `physics3d`,
+granted `abi`, `anim`, `app`, `asset`, `audio`, `core`, `data`, `debug`, `input`, `mod`, `nav`, `physics3d`,
 `platform`, `render2d`, `render3d`, `scene` and `ui` (`render2d`, `scene`, `ui` and `debug` since
 M21, `physics3d` since M23, `anim` since M24, `abi` and `mod` since M25, when it became the first
-sample to load consented native code, `nav` since M32, `input` since M45), and never `rhi`, so a 3D game touching the RHI is a
+sample to load consented native code, `nav` since M32, `input` since M45, `audio` since M48), and never `rhi`, so a 3D game touching the RHI is a
 build error there.
 
 `samples/court`, M26's playable consumer, is granted `app`, `asset`, `audio`, `anim`,

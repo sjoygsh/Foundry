@@ -1,6 +1,6 @@
 # Sound and music mods
 
-**Status:** works as of M48 Step 12, through `FoundryApi_v10`, on a host that lends its mixer. A content mod can
+**Status:** works as of M48 Step 13, through `FoundryApi_v10`, on a host that lends its mixer. A content mod can
 replace sounds, playlists, buses and effects with no code ([`content-mods.md`](content-mods.md) §8). This page is
 about the native calls: starting a sound on an exact frame, placing it in the world, fading it, and taking over
 the music and the mix for a while.
@@ -8,9 +8,9 @@ the music and the mix for a while.
 Read [`native-mods.md`](native-mods.md) and [`policy.md`](policy.md) first. The header is the contract; the
 design is [`design/public-api-v10.md`](../design/public-api-v10.md) §9.
 
-**Which hosts:** a host has to lend `mixer`, and `music` for the music calls. No sample that loads native mods does
-so yet; the 3D sandbox will from M48 Step 13. Until then every call here answers `FOUNDRY_ERR_UNAVAILABLE` there,
-and this mod says so and does nothing else.
+**Which hosts:** a host has to lend `mixer`, and `music` for the music calls. The 3D sandbox does. It has no music of
+its own, so there a mod's is all there is. Without a mixer every call here answers `FOUNDRY_ERR_UNAVAILABLE`, and this
+mod says so and does nothing else.
 
 ## What you build
 
@@ -195,7 +195,14 @@ FOUNDRY_EXPORT FoundryResult foundry_mod_init(FoundryGetApi get_api, FoundryMod 
 ```
 
 Compile the package and the library as [`3d.md`](3d.md) §1 and §2 do, with `chime` for `beacon`. This package needs
-only `core.fpk` as a dependency.
+only `core.fpk` as a dependency. The sounds are files the package names, and `fpack` does not copy them, so put them
+beside the library:
+
+```sh
+cp -R package/sounds install/chime/
+```
+
+Without them `foundry_mod_init` answers `FOUNDRY_ERR_NOT_FOUND`, and the mod is not loaded.
 
 There is no `foundry_mod_shutdown`. The host stops your sounds and ends your holds when your mod stops.
 
@@ -248,4 +255,5 @@ compiled `chime.c` against the installed header as C99 and as C++17 for macOS, W
 
 The macOS library then ran for 700 ticks in the engine's own test host, on the null platform's stepped audio, with these
 three sound files. It held the music for 600 ticks with its own playlist playing, let go, and left nothing behind when it
-was stopped. Nobody has listened to it yet: that needs M48 Step 13's host.
+was stopped. In the 3D sandbox, in a window on macOS/Metal with everything granted, it had the music for its ten seconds
+and gave it back. Nobody has listened for the hum's place or the beat yet.

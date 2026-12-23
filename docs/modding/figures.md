@@ -1,6 +1,6 @@
 # Figures that find their way and walk
 
-**Status:** works as of M48 Step 12, through `FoundryApi_v10`. A native mod can build a navigation mesh from content,
+**Status:** works as of M48 Step 13, through `FoundryApi_v10`. A native mod can build a navigation mesh from content,
 walk a crowd along it, play a game's or its own animations on an entity, and draw the figure with its feet on the
 ground.
 
@@ -8,9 +8,9 @@ Read [`native-mods.md`](native-mods.md), [`3d.md`](3d.md) and [`policy.md`](poli
 [`content-mods.md`](content-mods.md) §9 and §10 for the records. The header is the contract; the design is
 [`design/public-api-v10.md`](../design/public-api-v10.md) §7 and §8.
 
-**Which hosts:** navigation works in the 3D sandbox today. Animation needs a host that lends its rigs, which the 3D
-sandbox will from M48 Step 13. Until then `animator_add` answers `FOUNDRY_ERR_UNAVAILABLE` there, and this mod walks
-its agent, says so and draws nobody.
+**Which hosts:** navigation needs a host that lends its tasks and assets, and animation one that lends its rigs. The 3D
+sandbox does both. Without rigs `animator_add` answers `FOUNDRY_ERR_UNAVAILABLE`, and this mod walks its agent, says so
+and draws nobody.
 
 ## What you build
 
@@ -284,6 +284,5 @@ example keeps nothing, and is for a game that is not loaded.
 On 2026-12-23 `scripts/m48/guides.py` wrote this page's files out, compiled the package with the installed `fpack`, and
 compiled `stroller.c` against the installed header as C99 and as C++17 for macOS, Windows and Linux.
 
-The macOS library then ran headless in the 3D sandbox. As the sample ships, it said that there was no animation and
-walked its agent. In a scratch copy of the sample that lent its rigs, the figure crossed the room four times in 1,200
-ticks, with 33 footfalls.
+The macOS library then ran in the 3D sandbox, in a window on macOS/Metal: the figure crossed the room twice in 700
+frames, with 17 footfalls. On a host that lent no rigs it said so, and walked its agent unseen.

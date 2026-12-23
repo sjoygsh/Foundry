@@ -1,4 +1,8 @@
-//! Sample-owned native consent and retained submission. No mod code runs inside a frame.
+//! Sample-owned native consent, grants and retained submission.
+//!
+//! **Mods' code runs in two places**: in their systems, inside a tick, and since M48 in their frame
+//! callbacks, which `Sample.draw` calls while its 2D and mods' screen are open and before the 3D
+//! frame begins. None runs while `render3d` is recording.
 const std = @import("std");
 const abi = @import("abi");
 const app = @import("app");
@@ -9,6 +13,7 @@ const render3d = @import("render3d");
 const scene = @import("scene");
 const physics = @import("physics3d");
 const Walk = @import("walk.zig").Walk;
+const Policies = @import("grants.zig").Policies;
 const log = core.log.scoped(.sandbox3d);
 const Vec3 = core.math.Vec3;
 const Mat4 = core.math.Mat4;
@@ -55,6 +60,9 @@ pub const Native = struct {
     /// the arena its lists live in until the next load.
     report: scene.PackageReport = .{ .known = false },
     report_arena: std.heap.ArenaAllocator = undefined,
+    /// What the player lets each mod do (`grants.zig`). Set before `load`, since the host asks
+    /// once, when a mod gets its identity.
+    policies: Policies = .{},
     orbiter_owner: ?u64 = null,
     ticks: usize = 0,
     hash: u64 = 0xcbf29ce484222325,
@@ -73,7 +81,7 @@ pub const Native = struct {
         self.input = engine.inputSources();
         self.storages = .init(engine.gpa);
         self.report_arena = .init(engine.gpa);
-        self.host = .{ .engine = engine, .world = world, .render3d_content = content, .render3d_instances = &self.instances, .collision3d = collision, .collision3d_allocator = engine.gpa, .input = &self.input, .storages = &self.storages, .tasks = engine.tasks(), .tasks_allocator = engine.gpa, .info = engine.hostInfo(.fromString("sandbox3d:content")) };
+        self.host = .{ .engine = engine, .world = world, .render3d_content = content, .render3d_instances = &self.instances, .collision3d = collision, .collision3d_allocator = engine.gpa, .input = &self.input, .storages = &self.storages, .tasks = engine.tasks(), .tasks_allocator = engine.gpa, .info = engine.hostInfo(.fromString("sandbox3d:content")), .policy = self.policies.source() };
         self.host.bind();
         self.loader = .init(engine.gpa, &self.host);
     }
@@ -87,10 +95,25 @@ pub const Native = struct {
                 continue;
             }
             try self.loader.load(&.{entry}, diags);
+            self.sayPolicy(entry);
         }
         for (self.loader.loaded.items) |item| {
             if (item.id.eql(orbiter_id) and self.host.modId(item.self) != null) self.orbiter_owner = item.self.bits;
         }
+    }
+
+    /// What a mod asked for and what it got, once, so a player can see why a button does nothing.
+    fn sayPolicy(self: *const Native, entry: mod.Entry) void {
+        const given = self.policies.of(entry.id).grants;
+        if (given.count() == 0 and entry.wants.count() == 0) return;
+        var buffer: [256]u8 = undefined;
+        var line: std.Io.Writer = .fixed(&buffer);
+        for (std.enums.values(mod.Grant)) |grant| {
+            const wanted = entry.wants.contains(grant);
+            if (!given.contains(grant) and !wanted) continue;
+            line.print(" {t}{s}", .{ grant, if (!given.contains(grant)) " (wanted, not granted)" else if (!wanted) " (not asked for)" else "" }) catch break;
+        }
+        log.info("native {s}: grants:{s}", .{ entry.name, line.buffered() });
     }
 
     pub fn deinit(self: *Native) void {
@@ -126,6 +149,21 @@ pub const Native = struct {
     pub fn pump(self: *Native) void {
         var budget: core.tasks.Budget = .{ .bytes = 4 << 20 };
         self.geometry.pump(&budget);
+    }
+
+    /// The camera mods are told of (`render3d_camera_get`): the one the next frame is drawn from.
+    pub fn lendCamera(self: *Native, camera: render3d.Camera, pixels: render3d.Extent2D) void {
+        const p = camera.position;
+        const q = camera.rotation;
+        self.host.render3d_camera = .{
+            .position = .{ .x = p.x, .y = p.y, .z = p.z },
+            .rotation = .{ .x = q.x, .y = q.y, .z = q.z, .w = q.w },
+            .fov_y = camera.vertical_fov,
+            .near = camera.near,
+            .far = camera.far,
+            .width = pixels.width,
+            .height = pixels.height,
+        };
     }
 
     pub fn fillStress(self: *Native) !void {

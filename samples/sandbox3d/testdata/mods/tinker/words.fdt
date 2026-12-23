@@ -1,0 +1,81 @@
+# The tinker's words, one table a language. The base has every key; another falls back to it.
+foundry:string_table tinker:strings.en {
+    domain tinker:words  locale "en"  base true
+    messages [
+        { key "title"        text "The tinker" }
+        { key "doing"        text "{busy, select, yes {{where, select, bench {Painting at the bench.} forge {Hammering at the forge.} other {Looking at you.}}} other {{where, select, bench {Walking to the bench.} forge {Walking to the forge.} other {Coming over.}}}} {strokes, plural, one {# stroke of paint so far.} other {# strokes of paint so far.}}" }
+        { key "away"         text "Nobody is here: what you allow leaves no room for them." }
+        { key "heat"         text "The forge" }
+        { key "granted"      text "You let me use: {list}." }
+        { key "nothing"      text "You let me use nothing. The buttons will be refused." }
+        { key "left_out"     text "{count, plural, one {# thing was left out, over my limits.} other {# things were left out, over my limits.}}" }
+        { key "camera"       text "{on, select, yes {Give the camera back} other {Show me the workshop}}" }
+        { key "look"         text "{on, select, yes {Give the light back} other {See by forge light}}" }
+        { key "mix"          text "{on, select, yes {Take the blanket off} other {Put a blanket over the sound}}" }
+        { key "pointer"      text "{on, select, yes {Give the pointer back} other {Free the pointer}}" }
+        { key "music"        text "Play a fanfare" }
+        { key "rumble"       text "Shake the pad" }
+        { key "key"          text "Call me with another key (now {key})" }
+        { key "output"       text "Try the next speaker" }
+        { key "language"     text "Po polsku" }
+        { key "done"         text "Done." }
+        { key "refused"      text "You have not let me do that." }
+        { key "held"         text "Somebody else has that just now." }
+        { key "limit"        text "That is over my limits." }
+        { key "missing"      text "There is nothing here to do that with." }
+        { key "taken"        text "Another action has that key." }
+        { key "speaker"      text "The sound goes to {name}." }
+        { key "speaker_any"  text "The sound goes where the system sends it." }
+        { key "camera_grant"         text "the camera" }
+        { key "pointer_grant"        text "the pointer" }
+        { key "look_grant"           text "the look" }
+        { key "music_grant"          text "the music" }
+        { key "mix_grant"            text "the mix" }
+        { key "shadows_grant"        text "shadows" }
+        { key "input_contexts_grant" text "your controls" }
+        { key "bindings_grant"       text "your keys" }
+        { key "rumble_grant"         text "rumble" }
+        { key "audio_outputs_grant"  text "your speakers" }
+        { key "language_grant"       text "the language" }
+    ]
+}
+foundry:string_table tinker:strings.pl {
+    domain tinker:words  locale "pl"
+    messages [
+        { key "title"        text "Majsterkowicz" }
+        { key "doing"        text "{busy, select, yes {{where, select, bench {Maluje przy stole.} forge {Kuje przy palenisku.} other {Patrzy na ciebie.}}} other {{where, select, bench {Idzie do stołu.} forge {Idzie do paleniska.} other {Idzie do ciebie.}}}} {strokes, plural, one {Na razie # pociągnięcie pędzla.} few {Na razie # pociągnięcia pędzla.} many {Na razie # pociągnięć pędzla.} other {Na razie # pociągnięcia pędzla.}}" }
+        { key "away"         text "Nikogo tu nie ma: twoje limity nie zostawiają na to miejsca." }
+        { key "heat"         text "Palenisko" }
+        { key "granted"      text "Pozwalasz mi używać: {list}." }
+        { key "nothing"      text "Nie pozwalasz mi używać niczego. Przyciski spotkają się z odmową." }
+        { key "left_out"     text "{count, plural, one {Pominięto # rzecz ponad moje limity.} few {Pominięto # rzeczy ponad moje limity.} many {Pominięto # rzeczy ponad moje limity.} other {Pominięto # rzeczy ponad moje limity.}}" }
+        { key "camera"       text "{on, select, yes {Oddaj kamerę} other {Pokaż mi warsztat}}" }
+        { key "look"         text "{on, select, yes {Oddaj światło} other {Zobacz w blasku paleniska}}" }
+        { key "mix"          text "{on, select, yes {Zdejmij koc} other {Przykryj dźwięk kocem}}" }
+        { key "pointer"      text "{on, select, yes {Oddaj wskaźnik} other {Uwolnij wskaźnik}}" }
+        { key "music"        text "Zagraj fanfarę" }
+        { key "rumble"       text "Potrząśnij padem" }
+        { key "key"          text "Wołaj mnie innym klawiszem (teraz {key})" }
+        { key "output"       text "Wypróbuj następny głośnik" }
+        { key "language"     text "In English" }
+        { key "done"         text "Gotowe." }
+        { key "refused"      text "Nie pozwalasz mi na to." }
+        { key "held"         text "Ktoś inny teraz tego używa." }
+        { key "limit"        text "To ponad moje limity." }
+        { key "missing"      text "Nie ma tu czym tego zrobić." }
+        { key "taken"        text "Ten klawisz ma już inna czynność." }
+        { key "speaker"      text "Dźwięk idzie do: {name}." }
+        { key "speaker_any"  text "Dźwięk idzie tam, gdzie wyśle go system." }
+        { key "camera_grant"         text "kamery" }
+        { key "pointer_grant"        text "wskaźnika" }
+        { key "look_grant"           text "wyglądu" }
+        { key "music_grant"          text "muzyki" }
+        { key "mix_grant"            text "miksu" }
+        { key "shadows_grant"        text "cieni" }
+        { key "input_contexts_grant" text "twojego sterowania" }
+        { key "bindings_grant"       text "twoich klawiszy" }
+        { key "rumble_grant"         text "wibracji" }
+        { key "audio_outputs_grant"  text "twoich głośników" }
+        { key "language_grant"       text "języka" }
+    ]
+}

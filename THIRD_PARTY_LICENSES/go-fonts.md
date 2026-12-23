@@ -5,11 +5,12 @@
 - **Upstream:** https://github.com/golang/image/tree/v0.23.0/font/gofont/ttfs
 - **License:** BSD-3-Clause
 - **Distribution:** distributed, since M43 Step 6: Go Regular is the court's body font, compiled
-  into its package's `fonts/body.ffnt`; before that, test data for the font compiler (Step 1)
+  into its package's `fonts/body.ffnt`; since M48 Step 13 sandbox3d's the same, for mods' panels;
+  before that, test data for the font compiler (Step 1)
 - **Location in tree:** engine/src/asset/testdata/fonts/Go-Regular.ttf, and the same bytes as
-  samples/court/content/fonts/body.ttf
+  samples/court/content/fonts/body.ttf and samples/sandbox3d/content/fonts/body.ttf
 - **Why we depend on it:** ADR-0094's compiler and rasterizer are tested on a real TrueType font,
-  and the court's screens are drawn in it; the Go fonts are among the few good ones under a
+  and the court's screens and sandbox3d's mod panels are drawn in it; the Go fonts are among the few good ones under a
   licence ADR-0016 lists.
 - **Modifications:** none
 - **Copyright:** 2016 Bigelow & Holmes Inc.

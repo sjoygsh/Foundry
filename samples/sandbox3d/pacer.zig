@@ -93,7 +93,10 @@ pub const Figure = struct {
     scratch: [3 * anim.max_joints]Transform = undefined,
     pose: [anim.max_joints]Transform = undefined,
     matrices: [anim.max_joints]Mat4 = undefined,
-    fired: [anim.max_step_events]animation.Fired = undefined,
+    /// This tick's events, the whole world's: a mod's figures step with this one, and the native
+    /// host reads theirs here (`Host.animator_events`).
+    fired: [max_events]animation.Fired = undefined,
+    events: animation.Events = .{ .buffer = &.{} },
     /// This tick's, for the overlay.
     report: anim.Report = .{},
     /// This tick's move, as the controller was asked.
@@ -107,6 +110,8 @@ pub const Figure = struct {
     hash: u64 = hash_seed,
 
     pub const hash_seed: u64 = 0xcbf29ce484222325;
+    /// A step's most from this figure, and as many again from each of three more.
+    const max_events = 4 * anim.max_step_events;
 
     pub fn deinit(self: *Figure, gpa: std.mem.Allocator, walk: *physics.World, content: ?*render3d.Content, rigs: *asset.Rigs) void {
         if (!self.character.isNone()) _ = walk.removeCharacter(gpa, self.character);
@@ -160,18 +165,20 @@ pub const Figure = struct {
 
     /// One tick: advance through the machine, and carry out the move. The caller propagates.
     pub fn step(self: *Figure, gpa: std.mem.Allocator, world: *scene.World, walk: *physics.World, rigs: *const asset.Rigs, dt: f32) !void {
-        const e = self.entity orelse return;
-        if (self.character.isNone()) return;
+        self.events = .{ .buffer = &self.fired };
+        self.report = .{};
+        // One advance steps every animator in the world, so a mod's figures walk when this one is
+        // disabled too.
+        const e = self.entity orelse return self.advanceAll(world, rigs, dt);
+        if (self.character.isNone()) return self.advanceAll(world, rigs, dt);
         _ = rigs.get(self.rig) orelse return error.MissingRig;
         const machine = rigs.getMachine(self.machine) orelse return error.MissingMachine;
         const before = (animation.stack(world, e) orelse return error.NoAnimator).layers[0].state;
 
-        var events: animation.Events = .{ .buffer = &self.fired };
-        self.report = .{};
-        _ = try animation.advance(world, animation.rigSource(rigs), dt, .{ .events = &events, .report = &self.report });
+        try self.advanceAll(world, rigs, dt);
         // A mod's figures share the world, and one of theirs that does not build is not this one's.
         if (animation.figureOf(world, e, animation.rigSource(rigs)) == null) return error.MissingMachine;
-        for (events.fired()) |fired| {
+        for (self.events.fired()) |fired| {
             if (!fired.entity.eql(e)) continue;
             if (fired.event.eql(footfall)) self.footfalls += 1;
             self.bytes(std.mem.asBytes(&fired.event.hash));
@@ -198,6 +205,10 @@ pub const Figure = struct {
         transform.translation = result.feet;
         transform.rotation = Quat.fromAxisAngle(.up, pace.yaw);
         self.ticks += 1;
+    }
+
+    fn advanceAll(self: *Figure, world: *scene.World, rigs: *const asset.Rigs, dt: f32) !void {
+        _ = try animation.advance(world, animation.rigSource(rigs), dt, .{ .events = &self.events, .report = &self.report });
     }
 
     /// Keeps the run of ticks the controller delivered less than half the asked-for travel, in the

@@ -719,7 +719,8 @@ pub fn build(b: *std.Build) void {
     // `anim` since M24 Step 6: the sample owns patrol/playback, not an engine component.
     // `nav` since M32 Step 6 (`navigation.md` §9.1): the walker's navigation mesh. `input` since
     // M45 Step 7 (`input.md` §11): the walk reads its actions' frame.
-    for ([_][]const u8{ "abi", "anim", "app", "asset", "core", "data", "debug", "input", "mod", "nav", "physics3d", "render2d", "render3d", "scene", "ui" }) |name| {
+    // `audio` since M48 Step 13: the mixer and the music it lends its mods.
+    for ([_][]const u8{ "abi", "anim", "app", "asset", "audio", "core", "data", "debug", "input", "mod", "nav", "physics3d", "render2d", "render3d", "scene", "ui" }) |name| {
         sandbox3d_mod.addImport(name, modules.get(name).?);
     }
     sandbox3d_mod.addImport("platform", platform_module);
@@ -871,16 +872,20 @@ pub fn build(b: *std.Build) void {
     // The tour's test consumes the very same compiled package and generated asset tree as
     // an install. Cross checks compile it but cannot execute a target-built fpack here.
     const walk_test_options = b.addOptions();
-    // The fixture consumes the installed public header, not a private engine import.
-    const orbiter_header = b.addInstallFileWithDir(b.path("engine/src/abi/foundry.h"), .header, "foundry.h");
-    const orbiter_module = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true });
-    orbiter_module.addIncludePath(.{ .cwd_relative = b.getInstallPath(.header, "") });
-    orbiter_module.addCMacro("FOUNDRY_HEADER_REVISION", b.fmt("0x{x}ULL", .{std.hash.Wyhash.hash(0, @embedFile("engine/src/abi/foundry.h"))}));
-    orbiter_module.addCSourceFile(.{ .file = b.path("samples/sandbox3d/testdata/mods/orbiter/orbiter.c"), .flags = &.{ "-std=c99", "-pedantic", "-Wall", "-Wextra", "-Werror" } });
-    if (target.result.os.tag == .linux) orbiter_module.linkSystemLibrary("m", .{});
-    const orbiter_library = b.addLibrary(.{ .name = "orbiter", .linkage = .dynamic, .root_module = orbiter_module });
-    orbiter_library.step.dependOn(&orbiter_header.step);
-    walk_test_options.addOptionPath("orbiter_library", orbiter_library.getEmittedBin());
+    // The fixtures consume the installed public header, not a private engine import: M25's
+    // `orbiter`, held at v9, and M48's `tinker` (`public-api-v10.md` §1).
+    const native_header = b.addInstallFileWithDir(b.path("engine/src/abi/foundry.h"), .header, "foundry.h");
+    var native_libraries: [2]*std.Build.Step.Compile = undefined;
+    for ([_][]const u8{ "orbiter", "tinker" }, &native_libraries) |name, *library| {
+        const module = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true });
+        module.addIncludePath(.{ .cwd_relative = b.getInstallPath(.header, "") });
+        module.addCMacro("FOUNDRY_HEADER_REVISION", b.fmt("0x{x}ULL", .{std.hash.Wyhash.hash(0, @embedFile("engine/src/abi/foundry.h"))}));
+        module.addCSourceFile(.{ .file = b.path(b.fmt("samples/sandbox3d/testdata/mods/{s}/{s}.c", .{ name, name })), .flags = &.{ "-std=c99", "-pedantic", "-Wall", "-Wextra", "-Werror" } });
+        if (target.result.os.tag == .linux) module.linkSystemLibrary("m", .{});
+        library.* = b.addLibrary(.{ .name = name, .linkage = .dynamic, .root_module = module });
+        library.*.step.dependOn(&native_header.step);
+        walk_test_options.addOptionPath(b.fmt("{s}_library", .{name}), library.*.getEmittedBin());
+    }
     walk_test_options.addOption(bool, "available", target.query.isNative());
     if (core_compiled) |compiled| walk_test_options.addOptionPath("core_package", compiled.fpk);
     sandbox3d_mod.addOptions("walk_test_options", walk_test_options);
@@ -988,6 +993,18 @@ pub fn build(b: *std.Build) void {
                 });
                 walk_test_options.addOptionPath("orbiter_package", orbiter.fpk);
                 walk_test_options.addOptionPath("orbiter_generated", orbiter.generated);
+                // M48's consumer of everything v10 has. Its sounds are sources, so they are staged
+                // beside what the compiler generates.
+                const tinker = release.compilePackage(b, fpack, .{
+                    .dir = "samples/sandbox3d/testdata/mods/tinker",
+                    .stem = "tinker",
+                    .dependencies = &.{ core_compiled.?.fpk, compiled.fpk },
+                });
+                const tinker_tree = b.addWriteFiles();
+                _ = tinker_tree.addCopyDirectory(b.path("samples/sandbox3d/testdata/mods/tinker/sounds"), "sounds", .{});
+                _ = tinker_tree.addCopyDirectory(tinker.generated, "", .{});
+                walk_test_options.addOptionPath("tinker_package", tinker.fpk);
+                walk_test_options.addOptionPath("tinker_generated", tinker_tree.getDirectory());
                 // M41's and M42's content-only evening (`tone.md` §10): its tone, grade and table.
                 const dusk = release.compilePackage(b, fpack, .{
                     .dir = "samples/sandbox3d/testdata/mods/dusk",
@@ -1038,7 +1055,11 @@ pub fn build(b: *std.Build) void {
                     b.getInstallStep().dependOn(&b.addInstallFileWithDir(fixture.compiled.fpk, .prefix, b.fmt("content/{s}.fpk", .{fixture.stem})).step);
                     b.getInstallStep().dependOn(&b.addInstallDirectory(.{ .source_dir = fixture.compiled.generated, .install_dir = .prefix, .install_subdir = b.fmt("content/{s}", .{fixture.stem}) }).step);
                 }
-                b.getInstallStep().dependOn(&b.addInstallFileWithDir(orbiter_library.getEmittedBin(), .prefix, b.fmt("content/orbiter/{s}", .{orbiter_library.out_filename})).step);
+                b.getInstallStep().dependOn(&b.addInstallFileWithDir(tinker.fpk, .prefix, "content/tinker.fpk").step);
+                b.getInstallStep().dependOn(&b.addInstallDirectory(.{ .source_dir = tinker_tree.getDirectory(), .install_dir = .prefix, .install_subdir = "content/tinker" }).step);
+                for (native_libraries) |library| {
+                    b.getInstallStep().dependOn(&b.addInstallFileWithDir(library.getEmittedBin(), .prefix, b.fmt("content/{s}/{s}", .{ library.name, library.out_filename })).step);
+                }
             }
 
             b.getInstallStep().dependOn(&b.addInstallFileWithDir(
@@ -1596,6 +1617,8 @@ pub fn build(b: *std.Build) void {
             b.step("sandbox3d-props-test", "Run M25's content-prop validation, collision, ordering and reload proofs").dependOn(&b.addRunArtifact(props_tests).step);
             const native_tests = b.addTest(.{ .root_module = sample_mod, .filters = &.{"native3d:"} });
             b.step("sandbox3d-native-test", "Run M25's real-loader consent, movement, submission and cleanup proofs").dependOn(&b.addRunArtifact(native_tests).step);
+            const tinker_tests = b.addTest(.{ .root_module = sample_mod, .filters = &.{ "tinker:", "grants:" } });
+            b.step("sandbox3d-tinker-test", "Run M48's tinker: its replay, its save, its grants and its limits").dependOn(&b.addRunArtifact(tinker_tests).step);
             const yard_tests = b.addTest(.{ .root_module = sample_mod, .filters = &.{"yard:"} });
             b.step("sandbox3d-yard-test", "Run M38's yard: the baked hillside, the hull, the stage, its replay and the tilted stage").dependOn(&b.addRunArtifact(yard_tests).step);
         }

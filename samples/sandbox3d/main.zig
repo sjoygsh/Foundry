@@ -37,7 +37,8 @@
 //!
 //! Environment, for scripted and evidence runs:
 //! - `FOUNDRY_SANDBOX3D_FRAMES=n` stops after `n` frames;
-//! - `FOUNDRY_SANDBOX3D_OVERLAY=0` draws no overlay pass, to measure what that pass costs;
+//! - `FOUNDRY_SANDBOX3D_OVERLAY=0` draws no overlay pass, to measure what that pass costs; mods
+//!   then get no turn in the frame, since there is nothing for one to draw into;
 //! - `FOUNDRY_SANDBOX3D_WORKERS=n` sets the engine's worker count, and
 //!   `FOUNDRY_SANDBOX3D_BACKGROUND=n` its background pool's;
 //! - `FOUNDRY_SANDBOX3D_WALKERS=1|16` selects the M24 cost-run instance count;
@@ -66,7 +67,11 @@
 //! - **K** drops a crate on the pacer's square, which it turns at, and lifts it again
 //!   (`pacer.zig`, M36), and `k@frame` presses it;
 //! - `FOUNDRY_SANDBOX3D_NAV=show` starts with M32's navigation mesh drawn (`nav.zig`), which N
-//!   shows and hides, and `off` builds none, measuring the same frames as a baseline.
+//!   shows and hides, and `off` builds none, measuring the same frames as a baseline;
+//! - `FOUNDRY_SANDBOX3D_GRANTS=<mod>=<grant>+<grant>,...` or `=all`, and
+//!   `FOUNDRY_SANDBOX3D_LIMITS=<mod>=<what>:<count>+...`, say what a consented mod may do and own
+//!   (`grants.zig`, M48); with neither, a mod is granted nothing and has the default limits;
+//! - `FOUNDRY_SANDBOX3D_LOCALE=pl` chooses the language for the run, over the system's.
 //!
 //! **M22's is a lit room a content mod changes** (`light.md` §10). Lights, ambient and
 //! EV100 come from the config; `--shadows=off` disables the shadow map. Since M39 the shadow
@@ -122,6 +127,12 @@
 //! as a few boxes at scale 1.5. **L** goes there and **space** jumps; the overlay and the log
 //! name the surface underfoot, stone, wood or metal. Its tour (`corner_tour.zig`) runs after
 //! M23's, which keeps its pin.
+//!
+//! **M48's is a mod that does nearly everything** (`public-api-v10.md` §1). The sample lends its
+//! mods everything the table publishes for 3D: figures, a mixer and music (`sounds.zig`), a screen
+//! to draw panels in (`mod_ui.zig`), and the camera and look when one holds them.
+//! `testdata/mods/tinker` uses it all: select `tinker:content`, consent to it in NATIVE, and grant
+//! it what you like in GRANTS. Tab and Shift-Tab move through a mod's panel and Enter presses.
 
 const std = @import("std");
 
@@ -158,6 +169,10 @@ const yard_mod = @import("yard.zig");
 const physics = @import("physics3d");
 const YardTour = @import("yard_tour.zig").YardTour;
 const Native = native_mod.Native;
+const Policies = @import("grants.zig").Policies;
+const Sounds = @import("sounds.zig").Sounds;
+const mod_ui = @import("mod_ui.zig");
+const ModUi = mod_ui.ModUi;
 
 const orrery_mod = @import("orrery.zig");
 const Orrery = orrery_mod.Orrery;
@@ -436,6 +451,11 @@ fn run(gpa: std.mem.Allocator, env: []const platform.os.EnvVar, options: Options
     const packages = try mods.contentPackages(gpa);
     defer gpa.free(packages);
 
+    // A run a person sits at may keep a mod's rebinding; a bounded, keyed or touring one leaves a
+    // player's files as it found them.
+    const attended = !headless and for ([_][]const u8{ "FOUNDRY_SANDBOX3D_FRAMES", "FOUNDRY_SANDBOX3D_KEYS", "FOUNDRY_SANDBOX3D_WALK" }) |name| {
+        if (os.envVar(name) != null) break false;
+    } else true;
     var engine = try app.Engine.init(gpa, .{
         .env = env,
         .app_name = app_name,
@@ -460,6 +480,8 @@ fn run(gpa: std.mem.Allocator, env: []const platform.os.EnvVar, options: Options
         },
         .content_dir = content_dir,
         .content = packages,
+        .input = .{ .persist_bindings = attended },
+        .locale = os.envVar("FOUNDRY_SANDBOX3D_LOCALE") orelse "",
     });
     defer engine.deinit();
 
@@ -467,16 +489,35 @@ fn run(gpa: std.mem.Allocator, env: []const platform.os.EnvVar, options: Options
     // M34's pin is the base content's walk; a selected package may restate it.
     sample.pacer_proof.base_content = selected.items.len == 0;
     defer sample.deinit(engine);
-    if (frameLimit(engine, headless) == null and os.envVar("FOUNDRY_SANDBOX3D_KEYS") == null and os.envVar("FOUNDRY_SANDBOX3D_WALK") == null) sample.rememberPanels(engine);
+    if (attended) sample.rememberPanels(engine);
     try sample.load(engine);
     // The walk's actions, and any a mod adds to the same context (`input.md` §11). Enabled once;
     // a reload keeps it.
     try engine.actions.enable(walk_mod.actions.context);
+    const overlay_on = if (os.envVar("FOUNDRY_SANDBOX3D_OVERLAY")) |v| !std.mem.eql(u8, v, "0") else true;
+    var sounds: Sounds = undefined;
+    try sounds.init(engine);
+    defer sounds.deinit(engine);
     const native = try gpa.create(Native);
     defer gpa.destroy(native);
     try native.init(engine, &sample.orrery.world, &sample.content.?, &sample.walk.world);
     defer native.deinit(); // before Sample.deinit and every lent subsystem
     if (sample.effects) |effects| native.host.render3d_particles = &effects.particles;
+    native.host.rigs = &sample.rigs;
+    native.host.animator_events = &sample.pacer.events;
+    native.host.renderer = &sample.overlay;
+    native.host.ui_context = &sample.mod_ui.ctx;
+    // With no overlay pass there is no 2D frame to give a turn in, and a mod is told so.
+    native.host.calls_frames = overlay_on;
+    if (sounds.mixer) |mixer| {
+        native.host.mixer = mixer;
+        native.host.music = &sounds.music;
+    }
+    native.policies = Policies.parse(os.envVar("FOUNDRY_SANDBOX3D_GRANTS"), os.envVar("FOUNDRY_SANDBOX3D_LIMITS")) catch |err| blk: {
+        log.warn("FOUNDRY_SANDBOX3D_GRANTS or _LIMITS refused ({t}); nothing is granted, and the limits are the defaults", .{err});
+        break :blk Policies{};
+    };
+    sample.sounds = &sounds;
     sample.native = native;
     const consent = native_mod.Consent.parse(os.envVar("FOUNDRY_SANDBOX3D_NATIVE")) catch |err| blk: {
         log.warn("FOUNDRY_SANDBOX3D_NATIVE refused ({t}); no native consent granted", .{err});
@@ -492,7 +533,6 @@ fn run(gpa: std.mem.Allocator, env: []const platform.os.EnvVar, options: Options
     // not thousands of empty rendered frames, and never changes the engine's timestep.
     if (headless) if (sample.tour != null) engine.platform.setClockStep(engine.step_delta);
 
-    const overlay_on = if (engine.os.envVar("FOUNDRY_SANDBOX3D_OVERLAY")) |v| !std.mem.eql(u8, v, "0") else true;
     const frame_limit = frameLimit(engine, headless);
     log.info("{s} backend, {d}x MSAA, culling {s}, overlay {s}{s}", .{
         app.graphics_backend,
@@ -805,7 +845,7 @@ fn report(gpa: std.mem.Allocator, engine: *app.Engine, sample: *Sample, skipped_
     });
 
     const recorder = engine.profiler() orelse return;
-    for ([_][]const u8{ "animation", "render.skin", "abi.instances", "animation.animators", "animation.strafer" }) |name| {
+    for ([_][]const u8{ "animation", "render.skin", "abi.instances", "animation.animators", "animation.strafer", "abi.figures", "tinker.system", "mod.frame:tinker:content", "audio" }) |name| {
         var values: [240]i64 = undefined;
         var work: [240]i64 = undefined;
         var count: usize = 0;
@@ -823,8 +863,8 @@ fn report(gpa: std.mem.Allocator, engine: *app.Engine, sample: *Sample, skipped_
                 count += 1;
             }
         }
-        // The cost run's line, only when it ran.
-        if (count == 0 and (std.mem.eql(u8, name, "animation.animators") or std.mem.eql(u8, name, "animation.strafer"))) continue;
+        // One of these is said only when it ran: a cost run's, a mod's.
+        if (count == 0 and (std.mem.startsWith(u8, name, "animation.") or std.mem.startsWith(u8, name, "tinker.") or std.mem.startsWith(u8, name, "mod.frame:") or std.mem.eql(u8, name, "audio"))) continue;
         const measured = core.profile.summarise(values[0..count], &work);
         const instances = if (sample.native) |native| native.instances.instances.count() else 0;
         log.info("{s}: {d} objects, {d} frames, median {d:.4}ms p95 {d:.4}ms", .{ name, if (std.mem.eql(u8, name, "abi.instances")) instances else if (std.mem.eql(u8, name, "animation.animators")) animators_mod.count else if (std.mem.eql(u8, name, "animation.strafer")) @as(usize, 1) else sample.walkers.len, measured.count, ms(measured.median_ns), ms(measured.p95_ns) });
@@ -1126,6 +1166,11 @@ const Sample = struct {
     physics_report: physics.Report = .{},
     physics_last: physics.Report = .{},
     native: ?*Native = null,
+    /// What mods play through and the screen they draw in (M48 Step 13), lent to `native`.
+    sounds: ?*Sounds = null,
+    mod_ui: ModUi,
+    /// This frame's Tab, Shift-Tab and Enter, for a mod's panel.
+    mod_nav: ui.Nav = .{},
     walkers: []Walker,
     rigs: asset.Rigs,
     pacer: pacer_mod.Figure = .{},
@@ -1265,6 +1310,7 @@ const Sample = struct {
             .orrery = orrery,
             .ui = .init(gpa, overlayStyle(.{ .bitmap = .{ .font = placeholderFont() } })),
             .panels = panels,
+            .mod_ui = .init(gpa, overlayStyle(.{ .bitmap = .{ .font = placeholderFont() } })),
             .shadow_tint = options.shadow_tint,
             .local_shadows = options.local_shadows,
             .scenery = .{ .enabled = options.environment, .tones_enabled = options.tone },
@@ -1683,10 +1729,18 @@ const Sample = struct {
             if (!self.walk.character.isNone()) self.walk.orbit = !self.walk.orbit;
             log.info("f3: {s} camera", .{if (self.walk.orbit) "orbit" else "walk"});
         }
-        const typing = self.panels_open and self.ui.wantsKeyboard();
+        // The mods' screen is described later in the frame, so its answer is the last frame's.
+        const typing = (self.panels_open and self.ui.wantsKeyboard()) or self.mod_ui.ctx.wantsKeyboard();
         // The filter box's keys are hidden from every action from the next evaluation on, a
         // mod's too (`input.md` §7); this frame's walk reads nothing while it types.
         engine.setInputBlocked(.{ .keyboard = typing });
+        const shift = in.modifiers.shift;
+        const free = !(self.panels_open and self.ui.wantsKeyboard());
+        self.mod_nav = .{
+            .next = (free and in.wasPressed(.tab) and !shift) or scripted.tab,
+            .previous = (free and in.wasPressed(.tab) and shift) or scripted.backtab,
+            .accept = (free and in.wasPressed(.enter)) or scripted.enter,
+        };
         const actions = engine.actionFrame();
         self.intent = walk_mod.inputIntent(actions, typing);
         if (in.wasPressed(.f4) or scripted.f4) {
@@ -1959,23 +2013,29 @@ const Sample = struct {
             .{ .width = self.settings.width, .height = self.settings.height };
         if (pixels.isEmpty()) return false;
 
-        const position = self.eye();
-        const camera: render3d.Camera = .{
-            .position = position,
-            .rotation = if (!self.walk.orbit) self.walk.rotation() else Quat.lookRotation(focus.sub(position), Vec3.up) orelse Quat.identity,
+        const own_eye = self.eye();
+        var camera: render3d.Camera = .{
+            .position = own_eye,
+            .rotation = if (!self.walk.orbit) self.walk.rotation() else Quat.lookRotation(focus.sub(own_eye), Vec3.up) orelse Quat.identity,
             .vertical_fov = std.math.pi / 3.2,
             .near = 0.1,
             .far = 80,
         };
-        if (self.native) |native| native.host.render3d_camera = .{
-            .position = .{ .x = position.x, .y = position.y, .z = position.z },
-            .rotation = .{ .x = camera.rotation.x, .y = camera.rotation.y, .z = camera.rotation.z, .w = camera.rotation.w },
-            .fov_y = camera.vertical_fov,
-            .near = camera.near,
-            .far = camera.far,
-            .width = pixels.width,
-            .height = pixels.height,
-        };
+        if (self.native) |native| {
+            native.lendCamera(native.host.heldCamera() orelse camera, pixels);
+            // Mods' turn, and then the 2D over it. Before the 3D frame begins, so a mod that moved
+            // its own instance or the camera is drawn where it put them (ADR-0107).
+            if (overlay_on and self.shadow_ground.isNone()) try self.describeOverlay(engine, info);
+            const figures = engine.beginScope("abi.figures");
+            defer figures.end();
+            native.host.prepareFrame(engine.alpha());
+            if (native.host.heldCamera()) |held| {
+                camera = held;
+                native.lendCamera(held, pixels);
+            }
+        }
+        const position = camera.position;
+        if (self.sounds) |sounds| sounds.frame(engine, position, camera.rotation);
         // Rewritten before the window opens, from simulation time (I9), never the clock.
         if (self.corner) |corner| corner.updateWater(engine, &self.world, @as(f32, @floatFromInt(engine.stepper.tick)) * engine.step_delta.toSecondsF32());
         const look_dt = self.scenery.pending_dt; // `exposureFor` takes it, below
@@ -2094,7 +2154,6 @@ const Sample = struct {
             try engine.renderScene(.{}, &self.world, null);
             return true;
         }
-        try self.describeOverlay(engine, info);
         try engine.renderScene(.{}, &self.world, &self.overlay);
         return true;
     }
@@ -2109,6 +2168,8 @@ const Sample = struct {
         };
     }
 
+    /// The frame's 2D, in the order it is seen: the sample's own lines, what mods draw and their
+    /// screen, and the debug overlay on top.
     fn describeOverlay(self: *Sample, engine: *app.Engine, info: ?platform.WindowInfo) !void {
         const logical = if (info) |i| i.logical_size else platform.Size{ .width = self.settings.width, .height = self.settings.height };
         try self.overlay.begin(.{
@@ -2117,15 +2178,38 @@ const Sample = struct {
         });
         try self.overlay.setView(.screen);
 
-        const payload = engine.assets.payloadOf(self.font_asset) orelse return;
-        const glyphs = self.overlay.textureRegion(payload.asHandle(render2d.TextureHandle)) orelse return;
-        const font: render2d.BitmapFont = .{
-            .glyphs = glyphs,
-            .cell = .{ .width = 8, .height = 8 },
-            .columns = 16,
-            .glyph_count = 95,
-        };
+        const font = self.uiFont(engine);
+        try self.describeStatus(engine, logical, font.bitmap.font);
+        try self.describeMods(engine, .init(@floatFromInt(logical.width), @floatFromInt(logical.height)), if (info) |i| i.scale else 1, font);
+        if (self.panels_open) try app.drawUi(&self.ui.list, &self.overlay, font, .screen, .{ .layer = mod_ui.overlay_layer });
+    }
 
+    /// Every mod's turn in the frame (`public-api-v10.md` §4.2), with the 2D frame and mods' screen
+    /// both open.
+    fn describeMods(self: *Sample, engine: *app.Engine, size: core.math.Vec2, scale: f32, font: app.UiFont) !void {
+        const native = self.native orelse return;
+        const mouse = engine.input.mouse;
+        const over_panels = self.panels_open and self.ui.wantsPointer();
+        const panels_type = self.panels_open and self.ui.wantsKeyboard();
+        const dt = engine.frame_delta.toSecondsF32();
+        self.mod_ui.begin(engine, &self.overlay, size, scale, overlayStyle(font), .{
+            .keys = if (panels_type) .{} else engine.input,
+            .pointer = if (mouse.captured or over_panels) .init(-1, -1) else mouse.position,
+            .wheel = if (over_panels) .zero else mouse.wheel,
+            .text = if (panels_type) &.{} else self.typed[0..self.typed_len],
+            .frame = engine.frame_index,
+            .nav = self.mod_nav,
+            .dt = dt,
+        });
+        native.host.frame(.{ .extent = .{ .x = size.x, .y = size.y }, .delta = dt, .alpha = engine.alpha(), .index = engine.frame_index });
+        try self.mod_ui.finish(&self.overlay, font);
+        // Back to the sample's own view: a mod may have drawn through another.
+        try self.overlay.setView(.screen);
+    }
+
+    /// The sample's own lines. Without the debug font there are none, and mods still have their turn.
+    fn describeStatus(self: *Sample, engine: *app.Engine, logical: platform.Size, font: render2d.BitmapFont) !void {
+        if (font.glyphs.texture.isNone()) return;
         // The previous frame's time and counts: this one is not over yet.
         const last_ms = if (engine.profiler()) |recorder|
             if (recorder.latest()) |frame| ms(frame.total_ns) else 0
@@ -2146,10 +2230,6 @@ const Sample = struct {
             var under: [64]u8 = undefined;
             const text = std.fmt.bufPrint(&under, "on {s}", .{extras_mod.surfaceName(&engine.store, self.walk.surface())}) catch under[0..0];
             try self.overlay.drawText(font, text, .{ .position = .init(left, bottom - if (self.panels_open) @as(f32, 12) else 20), .scale = if (self.panels_open) 1 else 2 });
-        }
-
-        if (self.panels_open) {
-            try app.drawUi(&self.ui.list, &self.overlay, .{ .bitmap = .{ .font = font } }, .screen, .{});
         }
     }
 
@@ -2207,6 +2287,7 @@ const Sample = struct {
         }
         self.panels.deinit();
         self.ui.deinit();
+        self.mod_ui.deinit(engine);
         self.orrery.deinit();
         self.gpa.destroy(self.orrery);
         // Before the renderer it borrows: its materials go first, then the meshes and
@@ -2282,15 +2363,15 @@ const Script = struct {
     presses: [max]Press = undefined,
     len: usize = 0,
 
-    const max = 32;
+    const max = 128;
     const Press = struct { key: Key, frame: u64 };
-    const Key = enum { f1, f3, f4, f5, f6, f7, f9, g, c, r, t, b, p, n, m, k, l, h, j, y };
-    const Keys = struct { f1: bool = false, f3: bool = false, f4: bool = false, f5: bool = false, f6: bool = false, f7: bool = false, f9: bool = false, g: bool = false, c: bool = false, r: bool = false, t: bool = false, b: bool = false, p: bool = false, n: bool = false, m: bool = false, k: bool = false, l: bool = false, h: bool = false, j: bool = false, y: bool = false };
+    const Key = enum { f1, f3, f4, f5, f6, f7, f9, g, c, r, t, b, p, n, m, k, l, h, j, y, tab, backtab, enter };
+    const Keys = struct { f1: bool = false, f3: bool = false, f4: bool = false, f5: bool = false, f6: bool = false, f7: bool = false, f9: bool = false, g: bool = false, c: bool = false, r: bool = false, t: bool = false, b: bool = false, p: bool = false, n: bool = false, m: bool = false, k: bool = false, l: bool = false, h: bool = false, j: bool = false, y: bool = false, tab: bool = false, backtab: bool = false, enter: bool = false };
 
     fn fromEnv(engine: *app.Engine) Script {
         const text = engine.os.envVar("FOUNDRY_SANDBOX3D_KEYS") orelse return .{};
         return parse(text) orelse blk: {
-            log.warn("FOUNDRY_SANDBOX3D_KEYS is not a list of key@frame (f1 f3 f4 f5 f6 f7 f9 g c r t b p n m k l h j y); ignoring it", .{});
+            log.warn("FOUNDRY_SANDBOX3D_KEYS is not a list of key@frame (f1 f3 f4 f5 f6 f7 f9 g c r t b p n m k l h j y tab backtab enter); ignoring it", .{});
             break :blk .{};
         };
     }
@@ -2441,6 +2522,8 @@ test {
     _ = @import("nav_tests.zig");
     _ = @import("strafer_tests.zig");
     _ = @import("native_tests.zig");
+    _ = @import("tinker_tests.zig");
+    _ = @import("grants.zig");
     _ = @import("spin.zig");
     _ = gallery_mod;
     _ = generated;

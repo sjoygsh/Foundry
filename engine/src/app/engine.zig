@@ -1190,9 +1190,10 @@ pub fn EngineOf(comptime P: type, comptime G: type) type {
         /// Copies a load order the caller owns into one the engine owns.
         fn dupePackages(gpa: Allocator, from: []const ContentPackage) InitError![]ContentPackage {
             const out = try gpa.alloc(ContentPackage, from.len);
+            // Last to be freed: the packages in it are read to free them.
+            errdefer gpa.free(out);
             var made: usize = 0;
             errdefer freePackages(gpa, out[0..made]);
-            errdefer gpa.free(out);
             for (from, out) |src, *dst| {
                 if (!platform.os.isSafeRelativePath(src.file) or !platform.os.isSafeRelativePath(src.root)) {
                     log.warn("content package locations must stay beneath their base: file '{s}', root '{s}'", .{ src.file, src.root });
@@ -3283,6 +3284,20 @@ test "what a frame that failed to finish had submitted is still waited for befor
         engine.endFrame();
         try testing.expectEqual(retained, gpu.retiredCount());
     }
+}
+
+test "a package location outside its base, or no memory to copy one, is refused with nothing left behind" {
+    const good: ContentPackage = .{ .base_dir = "/somewhere", .file = "a.fpk", .root = "a" };
+    for ([_]ContentPackage{ .{ .file = "../b.fpk", .root = "b" }, .{ .file = "b.fpk", .root = "" } }) |bad|
+        try testing.expectError(error.ContentUnavailable, TestEngine.dupePackages(testing.allocator, &.{ good, bad }));
+    const copy = struct {
+        fn run(gpa: Allocator) !void {
+            const out = try TestEngine.dupePackages(gpa, &.{ good, good });
+            TestEngine.freePackages(gpa, out);
+            gpa.free(out);
+        }
+    };
+    try testing.checkAllAllocationFailures(testing.allocator, copy.run, .{});
 }
 
 test "a requested asset finishes in a later beginFrame on the background pool, and survives a content reload in flight" {

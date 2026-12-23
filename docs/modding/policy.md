@@ -1,6 +1,6 @@
 # What a mod may do: grants, limits, holds and jobs
 
-**Status:** works as of M48 Step 12, through `FoundryApi_v10`. This page is for native mods. It covers the
+**Status:** works as of M48 Step 13, through `FoundryApi_v10`. This page is for native mods. It covers the
 rules every other v10 call follows: what a host has to allow, how much of anything a mod may own,
 what only one mod can have at a time, and how to do slow work without holding up the game.
 
@@ -218,6 +218,17 @@ FOUNDRY_EXPORT FoundryResult foundry_mod_init(FoundryGetApi get_api, FoundryMod 
 Compile the package and the library as [`3d.md`](3d.md) §1 and §2 do, with `scout` for `beacon`, and run it as
 its §3 does. `<math.h>` needs `-lm` on Linux.
 
+In the 3D sandbox the person who starts it grants things, one mod at a time, and may lower a mod's limits:
+
+```sh
+FOUNDRY_SANDBOX3D_GRANTS=scout:content=camera+look \
+FOUNDRY_SANDBOX3D_LIMITS=scout:content=jobs:1 \
+FOUNDRY_SANDBOX3D_PACKAGES=scout:content FOUNDRY_SANDBOX3D_NATIVE=scout:content ./bin/sandbox3d
+```
+
+`all` grants everything, commas separate mods, and the names are the ones in the tables below. A list it cannot read is
+refused whole: nothing is granted, and the limits are the defaults. Another game decides for itself how it asks.
+
 ## Grants
 
 | Grant | Allows | Held |
@@ -297,6 +308,9 @@ names of audio outputs need a grant, since they often hold a person's name.
 On 2026-12-23 `scripts/m48/guides.py` wrote this page's files out, compiled the package with the installed `fpack`, and
 compiled `scout.c` against the installed header as C99 and as C++17 for macOS, Windows and Linux.
 
-The macOS library then ran headless in the 3D sandbox. As the sample ships, it grants nothing: `scout` said so, kept
-off the camera, and read its sum of 500000500000. In a scratch copy of the sample that granted everything, it also held
-the camera for one turn and gave it back.
+The macOS library then ran in the 3D sandbox: headless with nothing granted, where `scout` said so, kept off the camera
+and read its sum of 500000500000; and in a window on macOS/Metal with everything granted, where it also held the camera
+for one turn and gave it back.
+
+`samples/sandbox3d/testdata/mods/tinker` is the larger example: one mod that uses all eleven grants, says which calls
+were refused, and goes without whatever is over its limits.

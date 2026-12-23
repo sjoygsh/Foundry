@@ -457,6 +457,6 @@ FOUNDRY_EXPORT FoundryResult foundry_mod_init(FoundryGetApi get_api, FoundryMod 
 ## Verification record
 
 `pulse` ran as §3 shows when this page was written. On 2026-12-23 `scripts/m48/guides.py` compiled `swap.c` as C99 and
-as C++17 for three targets, and its package with the installed `fpack`. It ran headless in the 3D sandbox: its own
-context came on, and the sandbox's was refused. The sandbox gives mods no turn in the frame until M48 Step 13, so its
-rebinding has not been run. `engine/tests/abi_controls.zig` runs the same calls from C, with the grant and without.
+as C++17 for three targets, and its package with the installed `fpack`. It ran headless in the 3D sandbox, with
+its action pressed by the scripted pad as §3's was. With nothing granted, the sandbox's context and the player's keys
+were refused it. With `FOUNDRY_SANDBOX3D_GRANTS=swap:content=all`, the sandbox's jump went to K for that run. `engine/tests/abi_controls.zig` runs the same calls from C, with the grant and without.

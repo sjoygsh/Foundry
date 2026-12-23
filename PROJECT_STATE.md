@@ -1,7 +1,19 @@
 # Foundry Project State
 
 **Last updated:** 2026-12-23
-**Current handoff: M48 Step 12 of 15 is complete ([`public-api-v10.md`](docs/design/public-api-v10.md), accepted 2026-12-22 with ADR-0105 to ADR-0109). Stop before Step 13**, which is `tinker` in `sandbox3d`: the sample lends rigs, sound, music, its UI and a turn in the frame, and sets a policy. None of that is done yet; until it is, some of the guides' examples do not run in full there. M47 is complete (tag `m47`). M46 and everything before it are pushed; M47's nine commits, its tag, M48's design, its first twelve steps and one fix to M33 are not. The PC holds no Foundry checkout. The owner dropped M45's headphone unplug check on 2026-12-22, so nothing waits for hardware.
+**Current handoff: M48 Step 13 of 15 is built and verified ([`public-api-v10.md`](docs/design/public-api-v10.md), accepted 2026-12-22 with ADR-0105 to ADR-0109), and waits for the owner to look at `tinker`, which is part of its exit. Then stop before Step 14**, the same runs on Windows/Vulkan, which needs the PC. M47 is complete (tag `m47`). M46 and everything before it are pushed; M47's nine commits, its tag, M48's design, its first thirteen steps and one fix to M33 are not. The PC holds no Foundry checkout. The owner dropped M45's headphone unplug check on 2026-12-22, so nothing waits for hardware.
+
+**M48 Step 13, `tinker` in sandbox3d on Metal (2026-12-23):**
+- **sandbox3d lends mods everything it has** (rigs, sound, music, a UI of their own, a turn in the frame, the camera and the look) and grants nothing unless `FOUNDRY_SANDBOX3D_GRANTS` says so. `FOUNDRY_SANDBOX3D_LIMITS` lowers a limit.
+- **`tinker` is one C99 mod that uses all of v10:** a figure who walks round its own workshop, a bench made in a background job, a forge, a cart that carries the player, and a panel in English and Polish.
+- **It runs with every grant, with none, under limits below its needs, beside the orbiter and `plinth`, and across a save and a restart.** Without a grant or a limit it says what it goes without, and nobody else changes.
+- **1,800 ticks hash the same** whenever its background work ends, and its save re-saves byte for byte.
+- **Within budget on the M5:** its system 0.192 ms (0.30), its frame callback 0.199 ms (0.25), figures and instances 0.102 ms (0.15), each the worst p95 of seven runs. With no mods the sample is no slower.
+- **A fault from M3 is fixed:** a refused content package location crashed `Engine.init` where it should have answered an error.
+- **The guides are up to date** with what the sandbox lends, and `swap`'s rebinding has run. `sound.md` now says to copy its sounds beside the library.
+- **Not done yet:** the owner's look. Nobody has listened to it, and no pad was there to rumble.
+- **Seven guards** were broken and all are caught, two only after a test was made stricter.
+- **Bar (Mac):** `zig build test` 3,740/3,750 (ten skips), null 3,722/3,732, and `-Drhi=metal` 3,766/3,787 (21 skips). These also pass: `zig fmt`, all four `check` variants, the four samples' thirty-frame runs, `fdt-check`, `abi-v10-test` on Metal, the guides' 151 checks, the level and tilted tours without mods and the tilted one with three, and the `room` and `court` releases staged.
 
 **M48 Step 12, the hostile mod, the external client and the guides (2026-12-23):**
 - **No fault was found in the engine,** and nothing in it changed but one comment in `foundry.h`.
