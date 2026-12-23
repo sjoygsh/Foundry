@@ -530,7 +530,7 @@ pub fn build(b: *std.Build) void {
                 .flags = &.{ "-std=c99", "-fno-fast-math" },
             });
         }
-        inline for (.{ "bridge.c", "binding.c", "described.c", "views.c", "modules.c" }) |name| {
+        inline for (.{ "bridge.c", "binding.c", "described.c", "views.c", "modules.c", "language.c" }) |name| {
             mod.addCSourceFile(.{
                 .file = b.path("engine/src/script/" ++ name),
                 .flags = &.{ "-std=c99", "-pedantic", "-Wall", "-Wextra", "-Werror", "-fno-fast-math" },
@@ -1810,6 +1810,9 @@ pub fn build(b: *std.Build) void {
             script_integration.addImport(name, modules.get(name).?);
         }
         script_integration.addImport("script", mod);
+        // What `string.pack` makes, read by C (`lua-3d.md` §9).
+        script_integration.link_libc = true;
+        script_integration.addCSourceFile(.{ .file = b.path("engine/tests/script_bytes.c"), .flags = &.{"-std=c99"} });
         const script_integration_tests = b.addTest(.{ .root_module = script_integration });
         check_step.dependOn(&script_integration_tests.step);
         // The same over a host that lends everything it can (`lua-3d.md` §13). The fixture's own

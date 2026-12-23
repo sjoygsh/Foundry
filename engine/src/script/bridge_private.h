@@ -106,6 +106,7 @@ struct FoundryScript {
     /* What binding 3 adds to the module. */
     const ScriptCall *calls;
     uint32_t call_count;
+    const FoundryScriptMath *math;
     uint32_t binding;
     FoundryMod self;
     FoundryScriptLedger *ledger;
@@ -209,6 +210,13 @@ void foundry_script_push_frame_view(lua_State *state);
 void foundry_script_take_messages(lua_State *state, FoundryScript *script);
 /* Adds `send` to the table on top of the stack. */
 void foundry_script_install_send(lua_State *state);
+
+/* -- The language (language.c) ----------------------------------------------------------- */
+
+/* Each adds binding 3's functions to the library on top of the stack; the last one pushes it. */
+void foundry_script_more_math(lua_State *state);
+void foundry_script_more_string(lua_State *state);
+void foundry_script_table_library(lua_State *state);
 
 /* -- Modules (modules.c) ---------------------------------------------------------------- */
 

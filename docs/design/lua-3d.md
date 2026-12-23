@@ -609,3 +609,33 @@ both sides, each side's own copy of a module, and memory refused at every alloca
 
 **Bar (Mac):** `zig build test` 3,791/3,801 (10 skips), null 3,773/3,783 (10), and `-Drhi=metal` 3,806/3,827 (21).
 These also pass: `zig fmt`, all four `check` variants, the four samples' thirty-frame runs, `fdt-check`, and `abi-v10-test` on Metal.
+
+## Resolution — Step 5: the language (2026-12-24)
+
+Binding 3 has trigonometry, packed bytes and `table.concat`. Bindings 1 and 2 have what they had.
+
+**Where it is.** `core/trig.zig` gains `sinCos` in radians and `atan2`. `language.c` has the Lua functions, and reaches those two
+through a pair of function pointers that `root.zig` hands it, so no C library's trigonometry is linked for a script.
+
+**What the step settled:**
+- **`math` has `sin`, `cos`, `tan`, `atan` (of one or two), `asin`, `acos` and `pi`.** `asin` and `acos` come from `atan2` and a square root,
+  which IEEE rounds one way everywhere. `asin(2)` and `sin(1/0)` are NaN, as in Lua.
+- **Work done in C is spent from the instruction budget:** one instruction for each 64 bytes moved and each value joined. One call could
+  otherwise do a tick's work for the price of one instruction.
+- **`string.unpack` answers `nil, "short"`** when the bytes end too soon, where Lua raises. The bytes are often a peer's, a script has no
+  `pcall`, and a short message must not stop it. A mistake in the format still raises.
+- **The format** is `b B h H iN IN j J f d sN cN x`, spaces, and `<`, which changes nothing. `>`, `=`, `!`, `l`, `T`, `n` and `z` are refused by name: they
+  are what differs between machines, or has no length. A bare `i` is 4 bytes and a bare `s` counts in 8.
+- **A value that does not fit is refused, never cut.** So is a value the format has no place for.
+- **Bounds:** 1 MiB for one result, 256 values from one `unpack`, 65,536 in one `concat`.
+- **`table.concat` reads the read-only views too,** and writes a number as `tostring` does.
+
+**Tests.** Three thousand angles and points are pinned by one hash, the same in Debug, ReleaseSafe and ReleaseFast. A C99 file reads a struct a
+script packed and writes one a script unpacks. Every format is read back, short data is tried at every length, and each refusal and bound has
+its case.
+
+**Seventeen guards** were broken. Sixteen were caught at once. The last found a fault: `table.concat` measured a separator after the last
+value too, where none is written, and so refused a join that fits. It is mended, tested, and that guard is now caught.
+
+**Bar (Mac):** `zig build test` 3,802/3,812 (10 skips), null 3,784/3,794 (10), and `-Drhi=metal` 3,817/3,838 (21).
+These also pass: `zig fmt`, all four `check` variants, the four samples' thirty-frame runs, `fdt-check`, and `abi-v10-test` on Metal.

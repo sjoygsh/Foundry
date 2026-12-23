@@ -1,7 +1,16 @@
 # Foundry Project State
 
 **Last updated:** 2026-12-24
-**Current handoff: Step 4 of M49, 3D in Lua, is complete ([`lua-3d.md`](docs/design/lua-3d.md), ADR-0110 to ADR-0113, accepted 2026-12-24). The owner asked on 2026-12-24 for Steps 2 to 13 in a row, stopping before Step 14, the PC. Next is Step 5: trigonometry, packed bytes and `table.concat`.** Everything up to tag `m48` is pushed; M49 is not. The PC holds no Foundry checkout, and nothing waits for hardware.
+**Current handoff: Step 5 of M49, 3D in Lua, is complete ([`lua-3d.md`](docs/design/lua-3d.md), ADR-0110 to ADR-0113, accepted 2026-12-24). The owner asked on 2026-12-24 for Steps 2 to 13 in a row, stopping before Step 14, the PC. Next is Step 6: runtime geometry, materials, particles, the look, the camera and the pointer.** Everything up to tag `m48` is pushed; M49 is not. The PC holds no Foundry checkout, and nothing waits for hardware.
+
+**M49 Step 5, the language (2026-12-24):**
+- **Lua has angles that are the same everywhere:** `math.sin` to `math.acos`, from `core.trig`, pinned by hash. `core.trig` gains `sinCos` in radians and `atan2`.
+- **It has bytes:** `string.pack`, `unpack` and `packsize`, little end first. Data that ends too soon is an answer, `nil, "short"`, and not an error.
+- **`table.concat`** joins up to 65,536 values.
+- **What C does for a script is spent from its instruction budget.**
+- **The exit:** a C99 file reads what Lua packed, and Lua what it wrote.
+- **Seventeen guards** were broken. One was not caught at first and found a fault in `table.concat`'s bound, now mended and tested.
+- **Bar (Mac):** `zig build test` 3,802/3,812 (10 skips), null 3,784/3,794 (10), and `-Drhi=metal` 3,817/3,838 (21). These also pass: `zig fmt`, all four `check` variants, the four samples' thirty-frame runs, `fdt-check`, and `abi-v10-test` on Metal.
 
 **M49 Step 4, modules (2026-12-24):**
 - **A package may be several files,** by `foundry.import("plants:scripts.shape")`: its own, and those of packages its manifest requires. An override may replace one, as it may any asset.

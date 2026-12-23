@@ -211,6 +211,17 @@ fn check(value: c_int) Error!void {
     };
 }
 
+/// Pure functions of their arguments, so no Lua error can pass through them.
+const trigonometry: c.FoundryScriptMath = .{ .sin_cos = &sinCos, .atan2 = &atan2 };
+
+fn sinCos(radians: f64, out: [*c]f64) callconv(.c) void {
+    out[0..2].* = core.math.trig.sinCos(radians);
+}
+
+fn atan2(y: f64, x: f64) callconv(.c) f64 {
+    return core.math.trig.atan2(y, x);
+}
+
 const AllocatorContext = struct {
     allocator: Allocator,
 };
@@ -257,6 +268,7 @@ pub const Runtime = struct {
             .binding = config.binding,
             .calls = config.calls.ptr,
             .call_count = @intCast(config.calls.len),
+            .math = &trigonometry,
         };
         var script: ?*c.FoundryScript = null;
         const created = status(c.foundry_script_create(&script, &native_config));
@@ -511,6 +523,7 @@ test {
     _ = @import("frame_tests.zig");
     _ = @import("made_tests.zig");
     _ = @import("module_tests.zig");
+    _ = @import("language_tests.zig");
     _ = @import("manager_tests.zig");
     _ = manager;
 }

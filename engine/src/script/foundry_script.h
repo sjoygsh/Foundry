@@ -141,6 +141,19 @@ typedef struct FoundryScriptFiles {
     FoundryScriptFile files[FOUNDRY_SCRIPT_MAX_MODULES];
 } FoundryScriptFiles;
 
+/* -- What the language gains (lua-3d.md §9) --------------------------------------------- */
+
+/* The longest string `string.pack` or `table.concat` makes. */
+#define FOUNDRY_SCRIPT_MAX_PACKED (1024u * 1024u)
+#define FOUNDRY_SCRIPT_MAX_UNPACKED 256
+#define FOUNDRY_SCRIPT_MAX_JOINED 65536u
+
+/* `core.trig`, so that a script's angles are the engine's and not a C library's. */
+typedef struct FoundryScriptMath {
+    void (*sin_cos)(double radians, double *out);
+    double (*atan2)(double y, double x);
+} FoundryScriptMath;
+
 typedef struct FoundryScriptConfig {
     FoundryScriptAllocator allocator;
     void *allocator_userdata;
@@ -182,6 +195,8 @@ typedef struct FoundryScriptConfig {
     /* Binding 3's calls, from `calls.zig`. Borrowed for the VM's life; ignored below 3. */
     const ScriptCall *calls;
     uint32_t call_count;
+    /* Required with binding 3, and borrowed as long. */
+    const FoundryScriptMath *math;
 } FoundryScriptConfig;
 
 /* Step 1's fixture result: the chunk returns one integer. The module contract that replaces

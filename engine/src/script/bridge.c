@@ -779,15 +779,22 @@ static void install_environment(lua_State *state, int views) {
     lua_createtable(state, 0, 6);
     luaL_setfuncs(state, math_library, 0);
     if (views) {
+        foundry_script_more_math(state);
         foundry_script_push_view(state, SCRIPT_VIEW_LIBRARY);
     }
     lua_setglobal(state, "math");
     lua_createtable(state, 0, 6);
     luaL_setfuncs(state, string_library, 0);
     if (views) {
+        foundry_script_more_string(state);
         foundry_script_push_view(state, SCRIPT_VIEW_LIBRARY);
     }
     lua_setglobal(state, "string");
+    if (views) {
+        foundry_script_table_library(state);
+        foundry_script_push_view(state, SCRIPT_VIEW_LIBRARY);
+        lua_setglobal(state, "table");
+    }
 }
 
 static void script_hook(lua_State *state, lua_Debug *debug) {
@@ -1021,7 +1028,7 @@ FoundryScriptStatus foundry_script_create(FoundryScript **out,
             }
         }
         if (binding >= 3u) {
-            if (config->made == NULL) {
+            if (config->made == NULL || config->math == NULL) {
                 return FOUNDRY_SCRIPT_INVALID_ARGUMENT;
             }
             api10 = (const FoundryApi_v10 *)config->get_api(FOUNDRY_API_VERSION_10);
@@ -1064,6 +1071,7 @@ FoundryScriptStatus foundry_script_create(FoundryScript **out,
     script->api10 = api10;
     script->calls = config->calls;
     script->call_count = config->calls == NULL ? 0u : config->call_count;
+    script->math = config->math;
     script->binding = binding;
     script->self = config->self;
     script->ledger = config->ledger;

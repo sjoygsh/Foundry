@@ -817,4 +817,5 @@ test {
     _ = @import("script_described.zig");
     _ = @import("script_frame.zig");
     _ = @import("script_modules.zig");
+    _ = @import("script_language.zig");
 }
