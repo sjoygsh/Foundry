@@ -1,6 +1,6 @@
 # ADR-0112: What a script makes is rebuilt by `setup`, and never saved
 
-**Status:** Proposed
+**Status:** Accepted 2026-12-24, when the owner accepted M49's design (proposed the same day)
 **Date:** 2026-12-24
 
 ## Context

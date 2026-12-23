@@ -1,6 +1,6 @@
 # ADR-0111: A script has a simulation side and a frame side, which share nothing they can both write
 
-**Status:** Proposed
+**Status:** Accepted 2026-12-24, when the owner accepted M49's design (proposed the same day)
 **Date:** 2026-12-24
 
 ## Context

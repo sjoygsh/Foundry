@@ -1,6 +1,6 @@
 # ADR-0110: Lua's calls are described in one table, checked against the header
 
-**Status:** Proposed
+**Status:** Accepted 2026-12-24, when the owner accepted M49's design (proposed the same day)
 **Date:** 2026-12-24
 
 ## Context

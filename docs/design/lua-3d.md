@@ -1,6 +1,6 @@
 # Design: M49 — 3D in Lua: what v6 to v10 publish, for script mods
 
-**Status:** Proposed 2026-12-24; awaiting the owner's acceptance of §18. No step has begun.
+**Status:** Accepted 2026-12-24 as written (§18).
 **Date:** 2026-12-24
 **Baseline:** `781d190`, tag `m48`. M0–M48 are complete.
 **Decisions:**
@@ -8,7 +8,7 @@
   - I1, I2, I4, I8 and I9;
   - ADR-0028 and ADR-0029 (restricted Lua; the script host is a consumer of `foundry.h` alone);
   - ADR-0104 (record components) and ADR-0105 to ADR-0108 (policy, jobs, the frame callback, what a mod learns).
-- **Proposed with it:**
+- **Accepted with it:**
   - [ADR-0110](../adr/0110-luas-calls-are-described-and-checked.md): Lua's calls are described in one table,
     checked against the header, and every call left out says why.
   - [ADR-0111](../adr/0111-a-script-has-a-simulation-side-and-a-frame-side.md): a script has a simulation side
@@ -444,3 +444,53 @@ Every choice is recommended as written.
 | 17 | The Windows PC is needed for Step 14; Linux is compile-only | §13 |
 
 Nothing blocks Step 1 once these are accepted.
+
+## Resolution — Step 1: described calls, and binding 3's skeleton (2026-12-24)
+
+A package that asks for `binding 3` gets everything binding 2 has and sixteen described calls: its grants, limits and
+holds, `host_info`, and input's eleven reads.
+
+**Where it is.** `calls.zig` has the rows, the check, the thunks and the account of all 445 entries. `described.h` is
+what a row compiles to, and `described.c` the one C function that reads arguments, calls and pushes. The hand-written
+wrappers of bindings 1 and 2 are untouched.
+
+**The account.** The split is §3's exactly: 47, 268, 11, 22 and 97. Of the 268, sixteen have rows, and the other 252 are
+listed under the step that binds them, a list that is empty when M49 closes. An entry that is in no list, or in two, does not
+compile, and the error names it.
+
+**What the step settled:**
+- **A row lists its parameters in the entry's own order,** each `self`, `in` or `out`, in place of §3's separate lists. A
+  row then reads beside the header, and a wrong order cannot be written.
+- **The header's bare integers have to be explained.** C gives a flag, a count and a name the same type, so a row, or the
+  rule for a struct's field, says which one it is. A `u8` or an `i32` that nobody has explained does not build. Names come from
+  the header's own constants, so they cannot drift from it.
+- **`input_keyboard` needs no hand-written wrapper.** A set of keys is a kind the reader has, so ten wrappers are left on
+  §3's list, not eleven. A set, and a mask such as `buttons_held`, is a table of the names that are set:
+  `keys.held.w`.
+- **A struct that begins with `size`** may be given in part, and what is left out is zero, as in C. A struct without one is
+  a value, and every field must be there. A key that the struct lacks is an error in both.
+- **A number this build has no name for** is answered as `"unknown"`: the header lets a later host answer one.
+- **`ALREADY_EXISTS` raises,** because §3's list of answers does not have it. Step 9 binds `input_binding_set`, for which it is
+  an ordinary answer that carries a value, and says then how Lua gets it.
+- **The policy and input reads belong to `update`.** The host knows which package is asking only inside that package's
+  system, and only there is there a tick to have an input. `host_info` may also be read while the package is prepared.
+- **`setup`, `frame` and `own` do not exist yet.** Binding 3 refuses a module that has the first two, and never ignores
+  them. Steps 2 and 3 add them.
+
+**Kinds the reader does not have yet.** Arrays, bytes, cursors and in-out values are in §3's list, and none of this step's
+calls has one. The header passes them in about ten different ways, by count, capacity, total or length, so each arrives with
+the first step whose calls use it: 3 (arrays and cursors), 6 (bytes), 9 (in-out values and text buffers). Until
+then a row that needs one does not build.
+
+**The manifest.** `binding 3` needs an ABI range that includes 10, and the new `ScriptRequiresAbiV10` says so. Binding 4 is
+refused.
+
+**Tests.** A fake table proves the shapes, twenty-four refusals, both kinds of failure, the budget, and memory refused at
+every allocation of a call. The real one runs a package through the manager: its script reads a key, an action, the mouse and a pad
+as the tick sees them, and its own grants. Bindings 1 and 2 pass their tests as they were, but for the one that asked for a
+binding that did not exist, which now asks for 4.
+
+**Thirteen guards** were broken and all are caught, four of them by the compiler.
+
+**Bar (Mac):** `zig build test` 3,745/3,755 (ten skips), null 3,727/3,737, and `-Drhi=metal` 3,760/3,781 (21 skips). These also
+pass: `zig fmt`, all four `check` variants, the four samples' thirty-frame runs, `fdt-check`, and `abi-v10-test` on Metal.

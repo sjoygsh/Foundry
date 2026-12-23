@@ -23,6 +23,7 @@ const Allocator = core.mem.Allocator;
 pub const c = @cImport({
     @cInclude("foundry_script.h");
 });
+const calls = @import("calls.zig");
 
 const max_alignment = @alignOf(std.c.max_align_t);
 
@@ -147,9 +148,12 @@ pub const Config = struct {
     abi_call_limit: u32 = 0,
     spawn_limit: u32 = 0,
     log_limit: u32 = 0,
-    /// The binding the package asked for: 1, or 2 for components and their migrations
-    /// (`saves.md` §6), which also needs `FoundryApi_v9`.
+    /// The binding the package asked for: 1; 2 for components and their migrations (`saves.md`
+    /// §6), which also needs `FoundryApi_v9`; or 3 for the calls `calls.zig` describes
+    /// (`lua-3d.md`), which also needs `FoundryApi_v10`.
     binding: u32 = 1,
+    /// Test-only: other calls for binding 3 than the ones this build publishes.
+    calls: []const c.ScriptCall = calls.table,
     /// Test-only allocation refusal control; hosts must leave it at its default.
     fail_after_allocations: usize = c.FOUNDRY_SCRIPT_NEVER_FAIL,
     /// Test-only teardown failure control; not script or mod configuration.
@@ -232,6 +236,8 @@ pub const Runtime = struct {
             .spawn_limit = config.spawn_limit,
             .log_limit = config.log_limit,
             .binding = config.binding,
+            .calls = config.calls.ptr,
+            .call_count = @intCast(config.calls.len),
         };
         var script: ?*c.FoundryScript = null;
         const created = status(c.foundry_script_create(&script, &native_config));
@@ -442,6 +448,7 @@ const manager = @import("manager.zig");
 test {
     _ = @import("adversarial_tests.zig");
     _ = @import("binding_tests.zig");
+    _ = @import("described_tests.zig");
     _ = @import("manager_tests.zig");
     _ = manager;
 }

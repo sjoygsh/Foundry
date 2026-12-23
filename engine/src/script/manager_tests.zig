@@ -332,7 +332,7 @@ test "two packages activate in the order they were added and own nothing of each
 
 test "a package asking for a binding this build does not publish never gets a VM" {
     Host.reset();
-    const descriptor = Host.publish("future:mod", "future:scripts.main", counting_module, 3);
+    const descriptor = Host.publish("future:mod", "future:scripts.main", counting_module, 4);
 
     var manager = try managerFor(.{});
     defer manager.deinit();
@@ -342,7 +342,7 @@ test "a package asking for a binding this build does not publish never gets a VM
     try testing.expectEqual(script.Status.faulted, slot.status);
     try testing.expect(!slot.has_runtime);
     try testing.expectEqual(@as(usize, 0), Host.system_count);
-    try testing.expect(Host.logged("binding 3"));
+    try testing.expect(Host.logged("binding 4"));
     try testing.expect(Host.logged("unavailable"));
     // Refused before the source was even acquired: nothing was taken to release.
     try testing.expectEqual(@as(i32, 0), Host.sources[0].refs);

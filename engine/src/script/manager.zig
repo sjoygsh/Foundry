@@ -22,8 +22,9 @@ const Allocator = core.mem.Allocator;
 /// The newest binding version this build publishes. A package asking for another one is
 /// refused at activation rather than run against a surface it did not expect. Binding 1 is
 /// still published as it was; binding 2 adds components by field and their migrations
-/// (`saves.md` §6).
-pub const binding_version: u32 = 2;
+/// (`saves.md` §6); binding 3 adds what `calls.zig` describes (`lua-3d.md`), and grows until M49
+/// closes.
+pub const binding_version: u32 = 3;
 
 /// The longest package or entry spelling a slot keeps. Content ids are far shorter; a
 /// longer one is truncated for display only and never for identity.

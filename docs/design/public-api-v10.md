@@ -577,7 +577,7 @@ Then ADR-0105 to ADR-0109 to implemented and into `CLAUDE.md` §4.1; §4.3's `ab
 ## 16. What stays open, deliberately
 
 - **Asking the player for a grant:** M50.
-- **Everything here in Lua:** M49 ([`lua-3d.md`](lua-3d.md), proposed 2026-12-24).
+- **Everything here in Lua:** M49 ([`lua-3d.md`](lua-3d.md), accepted 2026-12-24).
 - **A mod's work inside the frame's fork-join pool:** M99, which owns the pools. Its trigger is a mod with a
   measured per-frame load that a background job cannot serve.
 - **Unloading a native mod, and reloading its code** (`public-abi.md` §18, question 2): M121, Native

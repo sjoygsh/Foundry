@@ -1,0 +1,627 @@
+//! What Lua can call, as a table (ADR-0110, `docs/design/lua-3d.md` §3).
+//!
+//! A row names one entry of `FoundryApi_v10` and says what a header cannot: which integer is a
+//! flag, which is one of a set of names, and when the call may be made. Everything else comes from
+//! the entry's own type in `foundry.h`, so a row that does not fit it does not compile. From the
+//! row this builds what `described.c` reads arguments by, and the thunk that makes the call.
+//!
+//! **Every entry of the table is here,** as a row or in one of the lists after them, each with its
+//! reason. An entry in neither, or in two, does not compile.
+//!
+//! No thunk touches Lua, so no Lua error can cross one (`scripting.md` §4).
+
+const std = @import("std");
+const root = @import("root.zig");
+const c = root.c;
+
+const Api = c.FoundryApi_v10;
+
+// -- What a row says ----------------------------------------------------------------------------
+
+/// How to read an integer the header leaves bare.
+pub const Rule = union(enum) {
+    /// Whatever the type says. A bare `u8` or `i32` needs one of the others.
+    auto,
+    number,
+    flag,
+    /// One of these.
+    one_of: *const c.ScriptNames,
+    /// A bit for each of these.
+    bits: *const c.ScriptNames,
+    /// The same, over an array of 64-bit words.
+    set: *const c.ScriptNames,
+};
+
+pub const Param = union(enum) {
+    /// The package's own identity.
+    self,
+    in: Rule,
+    out: Rule,
+};
+
+pub const Row = struct {
+    entry: [:0]const u8,
+    when: u32 = any,
+    params: []const Param,
+};
+
+const prepare: u32 = 1 << c.FOUNDRY_SCRIPT_PHASE_PREPARE;
+const update: u32 = 1 << c.FOUNDRY_SCRIPT_PHASE_UPDATE;
+const any = prepare | update;
+
+/// What a struct's bare integers are. Every one has to be said.
+const FieldRule = struct {
+    type: type,
+    field: []const u8,
+    rule: Rule = .auto,
+    /// Names that index an array field, in place of 1, 2, 3.
+    keys: ?*const c.ScriptNames = null,
+};
+
+pub const grants = namesOf("FOUNDRY_GRANT_", &.{}, false);
+pub const keys = namesOf("FOUNDRY_KEY_", &.{}, false);
+pub const modifiers = namesOf("FOUNDRY_MODIFIER_", &.{}, true);
+const mouse_buttons = namesOf("FOUNDRY_MOUSE_", &.{}, false);
+pub const pad_buttons = namesOf("FOUNDRY_PAD_", &.{ "FOUNDRY_PAD_AXIS_", "FOUNDRY_PAD_KIND_", "FOUNDRY_PAD_LABEL_" }, false);
+const pad_axes = namesOf("FOUNDRY_PAD_AXIS_", &.{}, false);
+
+const field_rules = [_]FieldRule{
+    .{ .type = c.FoundryHostInfo, .field = "os", .rule = .{ .one_of = namesOf("FOUNDRY_OS_", &.{}, false) } },
+    .{ .type = c.FoundryHostInfo, .field = "renderer", .rule = .{ .one_of = namesOf("FOUNDRY_RENDERER_", &.{}, false) } },
+    .{ .type = c.FoundryHostInfo, .field = "has_window", .rule = .flag },
+    .{ .type = c.FoundryKeyboardState, .field = "held", .rule = .{ .set = keys } },
+    .{ .type = c.FoundryKeyboardState, .field = "pressed", .rule = .{ .set = keys } },
+    .{ .type = c.FoundryKeyboardState, .field = "released", .rule = .{ .set = keys } },
+    .{ .type = c.FoundryKeyboardState, .field = "modifiers", .rule = .{ .bits = modifiers } },
+    .{ .type = c.FoundryKeyboardState, .field = "focused", .rule = .flag },
+    .{ .type = c.FoundryMouseState, .field = "motion_unit", .rule = .{ .one_of = namesOf("FOUNDRY_MOTION_", &.{}, false) } },
+    .{ .type = c.FoundryMouseState, .field = "buttons_held", .rule = .{ .bits = mouse_buttons } },
+    .{ .type = c.FoundryMouseState, .field = "buttons_pressed", .rule = .{ .bits = mouse_buttons } },
+    .{ .type = c.FoundryMouseState, .field = "buttons_released", .rule = .{ .bits = mouse_buttons } },
+    .{ .type = c.FoundryMouseState, .field = "captured", .rule = .flag },
+    .{ .type = c.FoundryGamepadState, .field = "connected", .rule = .flag },
+    .{ .type = c.FoundryGamepadState, .field = "kind", .rule = .{ .one_of = namesOf("FOUNDRY_PAD_KIND_", &.{}, false) } },
+    .{ .type = c.FoundryGamepadState, .field = "buttons_held", .rule = .{ .bits = pad_buttons } },
+    .{ .type = c.FoundryGamepadState, .field = "buttons_pressed", .rule = .{ .bits = pad_buttons } },
+    .{ .type = c.FoundryGamepadState, .field = "buttons_released", .rule = .{ .bits = pad_buttons } },
+    .{ .type = c.FoundryGamepadState, .field = "axes", .keys = pad_axes },
+    .{ .type = c.FoundryGamepadState, .field = "face", .rule = .{ .one_of = namesOf("FOUNDRY_PAD_LABEL_", &.{}, false) } },
+    .{ .type = c.FoundryActionState, .field = "held", .rule = .flag },
+    .{ .type = c.FoundryActionState, .field = "pressed", .rule = .flag },
+    .{ .type = c.FoundryActionState, .field = "released", .rule = .flag },
+    .{ .type = c.FoundryActionState, .field = "kind", .rule = .{ .one_of = namesOf("FOUNDRY_ACTION_", &.{}, false) } },
+    .{ .type = c.FoundryBinding, .field = "axis", .rule = .{ .one_of = namesOf("FOUNDRY_AXIS_", &.{}, false) } },
+    .{ .type = c.FoundryBinding, .field = "overridden", .rule = .flag },
+};
+
+/// The handles Lua may hold. A handle type that is not here cannot cross.
+const Handle = struct { type: type, tag: u8, what: [:0]const u8, scoped: bool = false };
+const handles = [_]Handle{
+    .{ .type = c.FoundryEntity, .tag = c.TAG_ENTITY, .what = "an entity" },
+    .{ .type = c.FoundryRecord, .tag = c.TAG_RECORD, .what = "a record", .scoped = true },
+    .{ .type = c.FoundryPackage, .tag = c.TAG_PACKAGE, .what = "a package", .scoped = true },
+    .{ .type = c.FoundryComponentType, .tag = c.TAG_COMPONENT_TYPE, .what = "a component type", .scoped = true },
+};
+
+// -- The rows -----------------------------------------------------------------------------------
+
+/// Binding 3's calls. The policy and the input reads are `update`'s: only there does the host know
+/// which mod is asking, and only there is there a tick to have an input.
+const rows = [_]Row{
+    // The policy, and the program this is (ADR-0105, ADR-0108).
+    .{ .entry = "mod_granted", .when = update, .params = &.{ .self, .{ .in = .{ .one_of = grants } }, .{ .out = .flag } } },
+    .{ .entry = "mod_limits", .when = update, .params = &.{ .self, .{ .out = .auto } } },
+    .{ .entry = "mod_hold_acquire", .when = update, .params = &.{ .self, .{ .in = .{ .one_of = grants } } } },
+    .{ .entry = "mod_hold_release", .when = update, .params = &.{ .self, .{ .in = .{ .one_of = grants } } } },
+    .{ .entry = "host_info", .params = &.{.{ .out = .auto }} },
+
+    // Input, as the tick sees it (ADR-0090).
+    .{ .entry = "input_keyboard", .when = update, .params = &.{.{ .out = .auto }} },
+    .{ .entry = "input_key_from_name", .when = update, .params = &.{ .{ .in = .auto }, .{ .out = .{ .one_of = keys } } } },
+    .{ .entry = "input_key_name", .when = update, .params = &.{ .{ .in = .{ .one_of = keys } }, .{ .out = .auto } } },
+    .{ .entry = "input_key_label", .when = update, .params = &.{ .{ .in = .{ .one_of = keys } }, .{ .out = .auto } } },
+    .{ .entry = "input_mouse", .when = update, .params = &.{.{ .out = .auto }} },
+    .{ .entry = "input_gamepad_slots", .when = update, .params = &.{.{ .out = .auto }} },
+    .{ .entry = "input_gamepad", .when = update, .params = &.{ .{ .in = .auto }, .{ .out = .auto } } },
+    .{ .entry = "input_action", .when = update, .params = &.{ .{ .in = .auto }, .{ .out = .auto } } },
+    .{ .entry = "input_action_binding_count", .when = update, .params = &.{ .{ .in = .auto }, .{ .out = .auto } } },
+    .{ .entry = "input_action_binding", .when = update, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .out = .auto } } },
+    .{ .entry = "input_context_enabled", .when = update, .params = &.{ .{ .in = .auto }, .{ .out = .flag } } },
+};
+
+/// What `foundry` gains in binding 3.
+pub const table: []const c.ScriptCall = &struct {
+    const built = build(&rows);
+}.built;
+
+// -- Every other entry --------------------------------------------------------------------------
+
+pub const Withheld = struct { why: []const u8, entries: []const [:0]const u8 };
+/// Bound by a later step of M49. Empty when it closes.
+pub const Coming = struct { step: u8, entries: []const [:0]const u8 };
+
+/// Reached by bindings 1 and 2, whose wrappers `binding.c` keeps.
+pub const earlier = [_][:0]const u8{
+    "log_write",               "id_from_string",         "id_to_string",             "content_generation",      "content_find",
+    "content_next",            "content_next_of_schema", "record_id",                "record_name",             "record_schema",
+    "record_package",          "record_field_count",     "record_field_index",       "record_field_name",       "record_field_type",
+    "record_field_present",    "record_get_bool",        "record_get_i64",           "record_get_u64",          "record_get_f32",
+    "record_get_string",       "record_get_id",          "record_nested",            "record_list_len",         "record_list_get_i64",
+    "record_list_get_f32",     "record_list_get_string", "record_list_get_id",       "record_list_nested",      "world_find_component_type",
+    "world_destroy_entity",    "world_contains",         "world_entity_count",       "world_next_entity",       "world_has_component",
+    "world_spawn",             "world_read_component",   "world_component_get_bool", "world_component_get_i64", "world_component_get_u64",
+    "world_component_get_f64", "world_component_get_id", "world_component_set_bool", "world_component_set_i64", "world_component_set_u64",
+    "world_component_set_f64", "world_component_set_id",
+};
+
+/// A later entry does the same and more, and is the one Lua gets.
+pub const superseded = [_][2][:0]const u8{
+    .{ "render3d_instance_create", "render3d_instance_create_ex" },
+    .{ "render3d_instance_set_material", "render3d_instance_set_material_ex" },
+    .{ "render3d_light_create", "render3d_light_create_ex" },
+    .{ "render3d_light_set", "render3d_light_set_ex" },
+    .{ "physics3d_body_create", "physics3d_body_create_ex" },
+    .{ "physics3d_body_get", "physics3d_body_get_ex" },
+    .{ "physics3d_character_create", "physics3d_character_create_ex" },
+    .{ "physics3d_character_move", "physics3d_character_move_ex" },
+    .{ "physics3d_raycast", "physics3d_raycast_ex" },
+    .{ "physics3d_shape_cast", "physics3d_shape_cast_ex" },
+    .{ "audio_play", "audio_play_ex" },
+};
+
+/// Used by the manager or the bridge on a script's behalf.
+pub const trusted = [_][:0]const u8{
+    "result_name",                "script_source_copy",             "world_register_system",        "scope_begin",                 "scope_end",
+    "job_start",                  "job_poll",                       "job_release",                  "frame_callback_register",     "frame_callback_unregister",
+    "world_component_type_size",  "world_component_type_alignment", "world_component_type_savable", "world_component_type_schema", "world_component_type_field_offset",
+    "world_component_converters", "schema_find",                    "schema_field_count",           "schema_field_name",           "schema_field_type",
+    "id_copy_string",             "record_copy_string",
+};
+
+/// Not for scripts.
+pub const withheld = [_]Withheld{
+    .{ .why = "Authoring content is a tool's work, and a script is content.", .entries = &.{
+        "author_workspace_next",       "author_workspace_info",    "author_workspace_revision",
+        "author_workspace_limits",     "author_document_next",     "author_document_info",
+        "author_document_create",      "author_document_refresh",  "author_document_discard",
+        "author_document_copy_source", "author_schema_next",       "author_schema_find",
+        "author_schema_node_info",     "author_schema_node_child", "author_schema_node_default",
+        "author_record_next",          "author_dependency_next",   "author_dependency_record_next",
+        "author_preview_record_next",  "author_node_info",         "author_node_child",
+        "author_node_field",           "author_node_scalar",       "author_node_copy_text",
+        "author_record_create",        "author_record_duplicate",  "author_record_override",
+        "author_record_delete",        "author_value_set",         "author_value_unset",
+        "author_list_insert",          "author_list_remove",       "author_list_move",
+        "author_undo",                 "author_redo",              "author_save_document",
+        "author_save_all",             "author_save_entry_next",   "author_validate",
+        "author_diagnostic_next",      "author_build",             "author_build_info",
+        "author_build_release",        "author_export_next",       "author_build_export",
+        "author_preview_activate",     "author_preview_info",      "author_job_start",
+        "author_job_poll",             "author_job_release",
+    } },
+    .{ .why = "Choosing which mods run is a mod manager's, by a grant of the host's.", .entries = &.{
+        "mods_installed_next", "mods_pending_next",   "mods_requirement_next", "mods_conflict_next",
+        "mods_provider_next",  "mods_profile_next",   "mods_profile_active",   "mods_set_enabled",
+        "mods_move",           "mods_revert",         "mods_apply",            "mods_profile_create",
+        "mods_profile_copy",   "mods_profile_rename", "mods_profile_delete",   "mods_profile_select",
+    } },
+    .{ .why = "Lists of what the engine registered, for inspectors.", .entries = &.{
+        "schema_count",     "schema_next",  "schema_id",      "schema_version",            "asset_find",                "asset_next",
+        "asset_content_id", "asset_schema", "asset_refcount", "world_component_type_next", "world_component_type_name", "world_component_type_count",
+    } },
+    .{ .why = "The host's own frame, which a consumer draws inside.", .entries = &.{
+        "ui_begin",          "ui_end",                "ui_style_set", "render_add_view", "render_select_view",
+        "render_camera_set", "audio_set_master_gain",
+    } },
+    .{ .why = "Raw memory. Record components and `state` stand in its place.", .entries = &.{
+        "world_register_component", "world_register_saved_component", "world_component_bytes",
+        "mod_storage_register",     "mod_storage_bytes",
+    } },
+    .{ .why = "Clocks. `step` and `frame` carry the time a script may know (I9).", .entries = &.{
+        "frame_index", "frame_delta_ns", "elapsed_ns", "tick_delta_ns",
+    } },
+    .{ .why = "The engine's own log and memory, for its overlay.", .entries = &.{
+        "log_next", "memory_counter_open", "memory_counter_set",
+    } },
+};
+
+pub const coming = [_]Coming{
+    .{ .step = 3, .entries = &.{
+        "world_create_entity",         "world_add_component",           "world_remove_component",
+        "world_query_begin",           "world_query_next",              "world_spawn_scene",
+        "render3d_instance_destroy",   "render3d_instance_set_world",   "render3d_instance_set_visible",
+        "render3d_light_destroy",      "world_transform_get",           "world_transform_set",
+        "world_parent_get",            "world_parent_set",              "world_world_transform",
+        "record_get_f64",              "render3d_instance_create_mesh", "render3d_instance_set_material_ex",
+        "render3d_light_create_ex",    "render3d_light_set_ex",         "render3d_model_lights_create",
+        "render3d_instance_create_ex",
+    } },
+    .{ .step = 6, .entries = &.{
+        "render3d_camera_get",           "render3d_stats",        "render3d_camera_set",      "pointer_capture_set",
+        "runtime_mesh_create",           "runtime_mesh_update",   "runtime_mesh_destroy",     "runtime_mesh_state",
+        "runtime_texture_create",        "runtime_texture_write", "runtime_texture_destroy",  "runtime_texture_state",
+        "runtime_material_create",       "runtime_material_set",  "runtime_material_destroy", "runtime_material_state",
+        "render3d_instances_set_worlds", "particles_create",      "particles_destroy",        "particles_set_transform",
+        "particles_play",                "particles_stop",        "particles_clear",          "particles_count",
+        "frame_environment_set",         "frame_tone_set",        "frame_exposure",
+    } },
+    .{ .step = 7, .entries = &.{
+        "physics_create_body",           "physics_destroy_body",        "physics_move_body",         "physics_query_point",
+        "physics_query_aabb",            "physics_query_ray",           "physics_body_contacts",     "physics3d_overlap",
+        "physics3d_body_destroy",        "physics3d_body_set_pose",     "physics3d_body_set_filter", "physics3d_character_destroy",
+        "physics3d_character_set_feet",  "physics3d_character_feet",    "physics3d_character_body",  "physics3d_body_create_ex",
+        "physics3d_body_get_ex",         "physics3d_body_set_scale",    "physics3d_body_set_push",   "physics3d_body_move",
+        "physics3d_character_create_ex", "physics3d_character_move_ex", "physics3d_raycast_ex",      "physics3d_shape_cast_ex",
+        "physics3d_shape_sweep",         "physics3d_contacts",          "physics3d_world_up",        "physics3d_report",
+        "nav_mesh_build",                "nav_mesh_state",              "nav_locate",                "nav_path",
+        "nav_mesh_destroy",              "nav_crowd_create",            "nav_crowd_destroy",         "nav_crowd_set_mesh",
+        "nav_crowd_add",                 "nav_crowd_remove",            "nav_crowd_set_target",      "nav_crowd_clear_target",
+        "nav_crowd_set_speed",           "nav_crowd_set_area_cost",     "nav_crowd_step",            "nav_crowd_wish",
+        "nav_crowd_place",               "nav_crowd_report",
+    } },
+    .{ .step = 8, .entries = &.{
+        "audio_stop",             "audio_set_gain",        "audio_set_pan",            "audio_set_pitch",           "animator_add",
+        "animator_play",          "animator_set_speed",    "animator_seek",            "animator_state",            "animator_param_get",
+        "animator_param_set",     "animator_events",       "animator_root_motion",     "render3d_instance_follow",  "render3d_instance_foot_probes",
+        "render3d_instance_feet", "render3d_instance_aim", "audio_clock",              "audio_sound_info",          "audio_report",
+        "audio_play_ex",          "audio_voice_state",     "audio_voice_set_position", "audio_voice_set_occlusion", "audio_voice_fade",
+        "audio_listener_set",     "audio_bus_set_gain",    "audio_effect_set",         "music_play",                "music_stop",
+        "music_stinger",          "music_set_gain",        "music_current",
+    } },
+    .{ .step = 9, .entries = &.{
+        "package_count",          "package_next",              "package_find",          "package_id",               "package_name",
+        "package_version",        "package_order",             "asset_acquire",         "asset_release",            "render_texture_of_asset",
+        "render_destroy_texture", "render_draw_sprite",        "render_draw_text",      "render_camera_get",        "render_world_to_screen",
+        "render_screen_to_world", "render_stats",              "ui_push_id",            "ui_pop_id",                "ui_begin_panel",
+        "ui_end_panel",           "ui_begin_row",              "ui_end_row",            "ui_begin_scroll",          "ui_end_scroll",
+        "ui_label",               "ui_button",                 "ui_checkbox",           "ui_slider",                "ui_slider_int",
+        "ui_separator",           "ui_spacer",                 "ui_collapsing_header",  "ui_text_field",            "ui_plot",
+        "ui_style_get",           "ui_wants_keyboard",         "ui_wants_pointer",      "ui_theme_resolve",         "ui_theme_push",
+        "ui_theme_pop",           "ui_begin_disabled",         "ui_end_disabled",       "ui_region_remaining",      "ui_tabs",
+        "ui_selectable",          "ui_reorder_list",           "ui_reorder_button",     "ui_icon",                  "ui_image",
+        "save_package_report",    "save_package_report_entry", "render_draw_face_text", "render_measure_face_text", "string_format",
+        "locale_current",         "locale_next",               "locale_choose",         "ui_screen_open",           "ui_screen_close",
+        "ui_screen_begin",        "ui_screen_text",            "ui_screen_value",       "ui_screen_checked",        "ui_screen_choice",
+        "ui_screen_field",        "ui_screen_visible",         "ui_screen_enabled",     "ui_screen_count",          "ui_screen_focus",
+        "ui_screen_run",          "ui_screen_clicked",         "ui_screen_changed",     "ui_screen_item",           "ui_screen_field_text",
+        "ui_screen_report",       "ui_text_ex",                "ui_text_area",          "ui_dropdown",              "ui_radio_group",
+        "ui_stepper",             "ui_progress",               "ui_icon_button",        "ui_popup_open",            "ui_popup_close",
+        "ui_popup_begin",         "ui_modal_begin",            "ui_popup_end",          "ui_tooltip",               "ui_focus_set",
+        "ui_focus_get",           "ui_animate",                "input_context_set",     "input_binding_set",        "input_binding_clear",
+        "input_rumble",           "audio_output_count",        "audio_output_name",     "audio_output_choose",
+    } },
+    .{ .step = 10, .entries = &.{
+        "net_grant_next",       "net_session_create", "net_session_close",        "net_session_info",
+        "net_channel_register", "net_channel_next",   "net_session_listen",       "net_session_connect",
+        "net_peer_next",        "net_peer_info",      "net_peer_disconnect",      "net_event_next",
+        "net_stats",            "net_baseline_send",  "net_baseline_acknowledge", "net_state_publish",
+        "net_command_send",     "net_delivery_next",  "net_delivery_take",        "net_batch_admit",
+        "net_batch_command",    "net_batch_copy",
+    } },
+    .{ .step = 11, .entries = &.{
+        "asset_acquire_start", "asset_acquire_poll", "asset_acquire_release",
+    } },
+};
+
+comptime {
+    @setEvalBranchQuota(4_000_000);
+    if (account(true)) |name| @compileError("FoundryApi_v10's '" ++ name ++ "' is not in calls.zig exactly once: bind it, or say why not");
+}
+
+/// The first entry that is listed twice, or not at all, or that the table does not have. Leaving
+/// `earlier` out is how a test sees a gap.
+pub fn account(comptime with_earlier: bool) ?[]const u8 {
+    const fields = @typeInfo(Api).@"struct".fields;
+    var seen: [fields.len]u8 = @splat(0);
+    const lists = struct {
+        fn mark(counts: []u8, name: []const u8) ?[]const u8 {
+            if (!@hasField(Api, name)) return name;
+            counts[@intFromEnum(@field(std.meta.FieldEnum(Api), name))] += 1;
+            return null;
+        }
+    };
+    for (rows) |row| if (lists.mark(&seen, row.entry)) |bad| return bad;
+    if (with_earlier) for (earlier) |name| if (lists.mark(&seen, name)) |bad| return bad;
+    for (superseded) |pair| {
+        if (lists.mark(&seen, pair[0])) |bad| return bad;
+        if (!@hasField(Api, pair[1])) return pair[1];
+    }
+    for (trusted) |name| if (lists.mark(&seen, name)) |bad| return bad;
+    for (withheld) |group| for (group.entries) |name| if (lists.mark(&seen, name)) |bad| return bad;
+    for (coming) |group| for (group.entries) |name| if (lists.mark(&seen, name)) |bad| return bad;
+    for (fields, seen) |field, count| {
+        const wanted: u8 = if (EntryFn(field.name) == null) 0 else 1;
+        if (count != wanted) return field.name;
+    }
+    return null;
+}
+
+// -- Checking a row against its entry -----------------------------------------------------------
+
+/// The function type behind a table field, or null for `version` and `size`.
+fn EntryFn(comptime entry: []const u8) ?type {
+    const T = @FieldType(Api, entry);
+    if (@typeInfo(T) != .optional) return null;
+    return @typeInfo(@typeInfo(T).optional.child).pointer.child;
+}
+
+/// Why a row does not fit its entry, or null when it does.
+pub fn misfit(comptime row: Row) ?[]const u8 {
+    if (!@hasField(Api, row.entry)) return "the table has no such entry";
+    const F = EntryFn(row.entry) orelse return "the entry is not a function";
+    const params = @typeInfo(F).@"fn".params;
+    if (@typeInfo(F).@"fn".return_type.? != c.FoundryResult) return "the entry does not return a FoundryResult";
+    if (params.len != row.params.len) return "the entry takes another number of parameters";
+    if (row.when == 0 or row.when & ~any != 0) return "the row does not say when it may be called";
+    for (params, row.params) |param, said| {
+        const P = param.type.?;
+        const pointer: ?std.builtin.Type.Pointer = if (@typeInfo(P) == .pointer) @typeInfo(P).pointer else null;
+        switch (said) {
+            .self => if (P != c.FoundryMod) return "'self' is not a FoundryMod",
+            .in => |rule| {
+                if (P == c.FoundryMod) return "a FoundryMod never comes from Lua";
+                if (pointer) |to| if (!to.is_const) return "an in value is a pointer the entry writes through";
+                if (unread(if (pointer) |to| to.child else P, rule, false)) |why| return why;
+            },
+            .out => |rule| {
+                const to = pointer orelse return "an out value is not a pointer";
+                if (to.is_const) return "an out value is a pointer the entry only reads";
+                if (unread(to.child, rule, true)) |why| return why;
+            },
+        }
+    }
+    return null;
+}
+
+/// Why a value of this type cannot cross under this rule, or null when it can.
+fn unread(comptime T: type, comptime rule: Rule, comptime out: bool) ?[]const u8 {
+    switch (@typeInfo(T)) {
+        .int => |int| switch (rule) {
+            .auto => if (int.bits == 8 or (int.bits == 32 and int.signedness == .signed))
+                return "a bare u8 or i32 must be called a number, a flag or one of some names",
+            .number, .one_of => {},
+            .flag => if (T != u8) return "a flag is a FoundryBool",
+            .bits => if (!out) return "bits are only read" else if (int.signedness != .unsigned) return "bits are unsigned",
+            .set => return "a set is an array of 64-bit words",
+        },
+        .float => if (rule != .auto) return "a float needs no rule",
+        .@"struct" => |info| {
+            if (rule != .auto) return "a struct needs no rule";
+            if (T == c.FoundryStr or T == c.FoundryContentId or T == c.FoundrySchemaId) return null;
+            if (handleOf(T) != null) return null;
+            if (T == c.FoundryMod or T == c.FoundryCursor) return "that handle needs a row kind of its own";
+            if (info.fields.len == 1 and std.mem.eql(u8, info.fields[0].name, "bits")) return "calls.zig does not name that handle";
+            for (info.fields, 0..) |field, i| {
+                if (isHidden(field.name, i)) continue;
+                const said = fieldRule(T, field.name);
+                const array: ?std.builtin.Type.Array = if (@typeInfo(field.type) == .array) @typeInfo(field.type).array else null;
+                if (said.rule == .set) {
+                    if (!out) return "a set is only read";
+                    if (array == null or array.?.child != u64) return "a set is an array of 64-bit words";
+                    continue;
+                }
+                if (said.keys) |names| if (array == null or names.count != array.?.len) return "an array has another length than the names that index it";
+                if (unread(if (array) |a| a.child else field.type, said.rule, out)) |why| return T_name(T) ++ "." ++ field.name ++ ": " ++ why;
+            }
+        },
+        else => return "a value of this type needs a row kind of its own",
+    }
+    return null;
+}
+
+fn T_name(comptime T: type) [:0]const u8 {
+    const full = @typeName(T);
+    const at = std.mem.lastIndexOfScalar(u8, full, '.') orelse return full;
+    return full[at + 1 .. :0];
+}
+
+fn handleOf(comptime T: type) ?Handle {
+    for (handles) |handle| if (handle.type == T) return handle;
+    return null;
+}
+
+/// `size` in front, and padding: filled in here, and never seen in Lua.
+fn isHidden(comptime name: []const u8, comptime index: usize) bool {
+    return (index == 0 and std.mem.eql(u8, name, "size")) or std.mem.startsWith(u8, name, "reserved");
+}
+
+fn fieldRule(comptime T: type, comptime name: []const u8) FieldRule {
+    for (field_rules) |said| if (said.type == T and std.mem.eql(u8, said.field, name)) return said;
+    return .{ .type = T, .field = name };
+}
+
+comptime {
+    // A rule for a field that is not there would be a rule for nothing.
+    for (field_rules) |said| if (!@hasField(said.type, said.field))
+        @compileError(T_name(said.type) ++ " has no field '" ++ said.field ++ "'");
+}
+
+// -- Building what the bridge reads -------------------------------------------------------------
+
+pub fn build(comptime from: []const Row) [from.len]c.ScriptCall {
+    @setEvalBranchQuota(2_000_000);
+    var built: [from.len]c.ScriptCall = undefined;
+    for (from, &built) |row, *call| {
+        if (misfit(row)) |why| @compileError("calls.zig: '" ++ row.entry ++ "': " ++ why);
+        const Params = Layout(row);
+        call.* = .{
+            .name = c.FOUNDRY_SCRIPT_NAME_PREFIX ++ row.entry,
+            .when = row.when,
+            .param_count = row.params.len,
+            .params = &Params.params,
+            .thunk = &Params.thunk,
+        };
+    }
+    return built;
+}
+
+/// Where each parameter lies in the call's storage, and the thunk that reads them from there.
+fn Layout(comptime row: Row) type {
+    const F = EntryFn(row.entry).?;
+    const Args = std.meta.ArgsTuple(F);
+    return struct {
+        const params = blk: {
+            var out: [row.params.len]c.ScriptParam = undefined;
+            var end: usize = 0;
+            for (@typeInfo(F).@"fn".params, row.params, &out) |param, said, *slot| {
+                const Value = Held(param.type.?);
+                const offset = std.mem.alignForward(usize, end, @alignOf(Value));
+                end = offset + @sizeOf(Value);
+                slot.* = .{
+                    .role = switch (said) {
+                        .self => c.SCRIPT_ROLE_SELF,
+                        .in => c.SCRIPT_ROLE_IN,
+                        .out => c.SCRIPT_ROLE_OUT,
+                    },
+                    .type = switch (said) {
+                        .self => std.mem.zeroes(c.ScriptType),
+                        .in, .out => |rule| typeOf(Value, rule),
+                    },
+                    .offset = offset,
+                };
+            }
+            if (end > c.FOUNDRY_SCRIPT_CALL_STORAGE) @compileError("calls.zig: '" ++ row.entry ++ "' needs more storage than a call has");
+            break :blk out;
+        };
+
+        fn thunk(api: [*c]const Api, storage: [*c]u8) callconv(.c) c.FoundryResult {
+            const entry = @field(api.*, row.entry) orelse return c.FOUNDRY_ERR_UNAVAILABLE;
+            var args: Args = undefined;
+            inline for (@typeInfo(F).@"fn".params, params, 0..) |param, slot, i| {
+                const at: *Held(param.type.?) = @ptrCast(@alignCast(storage + slot.offset));
+                args[i] = if (@typeInfo(param.type.?) == .pointer) at else at.*;
+            }
+            return @call(.auto, entry, args);
+        }
+    };
+}
+
+/// What storage holds for a parameter: the value, or what a pointer points at.
+fn Held(comptime P: type) type {
+    return if (@typeInfo(P) == .pointer) @typeInfo(P).pointer.child else P;
+}
+
+fn typeOf(comptime T: type, comptime rule: Rule) c.ScriptType {
+    var out = std.mem.zeroes(c.ScriptType);
+    out.width = @sizeOf(T);
+    switch (@typeInfo(T)) {
+        .int => |int| {
+            out.is_signed = @intFromBool(int.signedness == .signed);
+            switch (rule) {
+                .auto, .number => {
+                    out.kind = c.SCRIPT_KIND_INTEGER;
+                    out.what = "an integer";
+                },
+                .flag => {
+                    out.kind = c.SCRIPT_KIND_FLAG;
+                    out.what = "a boolean";
+                },
+                .one_of => |names| {
+                    out.kind = c.SCRIPT_KIND_NAME;
+                    out.what = "a name";
+                    out.names = names;
+                },
+                .bits => |names| {
+                    out.kind = c.SCRIPT_KIND_NAME_BITS;
+                    out.names = names;
+                },
+                .set => unreachable,
+            }
+        },
+        .float => {
+            out.kind = c.SCRIPT_KIND_FLOAT;
+            out.what = "a number";
+        },
+        .@"struct" => if (T == c.FoundryStr) {
+            out.kind = c.SCRIPT_KIND_TEXT;
+            out.what = "a string";
+        } else if (T == c.FoundryContentId) {
+            out.kind = c.SCRIPT_KIND_ID;
+            out.what = "a content id";
+        } else if (T == c.FoundrySchemaId) {
+            out.kind = c.SCRIPT_KIND_SCHEMA;
+            out.what = "a schema id";
+        } else if (handleOf(T)) |handle| {
+            out.kind = c.SCRIPT_KIND_HANDLE;
+            out.tag = handle.tag;
+            out.scoped = @intFromBool(handle.scoped);
+            out.what = handle.what;
+        } else {
+            out.kind = c.SCRIPT_KIND_STRUCT;
+            out.what = "a table";
+            out.fields = structOf(T);
+        },
+        else => unreachable,
+    }
+    return out;
+}
+
+fn structOf(comptime T: type) *const c.ScriptStruct {
+    return &struct {
+        const all = @typeInfo(T).@"struct".fields;
+        const shown = blk: {
+            var count = 0;
+            for (all, 0..) |field, i| count += @intFromBool(!isHidden(field.name, i));
+            break :blk count;
+        };
+        const list = blk: {
+            var out: [shown]c.ScriptField = undefined;
+            var at = 0;
+            for (all, 0..) |field, i| {
+                if (isHidden(field.name, i)) continue;
+                const said = fieldRule(T, field.name);
+                var described = std.mem.zeroes(c.ScriptField);
+                described.name = field.name;
+                described.offset = @offsetOf(T, field.name);
+                if (said.rule == .set) {
+                    described.type.kind = c.SCRIPT_KIND_NAME_SET;
+                    described.type.width = @sizeOf(field.type);
+                    described.type.names = said.rule.set;
+                } else if (@typeInfo(field.type) == .array) {
+                    const array = @typeInfo(field.type).array;
+                    described.count = array.len;
+                    described.stride = @sizeOf(array.child);
+                    described.type = typeOf(array.child, said.rule);
+                    described.keys = said.keys orelse null;
+                } else described.type = typeOf(field.type, said.rule);
+                out[at] = described;
+                at += 1;
+            }
+            break :blk out;
+        };
+        const value: c.ScriptStruct = .{
+            .name = T_name(T),
+            .size = @sizeOf(T),
+            .sized = @intFromBool(std.mem.eql(u8, all[0].name, "size")),
+            .field_count = shown,
+            .fields = &list,
+        };
+    }.value;
+}
+
+/// The header's names that begin with `prefix`, in lower case without it, with their values. With
+/// `masks` each value is one bit, and what is kept is which.
+pub fn namesOf(comptime prefix: []const u8, comptime except: []const []const u8, comptime masks: bool) *const c.ScriptNames {
+    return &struct {
+        const items = blk: {
+            @setEvalBranchQuota(4_000_000);
+            const decls = @typeInfo(c).@"struct".decls;
+            var out: [decls.len]c.ScriptName = undefined;
+            var count = 0;
+            next: for (decls) |decl| {
+                if (!std.mem.startsWith(u8, decl.name, prefix)) continue;
+                for (except) |other| if (std.mem.startsWith(u8, decl.name, other)) continue :next;
+                var lower: [decl.name.len - prefix.len:0]u8 = undefined;
+                for (decl.name[prefix.len..], 0..) |byte, i| lower[i] = std.ascii.toLower(byte);
+                const text = lower;
+                const number: u64 = @field(c, decl.name);
+                out[count] = .{ .text = &text, .value = if (masks) @ctz(number) else number };
+                count += 1;
+            }
+            if (count == 0) @compileError("foundry.h names nothing " ++ prefix ++ "*");
+            const kept = out[0..count].*;
+            break :blk kept;
+        };
+        const value: c.ScriptNames = .{ .items = &items, .count = items.len };
+    }.value;
+}

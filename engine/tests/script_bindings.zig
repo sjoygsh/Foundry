@@ -781,7 +781,8 @@ test "missing and escaping source keep old code until a confined revision recove
 }
 
 // M47 Step 5's saves of a script's components and state run in this binary, which is the one
-// that may import `script` (`saves.md` §6).
+// that may import `script` (`saves.md` §6). So do M49's described calls (`lua-3d.md` §3).
 test {
     _ = @import("script_saves.zig");
+    _ = @import("script_described.zig");
 }

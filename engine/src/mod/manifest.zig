@@ -44,7 +44,7 @@ pub const Error = error{
     /// Checked here rather than by whoever opens the library, because a manifest naming a
     /// path is a manifest to refuse, not a load to attempt carefully.
     InvalidNativeName,
-    /// The authored binding contracts are 1 (M8) and 2 (M47). A different number is not
+    /// The authored binding contracts are 1 (M8), 2 (M47) and 3 (M49). A different number is not
     /// guessed at.
     UnsupportedScriptBinding,
     /// Binding 1 depends on the additive source-copy API and therefore declares ABI v2.
@@ -52,6 +52,9 @@ pub const Error = error{
     /// Binding 2 writes components and saves state through the saves table, and therefore
     /// declares ABI v9 (`saves.md` §6).
     ScriptRequiresAbiV9,
+    /// Binding 3 calls what the v10 table published, and therefore declares ABI v10
+    /// (`lua-3d.md` §3).
+    ScriptRequiresAbiV10,
 } || Allocator.Error;
 
 pub const Range = struct {
@@ -166,7 +169,11 @@ pub fn read(arena: Allocator, reader: *const data.fpk.Reader) Error!Manifest {
     out.script = try readScript(schema.*, fields);
     try readWants(arena, schema.*, fields, &out);
     if (out.script) |script| {
-        const needed: struct { u32, Error } = if (script.binding == 2) .{ 9, error.ScriptRequiresAbiV9 } else .{ 2, error.ScriptRequiresAbiV2 };
+        const needed: struct { u32, Error } = switch (script.binding) {
+            1 => .{ 2, error.ScriptRequiresAbiV2 },
+            2 => .{ 9, error.ScriptRequiresAbiV9 },
+            else => .{ 10, error.ScriptRequiresAbiV10 },
+        };
         const range = out.abi orelse return needed[1];
         if (!range.accepts(needed[0])) return needed[1];
     }
@@ -267,7 +274,7 @@ fn readScript(schema: data.Schema, fields: data.fpk.Fields) Error!?Script {
     const nested = (fields.nestedAt(i) catch return error.ManifestMalformed) orelse return null;
     const entry = (nested.idAt(0) catch return error.ManifestMalformed) orelse return error.ManifestMalformed;
     const binding = (try u32At(nested, 1)) orelse return error.ManifestMalformed;
-    if (binding != 1 and binding != 2) return error.UnsupportedScriptBinding;
+    if (binding < 1 or binding > 3) return error.UnsupportedScriptBinding;
     return .{ .entry = entry, .binding = binding };
 }
 
@@ -433,7 +440,7 @@ test "wants is read by name, and a name this build lacks is kept apart rather th
     try testing.expectEqualStrings("teleport", parsed.wants_unknown[0]);
 }
 
-test "script metadata is complete, binding 1 or 2, and declares the ABI its binding needs" {
+test "script metadata is complete, binding 1, 2 or 3, and declares the ABI its binding needs" {
     const good = try compileManifestForTest(schemas.manifest, "scripts:mod",
         \\foundry:mod scripts:mod { name "Scripts" version 1 license "MIT" abi { min 2 max 2 } script { entry scripts:main binding 1 } }
     );
@@ -447,7 +454,7 @@ test "script metadata is complete, binding 1 or 2, and declares the ABI its bind
     try testing.expectEqual(@as(u32, 1), parsed.script.?.binding);
 
     const wrong_binding = try compileManifestForTest(schemas.manifest, "binding:mod",
-        \\foundry:mod binding:mod { name "Binding" version 1 license "MIT" abi { min 2 } script { entry binding:main binding 3 } }
+        \\foundry:mod binding:mod { name "Binding" version 1 license "MIT" abi { min 2 } script { entry binding:main binding 4 } }
     );
     defer testing.allocator.free(wrong_binding);
     var binding_reader = try data.fpk.Reader.open(testing.allocator, wrong_binding, .default);
@@ -486,4 +493,25 @@ test "script metadata is complete, binding 1 or 2, and declares the ABI its bind
     var old_arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer old_arena.deinit();
     try testing.expectError(error.ScriptRequiresAbiV9, read(old_arena.allocator(), &old_reader));
+
+    // Binding 3 needs the v10 table, and v9 alone is not enough.
+    const described = try compileManifestForTest(schemas.manifest, "described:mod",
+        \\foundry:mod described:mod { name "Described" version 1 license "MIT" abi { min 10 max 10 } script { entry described:main binding 3 } }
+    );
+    defer testing.allocator.free(described);
+    var described_reader = try data.fpk.Reader.open(testing.allocator, described, .default);
+    defer described_reader.deinit();
+    var described_arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer described_arena.deinit();
+    try testing.expectEqual(@as(u32, 3), (try read(described_arena.allocator(), &described_reader)).script.?.binding);
+
+    const short = try compileManifestForTest(schemas.manifest, "short:mod",
+        \\foundry:mod short:mod { name "Short" version 1 license "MIT" abi { min 2 max 9 } script { entry short:main binding 3 } }
+    );
+    defer testing.allocator.free(short);
+    var short_reader = try data.fpk.Reader.open(testing.allocator, short, .default);
+    defer short_reader.deinit();
+    var short_arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer short_arena.deinit();
+    try testing.expectError(error.ScriptRequiresAbiV10, read(short_arena.allocator(), &short_reader));
 }

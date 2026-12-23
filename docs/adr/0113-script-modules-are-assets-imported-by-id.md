@@ -1,6 +1,6 @@
 # ADR-0113: Script modules are assets, imported by content ID into the importer's own VM
 
-**Status:** Proposed
+**Status:** Accepted 2026-12-24, when the owner accepted M49's design (proposed the same day)
 **Date:** 2026-12-24
 
 ## Context

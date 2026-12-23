@@ -4,6 +4,7 @@
 /* Shared between `bridge.c` (the VM) and `binding.c` (the `foundry` module). Lua types
  * appear only under `engine/src/script/` (scripting.md §3). */
 
+#include "described.h"
 #include "foundry_script.h"
 
 #include "lua.h"
@@ -13,6 +14,18 @@
 /* The longest string a binding copies in or out (scripting.md §8). */
 #define FOUNDRY_SCRIPT_MAX_STRING (16u * 1024u)
 #define FOUNDRY_SCRIPT_TEMPLATE_CACHE 8u
+
+/* Every value the bridge hands a script: immutable (except an RNG's state), tagged, and
+ * holding values rather than pointers. No constructor accepts handle bits, so a script can
+ * only hold a handle the engine gave it. `serial` scopes a record or cursor to the
+ * invocation that made it; zero means the value outlives invocations. */
+typedef struct ScriptValue {
+    uint32_t tag;
+    uint32_t kind;
+    uint64_t serial;
+    uint64_t bits;
+    uint64_t extra;
+} ScriptValue;
 
 typedef enum ScriptFailure {
     SCRIPT_FAILURE_NONE = 0,
@@ -87,6 +100,11 @@ struct FoundryScript {
     const FoundryApi_v2 *api;
     /* The same table as v9, for binding 2's calls; NULL under binding 1. */
     const FoundryApi_v9 *api9;
+    /* And as v10, for binding 3's; NULL under the others. */
+    const FoundryApi_v10 *api10;
+    /* What binding 3 adds to the module. */
+    const ScriptCall *calls;
+    uint32_t call_count;
     uint32_t binding;
     FoundryMod self;
     FoundryScriptLedger *ledger;
@@ -144,6 +162,28 @@ FoundryScript *foundry_script_from_state(lua_State *state);
 /* Installs the `foundry` table into the global environment. Runs inside the bootstrap's
  * protected call. */
 void foundry_script_open_binding(lua_State *state);
+
+/* `described.c`: adds each call to the table on top of the stack, under its name. */
+void foundry_script_install_calls(lua_State *state, const ScriptCall *calls, uint32_t count);
+
+/* What `described.c` shares with the hand-written wrappers in `binding.c`, so that a budget, a
+ * value and a message are made one way. `enter` and `charge` raise as they do there. */
+FoundryScript *foundry_script_enter(lua_State *state, const char *fn);
+void foundry_script_charge(lua_State *state, FoundryScript *script, const char *fn);
+const char *foundry_script_result_label(FoundryResult result);
+int foundry_script_raise_result(lua_State *state, FoundryScript *script, const char *fn,
+                                FoundryResult result);
+const ScriptValue *foundry_script_test_value(lua_State *state, int index);
+void foundry_script_push_value(lua_State *state, uint32_t tag, uint64_t bits, int scoped);
+void foundry_script_push_u64(lua_State *state, uint64_t value);
+FoundryStr foundry_script_check_text(lua_State *state, FoundryScript *script, int index,
+                                     const char *fn);
+void foundry_script_push_text(lua_State *state, FoundryScript *script, FoundryStr text,
+                              const char *fn);
+/* A content or schema id, as a value or a "namespace:name". Zero for anything else; a malformed
+ * spelling raises. */
+int foundry_script_read_id(lua_State *state, FoundryScript *script, int index, int is_schema,
+                           const char *fn, uint64_t *hash);
 
 /* Whether the value at `index` is a bridge value that may live in a script's persistent
  * state and therefore survive into another VM (scripting.md §11): an id, a schema id, an

@@ -36,7 +36,7 @@ const core_package_source =
 ;
 
 /// Version 1 of the package: `demo:lit` with `lit_at`.
-const package_v1 =
+pub const package_v1 =
     \\foundry:mod demo:mod {
     \\    name "Lamps"
     \\    version 1
@@ -158,7 +158,7 @@ const Position = struct {
 
 /// One run of the game: an engine with the package at one version, its world, storage, host
 /// and script manager, assembled as `app` and a game assemble them.
-const Session = struct {
+pub const Session = struct {
     tmp: std.testing.TmpDir,
     path_buf: [std.Io.Dir.max_path_bytes]u8,
     os: *platform.Os,
@@ -176,6 +176,17 @@ const Session = struct {
     report: scene.PackageReport = undefined,
 
     fn init(self: *Session, package_source: []const u8, script_source: []const u8, binding: u32) !void {
+        return self.initWith(package_source, script_source, binding, .{});
+    }
+
+    /// What a host may hand its mods besides a world.
+    pub const Extras = struct {
+        policy: ?abi.PolicySource = null,
+        input: ?*const app.InputSources = null,
+        info: ?app.HostInfo = null,
+    };
+
+    pub fn initWith(self: *Session, package_source: []const u8, script_source: []const u8, binding: u32, extras: Extras) !void {
         self.tmp = testing.tmpDir(.{});
         const content_dir = self.path_buf[0..try self.tmp.dir.realPath(testing.io, &self.path_buf)];
         self.os = try platform.Os.init(gpa, .{ .app_name = "foundry-script-saves", .env = &.{} });
@@ -226,6 +237,9 @@ const Session = struct {
             .world = &self.world,
             .storages = &self.storages,
             .script_source_loader = &self.script_loader,
+            .policy = extras.policy,
+            .input = extras.input,
+            .info = extras.info,
         };
         self.host.bind();
         self.self = try self.host.issueMod(core.ContentId.fromString("demo:mod"), "demo:mod");
@@ -243,7 +257,7 @@ const Session = struct {
         self.manager.activateAll();
     }
 
-    fn deinit(self: *Session) void {
+    pub fn deinit(self: *Session) void {
         self.manager.deinit();
         self.host.unbind();
         self.report_arena.deinit();
@@ -255,7 +269,7 @@ const Session = struct {
         self.tmp.cleanup();
     }
 
-    fn tick(self: *Session, from: u64, to: u64) void {
+    pub fn tick(self: *Session, from: u64, to: u64) void {
         var t = from;
         while (t <= to) : (t += 1) self.world.update(.{ .tick = t, .delta = .fromNanos(16_666_667) });
     }

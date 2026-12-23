@@ -1,0 +1,133 @@
+#ifndef FOUNDRY_SCRIPT_DESCRIBED_H
+#define FOUNDRY_SCRIPT_DESCRIBED_H
+
+/*
+ * One bound call, as data (ADR-0110). `calls.zig` writes these and checks each against
+ * `foundry.h` while it compiles; `described.c` reads a script's arguments by them and pushes the
+ * answers. Private to `engine/src/script/`.
+ *
+ * A call's arguments are laid out in one zeroed block of storage. An in value is written there
+ * from Lua. An out value is written there by the engine. The thunk passes the first kind by value
+ * or by pointer, whichever the entry takes, and touches no Lua.
+ */
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "foundry.h"
+
+/* What a bridge value is. A handle's tag is what stops one kind being passed for another. */
+typedef enum ScriptTag {
+    TAG_ID = 1,
+    TAG_SCHEMA,
+    TAG_RECORD,
+    TAG_CURSOR,
+    TAG_ENTITY,
+    TAG_COMPONENT_TYPE,
+    TAG_PACKAGE,
+    TAG_U64,
+    TAG_RNG,
+} ScriptTag;
+
+typedef enum ScriptKind {
+    /* `width` bytes, signed or not. */
+    SCRIPT_KIND_INTEGER = 0,
+    /* `width` bytes: 4 or 8. Finite, both ways. */
+    SCRIPT_KIND_FLOAT,
+    /* A FoundryBool. */
+    SCRIPT_KIND_FLAG,
+    /* A FoundryStr. */
+    SCRIPT_KIND_TEXT,
+    /* A FoundryContentId, given as an id or as "namespace:name". */
+    SCRIPT_KIND_ID,
+    /* A FoundrySchemaId, likewise. */
+    SCRIPT_KIND_SCHEMA,
+    /* Any other single-word handle. */
+    SCRIPT_KIND_HANDLE,
+    /* An integer that is one of `names`. */
+    SCRIPT_KIND_NAME,
+    /* An integer whose bits are `names`' values: a table of the names that are set. Out only. */
+    SCRIPT_KIND_NAME_BITS,
+    /* An array of 64-bit words, the same. `width` is the array's size in bytes. Out only. */
+    SCRIPT_KIND_NAME_SET,
+    /* A struct, as a table. */
+    SCRIPT_KIND_STRUCT,
+} ScriptKind;
+
+typedef struct ScriptName {
+    const char *text;
+    uint64_t value;
+} ScriptName;
+
+typedef struct ScriptNames {
+    const ScriptName *items;
+    uint32_t count;
+} ScriptNames;
+
+typedef struct ScriptStruct ScriptStruct;
+
+typedef struct ScriptType {
+    ScriptKind kind;
+    uint32_t width;
+    uint8_t is_signed;
+    /* A handle's ScriptTag, and whether it dies with the invocation. */
+    uint8_t tag;
+    uint8_t scoped;
+    /* What a refusal calls it: "a content id", "a number". */
+    const char *what;
+    const ScriptNames *names;
+    const ScriptStruct *fields;
+} ScriptType;
+
+typedef struct ScriptField {
+    const char *name;
+    ScriptType type;
+    uint32_t offset;
+    /* Zero for one value; otherwise a fixed array of this many, `stride` bytes apart. */
+    uint32_t count;
+    uint32_t stride;
+    /* Names the array is indexed by, in place of 1 to `count`. */
+    const ScriptNames *keys;
+} ScriptField;
+
+struct ScriptStruct {
+    const char *name;
+    uint32_t size;
+    /* It begins with its own `size`, which is filled in. Its other fields default to zero, as they
+     * do in C. A struct without one is a value, and every field must be given. */
+    uint8_t sized;
+    uint32_t field_count;
+    const ScriptField *fields;
+};
+
+typedef enum ScriptRole {
+    /* The package's own identity. Never from Lua. */
+    SCRIPT_ROLE_SELF = 0,
+    SCRIPT_ROLE_IN,
+    SCRIPT_ROLE_OUT,
+} ScriptRole;
+
+typedef struct ScriptParam {
+    ScriptRole role;
+    ScriptType type;
+    uint32_t offset;
+} ScriptParam;
+
+/* Makes the call from its storage. An entry the table leaves NULL is FOUNDRY_ERR_UNAVAILABLE. */
+typedef FoundryResult (*ScriptThunk)(const FoundryApi_v10 *api, uint8_t *storage);
+
+typedef struct ScriptCall {
+    /* "foundry.host_info": what a message calls it, and after the dot what Lua does. */
+    const char *name;
+    /* One bit for each FoundryScriptPhase it may be made in. */
+    uint32_t when;
+    uint32_t param_count;
+    const ScriptParam *params;
+    ScriptThunk thunk;
+} ScriptCall;
+
+#define FOUNDRY_SCRIPT_NAME_PREFIX "foundry."
+/* The largest block of storage a call may need; `calls.zig` checks each. */
+#define FOUNDRY_SCRIPT_CALL_STORAGE 1024u
+
+#endif

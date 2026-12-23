@@ -23,34 +23,10 @@
 #define MAX_TEMPLATE_BYTES (64u * 1024u)
 
 enum {
-    TAG_ID = 1,
-    TAG_SCHEMA,
-    TAG_RECORD,
-    TAG_CURSOR,
-    TAG_ENTITY,
-    TAG_COMPONENT_TYPE,
-    TAG_PACKAGE,
-    TAG_U64,
-    TAG_RNG,
-};
-
-enum {
     CURSOR_CONTENT = 1,
     CURSOR_CONTENT_OF_SCHEMA,
     CURSOR_ENTITY,
 };
-
-/* Every value the bridge hands a script: immutable (except an RNG's state), tagged, and
- * holding values rather than pointers. No constructor accepts handle bits, so a script can
- * only hold a handle the engine gave it. `serial` scopes a record or cursor to the
- * invocation that made it; zero means the value outlives invocations. */
-typedef struct ScriptValue {
-    uint32_t tag;
-    uint32_t kind;
-    uint64_t serial;
-    uint64_t bits;
-    uint64_t extra;
-} ScriptValue;
 
 /* -- Failure --------------------------------------------------------------------------- */
 
@@ -1806,5 +1782,65 @@ void foundry_script_open_binding(lua_State *state) {
     if (foundry_script_from_state(state)->binding >= 2u) {
         luaL_setfuncs(state, binding_v2, 0);
     }
+    if (foundry_script_from_state(state)->binding >= 3u) {
+        FoundryScript *script = foundry_script_from_state(state);
+        foundry_script_install_calls(state, script->calls, script->call_count);
+    }
     lua_setglobal(state, "foundry");
+}
+
+/* -- For `described.c` ------------------------------------------------------------------ */
+
+FoundryScript *foundry_script_enter(lua_State *state, const char *fn) {
+    return enter(state, fn);
+}
+
+void foundry_script_charge(lua_State *state, FoundryScript *script, const char *fn) {
+    charge(state, script, fn);
+}
+
+const char *foundry_script_result_label(FoundryResult result) {
+    return result_label(result);
+}
+
+int foundry_script_raise_result(lua_State *state, FoundryScript *script, const char *fn,
+                                FoundryResult result) {
+    return raise_result(state, script, fn, result);
+}
+
+const ScriptValue *foundry_script_test_value(lua_State *state, int index) {
+    return test_value(state, index);
+}
+
+void foundry_script_push_value(lua_State *state, uint32_t tag, uint64_t bits, int scoped) {
+    (void)push_value(state, tag, bits, scoped);
+}
+
+void foundry_script_push_u64(lua_State *state, uint64_t value) {
+    push_u64(state, value);
+}
+
+FoundryStr foundry_script_check_text(lua_State *state, FoundryScript *script, int index,
+                                     const char *fn) {
+    return check_text(state, script, index, fn);
+}
+
+void foundry_script_push_text(lua_State *state, FoundryScript *script, FoundryStr text,
+                              const char *fn) {
+    push_text(state, script, text, fn);
+}
+
+int foundry_script_read_id(lua_State *state, FoundryScript *script, int index, int is_schema,
+                           const char *fn, uint64_t *hash) {
+    const ScriptValue *value = test_value(state, index);
+    if (value != NULL) {
+        *hash = value->bits;
+        return value->tag == (is_schema ? (uint32_t)TAG_SCHEMA : (uint32_t)TAG_ID);
+    }
+    if (lua_type(state, index) != LUA_TSTRING) {
+        return 0;
+    }
+    *hash = is_schema ? check_schema(state, script, index, fn).hash
+                      : check_id(state, script, index, fn).hash;
+    return 1;
 }

@@ -10,6 +10,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "described.h"
 #include "foundry.h"
 
 typedef struct FoundryScript FoundryScript;
@@ -124,8 +125,12 @@ typedef struct FoundryScriptConfig {
     uint32_t spawn_limit;
     uint32_t log_limit;
     /* The binding version the package asked for: 1, or 2 for M47's components and their
-     * migrations (saves.md §6). Zero means 1. Binding 2 also requires FoundryApi_v9. */
+     * migrations (saves.md §6), or 3 for what `calls` describes (lua-3d.md). Zero means 1.
+     * Binding 2 also requires FoundryApi_v9, and binding 3 FoundryApi_v10. */
     uint32_t binding;
+    /* Binding 3's calls, from `calls.zig`. Borrowed for the VM's life; ignored below 3. */
+    const ScriptCall *calls;
+    uint32_t call_count;
 } FoundryScriptConfig;
 
 /* Step 1's fixture result: the chunk returns one integer. The module contract that replaces

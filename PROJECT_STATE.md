@@ -1,9 +1,16 @@
 # Foundry Project State
 
 **Last updated:** 2026-12-24
-**Current handoff: M49, 3D in Lua, has a proposed design ([`lua-3d.md`](docs/design/lua-3d.md), ADR-0110 to ADR-0113), awaiting the owner's acceptance of §18. Stop before Step 1.** M48, Public API v10, is complete, and everything up to its tag `m48` was pushed on 2026-12-24. The PC holds no Foundry checkout, and nothing waits for hardware.
+**Current handoff: Step 1 of M49, 3D in Lua, is complete ([`lua-3d.md`](docs/design/lua-3d.md), ADR-0110 to ADR-0113, accepted 2026-12-24). Stop before Step 2, the frame side: a script's `frame`, its read-only view of the state, and messages.** Everything up to tag `m48` is pushed; M49's design and Step 1 are not. The PC holds no Foundry checkout, and nothing waits for hardware.
 
-**M49's design (proposed 2026-12-24):** script binding 3 over v6 to v10, in fifteen steps, with no new table version and bindings 1 and 2 unchanged. Documentation only: no code changed and no bar was run. M125 gains a network grant for each mod if the design is accepted.
+**M49 Step 1, described calls and binding 3's skeleton (2026-12-24):**
+- **A script can ask for `binding 3`,** which needs `FoundryApi_v10`. It adds sixteen calls to binding 2's: the package's own grants, limits and holds, what program it is in, and input as the tick sees it.
+- **Each call is a row in `calls.zig`,** checked against `foundry.h` as it compiles. One C function, `described.c`, reads the arguments and pushes the answers for all of them.
+- **All 445 entries are accounted for,** in the design's own numbers: 47 reached before, 268 for binding 3 (16 have rows, 252 are listed by the step that binds them), 11 superseded, 22 the manager's and 97 not for scripts. An entry in no list, or in two, does not build.
+- **Not there yet:** `setup`, `frame`, `own`, modules, and rows for arrays, bytes, cursors and in-out values, which arrive with the first step whose calls use them.
+- **Bindings 1 and 2 are unchanged.**
+- **Thirteen guards** were broken and all are caught, four by the compiler.
+- **Bar (Mac):** `zig build test` 3,745/3,755 (ten skips), null 3,727/3,737, and `-Drhi=metal` 3,760/3,781 (21 skips). These also pass: `zig fmt`, all four `check` variants, the four samples' thirty-frame runs, `fdt-check`, and `abi-v10-test` on Metal.
 
 **M48 Step 15, the close (2026-12-23):**
 - **`FoundryApi_v10` is frozen,** v9 plus 152 calls, pinned beside v1 to v9.

@@ -7,7 +7,7 @@ Rests on [ADR-0028](../adr/0028-scripting-lua.md) (runtime),
 [ADR-0029](../adr/0029-script-host-and-reload.md) (boundary and lifetime), and
 [public-abi.md](public-abi.md) (the existing contract). Proposed symbols and defaults below
 are specifications for implementation, not claims about what the current header supports.
-M49's design, [`lua-3d.md`](lua-3d.md) (proposed 2026-12-24), adds binding 3.
+M49's design, [`lua-3d.md`](lua-3d.md) (accepted 2026-12-24), adds binding 3.
 
 ## 1. What M8 owes
 

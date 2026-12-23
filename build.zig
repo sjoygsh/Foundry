@@ -530,7 +530,7 @@ pub fn build(b: *std.Build) void {
                 .flags = &.{ "-std=c99", "-fno-fast-math" },
             });
         }
-        inline for (.{ "bridge.c", "binding.c" }) |name| {
+        inline for (.{ "bridge.c", "binding.c", "described.c" }) |name| {
             mod.addCSourceFile(.{
                 .file = b.path("engine/src/script/" ++ name),
                 .flags = &.{ "-std=c99", "-pedantic", "-Wall", "-Wextra", "-Werror", "-fno-fast-math" },
@@ -1804,7 +1804,7 @@ pub fn build(b: *std.Build) void {
             .target = target,
             .optimize = optimize,
         });
-        for ([_][]const u8{ "core", "asset", "data", "platform", "rhi", "scene", "app", "mod", "abi" }) |name| {
+        for ([_][]const u8{ "core", "asset", "data", "platform", "rhi", "scene", "app", "mod", "abi", "input" }) |name| {
             script_integration.addImport(name, modules.get(name).?);
         }
         script_integration.addImport("script", mod);

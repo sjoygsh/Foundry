@@ -928,8 +928,9 @@ FoundryScriptStatus foundry_script_create(FoundryScript **out,
                                           const FoundryScriptConfig *config) {
     const FoundryApi_v2 *api = NULL;
     const FoundryApi_v9 *api9 = NULL;
+    const FoundryApi_v10 *api10 = NULL;
     uint32_t binding = config == NULL || config->binding == 0 ? 1u : config->binding;
-    if (out == NULL || config == NULL || config->heap_limit == 0 || binding > 2u ||
+    if (out == NULL || config == NULL || config->heap_limit == 0 || binding > 3u ||
         config->instruction_limit == 0 || config->hook_period == 0 ||
         config->hook_period > config->instruction_limit ||
         config->hook_period > (uint32_t)INT_MAX || config->allocator == NULL ||
@@ -954,6 +955,13 @@ FoundryScriptStatus foundry_script_create(FoundryScript **out,
             api9 = (const FoundryApi_v9 *)config->get_api(FOUNDRY_API_VERSION_9);
             if (api9 == NULL || api9->version != FOUNDRY_API_VERSION_9 ||
                 api9->size < (uint32_t)sizeof(FoundryApi_v9)) {
+                return FOUNDRY_SCRIPT_UNSUPPORTED;
+            }
+        }
+        if (binding >= 3u) {
+            api10 = (const FoundryApi_v10 *)config->get_api(FOUNDRY_API_VERSION_10);
+            if (api10 == NULL || api10->version != FOUNDRY_API_VERSION_10 ||
+                api10->size < (uint32_t)sizeof(FoundryApi_v10)) {
                 return FOUNDRY_SCRIPT_UNSUPPORTED;
             }
         }
@@ -986,6 +994,9 @@ FoundryScriptStatus foundry_script_create(FoundryScript **out,
     script->inject_compile_failure = config->inject_compile_failure;
     script->api = api;
     script->api9 = api9;
+    script->api10 = api10;
+    script->calls = config->calls;
+    script->call_count = config->calls == NULL ? 0u : config->call_count;
     script->binding = binding;
     script->self = config->self;
     script->ledger = config->ledger;
@@ -1095,7 +1106,7 @@ static int validate_module(lua_State *state, FoundryScript *script, int index) {
         if (!recognised_field(script, name, length)) {
             diagnostic_contract(script,
                                 script->binding >= 2u
-                                    ? "contract: the module has no field '%.*s'; binding 2 recognises "
+                                    ? "contract: the module has no field '%.*s'; this binding recognises "
                                       "state_version, init, update, migrate and migrations"
                                     : "contract: the module has no field '%.*s'; §11 recognises "
                                       "state_version, init, update and migrate",
