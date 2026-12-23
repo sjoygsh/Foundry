@@ -209,6 +209,7 @@ const Fake = struct {
 const Bound = struct {
     runtime: script.Runtime = .{},
     ledger: script.Ledger = std.mem.zeroes(script.Ledger),
+    made: script.Made = std.mem.zeroes(script.Made),
 
     fn init(self: *Bound, config: script.Config) !void {
         Fake.reset();
@@ -216,6 +217,7 @@ const Bound = struct {
         full.get_api = &Fake.getApi;
         full.self = own_identity;
         full.ledger = &self.ledger;
+        full.made = &self.made;
         full.binding = 3;
         full.calls = test_table;
         try self.runtime.init(testing.allocator, full);
@@ -257,7 +259,7 @@ test "every entry of the table has a row or a reason, in the numbers the design 
     var withheld: usize = 0;
     for (calls.withheld) |group| withheld += group.entries.len;
     try testing.expectEqual(@as(usize, 47), calls.earlier.len);
-    try testing.expectEqual(@as(usize, 268), calls.table.len + coming);
+    try testing.expectEqual(@as(usize, 268), calls.table.len + calls.written.len + coming);
     try testing.expectEqual(@as(usize, 11), calls.superseded.len);
     try testing.expectEqual(@as(usize, 22), calls.trusted.len);
     try testing.expectEqual(@as(usize, 97), withheld);
@@ -286,6 +288,13 @@ test "a row that does not fit its entry says why, and is what refuses to build" 
         .{ .row = .{ .entry = "render3d_camera_set", .params = &.{ .self, .{ .out = .auto } } }, .why = "only reads" },
         .{ .row = .{ .entry = "ui_label", .params = &.{.widget} }, .why = "not a FoundryUiId" },
         .{ .row = .{ .entry = "ui_push_id", .params = &.{.widget} }, .why = "no text follows" },
+        .{ .row = .{ .entry = "world_query_begin", .params = &.{ .{ .items = .{ .limit = 8 } }, .{ .in = .auto }, .{ .begins = .query } } }, .why = "no count follows" },
+        .{ .row = .{ .entry = "render3d_model_lights_create", .params = &.{ .self, .{ .in = .auto }, .{ .list = .{ .limit = 8 } }, .capacity, .{ .out = .auto } } }, .why = "nothing says how many" },
+        .{ .row = .{ .entry = "render3d_light_destroy", .params = &.{.{ .in = .auto }} }, .why = "does not say what it ends" },
+        .{ .row = .{ .entry = "render3d_light_destroy", .ends = .{ .param = 1, .kind = c.SCRIPT_MADE_INSTANCE }, .params = &.{.{ .in = .auto }} }, .why = "as another kind" },
+        .{ .row = .{ .entry = "render3d_light_destroy", .ends = .{ .param = 2, .kind = c.SCRIPT_MADE_LIGHT }, .params = &.{.{ .in = .auto }} }, .why = "Lua does not give" },
+        .{ .row = .{ .entry = "render3d_light_set_ex", .owned = 1, .params = &.{ .{ .in = .auto }, .{ .in = .auto } } }, .why = "not an entity" },
+        .{ .row = .{ .entry = "input_gamepad_slots", .params = &.{.{ .out = .maybe }} }, .why = "may be nil" },
         // A struct field nobody has said the meaning of.
         .{ .row = .{ .entry = "ui_text_ex", .params = &.{ .{ .in = .auto }, .{ .in = .auto } } }, .why = "FoundryUiTextOptions.alignment" },
         // Shapes that have no kind yet: a cursor, bytes, and a handle nobody has named.
@@ -311,11 +320,13 @@ test "a row that does not fit its entry says why, and is what refuses to build" 
 test "binding 3 needs version 10, and 1 and 2 do not see its calls" {
     Fake.reset();
     var ledger = std.mem.zeroes(script.Ledger);
+    var made = std.mem.zeroes(script.Made);
     var old: script.Runtime = .{};
     try testing.expectError(error.UnsupportedApi, old.init(testing.allocator, .{
         .get_api = &Fake.upTo9,
         .self = own_identity,
         .ledger = &ledger,
+        .made = &made,
         .binding = 3,
     }));
     Fake.v10.size -= 8;
@@ -323,17 +334,19 @@ test "binding 3 needs version 10, and 1 and 2 do not see its calls" {
         .get_api = &Fake.getApi,
         .self = own_identity,
         .ledger = &ledger,
+        .made = &made,
         .binding = 3,
     }));
     try testing.expectError(error.InvalidArgument, old.init(testing.allocator, .{
         .get_api = &Fake.getApi,
         .self = own_identity,
         .ledger = &ledger,
+        .made = &made,
         .binding = 4,
     }));
     for ([_]u32{ 1, 2 }) |binding| {
         var runtime: script.Runtime = .{};
-        try runtime.init(testing.allocator, .{ .get_api = &Fake.upTo9, .self = own_identity, .ledger = &ledger, .binding = binding });
+        try runtime.init(testing.allocator, .{ .get_api = &Fake.upTo9, .self = own_identity, .ledger = &ledger, .made = &made, .binding = binding });
         defer runtime.deinit();
         try testing.expectEqual(@as(i64, 1), try runtime.execute("return (foundry.host_info == nil and foundry.world_spawn ~= nil) and 1 or 0"));
     }
@@ -342,12 +355,13 @@ test "binding 3 needs version 10, and 1 and 2 do not see its calls" {
 test "binding 3 publishes exactly its rows, beside what binding 2 has" {
     Fake.reset();
     var ledger = std.mem.zeroes(script.Ledger);
+    var made = std.mem.zeroes(script.Made);
     var names: [2]std.ArrayList(u8) = .{ .empty, .empty };
     defer for (&names) |*list| list.deinit(testing.allocator);
     var counts: [2]i64 = undefined;
     for ([_]u32{ 2, 3 }, &counts) |binding, *count| {
         var runtime: script.Runtime = .{};
-        try runtime.init(testing.allocator, .{ .get_api = &Fake.getApi, .self = own_identity, .ledger = &ledger, .binding = binding });
+        try runtime.init(testing.allocator, .{ .get_api = &Fake.getApi, .self = own_identity, .ledger = &ledger, .made = &made, .binding = binding });
         defer runtime.deinit();
         count.* = try runtime.execute("local n = 0 for _ in pairs(foundry) do n = n + 1 end return n");
         if (binding == 3) for (calls.table) |call| {
@@ -356,9 +370,12 @@ test "binding 3 publishes exactly its rows, beside what binding 2 has" {
             const text = try std.fmt.bufPrint(&source, "return type({s}) == \"function\" and 1 or 0", .{name});
             try testing.expectEqual(@as(i64, 1), try runtime.execute(text));
         };
+        if (binding == 3) inline for (calls.written) |name| {
+            try testing.expectEqual(@as(i64, 1), try runtime.execute("return type(foundry." ++ name ++ ") == \"function\" and 1 or 0"));
+        };
     }
     // And `send`, which reaches no table.
-    try testing.expectEqual(counts[0] + @as(i64, @intCast(calls.table.len)) + 1, counts[1]);
+    try testing.expectEqual(counts[0] + @as(i64, @intCast(calls.table.len + calls.written.len)) + 1, counts[1]);
 }
 
 test "a struct is a table with the header's names, both ways" {

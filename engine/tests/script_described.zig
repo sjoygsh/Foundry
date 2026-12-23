@@ -160,8 +160,9 @@ test "a grant asked for before the package has a tick is a contract error" {
     try s.initWith(saves.package_v1, reading(""), 3, .{ .policy = .{ .of = &policyFor } });
     defer s.deinit();
     var ledger: script.Ledger = std.mem.zeroes(script.Ledger);
+    var made: script.Made = std.mem.zeroes(script.Made);
     var runtime: script.Runtime = .{};
-    try runtime.init(gpa, .{ .get_api = @ptrCast(&Table.getApi), .self = s.self.bits, .ledger = &ledger, .binding = 3 });
+    try runtime.init(gpa, .{ .get_api = @ptrCast(&Table.getApi), .self = s.self.bits, .ledger = &ledger, .made = &made, .binding = 3 });
     defer runtime.deinit();
     try testing.expectError(error.RuntimeFailed, runtime.run("foundry.mod_granted('camera') return 1", .prepare));
     try testing.expectEqual(script.Category.contract, runtime.category());

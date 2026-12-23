@@ -45,6 +45,9 @@ typedef enum FoundryScriptPhase {
     FOUNDRY_SCRIPT_PHASE_PREPARE = 0,
     FOUNDRY_SCRIPT_PHASE_UPDATE = 1,
     FOUNDRY_SCRIPT_PHASE_FRAME = 2,
+    /* Once, before the first update of a new state: what an update may do, on the preparation
+     * budget (lua-3d.md §6). */
+    FOUNDRY_SCRIPT_PHASE_SETUP = 3,
 } FoundryScriptPhase;
 
 /* A stable reason a script stopped, so a host can act on a class of failure rather than on
@@ -73,6 +76,19 @@ typedef enum FoundryScriptCategory {
  * not to whichever VM is running the package's code, so a VM can be replaced without the
  * package forgetting what it owns or gaining the power to claim what it does not
  * (scripting.md §11). Zero-initialise before first use. */
+/* What a script made that must not outlive it, oldest first (ADR-0112). Like the ledger below it
+ * belongs to the slot, since a VM that failed cannot clean up after itself. */
+#define FOUNDRY_SCRIPT_MAX_MADE 1024u
+typedef struct FoundryScriptThing {
+    uint32_t kind;
+    uint32_t extra;
+    uint64_t bits;
+} FoundryScriptThing;
+typedef struct FoundryScriptMade {
+    uint32_t count;
+    FoundryScriptThing things[FOUNDRY_SCRIPT_MAX_MADE];
+} FoundryScriptMade;
+
 typedef struct FoundryScriptLedger {
     uint32_t count;
     uint32_t reserved;
@@ -125,6 +141,8 @@ typedef struct FoundryScriptConfig {
     FoundryGetApi get_api;
     FoundryMod self;
     FoundryScriptLedger *ledger;
+    /* Binding 3's second ledger, required with it. */
+    FoundryScriptMade *made;
     /* Per-invocation budgets (scripting.md §8). Zero takes the default. */
     uint32_t abi_call_limit;
     uint32_t spawn_limit;
@@ -206,6 +224,10 @@ FoundryScriptStatus foundry_script_load_module(FoundryScript *script,
                                                const char *chunk_name);
 FoundryScriptStatus foundry_script_init_state(FoundryScript *script);
 FoundryScriptStatus foundry_script_update(FoundryScript *script, const FoundryStep *step);
+/* Binding 3's `setup(state, own)`: makes what shows the state. A module without one has nothing to
+ * call, and calling it is an invalid argument. */
+FoundryScriptStatus foundry_script_setup(FoundryScript *script);
+int foundry_script_has_setup(const FoundryScript *script);
 /* Binding 3's `frame(state, frame, own, view)`, on the module's frame side (lua-3d.md §5). A module
  * without one has nothing to call, and calling it is an invalid argument. */
 FoundryScriptStatus foundry_script_frame(FoundryScript *script, const FoundryFrame *frame);

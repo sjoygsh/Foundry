@@ -1,7 +1,15 @@
 # Foundry Project State
 
 **Last updated:** 2026-12-24
-**Current handoff: Step 2 of M49, 3D in Lua, is complete ([`lua-3d.md`](docs/design/lua-3d.md), ADR-0110 to ADR-0113, accepted 2026-12-24). The owner asked on 2026-12-24 for Steps 2 to 13 in a row, stopping before Step 14, the PC. Next is Step 3: `setup`, the ledger of what a script makes, and cleaning up.** Everything up to tag `m48` is pushed; M49 is not. The PC holds no Foundry checkout, and nothing waits for hardware.
+**Current handoff: Step 3 of M49, 3D in Lua, is complete ([`lua-3d.md`](docs/design/lua-3d.md), ADR-0110 to ADR-0113, accepted 2026-12-24). The owner asked on 2026-12-24 for Steps 2 to 13 in a row, stopping before Step 14, the PC. Next is Step 4: a package of several files, by `foundry.import`.** Everything up to tag `m48` is pushed; M49 is not. The PC holds no Foundry checkout, and nothing waits for hardware.
+
+**M49 Step 3, `setup`, the ledger and cleaning up (2026-12-24):**
+- **A script can place instances and lights,** move them, spawn scenes, and read and set the hierarchy. 224 calls are left to bind.
+- **What it makes is in the slot's second ledger,** and goes when the script stops, reloads or is given a loaded state. `setup(state, own)` then builds it again. Nothing of it is saved.
+- **The exit holds,** in a host that lends every subsystem: a script that faults holding the camera leaves every count at zero, and one that is edited, or saved and loaded, has exactly what its state says.
+- **`script-engine-test` is new** and in `zig build test`. It is where scripts meet the real engine from here on.
+- **Twenty-five guards** were broken and all are caught.
+- **Bar (Mac):** `zig build test` 3,781/3,791 (10 skips), null 3,763/3,773 (10), and `-Drhi=metal` 3,796/3,817 (21). These also pass: `zig fmt`, all four `check` variants, the four samples' thirty-frame runs, `fdt-check`, and `abi-v10-test` on Metal.
 
 **M49 Step 2, the frame side (2026-12-24):**
 - **A script may have a `frame`,** called once a rendered frame, which can draw a panel and cannot change the game. The file is evaluated twice, so the two sides share no local and no global.

@@ -1,0 +1,6 @@
+//! Scripts against a host that lends the table every subsystem it can: `whole_host.zig`'s
+//! (`docs/design/lua-3d.md` §13). A binary of its own, since a host that runs no script links none.
+
+test {
+    _ = @import("script_things.zig");
+}

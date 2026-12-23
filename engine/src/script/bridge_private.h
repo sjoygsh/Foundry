@@ -109,6 +109,7 @@ struct FoundryScript {
     uint32_t binding;
     FoundryMod self;
     FoundryScriptLedger *ledger;
+    FoundryScriptMade *made;
     FoundryScriptPhase phase;
     /* Bumped by every invocation. A record or cursor carries the one it was made in and is
      * refused in any other (scripting.md §7). Starts at 1, so zero means "unscoped". */
@@ -141,6 +142,7 @@ struct FoundryScript {
     /* The frame side (lua-3d.md §5): whether the module has a `frame`, the frame it was handed, and
      * what waits in the queue its messages are in. */
     uint8_t has_frame;
+    uint8_t has_setup;
     FoundryFrame frame;
     uint32_t message_count;
     size_t message_bytes;
@@ -198,6 +200,14 @@ void foundry_script_take_messages(lua_State *state, FoundryScript *script);
 /* Adds `send` to the table on top of the stack. */
 void foundry_script_install_send(lua_State *state);
 
+/* Whether the world may be changed here: an update, or the setup before it. */
+int foundry_script_may_change(const FoundryScript *script);
+/* Raises unless this package spawned `entity`. */
+void foundry_script_require_owned(lua_State *state, const FoundryScript *script, const char *fn,
+                                  FoundryEntity entity);
+/* Counts a spawn against this invocation's limit, or raises. */
+void foundry_script_count_spawn(lua_State *state, FoundryScript *script, const char *fn);
+
 /* What `described.c` shares with the hand-written wrappers in `binding.c`, so that a budget, a
  * value and a message are made one way. `enter` and `charge` raise as they do there. */
 FoundryScript *foundry_script_enter(lua_State *state, const char *fn);
@@ -206,7 +216,7 @@ const char *foundry_script_result_label(FoundryResult result);
 int foundry_script_raise_result(lua_State *state, FoundryScript *script, const char *fn,
                                 FoundryResult result);
 const ScriptValue *foundry_script_test_value(lua_State *state, int index);
-void foundry_script_push_value(lua_State *state, uint32_t tag, uint64_t bits, int scoped);
+ScriptValue *foundry_script_push_value(lua_State *state, uint32_t tag, uint64_t bits, int scoped);
 void foundry_script_push_u64(lua_State *state, uint64_t value);
 /* A value of its own that equals `value`: a generator that draws apart from the first. */
 void foundry_script_push_copy(lua_State *state, const ScriptValue *value);

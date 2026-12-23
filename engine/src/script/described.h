@@ -27,7 +27,22 @@ typedef enum ScriptTag {
     TAG_PACKAGE,
     TAG_U64,
     TAG_RNG,
+    TAG_INSTANCE,
+    TAG_LIGHT,
+    TAG_RUNTIME_MESH,
+    TAG_RUNTIME_MATERIAL,
 } ScriptTag;
+
+/* What a script makes and the slot must end for it (ADR-0112), by kind. `made.zig` says how each is
+ * ended, when, and in what order. Entities are not here: they outlive the script, in a ledger of
+ * their own. */
+typedef enum ScriptMadeKind {
+    SCRIPT_MADE_NOTHING = 0,
+    SCRIPT_MADE_INSTANCE,
+    SCRIPT_MADE_LIGHT,
+    /* `bits` is the grant. */
+    SCRIPT_MADE_HOLD,
+} ScriptMadeKind;
 
 typedef enum ScriptKind {
     /* `width` bytes, signed or not. */
@@ -54,6 +69,9 @@ typedef enum ScriptKind {
     SCRIPT_KIND_STRUCT,
     /* A FoundryUiId, given as the widget's name. In only. */
     SCRIPT_KIND_WIDGET,
+    /* A FoundryMat4: sixteen numbers, or in its place a table with `translation`, `rotation` and
+     * `scale`, each its identity when left out. Out as the sixteen. */
+    SCRIPT_KIND_MATRIX,
 } ScriptKind;
 
 typedef struct ScriptName {
@@ -75,6 +93,10 @@ typedef struct ScriptType {
     /* A handle's ScriptTag, and whether it dies with the invocation. */
     uint8_t tag;
     uint8_t scoped;
+    /* A handle or an id that may be nil, for none. */
+    uint8_t maybe;
+    /* A handle's ScriptMadeKind, when the call that answers it makes the thing. */
+    uint8_t made;
     /* What a refusal calls it: "a content id", "a number". */
     const char *what;
     const ScriptNames *names;
@@ -98,6 +120,11 @@ struct ScriptStruct {
     /* It begins with its own `size`, which is filled in. Its other fields default to zero, as they
      * do in C. A struct without one is a value, and every field must be given. */
     uint8_t sized;
+    /* Its value is one of its fields, and is given as that: an id, or a handle. */
+    uint8_t either;
+    /* What it holds before any field is read, where zero would not do, or NULL. A struct with one
+     * may be given in part, as a sized one may. */
+    const void *initial;
     uint32_t field_count;
     const ScriptField *fields;
 };
@@ -109,12 +136,30 @@ typedef enum ScriptRole {
     SCRIPT_ROLE_OUT,
     /* A FoundryUiId taken from the text that follows it, which is the next argument. */
     SCRIPT_ROLE_WIDGET,
+    /* An array the entry reads: a table of up to `limit`. The storage holds its address. */
+    SCRIPT_ROLE_ITEMS,
+    /* How many the ITEMS before it have. Two arrays before it must agree. */
+    SCRIPT_ROLE_COUNT,
+    /* An array the entry fills, of at most `limit`, answered as a table. */
+    SCRIPT_ROLE_LIST,
+    SCRIPT_ROLE_CAPACITY,
+    /* How many of the LIST before it were written. Not an answer of its own. */
+    SCRIPT_ROLE_FOUND,
+    /* A FoundryCursor: nil or absent begins a walk, unless `limit` is nonzero, and the next one is
+     * the last answer. `walk` tells one walk's from another's. */
+    SCRIPT_ROLE_CURSOR,
+    /* Nothing Lua gives: zero, or no pointer. */
+    SCRIPT_ROLE_ZERO,
 } ScriptRole;
 
 typedef struct ScriptParam {
     ScriptRole role;
     ScriptType type;
     uint32_t offset;
+    /* An array's most elements, and the bytes from one to the next. */
+    uint32_t limit;
+    uint32_t stride;
+    uint32_t walk;
 } ScriptParam;
 
 /* Makes the call from its storage. An entry the table leaves NULL is FOUNDRY_ERR_UNAVAILABLE. */
@@ -125,6 +170,15 @@ typedef struct ScriptCall {
     const char *name;
     /* One bit for each FoundryScriptPhase it may be made in. */
     uint32_t when;
+    /* The parameter whose handle, or value, this call puts in the ledger or takes out of it, counted
+     * from 1, and its kind. A handle that is answered says so in its own type. */
+    uint8_t takes;
+    uint8_t ends;
+    uint8_t marks;
+    /* The parameter, from 1, whose entity this package has to have spawned. */
+    uint8_t owned;
+    /* It counts as a spawn. */
+    uint8_t spawns;
     uint32_t param_count;
     const ScriptParam *params;
     ScriptThunk thunk;

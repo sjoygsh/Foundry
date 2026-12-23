@@ -536,3 +536,43 @@ no frames.
 
 **Bar (Mac):** `zig build test` 3,763/3,773 (10 skips), null 3,745/3,755 (10), and `-Drhi=metal` 3,778/3,799 (21).
 These also pass: `zig fmt`, all four `check` variants, the four samples' thirty-frame runs, `fdt-check`, and `abi-v10-test` on Metal.
+
+## Resolution — Step 3: `setup`, the ledger and cleaning up (2026-12-24)
+
+A script that stops leaves the host holding nothing of its, and one that reloads or loads a save is rebuilt by `setup`.
+
+**Where it is.** The reader in `described.c` learnt lists in and out, cursors, matrices, values that may be nil, and which
+parameter a row makes, ends or needs to own. `made.zig` ends each kind of thing. `manager.zig` decides when. 21 calls have
+rows, for instances, lights, the hierarchy, components, queries and scenes; `world_create_entity` is written by hand,
+since its entity goes in the ledger a save keeps. 224 calls are left to bind.
+
+**What the step settled:**
+- **A package's things go in its own next turns.** The host lets some end only in a tick and some only in a frame, so the
+  ledger is emptied in up to two parts. What may end anywhere goes in whichever turn is first. A fault ends what it can at once.
+- **`setup` runs in the first tick after a start, a reload or a load,** before `update`. Until then `frame` is not called, because `own`
+  is still empty. A module with no `setup` has its frames at once. While the game is paused, the old things stay in view.
+- **What the new script makes is never taken for the old one's.** The first version of the clearing did that to a frame
+  that made something between a reload and the next tick. A review found it, and a test holds it.
+- **A thing is in the ledger before Lua sees its handle.** Pushing the handle can run out of memory, and the thing is there either way.
+- **A full ledger answers `nil, "limit"`** before the host is asked. A list is asked for only as many as there is room for.
+- **A hold is a thing like any other,** kept by its grant.
+- **A placement is sixteen numbers or `{ translation, rotation, scale }`,** any of which may be left out. A rotation is brought to
+  length one, and one of no length is refused. Transforms the script gives start from the identity too.
+- **A material is named by its content ID or by a runtime material's handle,** in the same place, and nil puts the model's own back.
+- **A cursor belongs to one walk and one invocation.** One whose world changed under it says so and asks to start again.
+- **Structural changes are for entities the package spawned,** as binding 2 has it. `world_spawn_scene` counts as a spawn, and
+  what it makes is the world's.
+- **A row that ends something must say so,** by the entry's name, or the build fails. So does a kind with nothing to end it.
+- **Where a call may be made is named by the functions an author knows:** "may be called only in setup, update or frame".
+
+**Tests.** `script-engine-test` is new: a script run by the manager in the host that M48 built to lend every subsystem. A
+script with a row of lamps, a light each and the camera faults in a tick, in a frame and in its own `setup`, and afterwards every
+count the host keeps for it is zero and no hold is taken. The entity it spawned stays. It is edited, and saved and loaded, and
+has exactly the lamps its state says. Beside it, a fake table for what each kind refuses, and memory refused at every allocation
+while things are made.
+
+**Twenty-five guards** were broken and all are caught. Two were not at first: the only rotation tested was about one axis, and
+nothing had kept a cursor past its invocation.
+
+**Bar (Mac):** `zig build test` 3,781/3,791 (10 skips), null 3,763/3,773 (10), and `-Drhi=metal` 3,796/3,817 (21).
+These also pass: `zig fmt`, all four `check` variants, the four samples' thirty-frame runs, `fdt-check`, and `abi-v10-test` on Metal.

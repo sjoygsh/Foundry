@@ -74,6 +74,7 @@ pub const Status = enum {
 pub const Phase = enum {
     load,
     init,
+    setup,
     update,
     frame,
     migrate,
@@ -83,6 +84,7 @@ pub const Phase = enum {
         return switch (self) {
             .load => "load",
             .init => "init",
+            .setup => "setup",
             .update => "update",
             .frame => "frame",
             .migrate => "migrate",
@@ -124,6 +126,13 @@ pub const Slot = struct {
     /// What this package owns, and therefore all it may destroy. Stable across VM
     /// replacement, which is why it lives here and not in the VM (§11).
     ledger: root.Ledger = std.mem.zeroes(root.Ledger),
+    /// What it made that must not outlive the script that made it (`lua-3d.md` §6). The host lets
+    /// some things end only in a tick and some only in a frame, so `stale` is which kinds are still
+    /// an earlier script's. The rest go in whichever comes first, before anything new is made.
+    made: root.Made = std.mem.zeroes(root.Made),
+    stale: std.EnumSet(root.EndsIn) = .initEmpty(),
+    /// The state is new, and nothing shows it yet.
+    setup_due: bool = false,
     runtime: root.Runtime = .{},
     has_runtime: bool = false,
 
@@ -442,6 +451,7 @@ pub const Slot = struct {
         self.diagnose(.migrate, 0, .migration, detail);
         self.closeRuntime();
         self.releaseAsset();
+        self.outdate();
         return .failed;
     }
 
@@ -450,6 +460,7 @@ pub const Slot = struct {
         self.diagnose(phase, 0, self.runtime.category(), self.detailFor(err));
         self.closeRuntime();
         self.releaseAsset();
+        self.outdate();
     }
 
     /// Releases the VM, keeping the registration, the identity and the ledger. What the
@@ -469,16 +480,40 @@ pub const Slot = struct {
 
     /// One fixed step, as the world's schedule reaches it.
     fn tick(self: *Slot, step: c.FoundryStep) void {
-        if (self.status != .ready) return;
         self.last_tick = step.tick;
+        self.clear(.tick);
+        if (self.status != .ready) return;
         self.joinFrames();
+        if (self.setup_due) {
+            self.setup_due = false;
+            if (self.runtime.hasSetup()) self.runtime.setup() catch |err| return self.fault(.setup, err);
+        }
         self.runtime.update(step) catch |err| self.fault(.update, err);
+    }
+
+    /// The state is another one now, or there is no script to have one: everything made for the
+    /// last goes, in this package's next turns.
+    fn outdate(self: *Slot) void {
+        self.stale = .initFull();
+        self.setup_due = true;
+    }
+
+    /// Only from this package's own turn in a tick or a frame, which is what `here` says.
+    fn clear(self: *Slot, here: root.EndsIn) void {
+        var now: std.EnumSet(root.EndsIn) = .initMany(&.{ here, .either });
+        now.setIntersection(self.stale);
+        if (now.count() == 0) return;
+        self.stale.setIntersection(now.complement());
+        root.clearMade(&self.made, self.api10 orelse return, .{ .bits = self.descriptor.self }, now);
     }
 
     /// One frame, as the host reaches it between this package's ticks. An error here stops the
     /// package as one in `update` does.
     fn frame(self: *Slot, given: c.FoundryFrame) void {
+        self.clear(.frame);
         if (self.status != .ready or !self.runtime.hasFrame()) return;
+        // `own` is empty until `setup` has filled it, and a frame is written for a full one.
+        if (self.setup_due and self.runtime.hasSetup()) return;
         self.runtime.frame(given) catch |err| self.fault(.frame, err);
     }
 
@@ -494,6 +529,9 @@ pub const Slot = struct {
         // The VM goes; the ledger, the registration and the identity stay. A faulted
         // script's entities are still its own, and still in the world (§12).
         self.closeRuntime();
+        // Everything else it made goes: what can from here at once, and the rest in its next turn.
+        self.outdate();
+        self.clear(if (phase == .frame) .frame else .tick);
     }
 
     /// Asks the host for a turn in its frame, from inside this package's own system, where the
@@ -740,6 +778,7 @@ pub const Manager = struct {
         config.get_api = self.get_api;
         config.self = target.descriptor.self;
         config.ledger = &target.ledger;
+        config.made = &target.made;
         config.binding = target.descriptor.binding;
         target.runtime = .{};
         target.runtime.init(self.gpa, config) catch |err| {
@@ -803,6 +842,7 @@ pub const Manager = struct {
         }
         target.registered = true;
         target.status = .ready;
+        target.outdate();
         target.clearSuppression();
     }
 
@@ -890,6 +930,7 @@ pub const Manager = struct {
     pub fn loadState(self: *Manager, target: *Slot, version: u32, saved: ?[]const u8) Loaded {
         _ = self;
         if (target.status != .ready or !target.has_runtime) return .skipped;
+        target.outdate();
         const bytes = saved orelse {
             target.ledger.count = 0;
             target.runtime.initState() catch |err| {
@@ -1051,6 +1092,7 @@ pub const Manager = struct {
         config.get_api = self.get_api;
         config.self = target.descriptor.self;
         config.ledger = &target.ledger;
+        config.made = &target.made;
         config.binding = target.descriptor.binding;
         var candidate: root.Runtime = .{};
         candidate.init(self.gpa, config) catch |err| {
@@ -1092,6 +1134,7 @@ pub const Manager = struct {
         target.source_bytes = source.len;
         target.reloads += 1;
         target.status = .ready;
+        target.outdate();
         committed = true;
         if (had_runtime) previous.deinit();
         target.clearSuppression();

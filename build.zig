@@ -1770,6 +1770,8 @@ pub fn build(b: *std.Build) void {
     b.step("model-content-test", "Run M24 model animation residency, reload and pairing proofs").dependOn(&b.addRunArtifact(model_content_tests).step);
     // The same model tests already belong to integration-test and its check binary.
 
+    // Given the pipeline's options once they exist, below.
+    var script_engine_module: ?*std.Build.Module = null;
     if (script_mod) |mod| {
         const script_tests = b.addTest(.{ .root_module = mod });
         check_step.dependOn(&script_tests.step);
@@ -1810,6 +1812,19 @@ pub fn build(b: *std.Build) void {
         script_integration.addImport("script", mod);
         const script_integration_tests = b.addTest(.{ .root_module = script_integration });
         check_step.dependOn(&script_integration_tests.step);
+        // The same over a host that lends everything it can (`lua-3d.md` §13). The fixture's own
+        // tests belong to the ordinary suite, so only the scripts' run here.
+        const script_engine = b.createModule(.{ .root_source_file = b.path("engine/tests/script_engine.zig"), .target = target, .optimize = optimize });
+        for ([_][]const u8{ "core", "data", "platform", "physics2d", "physics3d", "particles", "nav", "anim", "ui", "rhi", "asset", "mod", "render2d", "render3d", "scene", "audio", "app", "author", "debug", "abi", "input", "locale", "net" }) |name| {
+            script_engine.addImport(name, modules.get(name).?);
+        }
+        script_engine.addImport("script", mod);
+        const script_engine_tests = b.addTest(.{ .name = "script-engine-test", .root_module = script_engine, .filters = &.{"script_"} });
+        script_engine_module = script_engine;
+        check_step.dependOn(&script_engine_tests.step);
+        const run_script_engine_tests = b.addRunArtifact(script_engine_tests);
+        test_step.dependOn(&run_script_engine_tests.step);
+        b.step("script-engine-test", "Run scripts against a host that lends every subsystem").dependOn(&run_script_engine_tests.step);
         const run_script_integration_tests = b.addRunArtifact(script_integration_tests);
         test_step.dependOn(&run_script_integration_tests.step);
         b.step("script-integration-test", "Run scripting tests against the real ABI and world").dependOn(&run_script_integration_tests.step);
@@ -1944,6 +1959,7 @@ pub fn build(b: *std.Build) void {
         integration_mod.addImport(name, modules.get(name).?);
     }
     integration_mod.addImport("mod_pipeline_options", pipeline_options.createModule());
+    if (script_engine_module) |script_engine| script_engine.addImport("mod_pipeline_options", pipeline_options.createModule());
 
     const integration_tests = b.addTest(.{ .root_module = integration_mod });
     check_step.dependOn(&integration_tests.step);

@@ -108,8 +108,12 @@ static void charge(lua_State *state, FoundryScript *script, const char *fn) {
     (charge((state), (script), (fn)),                                                   \
      (script)->api->entry != NULL ? (script)->api->entry args : FOUNDRY_ERR_UNAVAILABLE)
 
+int foundry_script_may_change(const FoundryScript *script) {
+    return script->phase == FOUNDRY_SCRIPT_PHASE_UPDATE || script->phase == FOUNDRY_SCRIPT_PHASE_SETUP;
+}
+
 static void require_update(lua_State *state, FoundryScript *script, const char *fn) {
-    if (script->phase != FOUNDRY_SCRIPT_PHASE_UPDATE) {
+    if (!foundry_script_may_change(script)) {
         luaL_error(state, "contract: %s: only an update may change the world or write the log", fn);
     }
 }
@@ -1017,6 +1021,32 @@ static void ledger_prune(lua_State *state, FoundryScript *script, const char *fn
     ledger->count = kept;
 }
 
+void foundry_script_count_spawn(lua_State *state, FoundryScript *script, const char *fn) {
+    if (script->spawns >= script->spawn_limit) {
+        raise_budget(state, script, fn, "this update attempted too many spawns");
+    }
+    script->spawns += 1;
+}
+
+/* The ledger entry is reserved before the world is asked, so a successful spawn can never produce
+ * an entity the package does not own. */
+static void reserve_entity(lua_State *state, FoundryScript *script, const char *fn) {
+    foundry_script_count_spawn(state, script, fn);
+    if (script->ledger->count >= FOUNDRY_SCRIPT_MAX_OWNED) {
+        ledger_prune(state, script, fn);
+        if (script->ledger->count >= FOUNDRY_SCRIPT_MAX_OWNED) {
+            raise_budget(state, script, fn, "this script already owns 256 live entities");
+        }
+    }
+}
+
+void foundry_script_require_owned(lua_State *state, const FoundryScript *script, const char *fn,
+                                  FoundryEntity entity) {
+    if (ledger_find(script->ledger, entity) < 0) {
+        luaL_error(state, "contract: %s: this entity was not spawned by this script", fn);
+    }
+}
+
 static int f_world_spawn(lua_State *state) {
     const char *fn = "foundry.world_spawn";
     FoundryScript *script = enter(state, fn);
@@ -1027,18 +1057,7 @@ static int f_world_spawn(lua_State *state) {
 
     require_update(state, script, fn);
     template_id = check_id(state, script, 1, fn);
-    if (script->spawns >= script->spawn_limit) {
-        return raise_budget(state, script, fn, "this update attempted too many spawns");
-    }
-    script->spawns += 1;
-    /* The ledger entry is reserved before the world is asked, so a successful spawn can
-     * never produce an entity the package does not own. */
-    if (script->ledger->count >= FOUNDRY_SCRIPT_MAX_OWNED) {
-        ledger_prune(state, script, fn);
-        if (script->ledger->count >= FOUNDRY_SCRIPT_MAX_OWNED) {
-            return raise_budget(state, script, fn, "this script already owns 256 live entities");
-        }
-    }
+    reserve_entity(state, script, fn);
     pushed = preflight(state, script, template_id, fn);
     if (pushed != 0) {
         return pushed;
@@ -1046,6 +1065,26 @@ static int f_world_spawn(lua_State *state) {
 
     entity.bits = 0;
     result = CALL(state, script, fn, world_spawn, (template_id, &entity));
+    if (result != FOUNDRY_OK) {
+        return absent(state, script, fn, result);
+    }
+    script->ledger->entities[script->ledger->count] = entity;
+    script->ledger->count += 1;
+    push_value(state, TAG_ENTITY, entity.bits, 0);
+    return 1;
+}
+
+/* Binding 3: an entity with nothing on it yet, owned like a spawned one. */
+static int f_world_create_entity(lua_State *state) {
+    const char *fn = "foundry.world_create_entity";
+    FoundryScript *script = enter(state, fn);
+    FoundryEntity entity;
+    FoundryResult result;
+
+    require_update(state, script, fn);
+    reserve_entity(state, script, fn);
+    entity.bits = 0;
+    result = CALL(state, script, fn, world_create_entity, (&entity));
     if (result != FOUNDRY_OK) {
         return absent(state, script, fn, result);
     }
@@ -1702,7 +1741,8 @@ int foundry_script_format_value(lua_State *state, int index) {
         case TAG_RECORD: snprintf(text, sizeof(text), "record"); break;
         case TAG_CURSOR: snprintf(text, sizeof(text), "cursor"); break;
         case TAG_PACKAGE: snprintf(text, sizeof(text), "package"); break;
-        default: snprintf(text, sizeof(text), "rng"); break;
+        case TAG_RNG: snprintf(text, sizeof(text), "rng"); break;
+        default: snprintf(text, sizeof(text), "handle:%016llx", (unsigned long long)value->bits); break;
     }
     lua_pushstring(state, text);
     return 1;
@@ -1761,6 +1801,12 @@ static const luaL_Reg binding_v2[] = {
     {NULL, NULL},
 };
 
+/* What binding 3 adds by hand. `calls.zig` lists the same names, and describes the rest. */
+static const luaL_Reg binding_v3[] = {
+    {"world_create_entity", f_world_create_entity},
+    {NULL, NULL},
+};
+
 void foundry_script_open_binding(lua_State *state) {
     luaL_newmetatable(state, VALUE_METATABLE);
     lua_pushcfunction(state, value_eq);
@@ -1787,6 +1833,7 @@ void foundry_script_open_binding(lua_State *state) {
     if (foundry_script_from_state(state)->binding >= 3u) {
         FoundryScript *script = foundry_script_from_state(state);
         foundry_script_install_calls(state, script->calls, script->call_count);
+        luaL_setfuncs(state, binding_v3, 0);
         foundry_script_install_send(state);
         foundry_script_push_view(state, SCRIPT_VIEW_LIBRARY);
     }
@@ -1816,8 +1863,8 @@ const ScriptValue *foundry_script_test_value(lua_State *state, int index) {
     return test_value(state, index);
 }
 
-void foundry_script_push_value(lua_State *state, uint32_t tag, uint64_t bits, int scoped) {
-    (void)push_value(state, tag, bits, scoped);
+ScriptValue *foundry_script_push_value(lua_State *state, uint32_t tag, uint64_t bits, int scoped) {
+    return push_value(state, tag, bits, scoped);
 }
 
 void foundry_script_push_copy(lua_State *state, const ScriptValue *value) {

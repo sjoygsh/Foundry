@@ -65,6 +65,7 @@ const Fake = struct {
 const Bound = struct {
     runtime: script.Runtime = .{},
     ledger: script.Ledger = std.mem.zeroes(script.Ledger),
+    made: script.Made = std.mem.zeroes(script.Made),
     ticks: u64 = 0,
     frames: u64 = 0,
 
@@ -74,6 +75,7 @@ const Bound = struct {
         full.get_api = &Fake.getApi;
         full.self = 0x5000_0001;
         full.ledger = &self.ledger;
+        full.made = &self.made;
         if (full.binding == 1) full.binding = 3;
         try self.runtime.init(testing.allocator, full);
     }

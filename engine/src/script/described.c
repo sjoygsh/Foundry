@@ -14,6 +14,7 @@
 
 #include "lauxlib.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -151,6 +152,76 @@ static void read_name(lua_State *state, const ScriptCall *call, int index,
 static void read_struct(lua_State *state, FoundryScript *script, const ScriptCall *call, int index,
                         const ScriptStruct *type, uint8_t *into, const Path *path);
 
+/* A column-major T * R * S, as the engine composes one (ADR-0048). */
+static int compose(const FoundryTransform *from, FoundryMat4 *out) {
+    double x = from->rotation.x, y = from->rotation.y, z = from->rotation.z, w = from->rotation.w;
+    double length = sqrt(x * x + y * y + z * z + w * w);
+    double scale[3];
+    if (length < 1e-6) {
+        return 0;
+    }
+    x /= length;
+    y /= length;
+    z /= length;
+    w /= length;
+    scale[0] = from->scale.x;
+    scale[1] = from->scale.y;
+    scale[2] = from->scale.z;
+    out->elements[0] = (float)((1.0 - 2.0 * (y * y + z * z)) * scale[0]);
+    out->elements[1] = (float)(2.0 * (x * y + w * z) * scale[0]);
+    out->elements[2] = (float)(2.0 * (x * z - w * y) * scale[0]);
+    out->elements[3] = 0.0f;
+    out->elements[4] = (float)(2.0 * (x * y - w * z) * scale[1]);
+    out->elements[5] = (float)((1.0 - 2.0 * (x * x + z * z)) * scale[1]);
+    out->elements[6] = (float)(2.0 * (y * z + w * x) * scale[1]);
+    out->elements[7] = 0.0f;
+    out->elements[8] = (float)(2.0 * (x * z + w * y) * scale[2]);
+    out->elements[9] = (float)(2.0 * (y * z - w * x) * scale[2]);
+    out->elements[10] = (float)((1.0 - 2.0 * (x * x + y * y)) * scale[2]);
+    out->elements[11] = 0.0f;
+    out->elements[12] = from->translation.x;
+    out->elements[13] = from->translation.y;
+    out->elements[14] = from->translation.z;
+    out->elements[15] = 1.0f;
+    return 1;
+}
+
+static void read_matrix(lua_State *state, FoundryScript *script, const ScriptCall *call, int index,
+                        const ScriptType *type, uint8_t *into, const Path *path) {
+    FoundryMat4 matrix;
+    FoundryTransform transform;
+    uint32_t i;
+    (void)foundry_script_unwrap(state, index);
+    if (lua_type(state, index) != LUA_TTABLE) {
+        refuse_kind(state, call, path, type->what);
+    }
+    if (lua_rawlen(state, index) == 0) {
+        read_struct(state, script, call, index, type->fields, (uint8_t *)&transform, path);
+        if (!compose(&transform, &matrix)) {
+            refuse(state, call, path, "has a rotation of no length");
+        }
+    } else {
+        ScriptType number = {0};
+        if (lua_rawlen(state, index) != 16u) {
+            refuse_kind(state, call, path, type->what);
+        }
+        number.kind = SCRIPT_KIND_FLOAT;
+        number.width = 4u;
+        number.what = "a number";
+        for (i = 0; i < 16u; ++i) {
+            Path item = {path, NULL, i + 1u};
+            lua_rawgeti(state, index, (lua_Integer)i + 1);
+            read_float(state, call, lua_gettop(state), &number, (uint8_t *)&matrix.elements[i], &item);
+            lua_pop(state, 1);
+        }
+    }
+    memcpy(into, &matrix, sizeof(matrix));
+}
+
+/* A struct that is one of its fields: the first whose kind this value has. */
+static void read_either(lua_State *state, FoundryScript *script, const ScriptCall *call, int index,
+                        const ScriptType *type, uint8_t *into, const Path *path);
+
 /* A widget is known by a name, and the host keeps each mod's names apart. FNV-1a, never zero, which
  * the ABI refuses. */
 static uint64_t widget_id(FoundryStr name) {
@@ -166,6 +237,9 @@ static uint64_t widget_id(FoundryStr name) {
  * the stack until the call has returned. */
 static void read_value(lua_State *state, FoundryScript *script, const ScriptCall *call, int index,
                        const ScriptType *type, uint8_t *into, const Path *path) {
+    if (type->maybe && lua_type(state, index) == LUA_TNIL) {
+        return; /* Zero, as the storage is. */
+    }
     switch (type->kind) {
         case SCRIPT_KIND_INTEGER:
             read_integer(state, call, index, type, into, path);
@@ -226,7 +300,14 @@ static void read_value(lua_State *state, FoundryScript *script, const ScriptCall
             read_name(state, call, index, type, into, path);
             break;
         case SCRIPT_KIND_STRUCT:
-            read_struct(state, script, call, index, type->fields, into, path);
+            if (type->fields->either) {
+                read_either(state, script, call, index, type, into, path);
+            } else {
+                read_struct(state, script, call, index, type->fields, into, path);
+            }
+            break;
+        case SCRIPT_KIND_MATRIX:
+            read_matrix(state, script, call, index, type, into, path);
             break;
         case SCRIPT_KIND_NAME_BITS:
         case SCRIPT_KIND_NAME_SET:
@@ -234,6 +315,23 @@ static void read_value(lua_State *state, FoundryScript *script, const ScriptCall
             refuse(state, call, path, "cannot be given");
             break;
     }
+}
+
+static void read_either(lua_State *state, FoundryScript *script, const ScriptCall *call, int index,
+                        const ScriptType *type, uint8_t *into, const Path *path) {
+    const ScriptValue *value = foundry_script_test_value(state, index);
+    uint32_t i;
+    for (i = 0; i < type->fields->field_count; ++i) {
+        const ScriptField *field = &type->fields->fields[i];
+        int fits = field->type.kind == SCRIPT_KIND_ID
+            ? lua_type(state, index) == LUA_TSTRING || (value != NULL && value->tag == TAG_ID)
+            : value != NULL && value->tag == field->type.tag;
+        if (fits) {
+            read_value(state, script, call, index, &field->type, into + field->offset, path);
+            return;
+        }
+    }
+    refuse_kind(state, call, path, type->what);
 }
 
 static int is_field(const ScriptStruct *type, const char *name, size_t length) {
@@ -297,6 +395,9 @@ static void read_struct(lua_State *state, FoundryScript *script, const ScriptCal
         }
         lua_pop(state, 1);
     }
+    if (type->initial != NULL) {
+        memcpy(into, type->initial, type->size);
+    }
     if (type->sized) {
         memcpy(into, &type->size, sizeof(type->size));
     }
@@ -305,7 +406,7 @@ static void read_struct(lua_State *state, FoundryScript *script, const ScriptCal
         Path at = {path, field->name, 0};
         lua_pushstring(state, field->name);
         if (lua_rawget(state, index) == LUA_TNIL) {
-            if (!type->sized) {
+            if (!type->sized && type->initial == NULL) {
                 refuse(state, call, &at, "is missing");
             }
         } else {
@@ -376,13 +477,21 @@ static void push_out(lua_State *state, FoundryScript *script, const ScriptCall *
             break;
         }
         case SCRIPT_KIND_ID:
-            foundry_script_push_value(state, TAG_ID, load_integer(from, 8u), 0);
+            if (type->maybe && load_integer(from, 8u) == 0) {
+                lua_pushnil(state);
+            } else {
+                foundry_script_push_value(state, TAG_ID, load_integer(from, 8u), 0);
+            }
             break;
         case SCRIPT_KIND_SCHEMA:
             foundry_script_push_value(state, TAG_SCHEMA, load_integer(from, 8u), 0);
             break;
         case SCRIPT_KIND_HANDLE:
-            foundry_script_push_value(state, type->tag, load_integer(from, 8u), type->scoped);
+            if (type->maybe && load_integer(from, 8u) == 0) {
+                lua_pushnil(state);
+            } else {
+                foundry_script_push_value(state, type->tag, load_integer(from, 8u), type->scoped);
+            }
             break;
         case SCRIPT_KIND_NAME: {
             uint64_t value = load_integer(from, type->width);
@@ -415,6 +524,15 @@ static void push_out(lua_State *state, FoundryScript *script, const ScriptCall *
             break;
         case SCRIPT_KIND_STRUCT:
             push_struct(state, script, call, type->fields, from);
+            break;
+        case SCRIPT_KIND_MATRIX:
+            lua_createtable(state, 16, 0);
+            for (i = 0; i < 16u; ++i) {
+                float element;
+                memcpy(&element, from + i * sizeof(element), sizeof(element));
+                lua_pushnumber(state, (lua_Number)element);
+                lua_rawseti(state, -2, (lua_Integer)i + 1);
+            }
             break;
         case SCRIPT_KIND_WIDGET:
             /* `calls.zig` builds no row that answers one: a name does not come back from it. */
@@ -456,16 +574,26 @@ static void check_time(lua_State *state, const FoundryScript *script, const Scri
         return;
     }
     {
-        /* In the order a script meets them; `update` and `frame` are what an author knows them by. */
-        static const char *const places[] = {"while it loads", "update", "frame"};
+        /* In the order a script meets them, by the names its author knows. */
+        static const struct {
+            uint32_t phase;
+            const char *name;
+        } places[] = {{FOUNDRY_SCRIPT_PHASE_PREPARE, "init"},
+                      {FOUNDRY_SCRIPT_PHASE_SETUP, "setup"},
+                      {FOUNDRY_SCRIPT_PHASE_UPDATE, "update"},
+                      {FOUNDRY_SCRIPT_PHASE_FRAME, "frame"}};
         char where[64];
         size_t used = 0;
-        uint32_t i;
+        uint32_t i, left = 0;
         where[0] = '\0';
-        for (i = 0; i < 3u; ++i) {
-            if ((call->when >> i) & 1u) {
-                used += (size_t)snprintf(where + used, sizeof(where) - used, "%s%s",
-                                         used == 0 ? "" : " or ", places[i]);
+        for (i = 0; i < 4u; ++i) {
+            left += (call->when >> places[i].phase) & 1u;
+        }
+        for (i = 0; i < 4u; ++i) {
+            if ((call->when >> places[i].phase) & 1u) {
+                left -= 1u;
+                used += (size_t)snprintf(where + used, sizeof(where) - used, "%s%s", places[i].name,
+                                         left == 0 ? "" : left == 1u ? " or " : ", ");
             }
         }
         luaL_error(state, "contract: %s: may be called only in %s", call->name, where);
@@ -490,61 +618,319 @@ static int answer_failure(lua_State *state, FoundryScript *script, const ScriptC
     }
 }
 
-static int described_call(lua_State *state) {
-    const ScriptCall *call = (const ScriptCall *)lua_touserdata(state, lua_upvalueindex(1));
-    FoundryScript *script = foundry_script_enter(state, call->name);
-    union {
-        uint8_t bytes[FOUNDRY_SCRIPT_CALL_STORAGE];
-        uint64_t word;
-        double number;
-        void *pointer;
-    } storage;
-    FoundryResult result;
-    uint32_t i;
-    int given = lua_gettop(state), taken = 0, pushed = 0;
+/* -- What a script made (ADR-0112) ----------------------------------------------------- */
 
-    check_time(state, script, call);
-    memset(&storage, 0, sizeof(storage));
-    for (i = 0; i < call->param_count; ++i) {
-        const ScriptParam *param = &call->params[i];
-        uint8_t *into = storage.bytes + param->offset;
-        if (param->role == SCRIPT_ROLE_SELF) {
-            memcpy(into, &script->self, sizeof(script->self));
-        } else if (param->role == SCRIPT_ROLE_WIDGET) {
-            /* The text that follows names the widget too, so it is read here and not used up. */
-            Path path = {NULL, NULL, 0};
-            path.index = (uint32_t)taken + 1u;
-            if (taken >= given) {
-                refuse_kind(state, call, &path, param->type.what);
-            }
-            read_value(state, script, call, taken + 1, &param->type, into, &path);
-        } else if (param->role == SCRIPT_ROLE_IN) {
-            Path path = {NULL, NULL, 0};
-            taken += 1;
-            path.index = (uint32_t)taken;
-            if (taken > given) {
-                refuse_kind(state, call, &path, param->type.what);
-            }
-            read_value(state, script, call, taken, &param->type, into, &path);
-        } else if (param->type.kind == SCRIPT_KIND_STRUCT && param->type.fields->sized) {
-            memcpy(into, &param->type.fields->size, sizeof(param->type.fields->size));
+static int made_find(const FoundryScriptMade *made, uint32_t kind, uint64_t bits) {
+    uint32_t i;
+    for (i = made->count; i-- > 0;) {
+        if (made->things[i].kind == kind && made->things[i].bits == bits) {
+            return (int)i;
         }
     }
-    if (given > taken) {
-        return luaL_error(state, "invalid_argument: %s: takes %d argument%s, not %d", call->name,
-                          taken, taken == 1 ? "" : "s", given);
-    }
+    return -1;
+}
 
-    foundry_script_charge(state, script, call->name);
-    result = call->thunk(script->api10, storage.bytes);
-    if (result != FOUNDRY_OK) {
-        return answer_failure(state, script, call, result);
+static void made_forget(FoundryScriptMade *made, uint32_t kind, uint64_t bits) {
+    int at = made_find(made, kind, bits);
+    if (at < 0) {
+        return;
     }
-    luaL_checkstack(state, (int)call->param_count + 1, "a described call");
+    memmove(&made->things[at], &made->things[at + 1],
+            (size_t)(made->count - (uint32_t)at - 1u) * sizeof(made->things[0]));
+    made->count -= 1u;
+}
+
+/* The caller has seen that there is room. */
+static void made_add(FoundryScriptMade *made, uint32_t kind, uint64_t bits) {
+    FoundryScriptThing *thing;
+    if (made_find(made, kind, bits) >= 0) {
+        return;
+    }
+    thing = &made->things[made->count];
+    thing->kind = kind;
+    thing->extra = 0;
+    thing->bits = bits;
+    made->count += 1u;
+}
+
+/* -- One call -------------------------------------------------------------------------- */
+
+typedef union Storage {
+    uint8_t bytes[FOUNDRY_SCRIPT_CALL_STORAGE];
+    uint64_t word;
+    double number;
+    void *pointer;
+} Storage;
+
+/* What reading the arguments found, which the answers need. */
+typedef struct Reading {
+    int given;
+    int taken;
+    uint32_t items;
+    uint32_t arrays;
+    uint32_t capacity;
+    int resumed;
+    /* The last handle read, which a walk over something of its is part of. */
+    uint64_t handle;
+} Reading;
+
+/* Memory for an array, which stays on the stack until the call has answered. */
+static uint8_t *scratch(lua_State *state, uint32_t count, uint32_t stride) {
+    size_t size = (size_t)count * stride;
+    uint8_t *memory = (uint8_t *)lua_newuserdatauv(state, size == 0 ? 1u : size, 0);
+    memset(memory, 0, size == 0 ? 1u : size);
+    return memory;
+}
+
+static void read_items(lua_State *state, FoundryScript *script, const ScriptCall *call,
+                       const ScriptParam *param, uint8_t *into, Reading *reading, const Path *path) {
+    int index = reading->taken;
+    uint8_t *memory;
+    size_t count;
+    uint32_t i;
+    (void)foundry_script_unwrap(state, index);
+    if (lua_type(state, index) != LUA_TTABLE) {
+        refuse_kind(state, call, path, "a table");
+    }
+    count = lua_rawlen(state, index);
+    if (count > param->limit) {
+        char problem[64];
+        (void)snprintf(problem, sizeof(problem), "has more than %u values", (unsigned)param->limit);
+        refuse(state, call, path, problem);
+    }
+    if (reading->arrays > 0 && reading->items != count) {
+        refuse(state, call, path, "must have as many values as the one before it");
+    }
+    memory = scratch(state, (uint32_t)count, param->stride);
+    for (i = 0; i < count; ++i) {
+        Path item = {path, NULL, i + 1u};
+        lua_rawgeti(state, index, (lua_Integer)i + 1);
+        read_value(state, script, call, lua_gettop(state), &param->type, memory + i * param->stride,
+                   &item);
+        lua_pop(state, 1);
+    }
+    memcpy(into, &memory, sizeof(memory));
+    reading->items = (uint32_t)count;
+    reading->arrays += 1u;
+}
+
+static void read_cursor(lua_State *state, FoundryScript *script, const ScriptCall *call,
+                        const ScriptParam *param, uint8_t *into, Reading *reading, const Path *path) {
+    FoundryCursor cursor = FOUNDRY_CURSOR_BEGIN;
+    if (reading->taken <= reading->given && lua_type(state, reading->taken) != LUA_TNIL) {
+        const ScriptValue *value = foundry_script_test_value(state, reading->taken);
+        if (value == NULL || value->tag != TAG_CURSOR) {
+            refuse_kind(state, call, path, "a cursor from the same walk");
+            return;
+        }
+        if (value->serial != script->invocation) {
+            luaL_error(state, "stale_handle: %s: this cursor belongs to an earlier invocation; start the walk again",
+                       call->name);
+        }
+        if (value->kind != param->walk || value->extra != reading->handle) {
+            refuse(state, call, path, "is a cursor from a different walk");
+        }
+        cursor.bits = value->bits;
+        reading->resumed = 1;
+    } else if (param->limit != 0) {
+        refuse_kind(state, call, path, "a cursor from the same walk");
+    }
+    memcpy(into, &cursor, sizeof(cursor));
+}
+
+/* Fills `storage` from the arguments. Whatever is wrong with one raises here, before the call. */
+static void read_arguments(lua_State *state, FoundryScript *script, const ScriptCall *call,
+                           Storage *storage, Reading *reading) {
+    uint32_t i;
     for (i = 0; i < call->param_count; ++i) {
         const ScriptParam *param = &call->params[i];
+        uint8_t *into = storage->bytes + param->offset;
+        Path path = {NULL, NULL, 0};
+        path.index = (uint32_t)reading->taken + 1u;
+        switch (param->role) {
+            case SCRIPT_ROLE_SELF:
+                memcpy(into, &script->self, sizeof(script->self));
+                break;
+            case SCRIPT_ROLE_WIDGET:
+                /* The text that follows names the widget too, so it is read here and not used up. */
+                if (reading->taken >= reading->given) {
+                    refuse_kind(state, call, &path, param->type.what);
+                }
+                read_value(state, script, call, reading->taken + 1, &param->type, into, &path);
+                break;
+            case SCRIPT_ROLE_IN:
+                reading->taken += 1;
+                if (reading->taken > reading->given) {
+                    if (param->type.maybe) {
+                        break;
+                    }
+                    refuse_kind(state, call, &path, param->type.what);
+                }
+                read_value(state, script, call, reading->taken, &param->type, into, &path);
+                if (param->type.kind == SCRIPT_KIND_HANDLE) {
+                    memcpy(&reading->handle, into, sizeof(reading->handle));
+                }
+                break;
+            case SCRIPT_ROLE_OUT:
+                if (param->type.kind == SCRIPT_KIND_STRUCT && param->type.fields->sized) {
+                    memcpy(into, &param->type.fields->size, sizeof(param->type.fields->size));
+                }
+                break;
+            case SCRIPT_ROLE_ITEMS:
+                reading->taken += 1;
+                if (reading->taken > reading->given) {
+                    refuse_kind(state, call, &path, "a table");
+                }
+                read_items(state, script, call, param, into, reading, &path);
+                break;
+            case SCRIPT_ROLE_COUNT:
+                write_integer(into, reading->items, param->type.width);
+                reading->arrays = 0;
+                break;
+            case SCRIPT_ROLE_LIST: {
+                uint8_t *memory;
+                uint32_t item;
+                reading->capacity = param->limit;
+                if (param->type.made != 0 &&
+                    FOUNDRY_SCRIPT_MAX_MADE - script->made->count < reading->capacity) {
+                    reading->capacity = FOUNDRY_SCRIPT_MAX_MADE - script->made->count;
+                }
+                memory = scratch(state, reading->capacity, param->stride);
+                if (param->type.kind == SCRIPT_KIND_STRUCT && param->type.fields->sized) {
+                    for (item = 0; item < reading->capacity; ++item) {
+                        memcpy(memory + item * param->stride, &param->type.fields->size,
+                               sizeof(param->type.fields->size));
+                    }
+                }
+                memcpy(into, &memory, sizeof(memory));
+                break;
+            }
+            case SCRIPT_ROLE_CAPACITY:
+                write_integer(into, reading->capacity, param->type.width);
+                break;
+            case SCRIPT_ROLE_CURSOR:
+                if (param->limit != 2u) {
+                    reading->taken += 1;
+                    read_cursor(state, script, call, param, into, reading, &path);
+                }
+                break;
+            case SCRIPT_ROLE_FOUND:
+            case SCRIPT_ROLE_ZERO:
+                break;
+        }
+    }
+    if (reading->given > reading->taken) {
+        luaL_error(state, "invalid_argument: %s: takes %d argument%s, not %d", call->name,
+                   reading->taken, reading->taken == 1 ? "" : "s", reading->given);
+    }
+}
+
+/* How many things the call may leave in the ledger. A list asked for no more than there is room for. */
+static uint32_t may_make(const ScriptCall *call) {
+    uint32_t i, count = call->takes != 0 ? 1u : 0u;
+    for (i = 0; i < call->param_count; ++i) {
+        const ScriptParam *param = &call->params[i];
+        if ((param->role == SCRIPT_ROLE_OUT || param->role == SCRIPT_ROLE_LIST) &&
+            param->type.made != 0) {
+            count += 1u;
+        }
+    }
+    return count;
+}
+
+static uint64_t marked(const ScriptCall *call, const Storage *storage, uint8_t param) {
+    const ScriptParam *which = &call->params[param - 1u];
+    return load_integer(storage->bytes + which->offset, which->type.width);
+}
+
+/* A thing that ended by itself is found gone by the first call that names it. With two handles in
+ * a call there is no telling which one is stale, and both are kept. */
+static void forget_stale(FoundryScript *script, const ScriptCall *call, const Storage *storage) {
+    uint32_t i, count = 0, kind = 0;
+    uint64_t bits = 0;
+    for (i = 0; i < call->param_count; ++i) {
+        const ScriptParam *param = &call->params[i];
+        if (param->role == SCRIPT_ROLE_IN && param->type.kind == SCRIPT_KIND_HANDLE) {
+            kind = param->type.made;
+            bits = load_integer(storage->bytes + param->offset, 8u);
+            count += 1u;
+        }
+    }
+    if (count == 1u && kind != 0) {
+        made_forget(script->made, kind, bits);
+    }
+}
+
+static uint32_t found_after(const ScriptCall *call, const Storage *storage, uint32_t list,
+                            uint32_t capacity) {
+    uint32_t i;
+    for (i = list + 1u; i < call->param_count; ++i) {
+        if (call->params[i].role == SCRIPT_ROLE_FOUND) {
+            uint64_t found = load_integer(storage->bytes + call->params[i].offset,
+                                          call->params[i].type.width);
+            return found < capacity ? (uint32_t)found : capacity;
+        }
+    }
+    return 0;
+}
+
+/* Everything the call made is in the ledger before anything is pushed, since a push may fail. */
+static void record_made(FoundryScript *script, const ScriptCall *call, const Storage *storage,
+                        const Reading *reading) {
+    uint32_t i, item;
+    for (i = 0; i < call->param_count; ++i) {
+        const ScriptParam *param = &call->params[i];
+        const uint8_t *at = storage->bytes + param->offset;
+        if (param->type.made == 0) {
+            continue;
+        }
         if (param->role == SCRIPT_ROLE_OUT) {
-            push_out(state, script, call, &param->type, storage.bytes + param->offset);
+            made_add(script->made, param->type.made, load_integer(at, 8u));
+        } else if (param->role == SCRIPT_ROLE_LIST) {
+            const uint8_t *memory;
+            uint32_t found = found_after(call, storage, i, reading->capacity);
+            memcpy(&memory, at, sizeof(memory));
+            for (item = 0; item < found; ++item) {
+                made_add(script->made, param->type.made,
+                         load_integer(memory + item * param->stride, 8u));
+            }
+        }
+    }
+    if (call->takes != 0) {
+        made_add(script->made, call->marks, marked(call, storage, call->takes));
+    }
+}
+
+static int push_answers(lua_State *state, FoundryScript *script, const ScriptCall *call,
+                        const Storage *storage, const Reading *reading) {
+    uint32_t i, item;
+    int pushed = 0;
+    luaL_checkstack(state, (int)call->param_count + 2, "a described call");
+    for (i = 0; i < call->param_count; ++i) {
+        const ScriptParam *param = &call->params[i];
+        const uint8_t *at = storage->bytes + param->offset;
+        if (param->role == SCRIPT_ROLE_OUT) {
+            push_out(state, script, call, &param->type, at);
+            pushed += 1;
+        } else if (param->role == SCRIPT_ROLE_LIST) {
+            const uint8_t *memory;
+            uint32_t found = found_after(call, storage, i, reading->capacity);
+            memcpy(&memory, at, sizeof(memory));
+            lua_createtable(state, (int)found, 0);
+            for (item = 0; item < found; ++item) {
+                push_out(state, script, call, &param->type, memory + item * param->stride);
+                lua_rawseti(state, -2, (lua_Integer)item + 1);
+            }
+            pushed += 1;
+        }
+    }
+    for (i = 0; i < call->param_count; ++i) {
+        const ScriptParam *param = &call->params[i];
+        if (param->role == SCRIPT_ROLE_CURSOR) {
+            ScriptValue *cursor = foundry_script_push_value(
+                state, TAG_CURSOR, load_integer(storage->bytes + param->offset, 8u), 1);
+            cursor->kind = param->walk;
+            cursor->extra = reading->handle;
             pushed += 1;
         }
     }
@@ -553,6 +939,52 @@ static int described_call(lua_State *state) {
         return 1;
     }
     return pushed;
+}
+
+static int described_call(lua_State *state) {
+    const ScriptCall *call = (const ScriptCall *)lua_touserdata(state, lua_upvalueindex(1));
+    FoundryScript *script = foundry_script_enter(state, call->name);
+    Storage storage;
+    Reading reading;
+    FoundryResult result;
+
+    check_time(state, script, call);
+    memset(&storage, 0, sizeof(storage));
+    memset(&reading, 0, sizeof(reading));
+    reading.given = lua_gettop(state);
+    read_arguments(state, script, call, &storage, &reading);
+
+    if (call->owned != 0) {
+        FoundryEntity entity;
+        entity.bits = marked(call, &storage, call->owned);
+        foundry_script_require_owned(state, script, call->name, entity);
+    }
+    if (call->spawns) {
+        foundry_script_count_spawn(state, script, call->name);
+    }
+    if (may_make(call) > FOUNDRY_SCRIPT_MAX_MADE - script->made->count) {
+        lua_pushnil(state);
+        lua_pushliteral(state, "limit");
+        return 2;
+    }
+
+    foundry_script_charge(state, script, call->name);
+    result = call->thunk(script->api10, storage.bytes);
+    if (call->ends != 0 && (result == FOUNDRY_OK || result == FOUNDRY_ERR_INVALID_HANDLE)) {
+        made_forget(script->made, call->marks, marked(call, &storage, call->ends));
+    }
+    if (result != FOUNDRY_OK) {
+        if (result == FOUNDRY_ERR_INVALID_HANDLE) {
+            forget_stale(script, call, &storage);
+        }
+        if (reading.resumed && result == FOUNDRY_ERR_INVALID_ARGUMENT) {
+            return luaL_error(state, "stale_handle: %s: what this cursor walks changed; start again",
+                              call->name);
+        }
+        return answer_failure(state, script, call, result);
+    }
+    record_made(script, call, &storage, &reading);
+    return push_answers(state, script, call, &storage, &reading);
 }
 
 void foundry_script_install_calls(lua_State *state, const ScriptCall *calls, uint32_t count) {

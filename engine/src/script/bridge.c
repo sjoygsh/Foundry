@@ -892,7 +892,8 @@ static FoundryScriptStatus status_from_failure(ScriptFailure failure) {
  * every record or cursor the last one made now stale (scripting.md §7). */
 static void begin_invocation(FoundryScript *script, FoundryScriptPhase phase) {
     script->instructions = 0;
-    script->active_instruction_limit = phase == FOUNDRY_SCRIPT_PHASE_PREPARE
+    script->active_instruction_limit = phase == FOUNDRY_SCRIPT_PHASE_PREPARE ||
+                                               phase == FOUNDRY_SCRIPT_PHASE_SETUP
         ? script->prepare_instruction_limit
         : phase == FOUNDRY_SCRIPT_PHASE_FRAME ? script->frame_instruction_limit
                                               : script->instruction_limit;
@@ -913,7 +914,8 @@ static void begin_invocation(FoundryScript *script, FoundryScriptPhase phase) {
  * the two nested protected calls are what §4 requires, and this is the only way in. */
 static FoundryScriptStatus finish_invocation(FoundryScript *script,
                                              FoundryScriptStatus status) {
-    uint64_t *instruction_peak = script->phase == FOUNDRY_SCRIPT_PHASE_PREPARE
+    uint64_t *instruction_peak = script->phase == FOUNDRY_SCRIPT_PHASE_PREPARE ||
+                                         script->phase == FOUNDRY_SCRIPT_PHASE_SETUP
         ? &script->prepare_instructions_peak
         : script->phase == FOUNDRY_SCRIPT_PHASE_FRAME ? &script->frame_instructions_peak
                                                       : &script->update_instructions_peak;
@@ -999,6 +1001,9 @@ FoundryScriptStatus foundry_script_create(FoundryScript **out,
             }
         }
         if (binding >= 3u) {
+            if (config->made == NULL) {
+                return FOUNDRY_SCRIPT_INVALID_ARGUMENT;
+            }
             api10 = (const FoundryApi_v10 *)config->get_api(FOUNDRY_API_VERSION_10);
             if (api10 == NULL || api10->version != FOUNDRY_API_VERSION_10 ||
                 api10->size < (uint32_t)sizeof(FoundryApi_v10)) {
@@ -1042,6 +1047,7 @@ FoundryScriptStatus foundry_script_create(FoundryScript **out,
     script->binding = binding;
     script->self = config->self;
     script->ledger = config->ledger;
+    script->made = config->made;
     script->abi_call_limit = limit_or_default(config->abi_call_limit, FOUNDRY_SCRIPT_DEFAULT_ABI_CALLS);
     script->spawn_limit = limit_or_default(config->spawn_limit, FOUNDRY_SCRIPT_DEFAULT_SPAWNS);
     script->log_limit = limit_or_default(config->log_limit, FOUNDRY_SCRIPT_DEFAULT_LOGS);
@@ -1085,7 +1091,7 @@ FoundryScriptStatus foundry_script_execute(FoundryScript *script,
         source_len == 0 || source_len > FOUNDRY_SCRIPT_MAX_SOURCE ||
         memchr(source, '\0', source_len) != NULL ||
         (phase != FOUNDRY_SCRIPT_PHASE_PREPARE && phase != FOUNDRY_SCRIPT_PHASE_UPDATE &&
-         phase != FOUNDRY_SCRIPT_PHASE_FRAME)) {
+         phase != FOUNDRY_SCRIPT_PHASE_FRAME && phase != FOUNDRY_SCRIPT_PHASE_SETUP)) {
         return FOUNDRY_SCRIPT_INVALID_ARGUMENT;
     }
     if (source_len >= sizeof(LUA_SIGNATURE) - 1 &&
@@ -1121,12 +1127,12 @@ FoundryScriptStatus foundry_script_execute(FoundryScript *script,
  */
 
 static const char *const module_fields[] = {"state_version", "init", "update", "migrate", "migrations",
-                                            "frame"};
+                                            "frame", "setup"};
 
-/* `migrations` is binding 2's (saves.md §6) and `frame` binding 3's (lua-3d.md §4); under an earlier
+/* `migrations` is binding 2's (saves.md §6) and the last two binding 3's (lua-3d.md §4); under an earlier
  * one it is a misspelling like any. */
 static int recognised_field(const FoundryScript *script, const char *name, size_t length) {
-    size_t known = script->binding >= 3u ? 6u : script->binding >= 2u ? 5u : 4u;
+    size_t known = script->binding >= 3u ? 7u : script->binding >= 2u ? 5u : 4u;
     for (size_t i = 0; i < known; ++i) {
         if (strlen(module_fields[i]) == length && memcmp(module_fields[i], name, length) == 0) {
             return 1;
@@ -1152,7 +1158,7 @@ static int validate_module(lua_State *state, FoundryScript *script, int index) {
             diagnostic_contract(script,
                                 script->binding >= 3u
                                     ? "contract: the module has no field '%.*s'; binding 3 recognises "
-                                      "state_version, init, update, frame, migrate and migrations"
+                                      "state_version, init, setup, update, frame, migrate and migrations"
                                 : script->binding == 2u
                                     ? "contract: the module has no field '%.*s'; binding 2 recognises "
                                       "state_version, init, update, migrate and migrations"
@@ -1197,7 +1203,13 @@ static int validate_module(lua_State *state, FoundryScript *script, int index) {
 
     if (script->binding >= 3u) {
         int frame = lua_getfield(state, index, "frame");
-        lua_pop(state, 1);
+        int setup = lua_getfield(state, index, "setup");
+        lua_pop(state, 2);
+        if (setup != LUA_TNIL && setup != LUA_TFUNCTION) {
+            diagnostic_contract(script, "contract: setup must be a function when it is present");
+            return 0;
+        }
+        script->has_setup = setup == LUA_TFUNCTION;
         if (frame != LUA_TNIL && frame != LUA_TFUNCTION) {
             diagnostic_contract(script, "contract: frame must be a function when it is present");
             return 0;
@@ -1482,6 +1494,24 @@ static int update_runner(lua_State *state) {
     return 0;
 }
 
+static int setup_runner(lua_State *state) {
+    FoundryScript *script = foundry_script_from_state(state);
+    lua_rawgetp(state, LUA_REGISTRYINDEX, &module_registry_key);
+    lua_getfield(state, -1, "setup");
+    lua_remove(state, -2);
+    lua_rawgetp(state, LUA_REGISTRYINDEX, &state_registry_key);
+    foundry_script_push_own(state);
+    int status = lua_pcall(state, 2, 0, 0);
+    if (status != LUA_OK) {
+        if (script->failure == SCRIPT_FAILURE_NONE) {
+            script->failure = status == LUA_ERRMEM ? SCRIPT_FAILURE_MEMORY : SCRIPT_FAILURE_RUNTIME;
+        }
+        diagnostic_from_stack(script, state, "setup");
+        lua_settop(state, 0);
+    }
+    return 0;
+}
+
 static int frame_runner(lua_State *state) {
     FoundryScript *script = foundry_script_from_state(state);
     lua_rawgetp(state, LUA_REGISTRYINDEX, &frame_registry_key);
@@ -1539,6 +1569,7 @@ FoundryScriptStatus foundry_script_load_module(FoundryScript *script, const uint
     script->has_module = 0;
     script->has_state = 0;
     script->has_frame = 0;
+    script->has_setup = 0;
     script->state_version = 0;
     return invoke(script, module_loader, FOUNDRY_SCRIPT_PHASE_PREPARE);
 }
@@ -1559,6 +1590,18 @@ FoundryScriptStatus foundry_script_update(FoundryScript *script, const FoundrySt
     }
     script->step = *step;
     return invoke(script, update_runner, FOUNDRY_SCRIPT_PHASE_UPDATE);
+}
+
+int foundry_script_has_setup(const FoundryScript *script) {
+    return script != NULL && script->has_module != 0 && script->has_setup != 0;
+}
+
+FoundryScriptStatus foundry_script_setup(FoundryScript *script) {
+    if (script == NULL || script->state == NULL || !foundry_script_has_setup(script) ||
+        script->has_state == 0) {
+        return FOUNDRY_SCRIPT_INVALID_ARGUMENT;
+    }
+    return invoke(script, setup_runner, FOUNDRY_SCRIPT_PHASE_SETUP);
 }
 
 int foundry_script_has_frame(const FoundryScript *script) {

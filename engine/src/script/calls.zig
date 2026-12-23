@@ -22,6 +22,8 @@ const Api = c.FoundryApi_v10;
 pub const Rule = union(enum) {
     /// Whatever the type says. A bare `u8` or `i32` needs one of the others.
     auto,
+    /// A handle, an id or one of either, or nil for none.
+    maybe,
     number,
     flag,
     /// One of these.
@@ -39,19 +41,49 @@ pub const Param = union(enum) {
     out: Rule,
     /// A widget's id, taken from the text that is the next parameter.
     widget,
+    /// An array the entry reads, of at most this many, and then how many it has.
+    items: Items,
+    count,
+    /// An array the entry fills, of at most this many; how many fit; and how many it wrote.
+    list: Items,
+    capacity,
+    found,
+    /// A place in a walk, which Lua gives back to go on: from nil at first; always, for a walk
+    /// another call begins; and only answered, by the call that begins one.
+    cursor: Walk,
+    resumes: Walk,
+    begins: Walk,
+    /// Zero, or no pointer: something a script has no use for.
+    zero,
 };
+
+pub const Items = struct { limit: u32, rule: Rule = .auto };
+/// Which walk a cursor is part of.
+pub const Walk = enum(u32) { query = 100 };
 
 pub const Row = struct {
     entry: [:0]const u8,
     when: u32 = any,
     params: []const Param,
+    /// The parameter, from 1, whose value this call puts in the ledger, or takes out (ADR-0112).
+    takes: ?Mark = null,
+    ends: ?Mark = null,
+    /// It answers handles it did not make.
+    borrows: bool = false,
+    /// The parameter, from 1, whose entity this package has to have spawned.
+    owned: u8 = 0,
+    spawns: bool = false,
 };
+pub const Mark = struct { param: u8, kind: u8 };
 
 const prepare: u32 = 1 << c.FOUNDRY_SCRIPT_PHASE_PREPARE;
 const update: u32 = 1 << c.FOUNDRY_SCRIPT_PHASE_UPDATE;
 const frame: u32 = 1 << c.FOUNDRY_SCRIPT_PHASE_FRAME;
+const setup: u32 = 1 << c.FOUNDRY_SCRIPT_PHASE_SETUP;
+/// Where the world may be changed.
+const changing = setup | update;
 /// Where the host knows which mod is asking.
-const running = update | frame;
+const running = changing | frame;
 const any = prepare | running;
 
 /// What a struct's bare integers are. Every one has to be said.
@@ -95,18 +127,50 @@ const field_rules = [_]FieldRule{
     .{ .type = c.FoundryActionState, .field = "pressed", .rule = .flag },
     .{ .type = c.FoundryActionState, .field = "released", .rule = .flag },
     .{ .type = c.FoundryActionState, .field = "kind", .rule = .{ .one_of = namesOf("FOUNDRY_ACTION_", &.{}, false) } },
+    .{ .type = c.FoundryLight3DDesc, .field = "kind", .rule = .{ .one_of = literal(&.{ "directional", "point", "spot" }) } },
+    .{ .type = c.FoundryLight3DDesc, .field = "casts_shadow", .rule = .flag },
     .{ .type = c.FoundryBinding, .field = "axis", .rule = .{ .one_of = namesOf("FOUNDRY_AXIS_", &.{}, false) } },
     .{ .type = c.FoundryBinding, .field = "overridden", .rule = .flag },
 };
 
-/// The handles Lua may hold. A handle type that is not here cannot cross.
-const Handle = struct { type: type, tag: u8, what: [:0]const u8, scoped: bool = false };
+/// The handles Lua may hold. A handle type that is not here cannot cross. `made` is what the ledger
+/// keeps one as, for what a script can make.
+const Handle = struct { type: type, tag: u8, what: [:0]const u8, scoped: bool = false, made: u8 = 0 };
 const handles = [_]Handle{
     .{ .type = c.FoundryEntity, .tag = c.TAG_ENTITY, .what = "an entity" },
     .{ .type = c.FoundryRecord, .tag = c.TAG_RECORD, .what = "a record", .scoped = true },
     .{ .type = c.FoundryPackage, .tag = c.TAG_PACKAGE, .what = "a package", .scoped = true },
     .{ .type = c.FoundryComponentType, .tag = c.TAG_COMPONENT_TYPE, .what = "a component type", .scoped = true },
+    .{ .type = c.FoundryInstance, .tag = c.TAG_INSTANCE, .what = "an instance", .made = c.SCRIPT_MADE_INSTANCE },
+    .{ .type = c.FoundryLight, .tag = c.TAG_LIGHT, .what = "a light", .made = c.SCRIPT_MADE_LIGHT },
+    .{ .type = c.FoundryRuntimeMesh, .tag = c.TAG_RUNTIME_MESH, .what = "a runtime mesh" },
+    .{ .type = c.FoundryRuntimeMaterial, .tag = c.TAG_RUNTIME_MATERIAL, .what = "a runtime material" },
 };
+
+const no_turn: c.FoundryQuat = .{ .x = 0, .y = 0, .z = 0, .w = 1 };
+/// What a struct holds before its fields are read, where zero would never do. It may then be given
+/// in part.
+const Initial = struct { type: type, value: *const anyopaque };
+const initials = [_]Initial{
+    .{ .type = c.FoundryTransform, .value = &c.FoundryTransform{ .translation = std.mem.zeroes(c.FoundryVec3), .rotation = no_turn, .scale = .{ .x = 1, .y = 1, .z = 1 } } },
+    .{ .type = c.FoundryLight3DDesc, .value = &blk: {
+        var light = std.mem.zeroes(c.FoundryLight3DDesc);
+        light.rotation = no_turn;
+        const kept = light;
+        break :blk kept;
+    } },
+};
+
+/// Structs that are one of their fields, and what a refusal asks for.
+const Either = struct { type: type, what: [:0]const u8 };
+const eithers = [_]Either{
+    .{ .type = c.FoundryMaterialRef, .what = "a material's id or a runtime material" },
+};
+
+const hold: u8 = c.SCRIPT_MADE_HOLD;
+fn ending(comptime T: type) Mark {
+    return .{ .param = 1, .kind = handleOf(T).?.made };
+}
 
 // -- The rows -----------------------------------------------------------------------------------
 
@@ -116,8 +180,8 @@ const rows = [_]Row{
     // The policy, and the program this is (ADR-0105, ADR-0108).
     .{ .entry = "mod_granted", .when = running, .params = &.{ .self, .{ .in = .{ .one_of = grants } }, .{ .out = .flag } } },
     .{ .entry = "mod_limits", .when = running, .params = &.{ .self, .{ .out = .auto } } },
-    .{ .entry = "mod_hold_acquire", .when = running, .params = &.{ .self, .{ .in = .{ .one_of = grants } } } },
-    .{ .entry = "mod_hold_release", .when = running, .params = &.{ .self, .{ .in = .{ .one_of = grants } } } },
+    .{ .entry = "mod_hold_acquire", .when = running, .takes = .{ .param = 2, .kind = hold }, .params = &.{ .self, .{ .in = .{ .one_of = grants } } } },
+    .{ .entry = "mod_hold_release", .when = running, .ends = .{ .param = 2, .kind = hold }, .params = &.{ .self, .{ .in = .{ .one_of = grants } } } },
     .{ .entry = "host_info", .params = &.{.{ .out = .auto }} },
 
     // Input, as the tick sees it (ADR-0090).
@@ -132,6 +196,31 @@ const rows = [_]Row{
     .{ .entry = "input_action_binding_count", .when = running, .params = &.{ .{ .in = .auto }, .{ .out = .auto } } },
     .{ .entry = "input_action_binding", .when = running, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .out = .auto } } },
     .{ .entry = "input_context_enabled", .when = running, .params = &.{ .{ .in = .auto }, .{ .out = .flag } } },
+
+    // The world. A script changes only the entities it spawned, as it does their components.
+    .{ .entry = "record_get_f64", .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .out = .auto } } },
+    .{ .entry = "world_add_component", .when = changing, .owned = 1, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .zero, .zero } },
+    .{ .entry = "world_remove_component", .when = changing, .owned = 1, .params = &.{ .{ .in = .auto }, .{ .in = .auto } } },
+    .{ .entry = "world_query_begin", .params = &.{ .{ .items = .{ .limit = 8 } }, .count, .{ .begins = .query } } },
+    .{ .entry = "world_query_next", .params = &.{ .{ .resumes = .query }, .{ .out = .auto } } },
+    .{ .entry = "world_spawn_scene", .when = changing, .spawns = true, .params = &.{ .{ .in = .auto }, .{ .out = .auto } } },
+    .{ .entry = "world_transform_get", .params = &.{ .{ .in = .auto }, .{ .out = .auto } } },
+    .{ .entry = "world_transform_set", .when = changing, .owned = 1, .params = &.{ .{ .in = .auto }, .{ .in = .auto } } },
+    .{ .entry = "world_parent_get", .params = &.{ .{ .in = .auto }, .{ .out = .maybe } } },
+    .{ .entry = "world_parent_set", .when = changing, .owned = 1, .params = &.{ .{ .in = .auto }, .{ .in = .maybe }, .{ .in = .{ .one_of = literal(&.{ "local", "keep_world" }) } } } },
+    .{ .entry = "world_world_transform", .params = &.{ .{ .in = .auto }, .{ .out = .auto } } },
+
+    // Instances and lights, which the frame may make and move too (ADR-0059).
+    .{ .entry = "render3d_instance_create_ex", .when = running, .params = &.{ .self, .{ .in = .auto }, .{ .in = .auto }, .{ .out = .auto } } },
+    .{ .entry = "render3d_instance_create_mesh", .when = running, .params = &.{ .self, .{ .in = .auto }, .{ .items = .{ .limit = 8 } }, .count, .{ .in = .auto }, .{ .out = .auto } } },
+    .{ .entry = "render3d_instance_destroy", .when = running, .ends = ending(c.FoundryInstance), .params = &.{.{ .in = .auto }} },
+    .{ .entry = "render3d_instance_set_world", .when = running, .params = &.{ .{ .in = .auto }, .{ .in = .auto } } },
+    .{ .entry = "render3d_instance_set_visible", .when = running, .params = &.{ .{ .in = .auto }, .{ .in = .flag } } },
+    .{ .entry = "render3d_instance_set_material_ex", .when = running, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .in = .maybe } } },
+    .{ .entry = "render3d_light_create_ex", .when = running, .params = &.{ .self, .{ .in = .auto }, .{ .out = .auto } } },
+    .{ .entry = "render3d_light_set_ex", .when = running, .params = &.{ .{ .in = .auto }, .{ .in = .auto } } },
+    .{ .entry = "render3d_light_destroy", .when = running, .ends = ending(c.FoundryLight), .params = &.{.{ .in = .auto }} },
+    .{ .entry = "render3d_model_lights_create", .when = running, .params = &.{ .self, .{ .in = .auto }, .{ .list = .{ .limit = 64 } }, .capacity, .found } },
 
     // A panel, in the frame (ADR-0107). A widget is named by a string, or by its own text.
     .{ .entry = "ui_push_id", .when = frame, .params = &.{.{ .in = .auto }} },
@@ -165,6 +254,12 @@ pub const earlier = [_][:0]const u8{
     "world_spawn",             "world_read_component",   "world_component_get_bool", "world_component_get_i64", "world_component_get_u64",
     "world_component_get_f64", "world_component_get_id", "world_component_set_bool", "world_component_set_i64", "world_component_set_u64",
     "world_component_set_f64", "world_component_set_id",
+};
+
+/// Binding 3's own wrappers in `binding.c`: what one description cannot say.
+pub const written = [_][:0]const u8{
+    // The entity goes in the ledger that a save keeps.
+    "world_create_entity",
 };
 
 /// A later entry does the same and more, and is the one Lua gets.
@@ -239,16 +334,6 @@ pub const withheld = [_]Withheld{
 };
 
 pub const coming = [_]Coming{
-    .{ .step = 3, .entries = &.{
-        "world_create_entity",         "world_add_component",           "world_remove_component",
-        "world_query_begin",           "world_query_next",              "world_spawn_scene",
-        "render3d_instance_destroy",   "render3d_instance_set_world",   "render3d_instance_set_visible",
-        "render3d_light_destroy",      "world_transform_get",           "world_transform_set",
-        "world_parent_get",            "world_parent_set",              "world_world_transform",
-        "record_get_f64",              "render3d_instance_create_mesh", "render3d_instance_set_material_ex",
-        "render3d_light_create_ex",    "render3d_light_set_ex",         "render3d_model_lights_create",
-        "render3d_instance_create_ex",
-    } },
     .{ .step = 6, .entries = &.{
         "render3d_camera_get",           "render3d_stats",        "render3d_camera_set",      "pointer_capture_set",
         "runtime_mesh_create",           "runtime_mesh_update",   "runtime_mesh_destroy",     "runtime_mesh_state",
@@ -333,6 +418,7 @@ pub fn account(comptime with_earlier: bool) ?[]const u8 {
         }
     };
     for (rows) |row| if (lists.mark(&seen, row.entry)) |bad| return bad;
+    for (written) |name| if (lists.mark(&seen, name)) |bad| return bad;
     if (with_earlier) for (earlier) |name| if (lists.mark(&seen, name)) |bad| return bad;
     for (superseded) |pair| {
         if (lists.mark(&seen, pair[0])) |bad| return bad;
@@ -384,13 +470,62 @@ pub fn misfit(comptime row: Row) ?[]const u8 {
                 if (to.is_const) return "an out value is a pointer the entry only reads";
                 if (unread(to.child, rule, true)) |why| return why;
             },
+            .items => |of| {
+                const to = pointer orelse return "items are not a pointer";
+                if (!to.is_const) return "items are a pointer the entry writes through";
+                if (unread(to.child, of.rule, false)) |why| return why;
+                if (!followed(row.params[i + 1 ..], .items, .count)) return "no count follows the items";
+            },
+            .list => |of| {
+                const to = pointer orelse return "a list is not a pointer";
+                if (to.is_const) return "a list is a pointer the entry only reads";
+                if (unread(to.child, of.rule, true)) |why| return why;
+                if (i + 1 >= params.len or row.params[i + 1] != .capacity) return "no capacity follows the list";
+                if (!followed(row.params[i + 2 ..], .capacity, .found)) return "nothing says how many the list has";
+            },
+            .count, .capacity => if (P != u32 and P != u64) return "a count is an unsigned integer",
+            .found => if (pointer == null or pointer.?.is_const or (pointer.?.child != u32 and pointer.?.child != u64)) return "a count found is a pointer to an unsigned integer",
+            .cursor, .resumes, .begins => if (pointer == null or pointer.?.is_const or pointer.?.child != c.FoundryCursor) return "a cursor is a pointer to a FoundryCursor",
+            .zero => {},
         }
     }
+    return mismarked(row, params);
+}
+
+/// Whether `wanted` comes next, past any more of `skipped`.
+fn followed(comptime rest: []const Param, comptime skipped: std.meta.Tag(Param), comptime wanted: std.meta.Tag(Param)) bool {
+    for (rest) |param| {
+        if (param == wanted) return true;
+        if (param != skipped) return false;
+    }
+    return false;
+}
+
+/// Why a row's word on the ledgers cannot be right, or null. A script that stops leaves behind
+/// whatever a row forgets to say here, so what can be seen from the names is.
+fn mismarked(comptime row: Row, comptime params: []const std.builtin.Type.Fn.Param) ?[]const u8 {
+    for ([_]?Mark{ row.takes, row.ends }) |given| if (given) |mark| {
+        if (mark.param == 0 or mark.param > params.len or row.params[mark.param - 1] != .in) return "the ledger is told of a parameter Lua does not give";
+        const P = params[mark.param - 1].type.?;
+        if (handleOf(P)) |handle| if (handle.made != mark.kind) return "the ledger keeps that handle as another kind";
+        if (mark.kind == 0) return "the ledger does not keep that";
+    };
+    if (row.takes != null and row.ends != null) return "a call both makes and ends";
+    if (row.owned != 0 and (row.owned > params.len or params[row.owned - 1].type.? != c.FoundryEntity)) return "'owned' is not an entity";
+    if (row.ends == null and params.len > 0) if (handleOf(params[0].type.?)) |handle| {
+        for ([_][]const u8{ "_destroy", "_close", "_release", "_remove" }) |tail| {
+            if (handle.made != 0 and std.mem.endsWith(u8, row.entry, tail)) return "the row does not say what it ends";
+        }
+    };
     return null;
 }
 
 /// Why a value of this type cannot cross under this rule, or null when it can.
 fn unread(comptime T: type, comptime rule: Rule, comptime out: bool) ?[]const u8 {
+    if (rule == .maybe) {
+        if (T == c.FoundryContentId or handleOf(T) != null or (eitherOf(T) != null and !out)) return null;
+        return "only a handle, an id or one of either may be nil";
+    }
     switch (@typeInfo(T)) {
         .int => |int| switch (rule) {
             .auto => if (int.bits == 8 or (int.bits == 32 and int.signedness == .signed))
@@ -399,11 +534,14 @@ fn unread(comptime T: type, comptime rule: Rule, comptime out: bool) ?[]const u8
             .flag => if (T != u8) return "a flag is a FoundryBool",
             .bits => if (!out) return "bits are only read" else if (int.signedness != .unsigned) return "bits are unsigned",
             .set => return "a set is an array of 64-bit words",
+            .maybe => unreachable,
         },
         .float => if (rule != .auto) return "a float needs no rule",
         .@"struct" => |info| {
             if (rule != .auto) return "a struct needs no rule";
             if (T == c.FoundryStr or T == c.FoundryContentId or T == c.FoundrySchemaId) return null;
+            if (T == c.FoundryMat4) return null;
+            if (eitherOf(T) != null) return if (out) "one of either is only given" else null;
             if (T == c.FoundryUiId) return if (out) "a widget's name does not come back" else null;
             if (handleOf(T) != null) return null;
             if (T == c.FoundryMod or T == c.FoundryCursor) return "that handle needs a row kind of its own";
@@ -437,6 +575,16 @@ fn handleOf(comptime T: type) ?Handle {
     return null;
 }
 
+fn eitherOf(comptime T: type) ?Either {
+    for (eithers) |either| if (either.type == T) return either;
+    return null;
+}
+
+fn initialOf(comptime T: type) ?*const anyopaque {
+    for (initials) |initial| if (initial.type == T) return initial.value;
+    return null;
+}
+
 /// `size` in front, and padding: filled in here, and never seen in Lua.
 fn isHidden(comptime name: []const u8, comptime index: usize) bool {
     return (index == 0 and std.mem.eql(u8, name, "size")) or std.mem.startsWith(u8, name, "reserved");
@@ -466,6 +614,11 @@ pub fn build(comptime from: []const Row) [from.len]c.ScriptCall {
             .when = row.when,
             .param_count = row.params.len,
             .params = &Params.params,
+            .takes = if (row.takes) |mark| mark.param else 0,
+            .ends = if (row.ends) |mark| mark.param else 0,
+            .marks = if (row.takes) |mark| mark.kind else if (row.ends) |mark| mark.kind else 0,
+            .owned = row.owned,
+            .spawns = @intFromBool(row.spawns),
             .thunk = &Params.thunk,
         };
     }
@@ -478,10 +631,11 @@ fn Layout(comptime row: Row) type {
     const Args = std.meta.ArgsTuple(F);
     return struct {
         const params = blk: {
+            @setEvalBranchQuota(100_000);
             var out: [row.params.len]c.ScriptParam = undefined;
             var end: usize = 0;
             for (@typeInfo(F).@"fn".params, row.params, &out) |param, said, *slot| {
-                const Value = Held(param.type.?);
+                const Value = Held(param.type.?, said);
                 const offset = std.mem.alignForward(usize, end, @alignOf(Value));
                 end = offset + @sizeOf(Value);
                 slot.* = .{
@@ -490,14 +644,37 @@ fn Layout(comptime row: Row) type {
                         .in => c.SCRIPT_ROLE_IN,
                         .out => c.SCRIPT_ROLE_OUT,
                         .widget => c.SCRIPT_ROLE_WIDGET,
+                        .items => c.SCRIPT_ROLE_ITEMS,
+                        .count => c.SCRIPT_ROLE_COUNT,
+                        .list => c.SCRIPT_ROLE_LIST,
+                        .capacity => c.SCRIPT_ROLE_CAPACITY,
+                        .found => c.SCRIPT_ROLE_FOUND,
+                        .cursor, .resumes, .begins => c.SCRIPT_ROLE_CURSOR,
+                        .zero => c.SCRIPT_ROLE_ZERO,
                     },
                     .type = switch (said) {
-                        .self => std.mem.zeroes(c.ScriptType),
+                        .self, .zero, .cursor, .resumes, .begins => std.mem.zeroes(c.ScriptType),
                         .in, .out => |rule| typeOf(Value, rule),
-                        .widget => typeOf(Value, .auto),
+                        .widget, .count, .capacity, .found => typeOf(Value, .auto),
+                        .items, .list => |of| typeOf(@typeInfo(Value).pointer.child, of.rule),
                     },
                     .offset = offset,
+                    .limit = switch (said) {
+                        .items, .list => |of| of.limit,
+                        .resumes => 1,
+                        .begins => 2,
+                        else => 0,
+                    },
+                    .stride = switch (said) {
+                        .items, .list => @sizeOf(@typeInfo(Value).pointer.child),
+                        else => 0,
+                    },
+                    .walk = switch (said) {
+                        .cursor, .resumes, .begins => |walk| @intFromEnum(walk),
+                        else => 0,
+                    },
                 };
+                if (row.borrows and (said == .out or said == .list)) slot.type.made = 0;
             }
             if (end > c.FOUNDRY_SCRIPT_CALL_STORAGE) @compileError("calls.zig: '" ++ row.entry ++ "' needs more storage than a call has");
             break :blk out;
@@ -506,23 +683,29 @@ fn Layout(comptime row: Row) type {
         fn thunk(api: [*c]const Api, storage: [*c]u8) callconv(.c) c.FoundryResult {
             const entry = @field(api.*, row.entry) orelse return c.FOUNDRY_ERR_UNAVAILABLE;
             var args: Args = undefined;
-            inline for (@typeInfo(F).@"fn".params, params, 0..) |param, slot, i| {
-                const at: *Held(param.type.?) = @ptrCast(@alignCast(storage + slot.offset));
-                args[i] = if (@typeInfo(param.type.?) == .pointer) at else at.*;
+            inline for (@typeInfo(F).@"fn".params, params, row.params, 0..) |param, slot, said, i| {
+                const at: *Held(param.type.?, said) = @ptrCast(@alignCast(storage + slot.offset));
+                args[i] = switch (said) {
+                    .zero, .items, .list => at.*,
+                    else => if (@typeInfo(param.type.?) == .pointer) at else at.*,
+                };
             }
             return @call(.auto, entry, args);
         }
     };
 }
 
-/// What storage holds for a parameter: the value, or what a pointer points at.
-fn Held(comptime P: type) type {
+/// What storage holds for a parameter: the value, or what a pointer points at. An array lies apart,
+/// and its address is held.
+fn Held(comptime P: type, comptime said: Param) type {
+    if (said == .items or said == .list or said == .zero) return P;
     return if (@typeInfo(P) == .pointer) @typeInfo(P).pointer.child else P;
 }
 
 fn typeOf(comptime T: type, comptime rule: Rule) c.ScriptType {
     var out = std.mem.zeroes(c.ScriptType);
     out.width = @sizeOf(T);
+    out.maybe = @intFromBool(rule == .maybe);
     switch (@typeInfo(T)) {
         .int => |int| {
             out.is_signed = @intFromBool(int.signedness == .signed);
@@ -544,7 +727,7 @@ fn typeOf(comptime T: type, comptime rule: Rule) c.ScriptType {
                     out.kind = c.SCRIPT_KIND_NAME_BITS;
                     out.names = names;
                 },
-                .set => unreachable,
+                .set, .maybe => unreachable,
             }
         },
         .float => {
@@ -567,10 +750,15 @@ fn typeOf(comptime T: type, comptime rule: Rule) c.ScriptType {
             out.kind = c.SCRIPT_KIND_HANDLE;
             out.tag = handle.tag;
             out.scoped = @intFromBool(handle.scoped);
+            out.made = handle.made;
             out.what = handle.what;
+        } else if (T == c.FoundryMat4) {
+            out.kind = c.SCRIPT_KIND_MATRIX;
+            out.what = "sixteen numbers, or a table with translation, rotation and scale";
+            out.fields = structOf(c.FoundryTransform);
         } else {
             out.kind = c.SCRIPT_KIND_STRUCT;
-            out.what = "a table";
+            out.what = if (eitherOf(T)) |either| either.what else "a table";
             out.fields = structOf(T);
         },
         else => unreachable,
@@ -582,11 +770,13 @@ fn structOf(comptime T: type) *const c.ScriptStruct {
     return &struct {
         const all = @typeInfo(T).@"struct".fields;
         const shown = blk: {
+            @setEvalBranchQuota(100_000);
             var count = 0;
             for (all, 0..) |field, i| count += @intFromBool(!isHidden(field.name, i));
             break :blk count;
         };
         const list = blk: {
+            @setEvalBranchQuota(100_000);
             var out: [shown]c.ScriptField = undefined;
             var at = 0;
             for (all, 0..) |field, i| {
@@ -615,9 +805,23 @@ fn structOf(comptime T: type) *const c.ScriptStruct {
             .name = T_name(T),
             .size = @sizeOf(T),
             .sized = @intFromBool(std.mem.eql(u8, all[0].name, "size")),
+            .either = @intFromBool(eitherOf(T) != null),
+            .initial = initialOf(T),
             .field_count = shown,
             .fields = &list,
         };
+    }.value;
+}
+
+/// Names the header gives only in words, for 0, 1 and on.
+pub fn literal(comptime given: []const [:0]const u8) *const c.ScriptNames {
+    return &struct {
+        const items = blk: {
+            var out: [given.len]c.ScriptName = undefined;
+            for (given, &out, 0..) |text, *item, number| item.* = .{ .text = text.ptr, .value = number };
+            break :blk out;
+        };
+        const value: c.ScriptNames = .{ .items = &items, .count = items.len };
     }.value;
 }
 

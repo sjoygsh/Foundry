@@ -48,6 +48,11 @@ fn allocator(ctx: ?*anyopaque, pointer: ?*anyopaque, old_size: usize, new_size: 
 /// What one script package owns, and therefore all it may destroy. Caller-owned and stable
 /// across VM replacement: it belongs to the package, not to the VM (scripting.md §11).
 pub const Ledger = c.FoundryScriptLedger;
+const made_things = @import("made.zig");
+pub const Made = made_things.Made;
+pub const EndsIn = made_things.Where;
+/// Ends what a script made: the manager's, from inside the package's own turn.
+pub const clearMade = made_things.clear;
 
 /// Memory shared by every VM one host runs. Caller-owned; zero-initialize with a limit.
 pub const Budget = c.FoundryScriptBudget;
@@ -70,6 +75,7 @@ pub const Phase = enum(u32) {
     prepare = 0,
     update = 1,
     frame = 2,
+    setup = 3,
 };
 
 /// Why an invocation stopped, as something a host can branch on (scripting.md §13). The
@@ -148,6 +154,8 @@ pub const Config = struct {
     self: u64 = 0,
     /// Required with `get_api`; see `Ledger`.
     ledger: ?*Ledger = null,
+    /// What binding 3 makes, for the slot to end. Required with it.
+    made: ?*Made = null,
     /// Per-invocation budgets. Zero takes scripting.md §8's default.
     abi_call_limit: u32 = 0,
     spawn_limit: u32 = 0,
@@ -237,6 +245,7 @@ pub const Runtime = struct {
             .get_api = config.get_api,
             .self = .{ .bits = config.self },
             .ledger = config.ledger,
+            .made = config.made,
             .abi_call_limit = config.abi_call_limit,
             .spawn_limit = config.spawn_limit,
             .log_limit = config.log_limit,
@@ -300,6 +309,17 @@ pub const Runtime = struct {
         const script = self.script orelse return error.NotInitialized;
         var value = step;
         return check(status(c.foundry_script_update(script, &value)));
+    }
+
+    pub fn hasSetup(self: *const Runtime) bool {
+        const script = self.script orelse return false;
+        return c.foundry_script_has_setup(script) != 0;
+    }
+
+    /// Calls `setup(state, own)`, once for each state the script is given (`lua-3d.md` §6).
+    pub fn setup(self: *Runtime) Error!void {
+        const script = self.script orelse return error.NotInitialized;
+        return check(status(c.foundry_script_setup(script)));
     }
 
     /// Whether the loaded module has a `frame`, which needs a host that calls frames.
@@ -470,6 +490,7 @@ test {
     _ = @import("binding_tests.zig");
     _ = @import("described_tests.zig");
     _ = @import("frame_tests.zig");
+    _ = @import("made_tests.zig");
     _ = @import("manager_tests.zig");
     _ = manager;
 }
