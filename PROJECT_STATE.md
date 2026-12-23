@@ -1,7 +1,16 @@
 # Foundry Project State
 
 **Last updated:** 2026-12-24
-**Current handoff: Step 3 of M49, 3D in Lua, is complete ([`lua-3d.md`](docs/design/lua-3d.md), ADR-0110 to ADR-0113, accepted 2026-12-24). The owner asked on 2026-12-24 for Steps 2 to 13 in a row, stopping before Step 14, the PC. Next is Step 4: a package of several files, by `foundry.import`.** Everything up to tag `m48` is pushed; M49 is not. The PC holds no Foundry checkout, and nothing waits for hardware.
+**Current handoff: Step 4 of M49, 3D in Lua, is complete ([`lua-3d.md`](docs/design/lua-3d.md), ADR-0110 to ADR-0113, accepted 2026-12-24). The owner asked on 2026-12-24 for Steps 2 to 13 in a row, stopping before Step 14, the PC. Next is Step 5: trigonometry, packed bytes and `table.concat`.** Everything up to tag `m48` is pushed; M49 is not. The PC holds no Foundry checkout, and nothing waits for hardware.
+
+**M49 Step 4, modules (2026-12-24):**
+- **A package may be several files,** by `foundry.import("plants:scripts.shape")`: its own, and those of packages its manifest requires. An override may replace one, as it may any asset.
+- **They reload together.** The exit edits three files and a library on disk: any one replaces the whole package, or nothing changes and the last version runs on.
+- **A refused attempt is tried again** when any file it asked for changes, even one that was missing.
+- **`mod.Entry` has `requires`,** and a host puts it in the script's descriptor.
+- **A diagnostic names the file its line is in.**
+- **Eighteen guards** were broken and all are caught.
+- **Bar (Mac):** `zig build test` 3,791/3,801 (10 skips), null 3,773/3,783 (10), and `-Drhi=metal` 3,806/3,827 (21). These also pass: `zig fmt`, all four `check` variants, the four samples' thirty-frame runs, `fdt-check`, and `abi-v10-test` on Metal.
 
 **M49 Step 3, `setup`, the ledger and cleaning up (2026-12-24):**
 - **A script can place instances and lights,** move them, spawn scenes, and read and set the hierarchy. 224 calls are left to bind.

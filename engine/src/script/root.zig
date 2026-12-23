@@ -50,6 +50,7 @@ fn allocator(ctx: ?*anyopaque, pointer: ?*anyopaque, old_size: usize, new_size: 
 pub const Ledger = c.FoundryScriptLedger;
 const made_things = @import("made.zig");
 pub const Made = made_things.Made;
+pub const File = c.FoundryScriptFile;
 pub const EndsIn = made_things.Where;
 /// Ends what a script made: the manager's, from inside the package's own turn.
 pub const clearMade = made_things.clear;
@@ -156,6 +157,8 @@ pub const Config = struct {
     ledger: ?*Ledger = null,
     /// What binding 3 makes, for the slot to end. Required with it.
     made: ?*Made = null,
+    /// The packages whose modules may be imported: its own, then those it requires (`lua-3d.md` §8).
+    packages: []const c.FoundryStr = &.{},
     /// Per-invocation budgets. Zero takes scripting.md §8's default.
     abi_call_limit: u32 = 0,
     spawn_limit: u32 = 0,
@@ -246,6 +249,8 @@ pub const Runtime = struct {
             .self = .{ .bits = config.self },
             .ledger = config.ledger,
             .made = config.made,
+            .packages = config.packages.ptr,
+            .package_count = @intCast(config.packages.len),
             .abi_call_limit = config.abi_call_limit,
             .spawn_limit = config.spawn_limit,
             .log_limit = config.log_limit,
@@ -309,6 +314,20 @@ pub const Runtime = struct {
         const script = self.script orelse return error.NotInitialized;
         var value = step;
         return check(status(c.foundry_script_update(script, &value)));
+    }
+
+    /// Every module the last load asked for. Whoever reads this releases the assets in it.
+    pub fn files(self: *const Runtime) []const File {
+        const script = self.script orelse return &.{};
+        const list = c.foundry_script_files(script);
+        return list.*.files[0..list.*.count];
+    }
+
+    /// The module `errorLine` is in, or null for the entry.
+    pub fn errorFile(self: *const Runtime) ?[:0]const u8 {
+        const script = self.script orelse return null;
+        const name = c.foundry_script_error_file(script) orelse return null;
+        return std.mem.span(name);
     }
 
     pub fn hasSetup(self: *const Runtime) bool {
@@ -491,6 +510,7 @@ test {
     _ = @import("described_tests.zig");
     _ = @import("frame_tests.zig");
     _ = @import("made_tests.zig");
+    _ = @import("module_tests.zig");
     _ = @import("manager_tests.zig");
     _ = manager;
 }

@@ -576,3 +576,36 @@ nothing had kept a cursor past its invocation.
 
 **Bar (Mac):** `zig build test` 3,781/3,791 (10 skips), null 3,763/3,773 (10), and `-Drhi=metal` 3,796/3,817 (21).
 These also pass: `zig fmt`, all four `check` variants, the four samples' thirty-frame runs, `fdt-check`, and `abi-v10-test` on Metal.
+
+## Resolution — Step 4: modules (2026-12-24)
+
+A package may be several files and import a library's.
+
+**Where it is.** `modules.c` has `foundry.import`. `manager.zig` watches the files and rebuilds the package. `mod.Entry.requires`
+names what a manifest requires, and the sandbox hands it on in the script's descriptor.
+
+**What the step settled:**
+- **An import is written as a string.** An ID already made from one has lost its namespace, and that is what is compared.
+- **The namespace is compared whole,** so `de:` and `demolition:` are not `demo:`.
+- **Requirements are kept by name,** not only by ID, for the same reason.
+- **A module returns something.** One that returns nothing is a mistake, and says so.
+- **The 1 MiB counts the entry file too,** and eight deep counts modules, not the entry.
+- **The text is read into the VM's own memory,** so it is paid for by the package's heap. Running it is paid for by the preparation budget
+  all the files share.
+- **What is watched** is each module the running package uses, and each that the last refused attempt asked for. Every one
+  has the revision that attempt saw, so broken text is tried once and not once a tick. A module that was not there is looked for
+  again only when content changes, because the asset registry reports each miss.
+- **A package that never started holds no file,** as `scripting.md` §10 has it, and is still tried again when any file it
+  asked for changes.
+- **A diagnostic names the module and its line.** Repeats are told apart by file too. A name past 59 bytes, which Lua cuts short, is
+  recognised now; before, its line was lost.
+
+**Tests.** The exit compiles and resolves a package of three files and a library, and edits them on disk. The world's
+entity count says which version of which file ran: a change to the library, to a module or to the entry replaces the package, and a good
+edit beside a broken one changes nothing until the broken one is mended. Beside it: every refusal at its line, the three bounds on
+both sides, each side's own copy of a module, and memory refused at every allocation with no file left held.
+
+**Eighteen guards** were broken and all are caught.
+
+**Bar (Mac):** `zig build test` 3,791/3,801 (10 skips), null 3,773/3,783 (10), and `-Drhi=metal` 3,806/3,827 (21).
+These also pass: `zig fmt`, all four `check` variants, the four samples' thirty-frame runs, `fdt-check`, and `abi-v10-test` on Metal.

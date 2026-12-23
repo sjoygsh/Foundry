@@ -59,6 +59,9 @@ pub const Descriptor = struct {
     /// issues one: identities are the ABI host's, and a script gets the same kind a native
     /// mod gets.
     self: u64,
+    /// The packages its manifest requires, by name: `foundry.import` may name their modules
+    /// (`mod.Entry.requires`). Copied.
+    requires: []const []const u8 = &.{},
 };
 
 pub const Status = enum {
@@ -110,6 +113,17 @@ pub const Poll = struct {
     slot: ?*Slot = null,
 };
 
+/// A module this package's code uses, or one that code it refused tried to. When one changes, the
+/// package is built again (ADR-0113).
+const Watched = struct {
+    id: c.FoundryContentId,
+    /// Zero for one that is not held, which is asked for again each time.
+    asset: c.FoundryAsset,
+    /// As the last attempt saw it. Zero for one that attempt could not have.
+    revision: u64,
+    refused: bool,
+};
+
 /// One package's stable storage. Its address is the system callback's context and never
 /// changes for the world's lifetime.
 pub const Slot = struct {
@@ -146,6 +160,14 @@ pub const Slot = struct {
     /// The last revision a replacement was *attempted* on, whether or not it worked. Broken
     /// text is compiled once, not once a frame; retrying it is a host action (§12).
     attempted_revision: u64 = 0,
+    watched: [2 * c.FOUNDRY_SCRIPT_MAX_MODULES]Watched = undefined,
+    watched_count: usize = 0,
+    /// The content generation the last attempt saw. A module that was missing can only have come
+    /// with another.
+    watched_generation: u64 = 0,
+    /// Its own name and its requirements', and their bytes.
+    packages: []c.FoundryStr = &.{},
+    package_names: []u8 = &.{},
     registered: bool = false,
     /// Whether the host calls this package once a frame. Asked for on the first tick that has a
     /// `frame` to call, and then kept: a reload changes what is called and not who calls it.
@@ -179,6 +201,7 @@ pub const Slot = struct {
     /// and over, says nothing new after the third time.
     last_category: root.Category = .none,
     last_line: u32 = 0,
+    last_file: u64 = 0,
     repeats: u32 = 0,
 
     const repeat_limit: u32 = 3;
@@ -233,6 +256,8 @@ pub const Slot = struct {
         fate: Fate = .disabled,
         tick: u64 = 0,
         line: u32 = 0,
+        /// The module `line` is in, when it is not the entry.
+        file: ?[]const u8 = null,
     };
 
     /// What a failure meant for the package. **A package that is still running is not an
@@ -266,7 +291,8 @@ pub const Slot = struct {
     fn report(self: *Slot, note: Note) void {
         // Bounded repeated-error suppression (§13): the same category on the same line,
         // over and over, says nothing new after the third time.
-        if (note.category == self.last_category and note.line == self.last_line) {
+        const file = std.hash.Wyhash.hash(0, note.file orelse "");
+        if (note.category == self.last_category and note.line == self.last_line and file == self.last_file) {
             self.repeats += 1;
             if (self.repeats == repeat_limit) {
                 self.write(c.FOUNDRY_LOG_WARN, "further identical reports from this script are suppressed");
@@ -275,6 +301,7 @@ pub const Slot = struct {
         } else {
             self.last_category = note.category;
             self.last_line = note.line;
+            self.last_file = file;
             self.repeats = 1;
         }
 
@@ -291,7 +318,7 @@ pub const Slot = struct {
             "{s} / {s}{s} — {s}, tick {d}: {s} — {s}. {s}; {s}.",
             .{
                 self.name(),
-                self.chunkName(),
+                note.file orelse self.chunkName(),
                 suffix,
                 note.phase.label(),
                 note.tick,
@@ -304,7 +331,7 @@ pub const Slot = struct {
             // A detail too long for one line still has to reach the log with its identity
             // attached, so the identity is what survives the truncation.
             break :blk std.fmt.bufPrint(&self.message_buf, "{s} / {s} — {s}: {s}", .{
-                self.name(), self.chunkName(), note.phase.label(), note.category.label(),
+                self.name(), note.file orelse self.chunkName(), note.phase.label(), note.category.label(),
             }) catch note.category.label();
         };
         self.write(note.fate.level(), text);
@@ -323,6 +350,7 @@ pub const Slot = struct {
             .category = category,
             .detail = detail,
             .line = self.line(),
+            .file = if (self.has_runtime) self.runtime.errorFile() else null,
         });
     }
 
@@ -469,6 +497,98 @@ pub const Slot = struct {
         if (!self.has_runtime) return;
         self.runtime.deinit();
         self.has_runtime = false;
+    }
+
+    fn releaseWatched(self: *Slot, file: *Watched) void {
+        if (file.asset.bits == 0) return;
+        if (self.api.asset_release) |give_back| _ = give_back(file.asset);
+        file.asset.bits = 0;
+    }
+
+    fn unwatch(self: *Slot, which: enum { all, refused, running }) void {
+        var kept: usize = 0;
+        for (self.watched[0..self.watched_count]) |*file| {
+            if (which == .all or (which == .refused) == file.refused) {
+                self.releaseWatched(file);
+            } else {
+                self.watched[kept] = file.*;
+                kept += 1;
+            }
+        }
+        self.watched_count = kept;
+    }
+
+    /// Takes over every module an attempt asked for, and its references. Those of a running VM
+    /// stay beside it, and those of an earlier refusal go.
+    fn watch(self: *Slot, files: []const root.File, as: enum { running, refused }) void {
+        self.unwatch(if (as == .running) .all else .refused);
+        self.watched_generation = self.generation();
+        for (files) |file| {
+            // At most the running package's and one attempt's, so there is always room.
+            self.watched[self.watched_count] = .{ .id = file.id, .asset = file.asset, .revision = file.revision, .refused = as == .refused };
+            self.watched_count += 1;
+        }
+    }
+
+    /// What was watched for the last attempt is the running package now.
+    fn accept(self: *Slot) void {
+        self.unwatch(.running);
+        for (self.watched[0..self.watched_count]) |*file| file.refused = false;
+    }
+
+    /// Still watched, and no longer held.
+    fn letGo(self: *Slot) void {
+        for (self.watched[0..self.watched_count]) |*file| self.releaseWatched(file);
+    }
+
+    fn generation(self: *const Slot) u64 {
+        var now: u64 = 0;
+        if (self.api.content_generation) |ask| _ = ask(&now);
+        return now;
+    }
+
+    /// Whether any module is another than the last attempt saw, which is then what was seen: text
+    /// that does not compile is tried once, not once a tick.
+    fn modulesChanged(self: *Slot) bool {
+        if (self.watched_count == 0) return false;
+        const now = self.generation();
+        const content_changed = now != self.watched_generation;
+        self.watched_generation = now;
+        var changed = false;
+        for (self.watched[0..self.watched_count]) |*file| {
+            if (file.revision == 0 and !content_changed) continue;
+            const revision = self.revisionOf(file) orelse continue;
+            if (revision != file.revision) changed = true;
+            file.revision = revision;
+        }
+        return changed;
+    }
+
+    /// Null when there is nothing to ask, or nothing that answers.
+    fn revisionOf(self: *Slot, file: *const Watched) ?u64 {
+        const copy = self.api.script_source_copy orelse return null;
+        var asset = file.asset;
+        if (asset.bits == 0) {
+            const find = self.api.content_find orelse return null;
+            const acquire = self.api.asset_acquire orelse return null;
+            var record: c.FoundryRecord = .{ .bits = 0 };
+            if (find(file.id, &record) != c.FOUNDRY_OK) return null;
+            if (acquire(file.id, &asset) != c.FOUNDRY_OK) return null;
+        }
+        defer if (file.asset.bits == 0) {
+            if (self.api.asset_release) |give_back| _ = give_back(asset);
+        };
+        var needed: u64 = 0;
+        var revision: u64 = 0;
+        const result = copy(asset, null, 0, &needed, &revision);
+        if (result != c.FOUNDRY_OK and result != c.FOUNDRY_ERR_LIMIT) return null;
+        return if (revision == 0) null else revision;
+    }
+
+    fn importedBytes(self: *const Slot) usize {
+        var total: usize = 0;
+        for (self.runtime.files()) |file| total += file.bytes;
+        return total;
     }
 
     fn releaseAsset(self: *Slot) void {
@@ -683,6 +803,9 @@ pub const Manager = struct {
             each.status = .faulted;
             each.closeRuntime();
             each.releaseAsset();
+            each.unwatch(.all);
+            self.gpa.free(each.packages);
+            self.gpa.free(each.package_names);
             each.dropRetained();
         }
         self.gpa.free(self.slots);
@@ -692,11 +815,26 @@ pub const Manager = struct {
     }
 
     /// Reserves a slot for one package. The slot is inert until `activate`.
-    pub fn add(self: *Manager, descriptor: Descriptor) error{Limit}!*Slot {
+    pub fn add(self: *Manager, descriptor: Descriptor) error{ Limit, OutOfMemory }!*Slot {
         if (self.count >= self.slots.len) return error.Limit;
+        const packages = try self.gpa.alloc(c.FoundryStr, descriptor.requires.len + 1);
+        errdefer self.gpa.free(packages);
+        const joined = try std.mem.concat(self.gpa, u8, descriptor.requires);
+        defer self.gpa.free(joined);
+        const names = try std.mem.concat(self.gpa, u8, &.{ descriptor.package_name, joined });
+        var used: usize = 0;
+        for (packages, 0..) |*package, i| {
+            const length = if (i == 0) descriptor.package_name.len else descriptor.requires[i - 1].len;
+            package.* = .{ .ptr = names[used..].ptr, .len = length };
+            used += length;
+        }
+
         const reserved = &self.slots[self.count];
         reserved.* = .{};
+        reserved.packages = packages;
+        reserved.package_names = names;
         reserved.descriptor = descriptor;
+        reserved.descriptor.requires = &.{};
         reserved.api = self.api;
         if (descriptor.binding >= 3) {
             // Checked when the VM is made, which refuses a package whose host has no v10.
@@ -771,7 +909,7 @@ pub const Manager = struct {
         };
         defer self.releaseSource(target, source);
         target.source_revision = revision;
-        target.source_bytes = source.len;
+        target.source_bytes = source.len + target.importedBytes();
 
         var config = self.limits.runtime;
         config.budget = self.budget;
@@ -779,6 +917,7 @@ pub const Manager = struct {
         config.self = target.descriptor.self;
         config.ledger = &target.ledger;
         config.made = &target.made;
+        config.packages = target.packages;
         config.binding = target.descriptor.binding;
         target.runtime = .{};
         target.runtime.init(self.gpa, config) catch |err| {
@@ -793,7 +932,12 @@ pub const Manager = struct {
         };
         target.has_runtime = true;
 
-        target.runtime.loadModule(source, target.chunkName()) catch |err| {
+        const loaded = target.runtime.loadModule(source, target.chunkName());
+        target.watch(target.runtime.files(), .running);
+        // Nothing past here may leave a reference behind, any more than the entry's (§10). What
+        // it asked for is still watched, since mending any of it is a reason to try again.
+        defer if (target.status != .ready) target.letGo();
+        loaded catch |err| {
             target.refuse(.load, err);
             return;
         };
@@ -982,7 +1126,9 @@ pub const Manager = struct {
         for (self.slots[0..self.count]) |*each| {
             if (each.status == .inert) continue;
             const revision = self.observeRevision(each) orelse continue;
-            if (revision == each.source_revision or revision == each.attempted_revision) continue;
+            const entry_changed = revision != each.source_revision and revision != each.attempted_revision;
+            // Looked at even when the entry has changed: one attempt answers for them all.
+            if (!each.modulesChanged() and !entry_changed) continue;
             // Remembered before the attempt, not after it, so text that does not compile is
             // compiled once rather than once a frame. Retrying is a host action (§12).
             each.attempted_revision = revision;
@@ -1049,6 +1195,7 @@ pub const Manager = struct {
             .detail = if (text.len != 0) text else @errorName(err),
             .fate = .kept,
             .line = candidate.errorLine(),
+            .file = candidate.errorFile(),
         });
     }
 
@@ -1093,6 +1240,7 @@ pub const Manager = struct {
         config.self = target.descriptor.self;
         config.ledger = &target.ledger;
         config.made = &target.made;
+        config.packages = target.packages;
         config.binding = target.descriptor.binding;
         var candidate: root.Runtime = .{};
         candidate.init(self.gpa, config) catch |err| {
@@ -1102,7 +1250,10 @@ pub const Manager = struct {
         var committed = false;
         defer if (!committed) candidate.deinit();
 
-        candidate.loadModule(source, target.chunkName()) catch |err| {
+        const loaded = candidate.loadModule(source, target.chunkName());
+        // Refused until it is committed.
+        target.watch(candidate.files(), .refused);
+        loaded catch |err| {
             refuseCandidate(target, &candidate, .load, err);
             return .refused;
         };
@@ -1131,8 +1282,9 @@ pub const Manager = struct {
         target.runtime = candidate;
         target.has_runtime = true;
         target.source_revision = revision;
-        target.source_bytes = source.len;
+        target.source_bytes = source.len + target.importedBytes();
         target.reloads += 1;
+        target.accept();
         target.status = .ready;
         target.outdate();
         committed = true;

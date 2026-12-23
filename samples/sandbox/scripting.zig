@@ -45,6 +45,8 @@ const Package = struct {
     name_len: usize = 0,
     entry: core.ContentId = .none,
     binding: u32 = 0,
+    /// Borrowed from the resolved set, which the sample keeps until after this host has stopped.
+    requires: []const []const u8 = &.{},
     /// Issued once and kept: an identity is process-lifetime (`abi.Host.issueMod`).
     self: u64 = 0,
 
@@ -75,7 +77,7 @@ pub const Host = struct {
             return;
         }
         const package = &self.packages[self.count];
-        package.* = .{ .id = entry.id, .entry = descriptor.entry, .binding = descriptor.binding };
+        package.* = .{ .id = entry.id, .entry = descriptor.entry, .binding = descriptor.binding, .requires = entry.requires };
         const length = @min(entry.name.len, max_name);
         @memcpy(package.name_buf[0..length], entry.name[0..length]);
         package.name_len = length;
@@ -134,6 +136,7 @@ pub const Host = struct {
                 .entry = package.entry,
                 .binding = package.binding,
                 .self = package.self,
+                .requires = package.requires,
             }) catch |err| {
                 log.warn("'{s}' has no slot ({t})", .{ package.name(), err });
                 continue;

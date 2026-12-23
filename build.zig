@@ -530,7 +530,7 @@ pub fn build(b: *std.Build) void {
                 .flags = &.{ "-std=c99", "-fno-fast-math" },
             });
         }
-        inline for (.{ "bridge.c", "binding.c", "described.c", "views.c" }) |name| {
+        inline for (.{ "bridge.c", "binding.c", "described.c", "views.c", "modules.c" }) |name| {
             mod.addCSourceFile(.{
                 .file = b.path("engine/src/script/" ++ name),
                 .flags = &.{ "-std=c99", "-pedantic", "-Wall", "-Wextra", "-Werror", "-fno-fast-math" },

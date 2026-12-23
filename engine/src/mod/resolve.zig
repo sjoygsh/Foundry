@@ -120,6 +120,9 @@ pub const Entry = struct {
     abi: ?manifest_mod.Range = null,
     native: ?[]const u8 = null,
     script: ?manifest_mod.Script = null,
+    /// The packages its manifest requires, by name, in the order it gives them. A script may import
+    /// their modules (ADR-0113), and a name is what an import is compared with.
+    requires: []const []const u8 = &.{},
     /// What its manifest asks a host to grant (`public-api-v10.md` §3.3), for a host to show
     /// before it runs any code. It grants nothing.
     wants: grants_mod.GrantSet = .initEmpty(),
@@ -368,6 +371,11 @@ pub fn resolve(
         const index = best orelse break;
         placed[index] = true;
         const m = candidates[index].manifest;
+        const requires = try arena.alloc([]const u8, m.requires.len);
+        for (m.requires, requires) |req, *name| {
+            // It was placed, so each of these is a candidate too.
+            name.* = try arena.dupe(u8, candidates[by_id.get(req.id.hash).?].manifest.id_name);
+        }
         try order.append(gpa, .{
             .id = m.id,
             .name = try arena.dupe(u8, m.id_name),
@@ -378,6 +386,7 @@ pub fn resolve(
             .abi = m.abi,
             .native = if (m.native) |native| try arena.dupe(u8, native) else null,
             .script = m.script,
+            .requires = requires,
             .wants = m.wants,
         });
         for (m.wants_unknown) |name| {
@@ -581,6 +590,27 @@ const Harness = struct {
         return self.arena.allocator();
     }
 };
+
+test "an entry names what its package requires, which is what a script may import from" {
+    var h: Harness = .init();
+    defer h.deinit();
+    const candidates = try makeAll(h.a(), &.{
+        .{ .name = "a:mod", .requires = &.{ "z:lib", "foundry:core" } },
+        .{ .name = "z:lib" },
+        .{ .name = "foundry:core" },
+    });
+    var res = try resolve(testing.allocator, candidates, .{
+        .required = try ids(h.a(), &.{"foundry:core"}),
+        .enabled = try ids(h.a(), &.{ "a:mod", "z:lib" }),
+    }, &h.diags);
+    defer res.deinit();
+    const last = res.order[2];
+    try testing.expectEqualStrings("a:mod", last.name);
+    try testing.expectEqual(@as(usize, 2), last.requires.len);
+    try testing.expectEqualStrings("z:lib", last.requires[0]);
+    try testing.expectEqualStrings("foundry:core", last.requires[1]);
+    try testing.expectEqual(@as(usize, 0), res.order[0].requires.len);
+}
 
 test "a dependency loads before what needs it, whatever the player asked for" {
     var h: Harness = .init();

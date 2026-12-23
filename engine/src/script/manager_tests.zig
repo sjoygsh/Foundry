@@ -20,8 +20,8 @@ fn hashOf(name: []const u8) u64 {
 }
 
 /// A host with assets, a log and a system registry, and no world behind any of it.
-const Host = struct {
-    const max_sources = 8;
+pub const Host = struct {
+    const max_sources = 48;
     const max_systems = 8;
     const max_logs = 32;
 
@@ -54,7 +54,7 @@ const Host = struct {
     var sources: [max_sources]Source = undefined;
     var source_count: usize = 0;
     var systems: [max_systems]System = undefined;
-    var system_count: usize = 0;
+    pub var system_count: usize = 0;
     var register_result: c.FoundryResult = 0;
     var publish_world: bool = true;
     /// What a content reload looks like from a script's side: the number it reads changes
@@ -64,7 +64,7 @@ const Host = struct {
     var log_len: [max_logs]usize = undefined;
     var log_count: usize = 0;
 
-    fn reset() void {
+    pub fn reset() void {
         table = std.mem.zeroes(c.FoundryApi_v2);
         table.version = 2;
         table.size = @sizeOf(c.FoundryApi_v2);
@@ -104,13 +104,13 @@ const Host = struct {
         return frame_result;
     }
 
-    fn frame(index: u64) void {
+    pub fn frame(index: u64) void {
         const desc = frame_desc orelse return;
         const given: c.FoundryFrame = .{ .size = @sizeOf(c.FoundryFrame), .delta = 0.02, .alpha = 0.5, .reserved = 0, .extent = .{ .x = 640, .y = 360 }, .index = index };
         desc.run.?(desc.ctx, &given);
     }
 
-    fn getApi(version: u32) callconv(.c) ?*const anyopaque {
+    pub fn getApi(version: u32) callconv(.c) ?*const anyopaque {
         if (version == 10) {
             _ = getApi(9);
             table10 = std.mem.zeroes(c.FoundryApi_v10);
@@ -143,7 +143,7 @@ const Host = struct {
     }
 
     /// Publishes one script asset and returns the descriptor a host would hand the manager.
-    fn publish(name: []const u8, entry_name: []const u8, text: []const u8, binding: u32) script.Descriptor {
+    pub fn publish(name: []const u8, entry_name: []const u8, text: []const u8, binding: u32) script.Descriptor {
         sources[source_count] = .{
             .id = hashOf(entry_name),
             .name = entry_name,
@@ -160,9 +160,24 @@ const Host = struct {
         };
     }
 
+    /// Another file, which is no package's entry.
+    pub fn module(name: []const u8, text: []const u8) void {
+        sources[source_count] = .{ .id = hashOf(name), .name = name, .text = text, .revision = @intCast(source_count + 1) };
+        source_count += 1;
+        content_generation += 1;
+    }
+
+    pub fn refs(name: []const u8) i32 {
+        return find(hashOf(name)).?.refs;
+    }
+
+    pub fn lastLog() []const u8 {
+        return if (log_count == 0) "" else log_text[log_count - 1][0..log_len[log_count - 1]];
+    }
+
     /// One source file edited in place, exactly as a person editing it would look from
     /// here: different bytes behind the same asset, under a revision that has moved on.
-    fn edit(entry_name: []const u8, text: []const u8) void {
+    pub fn edit(entry_name: []const u8, text: []const u8) void {
         const source = find(hashOf(entry_name)).?;
         source.text = text;
         source.revision += 1;
@@ -175,7 +190,7 @@ const Host = struct {
         return null;
     }
 
-    fn logged(needle: []const u8) bool {
+    pub fn logged(needle: []const u8) bool {
         for (0..log_count) |i| {
             if (std.mem.indexOf(u8, log_text[i][0..log_len[i]], needle) != null) return true;
         }
@@ -183,7 +198,7 @@ const Host = struct {
     }
 
     /// One fixed step through every registered system, in registration order.
-    fn tick(n: u64) void {
+    pub fn tick(n: u64) void {
         const step: c.FoundryStep = .{ .tick = n, .delta_ns = 16_666_667 };
         in_system = true;
         defer in_system = false;
@@ -193,6 +208,7 @@ const Host = struct {
     }
 
     fn idFromString(text: c.FoundryStr, out: [*c]c.FoundryContentId) callconv(.c) c.FoundryResult {
+        if (std.mem.indexOfScalar(u8, text.ptr[0..@intCast(text.len)], ':') == null) return c.FOUNDRY_ERR_INVALID_ARGUMENT;
         out.*.hash = hashOf(text.ptr[0..@intCast(text.len)]);
         return c.FOUNDRY_OK;
     }
@@ -277,7 +293,7 @@ const Host = struct {
         // Exactly what the real call does: the size is written, and too little capacity —
         // the sizing probe's zero included — is `limit` rather than a copy.
         if (capacity < source.text.len) return c.FOUNDRY_ERR_LIMIT;
-        @memcpy(buffer[0..source.text.len], source.text);
+        if (source.text.len != 0) @memcpy(buffer[0..source.text.len], source.text);
         return c.FOUNDRY_OK;
     }
 

@@ -132,7 +132,20 @@ fn writePackage(os: *platform.Os, dir: []const u8, name: []const u8, source: []c
 }
 
 /// Everything a host owns, assembled the way `app` and a game assemble it.
-const Fixture = struct {
+pub const Fixture = struct {
+    /// What `demo:mod` is made of, and whatever it loads with.
+    pub const Setup = struct {
+        package: []const u8 = package_source,
+        /// Under the package's folder.
+        files: []const [2][]const u8 = &.{.{ "scripts/main.lua", encounter_source }},
+        library: ?[]const u8 = null,
+        library_files: []const [2][]const u8 = &.{},
+    };
+
+    /// What the resolver says `demo:mod` requires, by name.
+    requires_buf: [4][32]u8,
+    requires: [4][]const u8,
+    requires_count: usize,
     tmp: std.testing.TmpDir,
     path_buf: [std.Io.Dir.max_path_bytes]u8,
     installed_dir: []u8,
@@ -150,6 +163,19 @@ const Fixture = struct {
     /// `world_allocator` is the world's own, so a test can make the world run out of memory
     /// without starving the engine that has to report it.
     fn init(self: *Fixture, world_allocator: std.mem.Allocator) !void {
+        return self.initWith(world_allocator, .{});
+    }
+
+    fn install(self: *Fixture, folder: []const u8, files: []const [2][]const u8) !void {
+        for (files) |file| {
+            const path = try platform.os.joinPath(gpa, &.{ self.user_mods_dir, folder, file[0] });
+            defer gpa.free(path);
+            try self.os.createDirPath(std.fs.path.dirname(path).?);
+            try self.os.writeFile(path, file[1]);
+        }
+    }
+
+    pub fn initWith(self: *Fixture, world_allocator: std.mem.Allocator, setup: Setup) !void {
         self.tmp = testing.tmpDir(.{});
         const path_len = try self.tmp.dir.realPath(testing.io, &self.path_buf);
         const content_dir = self.path_buf[0..path_len];
@@ -162,19 +188,12 @@ const Fixture = struct {
         try self.os.createDirPath(self.installed_dir);
         try self.os.createDirPath(self.user_mods_dir);
         try writePackage(self.os, self.installed_dir, "foundry:core", core_package_source);
-        try writePackage(self.os, self.user_mods_dir, "demo:mod", package_source);
-        const root = try platform.os.joinPath(gpa, &.{ self.user_mods_dir, "demo" });
-        defer gpa.free(root);
-        try self.os.createDirPath(root);
-
-        // The script is a file in the package, reached by the path its record names and by
+        try writePackage(self.os, self.user_mods_dir, "demo:mod", setup.package);
+        if (setup.library) |library| try writePackage(self.os, self.user_mods_dir, "lib:content", library);
+        // A script is a file in the package, reached by the path its record names and by
         // nothing else. Writing it here is what a package author does with an editor.
-        const scripts = try platform.os.joinPath(gpa, &.{ root, "scripts" });
-        defer gpa.free(scripts);
-        try self.os.createDirPath(scripts);
-        const entry_path = try platform.os.joinPath(gpa, &.{ scripts, "main.lua" });
-        defer gpa.free(entry_path);
-        try self.os.writeFile(entry_path, encounter_source);
+        try self.install("demo", setup.files);
+        try self.install("lib", setup.library_files);
 
         var diags: data.Diagnostics = .init(gpa, .default);
         defer diags.deinit(gpa);
@@ -188,10 +207,16 @@ const Fixture = struct {
         try candidates.appendSlice(gpa, user.candidates);
         var resolution = try mod.resolve(gpa, candidates.items, .{
             .required = &.{core.ContentId.fromString("foundry:core")},
-            .enabled = &.{core.ContentId.fromString("demo:mod")},
+            .enabled = if (setup.library == null) &.{.fromString("demo:mod")} else &.{ .fromString("demo:mod"), .fromString("lib:content") },
         }, &diags);
         defer resolution.deinit();
-        try testing.expectEqual(@as(usize, 2), resolution.order.len);
+        try testing.expectEqual(@as(usize, if (setup.library == null) 2 else 3), resolution.order.len);
+        const mine = resolution.order[resolution.order.len - 1];
+        self.requires_count = mine.requires.len;
+        for (mine.requires, self.requires_buf[0..mine.requires.len], self.requires[0..mine.requires.len]) |name, *buf, *kept| {
+            @memcpy(buf[0..name.len], name);
+            kept.* = buf[0..name.len];
+        }
 
         const packages = try gpa.alloc(app.ContentPackage, resolution.order.len);
         defer gpa.free(packages);
@@ -222,7 +247,7 @@ const Fixture = struct {
         self.self = try self.host.issueMod(core.ContentId.fromString("demo:mod"), "demo:mod");
     }
 
-    fn deinit(self: *Fixture) void {
+    pub fn deinit(self: *Fixture) void {
         self.host.unbind();
         self.world.deinit();
         self.engine.deinit();
@@ -237,24 +262,26 @@ const Fixture = struct {
     /// asset handle does not change and neither does the manager's reference to it; what
     /// changes is the payload behind it, and the revision that says so.
     fn rewriteScript(self: *Fixture, source: []const u8) !void {
-        const entry_path = try platform.os.joinPath(gpa, &.{ self.user_mods_dir, "demo", "scripts", "main.lua" });
-        defer gpa.free(entry_path);
-        try self.os.writeFile(entry_path, source);
+        return self.rewrite("demo", "scripts/main.lua", "demo:scripts.main", source);
+    }
 
-        const handle = try self.engine.assets.acquire(gpa, core.ContentId.fromString("demo:scripts.main"));
+    pub fn rewrite(self: *Fixture, folder: []const u8, file: []const u8, id: []const u8, source: []const u8) !void {
+        try self.install(folder, &.{.{ file, source }});
+        const handle = try self.engine.assets.acquire(gpa, core.ContentId.fromString(id));
         defer self.engine.assets.release(handle);
         try self.engine.assets.reload(gpa, handle);
     }
 
     /// The descriptor an application builds from a resolved package, written out because
     /// that conversion is the application's and not `script`'s (§3).
-    fn descriptor(self: *Fixture) script.Descriptor {
+    pub fn descriptor(self: *Fixture) script.Descriptor {
         return .{
             .package = core.ContentId.fromString("demo:mod"),
             .package_name = "demo:mod",
             .entry = core.ContentId.fromString("demo:scripts.main"),
             .binding = 1,
             .self = self.self.bits,
+            .requires = self.requires[0..self.requires_count],
         };
     }
 
@@ -278,6 +305,9 @@ const Fixture = struct {
         try self.engine.assets.reload(gpa, handle);
     }
 };
+
+/// The table a manager asks, as a host hands it.
+pub const getApi: script.c.FoundryGetApi = @ptrCast(&Table.getApi);
 
 test "a script reads merged content and spawns, inspects and removes its own entity" {
     var fixture: Fixture = undefined;
@@ -786,4 +816,5 @@ test {
     _ = @import("script_saves.zig");
     _ = @import("script_described.zig");
     _ = @import("script_frame.zig");
+    _ = @import("script_modules.zig");
 }

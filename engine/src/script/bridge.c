@@ -116,14 +116,32 @@ static FoundryScriptCategory category_from_token(const char *text, size_t length
     return FOUNDRY_SCRIPT_CATEGORY_RUNTIME;
 }
 
+/* How long this chunk's name is at the front of a message, or 0 when it is not there. Lua cuts a
+ * long one short. */
+static size_t spelled(const char *message, size_t length, const char *name) {
+    size_t name_length = strlen(name);
+    if (name_length > LUA_IDSIZE - 1u) {
+        name_length = LUA_IDSIZE - 1u;
+    }
+    return length > name_length + 1u && memcmp(message, name, name_length) == 0 &&
+                   message[name_length] == ':'
+               ? name_length
+               : 0u;
+}
+
 /* Reads `<chunk name>:<line>: ` off the front of a Lua error message, records the line and
  * returns what follows. The chunk name is `=`-prefixed, so Lua spells it literally and the
  * bridge knows exactly what it is looking at rather than guessing at a delimiter. */
 static const char *skip_position(FoundryScript *script, const char *message, size_t *length) {
     const char *name = script->chunk_name + 1;
-    size_t name_length = strlen(name);
-    if (*length <= name_length + 1 || memcmp(message, name, name_length) != 0 ||
-        message[name_length] != ':') {
+    size_t name_length = spelled(message, *length, name);
+    const char *file = NULL;
+    for (uint32_t i = 0; name_length == 0 && i < script->files.count; ++i) {
+        name = script->files.files[i].name;
+        name_length = spelled(message, *length, name);
+        file = name;
+    }
+    if (name_length == 0) {
         return message;
     }
     const char *cursor = message + name_length + 1;
@@ -139,6 +157,7 @@ static const char *skip_position(FoundryScript *script, const char *message, siz
     if (digits == 0 || digits >= remaining || cursor[digits] != ':') {
         return message;
     }
+    script->error_file = file;
     script->error_line = line > UINT32_MAX ? UINT32_MAX : (uint32_t)line;
     cursor += digits + 1;
     remaining -= digits + 1;
@@ -906,6 +925,7 @@ static void begin_invocation(FoundryScript *script, FoundryScriptPhase phase) {
     script->logs = 0;
     script->category = FOUNDRY_SCRIPT_CATEGORY_NONE;
     script->error_line = 0;
+    script->error_file = NULL;
     diagnostic_literal(script, "");
     lua_settop(script->state, 0);
 }
@@ -1048,6 +1068,8 @@ FoundryScriptStatus foundry_script_create(FoundryScript **out,
     script->self = config->self;
     script->ledger = config->ledger;
     script->made = config->made;
+    script->packages = config->packages;
+    script->package_count = config->package_count;
     script->abi_call_limit = limit_or_default(config->abi_call_limit, FOUNDRY_SCRIPT_DEFAULT_ABI_CALLS);
     script->spawn_limit = limit_or_default(config->spawn_limit, FOUNDRY_SCRIPT_DEFAULT_SPAWNS);
     script->log_limit = limit_or_default(config->log_limit, FOUNDRY_SCRIPT_DEFAULT_LOGS);
@@ -1360,6 +1382,14 @@ static int validate_state_root(lua_State *state, FoundryScript *script) {
 
 /* -- The three entry points ------------------------------------------------------------ */
 
+void foundry_script_use_side(lua_State *state, FoundryScript *script) {
+    if (script->frame_side != 0) {
+        /* A chunk's first upvalue is its `_ENV`, which the loader made the simulation's. */
+        lua_rawgetp(state, LUA_REGISTRYINDEX, &frame_globals_key);
+        (void)lua_setupvalue(state, -2, 1);
+    }
+}
+
 /* Runs the package's text on one side, leaving the table it returned on the stack. */
 static int evaluate_module(lua_State *state, FoundryScript *script, int frame_side) {
     if (script->inject_compile_failure != 0) {
@@ -1375,12 +1405,13 @@ static int evaluate_module(lua_State *state, FoundryScript *script, int frame_si
         lua_settop(state, 0);
         return 0;
     }
-    if (frame_side) {
-        /* A chunk's first upvalue is its `_ENV`, which the loader made the simulation's. */
-        lua_rawgetp(state, LUA_REGISTRYINDEX, &frame_globals_key);
-        (void)lua_setupvalue(state, -2, 1);
-    }
+    script->frame_side = (uint8_t)frame_side;
+    foundry_script_use_side(state, script);
+    script->import_chain[0] = script->chunk_name + 1;
+    script->import_depth = 1u;
+    script->loading = 1u;
     status = lua_pcall(state, 0, 1, 0);
+    script->loading = 0;
     if (status != LUA_OK) {
         if (script->failure == SCRIPT_FAILURE_NONE) {
             script->failure = status == LUA_ERRMEM ? SCRIPT_FAILURE_MEMORY : SCRIPT_FAILURE_RUNTIME;
@@ -1400,6 +1431,7 @@ static int evaluate_module(lua_State *state, FoundryScript *script, int frame_si
 
 static int module_loader(lua_State *state) {
     FoundryScript *script = foundry_script_from_state(state);
+    foundry_script_reset_modules(state, script);
     if (!evaluate_module(state, script, 0)) {
         return 0;
     }
@@ -2373,6 +2405,14 @@ const char *foundry_script_diagnostic(const FoundryScript *script, size_t *lengt
 
 FoundryScriptCategory foundry_script_category(const FoundryScript *script) {
     return script == NULL ? FOUNDRY_SCRIPT_CATEGORY_NONE : script->category;
+}
+
+const char *foundry_script_error_file(const FoundryScript *script) {
+    return script == NULL ? NULL : script->error_file;
+}
+
+const FoundryScriptFiles *foundry_script_files(const FoundryScript *script) {
+    return script == NULL ? NULL : &script->files;
 }
 
 uint32_t foundry_script_error_line(const FoundryScript *script) {

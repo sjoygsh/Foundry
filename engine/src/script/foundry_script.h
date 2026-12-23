@@ -117,6 +117,30 @@ typedef struct FoundryScriptMetrics {
     uint32_t logs_peak;
 } FoundryScriptMetrics;
 
+/* -- A package's other files (lua-3d.md §8, ADR-0113) ---------------------------------- */
+
+#define FOUNDRY_SCRIPT_MAX_MODULES 32u
+#define FOUNDRY_SCRIPT_MAX_IMPORT_DEPTH 8u
+/* Every file of one package together, the entry among them. */
+#define FOUNDRY_SCRIPT_MAX_PACKAGE_SOURCE (1024u * 1024u)
+#define FOUNDRY_SCRIPT_MAX_CHUNK_NAME 128u
+
+typedef struct FoundryScriptFile {
+    FoundryContentId id;
+    /* Held for whoever takes the list, which releases it; zero for one that could not be had. */
+    FoundryAsset asset;
+    uint64_t revision;
+    uint32_t bytes;
+    char name[FOUNDRY_SCRIPT_MAX_CHUNK_NAME + 1];
+} FoundryScriptFile;
+
+/* Each module the last load asked for, in the order it did, whether or not the load succeeded. */
+typedef struct FoundryScriptFiles {
+    uint32_t count;
+    uint32_t bytes;
+    FoundryScriptFile files[FOUNDRY_SCRIPT_MAX_MODULES];
+} FoundryScriptFiles;
+
 typedef struct FoundryScriptConfig {
     FoundryScriptAllocator allocator;
     void *allocator_userdata;
@@ -143,6 +167,10 @@ typedef struct FoundryScriptConfig {
     FoundryScriptLedger *ledger;
     /* Binding 3's second ledger, required with it. */
     FoundryScriptMade *made;
+    /* The packages whose modules `foundry.import` may name: the script's own first, then those its
+     * manifest requires. Borrowed while a module loads. */
+    const FoundryStr *packages;
+    uint32_t package_count;
     /* Per-invocation budgets (scripting.md §8). Zero takes the default. */
     uint32_t abi_call_limit;
     uint32_t spawn_limit;
@@ -173,7 +201,6 @@ typedef struct FoundryScriptResult {
 #define FOUNDRY_SCRIPT_NEVER_FAIL ((size_t)-1)
 /* The longest chunk name a host may give a module, which is what a diagnostic names the
  * script by. A package's entry content ID is far shorter than this. */
-#define FOUNDRY_SCRIPT_MAX_CHUNK_NAME 128u
 /* The persistent state bounds of scripting.md §8, checked when a state table is validated. */
 #define FOUNDRY_SCRIPT_MAX_STATE_DEPTH 16u
 #define FOUNDRY_SCRIPT_MAX_STATE_ENTRIES 1024u
@@ -291,6 +318,9 @@ const char *foundry_script_diagnostic(const FoundryScript *script,
  * Zero means no line was available, which a diagnostic reports as an absence. */
 FoundryScriptCategory foundry_script_category(const FoundryScript *script);
 uint32_t foundry_script_error_line(const FoundryScript *script);
+/* The module that line is in, or NULL for the entry. */
+const char *foundry_script_error_file(const FoundryScript *script);
+const FoundryScriptFiles *foundry_script_files(const FoundryScript *script);
 /* Engine calls the most recent invocation made. For tests and the budget's own evidence. */
 uint32_t foundry_script_abi_calls(const FoundryScript *script);
 /* Copies current/high-water budget measurements without entering Lua. */

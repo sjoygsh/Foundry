@@ -374,8 +374,8 @@ test "binding 3 publishes exactly its rows, beside what binding 2 has" {
             try testing.expectEqual(@as(i64, 1), try runtime.execute("return type(foundry." ++ name ++ ") == \"function\" and 1 or 0"));
         };
     }
-    // And `send`, which reaches no table.
-    try testing.expectEqual(counts[0] + @as(i64, @intCast(calls.table.len + calls.written.len)) + 1, counts[1]);
+    // And `send` and `import`, which are no entries of the table.
+    try testing.expectEqual(counts[0] + @as(i64, @intCast(calls.table.len + calls.written.len)) + 2, counts[1]);
 }
 
 test "a struct is a table with the header's names, both ways" {

@@ -110,6 +110,15 @@ struct FoundryScript {
     FoundryMod self;
     FoundryScriptLedger *ledger;
     FoundryScriptMade *made;
+    /* Modules (`modules.c`): what may be imported, whether a file is being evaluated and for which
+     * side, the files on the way to it, and every file asked for. */
+    const FoundryStr *packages;
+    uint32_t package_count;
+    uint8_t loading;
+    uint8_t frame_side;
+    uint32_t import_depth;
+    const char *import_chain[FOUNDRY_SCRIPT_MAX_IMPORT_DEPTH + 1u];
+    FoundryScriptFiles files;
     FoundryScriptPhase phase;
     /* Bumped by every invocation. A record or cursor carries the one it was made in and is
      * refused in any other (scripting.md §7). Starts at 1, so zero means "unscoped". */
@@ -163,6 +172,7 @@ struct FoundryScript {
 
     FoundryScriptCategory category;
     uint32_t error_line;
+    const char *error_file;
     size_t diagnostic_length;
     char diagnostic[FOUNDRY_SCRIPT_DIAGNOSTIC_CAPACITY];
 };
@@ -199,6 +209,15 @@ void foundry_script_push_frame_view(lua_State *state);
 void foundry_script_take_messages(lua_State *state, FoundryScript *script);
 /* Adds `send` to the table on top of the stack. */
 void foundry_script_install_send(lua_State *state);
+
+/* -- Modules (modules.c) ---------------------------------------------------------------- */
+
+/* Forgets what was imported, before a load. */
+void foundry_script_reset_modules(lua_State *state, FoundryScript *script);
+/* Adds `import` to the module table on top of the stack. */
+void foundry_script_install_import(lua_State *state);
+/* Gives the chunk on top of the stack the globals of the side being evaluated. */
+void foundry_script_use_side(lua_State *state, FoundryScript *script);
 
 /* Whether the world may be changed here: an update, or the setup before it. */
 int foundry_script_may_change(const FoundryScript *script);
