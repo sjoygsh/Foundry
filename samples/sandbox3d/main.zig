@@ -1469,6 +1469,9 @@ const Sample = struct {
         self.orbit_angle = wrap(self.orbit_angle + self.settings.orbit_radians_per_second * dt);
         // The exposure adapts by simulation time, so a run's EV trace is the same every time.
         self.scenery.advance(dt);
+        // What a mod's job promised this tick is ready before its systems run (ADR-0106), and what
+        // its figures play is held before their animators advance (`public-api-v10.md` §8).
+        if (self.native) |native| native.host.pump();
         // Before the propagation in the orrery's step, so what it draws is this tick's.
         {
             const pacer_scope = engine.beginScope("animation.advance");
@@ -1485,8 +1488,6 @@ const Sample = struct {
         }
         // The game translates `app`'s step into `scene`'s tick: the number and the fixed
         // delta, and nothing a system could read a device through.
-        // What a mod's job promised this tick is ready before its systems run (ADR-0106).
-        if (self.native) |native| native.host.pump();
         self.orrery.step(.{ .tick = s.tick, .delta = s.delta });
         if (self.pacer.entity != null) {
             // The tour proves the pose replays to the bit, so it has no camera to look at.

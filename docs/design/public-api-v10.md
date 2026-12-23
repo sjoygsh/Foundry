@@ -1,6 +1,6 @@
 # Design: M48 — Public API v10: what M27–M47 built, by grant and within limits
 
-**Status:** Accepted 2026-12-22 as written (§17). Steps 1 to 7 are done; Step 8 is next.
+**Status:** Accepted 2026-12-22 as written (§17). Steps 1 to 8 are done; Step 9 is next.
 **Date:** 2026-12-22
 **Baseline:** `d8a6078`, tag `m47` (not pushed). M0–M47 are complete.
 **Decisions:**
@@ -918,5 +918,55 @@ characters change ends through the gap, with the same bits with no thread and wi
 
 **Guards:** forty-eight were broken, and all are caught, three of them only after a test was added. Four mutations did
 not compile and were rewritten. Six were first run against a stale copy of the build cache and were run again.
+
+**Bar:** in `PROJECT_STATE.md`.
+
+## Resolution — Step 8: animation (2026-12-23)
+
+**Fourteen calls,** 382 in all: `animator_add`, `_play`, `_set_speed`, `_seek`, `_state`, `_param_get`, `_param_set`,
+`_events` and `_root_motion`; and `render3d_instance_create_ex`, `_follow`, `_foot_probes`, `_feet` and `_aim`. They
+are `abi/calls_animation.zig`, over what `abi/animation.zig` keeps.
+
+**`scene.animation.Figure`** is the one way from an animator to a palette: `evaluate`, `correct` (feet, then gazes)
+and `present`. The pacer, the strafer and the court's warden use it, and their own copies are gone. **Every pinned hash
+is what it was.** The walker and the crowd play a bare `anim.Player` with no animator, and stay as they were.
+
+**Where the calls differ from §8, and why:**
+- **`animator_set_speed` in place of `animator_stop`.** A clip has no stopped state; a speed of 0 holds it.
+- **`render3d_instance_feet` takes every leg at once,** in place of `render3d_instance_foot` for one, since a pelvis
+  drops by the lowest of them. A count of 0 is the clear §8 asked for. For an aim, it is a null point.
+- **`render3d_instance_foot_probes` is new.** A mod cannot find the ground without knowing where to look, and only the
+  pose knows.
+- **`render3d_instance_create_ex` is new.** v6's `render3d_instance_create` refuses a skinned model, and still does.
+
+**What the design had not settled:**
+- **The boundary holds the sets and machines,** for as long as an animator in the world names them. A loaded world names
+  sets nobody has asked for, so "with no work" needs this. One that does not build is logged once and tried again when
+  the content moves.
+- **After a load a mod finds its figure again,** through a component of its own, and follows it: every entity is a new
+  one. The animator needs nothing.
+- **Where a machine decides, a player is not driven by hand:** `_play`, `_set_speed` and `_seek` answer `REFUSED`.
+- **A pose is taken once for each finished tick** and corrected then, because feet and aims ease by ticks. A frame shows a
+  place between the last two. Following again starts afresh, so a figure put somewhere else does not sweep there.
+- **A figure's place is computed and not read from `foundry:world_transform`.** A game propagates before mods' systems
+  run, so what a mod moved would be drawn a tick behind its feet.
+- **An instance's own world is its place within the entity's,** and all there is for an entity with no transform.
+- **A set for another skeleton is refused** by its number of joints. Following counts toward `animated_instances`.
+- **Following, feet and aims are presentation,** and a frame callback may call them. The five calls that change an
+  animator are refused there.
+
+**The host's side:** lend `Host.rigs` and `Host.animator_events`, call `pump` before advancing the world's animators,
+and `prepareFrame(alpha)` before submitting. `sandbox3d` now pumps first, and its pacer looks only at its own events. It
+lends neither yet: Step 13 does.
+
+**In `anim`:** `Player.jump`, which puts a clip at a fraction with nothing fired or travelled on the way.
+**In `render3d`:** `Instances.createPosed`, `setPose` and `clearPose`. An instance with no pose yet is not drawn.
+
+**Tests:** `engine/tests/abi_animation.zig` has the exit and the refusals. `fixtures/animator_client.c`'s figure stands,
+walks two metres by its machine and stops with its foot on a step and its head turned to a point. Saved in mid-stride and
+loaded into another session, it ends with the same bits as the one that never stopped.
+
+**Guards:** thirty-nine were broken, and all are caught, two of them only after a test was made stricter. Eight mutations did
+not apply or compile and were rewritten.
 
 **Bar:** in `PROJECT_STATE.md`.

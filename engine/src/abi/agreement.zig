@@ -29,6 +29,7 @@ const geometry_types = @import("geometry_types.zig");
 const effects_types = @import("effects_types.zig");
 const body_types = @import("body_types.zig");
 const nav_types = @import("nav_types.zig");
+const animation_types = @import("animation_types.zig");
 const mod = @import("mod");
 const platform = @import("platform");
 const input = @import("input");
@@ -661,6 +662,19 @@ test "the v10 navigation values are the shapes the header states" {
     inline for (.{ .{ "size", 0 }, .{ "state", 4 }, .{ "displacement", 8 }, .{ "on_link", 20 }, .{ "complete", 21 }, .{ "reserved", 22 }, .{ "position", 24 }, .{ "velocity", 36 }, .{ "link_t", 48 } }) |field| try testing.expectEqual(@as(usize, field[1]), @offsetOf(nav_types.Wish, field[0]));
     try testing.expectEqual(@as(usize, 48), @sizeOf(nav_types.CrowdReport));
     inline for (.{ .{ "size", 0 }, .{ "agents", 4 }, .{ "agents_in", 8 }, .{ "searches_last_step", 32 }, .{ "searches_most", 36 }, .{ "searches_total", 40 } }) |field| try testing.expectEqual(@as(usize, field[1]), @offsetOf(nav_types.CrowdReport, field[0]));
+}
+
+test "the v10 animation values are the shapes the header states" {
+    try testing.expectEqual(@as(usize, 32), @sizeOf(animation_types.Play));
+    inline for (.{ .{ "size", 0 }, .{ "phase", 4 }, .{ "clip", 8 }, .{ "fade", 24 }, .{ "speed", 28 } }) |field| try testing.expectEqual(@as(usize, field[1]), @offsetOf(animation_types.Play, field[0]));
+    try testing.expectEqual(@as(usize, 80), @sizeOf(animation_types.State));
+    inline for (.{ .{ "size", 0 }, .{ "layers", 4 }, .{ "set", 8 }, .{ "machine", 16 }, .{ "clip", 24 }, .{ "state", 40 }, .{ "ticks", 56 }, .{ "fraction", 64 }, .{ "speed", 68 }, .{ "weight", 72 }, .{ "resolved", 76 }, .{ "finished", 77 }, .{ "reserved", 78 } }) |field| try testing.expectEqual(@as(usize, field[1]), @offsetOf(animation_types.State, field[0]));
+    try testing.expectEqual(@as(usize, 20), @sizeOf(animation_types.RootMotion));
+    inline for (.{ .{ "size", 0 }, .{ "translation", 4 }, .{ "yaw", 16 } }) |field| try testing.expectEqual(@as(usize, field[1]), @offsetOf(animation_types.RootMotion, field[0]));
+    try testing.expectEqual(@as(usize, 28), @sizeOf(animation_types.Probe));
+    inline for (.{ .{ "origin", 0 }, .{ "direction", 12 }, .{ "distance", 24 } }) |field| try testing.expectEqual(@as(usize, field[1]), @offsetOf(animation_types.Probe, field[0]));
+    try testing.expectEqual(@as(usize, 28), @sizeOf(animation_types.Ground));
+    inline for (.{ .{ "point", 0 }, .{ "normal", 12 }, .{ "hit", 24 }, .{ "reserved", 25 } }) |field| try testing.expectEqual(@as(usize, field[1]), @offsetOf(animation_types.Ground, field[0]));
 }
 
 /// The text of `typedef struct FoundryApi_vN { ... } FoundryApi_vN;`, comments and all.

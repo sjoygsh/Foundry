@@ -258,3 +258,83 @@ test "M25 another package's material override reaches a retained instance at the
     try stack.finish(null);
     try testing.expectEqual(@as(usize, 0), stack.violations());
 }
+
+test "M48 a posed instance draws the pose it was given, where it was given, and nothing before" {
+    const stack = try model_content.animationStack(1, 1, model_content.animation_records);
+    defer stack.deinit();
+    const quad = try model_content.quadFile(stack.gpa);
+    defer stack.gpa.free(quad);
+    try stack.install("meshes/quad.fmesh", quad);
+    try stack.write("plain.fdt", plain_records);
+    try stack.build();
+    var set = try render3d.Instances.init(stack.gpa, .{ .max_instances = 2 });
+    defer set.deinit(&stack.content);
+    const content = &stack.content;
+    const palette = [_]Mat4{at(0)};
+
+    try testing.expectError(error.ModelNotFound, set.createPosed(content, 1, id("demo:models.absent"), at(0)));
+    var bad = at(0);
+    bad.cols[3][0] = std.math.nan(f32);
+    try testing.expectError(error.InvalidTransform, set.createPosed(content, 1, id("demo:skin.model"), bad));
+    try testing.expectEqual(@as(u32, 0), content.models.count());
+
+    const figure = try set.createPosed(content, 1, id("demo:skin.model"), at(-1));
+    // A model with no skeleton is an ordinary instance, whichever call made it.
+    const plain = try set.createPosed(content, 1, id("demo:plain.model"), at(0));
+    try testing.expectError(error.TooManyInstances, set.createPosed(content, 1, id("demo:skin.model"), at(0)));
+    try testing.expect(set.takesPose(content, figure) and !set.takesPose(content, plain));
+    try testing.expectEqual(@as(?usize, 1), set.jointCount(content, figure));
+    try testing.expectEqual(@as(?usize, null), set.jointCount(content, plain));
+
+    const drawn = struct {
+        fn of(s: *Stack, instances: *render3d.Instances) !struct { usize, u32, u32 } {
+            try s.begin();
+            try instances.submit(&s.content, &s.renderer);
+            const draws = s.renderer.draws.items.len;
+            try s.finish(null);
+            const stats = s.renderer.frameStats();
+            return .{ draws, stats.skinned_draws, stats.instances_refused };
+        }
+    }.of;
+    // Waiting for a pose is no mistake, and draws nothing.
+    try testing.expectEqual(.{ 1, 0, 0 }, try drawn(stack, &set));
+
+    try testing.expectError(error.InvalidTransform, set.setPose(figure, bad, &palette));
+    try set.setPose(figure, at(-3), &palette);
+    try testing.expectEqual(.{ 2, 1, 0 }, try drawn(stack, &set));
+    try stack.begin();
+    try set.submit(content, &stack.renderer);
+    // Slot order: the figure's is first. It is where its pose is, and was put where it was put.
+    try testing.expectEqual(@as(f32, -3), stack.renderer.draws.items[0].world.cols[3][2]);
+    try stack.finish(null);
+    try testing.expectEqual(@as(f32, -1), set.worldOf(figure).?.cols[3][2]);
+
+    // Another skeleton's length is refused at submit, and counted.
+    try set.setPose(figure, at(-3), &(palette ** 2));
+    try testing.expectEqual(.{ 1, 0, 1 }, try drawn(stack, &set));
+    set.clearPose(figure);
+    try testing.expectEqual(.{ 1, 0, 0 }, try drawn(stack, &set));
+
+    // A reload takes the skeleton away, and the figure is a model where it was put.
+    try set.setPose(figure, at(-3), &palette);
+    const bare = try std.mem.replaceOwned(u8, stack.gpa, model_content.animation_records, " skeleton demo:skin.rig\n clips [ { name \"walk\" clip demo:skin.walk } ]\n", "");
+    defer stack.gpa.free(bare);
+    const unskinned = try std.mem.replaceOwned(u8, stack.gpa, bare, "mesh demo:skin.mesh submesh", "mesh demo:plain.mesh submesh");
+    defer stack.gpa.free(unskinned);
+    try stack.write("skin.fdt", unskinned);
+    try stack.reload();
+    try testing.expect(!set.takesPose(content, figure));
+    try testing.expectEqual(.{ 2, 0, 0 }, try drawn(stack, &set));
+
+    try set.destroy(content, figure);
+    set.clearPose(figure);
+    try testing.expectError(error.InvalidHandle, set.setPose(figure, at(0), &palette));
+    try testing.expectEqual(@as(?Mat4, null), set.worldOf(figure));
+    try set.destroy(content, plain);
+    try testing.expectError(error.Unsupported, blk: {
+        const v6 = try set.create(content, 1, id("demo:plain.model"), at(0));
+        defer set.destroy(content, v6) catch unreachable;
+        break :blk set.setPose(v6, at(0), &palette);
+    });
+    try testing.expectEqual(@as(usize, 0), stack.violations());
+}

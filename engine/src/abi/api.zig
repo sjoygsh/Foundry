@@ -36,6 +36,8 @@ const body_calls = @import("calls_bodies.zig");
 const body_types = @import("body_types.zig");
 const nav_calls = @import("calls_nav.zig");
 const nav_types = @import("nav_types.zig");
+const animation_calls = @import("calls_animation.zig");
+const animation_types = @import("animation_types.zig");
 const mod_calls = @import("calls_mods.zig");
 const net_calls = @import("calls_net.zig");
 const net_types = @import("net_types.zig");
@@ -823,6 +825,20 @@ const Api_v10_tail = extern struct {
     nav_crowd_wish: *const fn (nav_types.Crowd, nav_types.Agent, ?*nav_types.Wish) callconv(.c) Result,
     nav_crowd_place: *const fn (nav_types.Crowd, nav_types.Agent, d3.Vec3) callconv(.c) Result,
     nav_crowd_report: *const fn (nav_types.Crowd, ?*nav_types.CrowdReport) callconv(.c) Result,
+    animator_add: *const fn (Entity, ContentId, ContentId) callconv(.c) Result,
+    animator_play: *const fn (Entity, ?*const animation_types.Play) callconv(.c) Result,
+    animator_set_speed: *const fn (Entity, f32) callconv(.c) Result,
+    animator_seek: *const fn (Entity, f32) callconv(.c) Result,
+    animator_state: *const fn (Entity, u32, ?*animation_types.State) callconv(.c) Result,
+    animator_param_get: *const fn (Entity, Str, ?*f32) callconv(.c) Result,
+    animator_param_set: *const fn (Entity, Str, f32) callconv(.c) Result,
+    animator_events: *const fn (Entity, ?[*]ContentId, u32, ?*u32) callconv(.c) Result,
+    animator_root_motion: *const fn (Entity, ?*animation_types.RootMotion) callconv(.c) Result,
+    render3d_instance_create_ex: *const fn (Mod, ContentId, ?*const d3.Mat4, ?*d3.Instance) callconv(.c) Result,
+    render3d_instance_follow: *const fn (Mod, d3.Instance, Entity) callconv(.c) Result,
+    render3d_instance_foot_probes: *const fn (d3.Instance, ?[*]animation_types.Probe, u32, ?*u32) callconv(.c) Result,
+    render3d_instance_feet: *const fn (d3.Instance, ?[*]const animation_types.Ground, u32, Bool) callconv(.c) Result,
+    render3d_instance_aim: *const fn (d3.Instance, Str, ?*const d3.Vec3) callconv(.c) Result,
 };
 const api_v9_fields = @typeInfo(Api_v9).@"struct".fields;
 const api_v10_tail_fields = @typeInfo(Api_v10_tail).@"struct".fields;
@@ -871,6 +887,7 @@ pub fn TableOf(comptime H: type) type {
     const effects = effects_calls.Of(H);
     const bodies = body_calls.Of(H);
     const navs = nav_calls.Of(H);
+    const figures = animation_calls.Of(H);
 
     return struct {
         pub const v1: Api_v1 = .{
@@ -1300,6 +1317,20 @@ pub fn TableOf(comptime H: type) type {
             .nav_crowd_wish = navs.navCrowdWish,
             .nav_crowd_place = navs.navCrowdPlace,
             .nav_crowd_report = navs.navCrowdReport,
+            .animator_add = figures.animatorAdd,
+            .animator_play = figures.animatorPlay,
+            .animator_set_speed = figures.animatorSetSpeed,
+            .animator_seek = figures.animatorSeek,
+            .animator_state = figures.animatorState,
+            .animator_param_get = figures.animatorParamGet,
+            .animator_param_set = figures.animatorParamSet,
+            .animator_events = figures.animatorEvents,
+            .animator_root_motion = figures.animatorRootMotion,
+            .render3d_instance_create_ex = figures.render3dInstanceCreateEx,
+            .render3d_instance_follow = figures.render3dInstanceFollow,
+            .render3d_instance_foot_probes = figures.render3dInstanceFootProbes,
+            .render3d_instance_feet = figures.render3dInstanceFeet,
+            .render3d_instance_aim = figures.render3dInstanceAim,
         });
 
         pub fn getApi(version: u32) callconv(.c) ?*const anyopaque {

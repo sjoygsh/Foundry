@@ -251,6 +251,7 @@ pub const geometry_types = @import("geometry_types.zig");
 pub const effects_types = @import("effects_types.zig");
 pub const body_types = @import("body_types.zig");
 pub const nav_types = @import("nav_types.zig");
+pub const animation_types = @import("animation_types.zig");
 pub const Frame = frame_types.Frame;
 pub const init_symbol = types.init_symbol;
 pub const shutdown_symbol = types.shutdown_symbol;
@@ -283,5 +284,6 @@ test {
     _ = @import("body_tests.zig");
     _ = @import("nav_types.zig");
     _ = @import("nav_tests.zig");
+    _ = @import("animation_types.zig");
     _ = @import("sweep.zig");
 }

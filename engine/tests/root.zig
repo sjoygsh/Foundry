@@ -26,6 +26,7 @@ pub const abi_geometry = @import("abi_geometry.zig");
 pub const abi_effects = @import("abi_effects.zig");
 pub const abi_bodies = @import("abi_bodies.zig");
 pub const abi_nav = @import("abi_nav.zig");
+pub const abi_animation = @import("abi_animation.zig");
 pub const abi_policy = @import("abi_policy.zig");
 pub const abi_saves = @import("abi_saves.zig");
 pub const abi_mod_manager = @import("abi_mod_manager.zig");
@@ -64,6 +65,7 @@ test {
     _ = abi_effects;
     _ = abi_bodies;
     _ = abi_nav;
+    _ = abi_animation;
     _ = abi_policy;
     _ = abi_saves;
     _ = abi_mod_manager;

@@ -16,6 +16,9 @@
 //! mod creates and refuses another caller's changes (ADR-0059); here it is only stored, as
 //! `physics3d` stores a body's `user`.
 //!
+//! **A skinned model is drawn in the pose it was last given** (`public-api-v10.md` §8), and not at
+//! all before the first. Whose pose that is, this file never learns.
+//!
 //! **Order is ascending slot index** (`core.HandlePool`'s documented iteration), lights then
 //! instances. A slot freed and reused returns to its old place, deterministically.
 
@@ -67,7 +70,7 @@ pub const Error = error{
     TooManyOverrides,
     /// A mesh instance with no material, or more than `max_overrides`.
     InvalidMaterialCount,
-    /// A model with a skeleton: drawing it needs a palette this path does not carry.
+    /// A model with a skeleton given to `create`, whose caller has no pose to give it.
     Unsupported,
 } || content_mod.Error;
 
@@ -101,6 +104,11 @@ const InstanceEntry = struct {
     visible: bool = true,
     overrides: [max_overrides]Override = undefined,
     override_count: u8 = 0,
+    /// Made to take poses, so one with none yet is waiting and not refused.
+    posed: bool = false,
+    /// The last pose given, and where: `world` is then unused. Ours; empty is none.
+    palette: []Mat4 = &.{},
+    pose_world: Mat4 = .identity,
 
     fn overrideSlice(self: *const InstanceEntry) []const Override {
         return self.overrides[0..self.override_count];
@@ -162,6 +170,57 @@ pub const Instances = struct {
         return self.instances.add(self.gpa, .{ .owner = owner, .source = .{ .model = handle }, .world = world });
     }
 
+    /// `create`, for a model that may be skinned: `setPose` says what it is drawn in.
+    pub fn createPosed(self: *Self, content: *Content, owner: u64, model: ContentId, world: Mat4) Error!InstanceHandle {
+        if (self.instances.count() >= self.limits.max_instances) return error.TooManyInstances;
+        if (!affine(world)) return error.InvalidTransform;
+        const handle = try content.acquireModel(model);
+        errdefer content.releaseModel(handle);
+        return self.instances.add(self.gpa, .{ .owner = owner, .source = .{ .model = handle }, .world = world, .posed = true });
+    }
+
+    /// Whether an instance takes poses: `createPosed`'s, of a model skinned now.
+    pub fn takesPose(self: *const Self, content: *const Content, instance: InstanceHandle) bool {
+        const entry = self.instances.getConst(instance) orelse return false;
+        return entry.posed and content.isSkinned(entry.source.model);
+    }
+
+    /// Draws the instance at `world` in `palette`, copied, from now until the next or `clearPose`.
+    /// One of another length than the model's skeleton is refused at `submit`, which is where a
+    /// reload can make it so.
+    pub fn setPose(self: *Self, instance: InstanceHandle, world: Mat4, palette: []const Mat4) Error!void {
+        const entry = self.instances.get(instance) orelse return error.InvalidHandle;
+        if (!entry.posed) return error.Unsupported;
+        if (!affine(world)) return error.InvalidTransform;
+        if (entry.palette.len != palette.len) {
+            const fresh = try self.gpa.alloc(Mat4, palette.len);
+            self.gpa.free(entry.palette);
+            entry.palette = fresh;
+        }
+        @memcpy(entry.palette, palette);
+        entry.pose_world = world;
+    }
+
+    pub fn clearPose(self: *Self, instance: InstanceHandle) void {
+        const entry = self.instances.get(instance) orelse return;
+        self.gpa.free(entry.palette);
+        entry.palette = &.{};
+    }
+
+    /// Where an instance was put, whatever pose it is drawn in. Null for a stale handle.
+    pub fn worldOf(self: *const Self, instance: InstanceHandle) ?Mat4 {
+        return (self.instances.getConst(instance) orelse return null).world;
+    }
+
+    /// The joints an instance's model has now. Null for one that is not skinned, or not loaded.
+    pub fn jointCount(self: *const Self, content: *Content, instance: InstanceHandle) ?usize {
+        const entry = self.instances.getConst(instance) orelse return null;
+        return switch (entry.source) {
+            .model => |model| (content.skeletonOf(model) orelse return null).parents.len,
+            .mesh => null,
+        };
+    }
+
     /// Draws every submesh of a retained mesh at `world` until destroyed, submesh `i` with
     /// material `i`, and any past the last with the last. It draws once the mesh and all its
     /// materials have arrived. A refusal holds nothing.
@@ -203,6 +262,7 @@ pub const Instances = struct {
     }
 
     fn releaseEntry(self: *Self, content: *Content, entry: *const InstanceEntry) void {
+        self.gpa.free(entry.palette);
         for (entry.overrideSlice()) |override| self.letGo(content, override.material);
         switch (entry.source) {
             .model => |model| content.releaseModel(model),
@@ -367,10 +427,14 @@ pub const Instances = struct {
                     continue;
                 },
             };
+            // A reload may have taken the skeleton away, or given one.
+            const skinned = instance.posed and content.isSkinned(model);
+            if (skinned and instance.palette.len == 0) continue;
             content.drawModel(.{
                 .model = model,
-                .world = instance.world,
+                .world = if (skinned) instance.pose_world else instance.world,
                 .overrides = overrides[0..instance.override_count],
+                .skin = if (skinned) instance.palette else null,
             }) catch |err| switch (err) {
                 // What a reload can make of an accepted instance. `drawModel` records
                 // nothing when it refuses, and `Content` reports the content once.

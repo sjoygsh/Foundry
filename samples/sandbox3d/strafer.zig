@@ -24,7 +24,9 @@ const core = @import("core");
 const data = @import("data");
 const physics = @import("physics3d");
 const render3d = @import("render3d");
+const scene = @import("scene");
 
+const animation = scene.animation;
 const Fields = data.fpk.Fields;
 const Mat4 = core.math.Mat4;
 const Quat = core.math.Quat;
@@ -167,31 +169,31 @@ pub const Strafer = struct {
         self.offset = @mod(self.offset - s.spin * step_angle, 2 * std.math.pi);
         self.place();
 
-        const n = rig.skeleton.jointCount();
-        const pose: anim.Pose = .{ .local = self.pose[0..n] };
-        const lent = [3]anim.Pose{
-            .{ .local = self.scratch[0..n] },
-            .{ .local = self.scratch[n .. 2 * n] },
-            .{ .local = self.scratch[2 * n .. 3 * n] },
-        };
-        anim.machine.evaluate(&self.stack, rig.*, machine.*, lent, pose);
-        const to_world = Mat4.trs(self.position, Quat.fromAxisAngle(.up, self.yaw), .one);
-        if (ground) |world| if (rig.legs.len != 0) {
-            var rays: [anim.max_legs]anim.Probe = undefined;
-            const probes = anim.Feet.probes(rig.*, pose, to_world, &rays);
-            for (probes, 0..) |probe, l| {
-                const hit = world.raycast(probe.origin, probe.direction, probe.distance, .{ .mask = 1 }) catch null;
-                self.grounds[l] = if (hit) |h| .{ .hit = true, .point = h.point, .normal = h.normal } else .{};
-            }
-            const contacts = anim.feet.contactWeights(rig.*, &self.stack.players[0], anim.machine.positions(&self.stack, machine.*));
-            self.feet.place(rig.*, pose, to_world, self.grounds[0..probes.len], contacts, dt, .{ .lock = self.lock });
-        };
-        if (aimOf(rig.*)) |chain| self.aim.apply(rig.*, chain, pose, to_world, eye, if (eye != null) 1 else 0, dt);
-        anim.skinMatrices(rig.skeleton, pose, self.matrices[0..n]);
-        self.joint_count = n;
+        var under: Under = .{ .strafer = self, .world = ground };
+        var gaze: [1]animation.Gaze = undefined;
+        var corrections: animation.Corrections = .{ .to_world = Mat4.trs(self.position, Quat.fromAxisAngle(.up, self.yaw), .one), .dt = dt };
+        if (ground != null) corrections.feet = .{ .state = &self.feet, .ctx = &under, .ground = Under.look, .lock = self.lock };
+        if (aimOf(rig.*)) |chain| {
+            gaze[0] = .{ .chain = chain, .state = &self.aim, .target = eye };
+            corrections.gazes = &gaze;
+        }
+        const figure: animation.Figure = .{ .rig = rig, .stack = &self.stack, .machine = machine };
+        self.joint_count = figure.present(corrections, &self.scratch, &self.pose, &self.matrices).?;
         self.ticks += 1;
         self.note();
     }
+
+    const Under = struct {
+        strafer: *Strafer,
+        world: ?*physics.World,
+
+        fn look(ctx: ?*anyopaque, leg: usize, probe: anim.Probe) anim.Ground {
+            const self: *Under = @ptrCast(@alignCast(ctx.?));
+            const hit = self.world.?.raycast(probe.origin, probe.direction, probe.distance, .{ .mask = 1 }) catch null;
+            self.strafer.grounds[leg] = if (hit) |h| .{ .hit = true, .point = h.point, .normal = h.normal } else .{};
+            return self.strafer.grounds[leg];
+        }
+    };
 
     fn note(self: *Strafer) void {
         for (self.pose[0..self.joint_count]) |p| {

@@ -512,3 +512,62 @@ test "replay: 1200 ticks of cuts, fades and interruptions are byte-identical" {
     const apple_sin: u64 = 0xe9d45191bbdf1bd3;
     try t.expect(a == zig_sin or a == apple_sin);
 }
+
+// ---------------------------------------------------------------------------------------------
+// Jumping (`public-api-v10.md` §8)
+
+test "player: a jump puts the newest clip and those in step with it at a fraction, and fires nothing" {
+    const events = comptime [_]rig_mod.Event{.{ .at = 0.25, .id = .fromString("t:event") }};
+    const name_other = comptime clipName("other");
+    const entries = comptime blk: {
+        @setEvalBranchQuota(100_000);
+        break :blk sorted(&.{
+            .{ .name = name_up, .clip = up, .sync = 7, .motion = true, .events = &events },
+            .{ .name = name_high, .clip = high, .sync = 7 },
+            .{ .name = name_low, .clip = low },
+            .{ .name = name_other, .clip = up },
+        });
+    };
+    const synced: Rig = .{ .skeleton = skeleton, .clips = &entries, .start = name_up, .motion_joint = 0 };
+    var step: Step = .{};
+    var player: Player = .{};
+    try t.expect(!player.jump(synced, 0.5));
+
+    // Three play: `other` fading, `high` in step with `up`, and `up` the newest.
+    try player.play(synced, name_other, .{});
+    player.advance(synced, dt, &step);
+    try player.play(synced, name_high, .{ .fade = 1 });
+    player.advance(synced, dt, &step);
+    try player.play(synced, name_up, .{ .fade = 1, .phase = .keep });
+    player.advance(synced, dt, &step);
+    try t.expectEqual(@as(usize, 3), live(&player));
+
+    const Seconds = struct {
+        fn of(p: *const Player, r: Rig, name: u64) f32 {
+            for (p.channels, 0..) |channel, i| if (channel.clip == name) return p.seconds(r, i);
+            unreachable;
+        }
+    };
+    const other = Seconds.of(&player, synced, name_other);
+    try t.expect(player.jump(synced, 0.75));
+    try t.expectEqual(@as(f32, 0.75), Seconds.of(&player, synced, name_up));
+    try t.expectEqual(@as(f32, 1.5), Seconds.of(&player, synced, name_high));
+    try t.expectEqual(other, Seconds.of(&player, synced, name_other));
+
+    // The event at a quarter was passed over, and the travel is one tick's.
+    player.advance(synced, dt, &step);
+    try t.expectEqual(@as(usize, 0), step.fired().len);
+    try t.expect(@abs(step.motion.translation.x) < 0.1);
+    try t.expectApproxEqAbs(@as(f32, 0.75) + dt, Seconds.of(&player, synced, name_up), 1e-5);
+
+    // Out of range is the nearest in it, and what is not a number is the start.
+    for ([_]f32{ -1, 2, std.math.nan(f32) }, [_]f32{ 0, 1, 0 }) |asked, got| {
+        try t.expect(player.jump(synced, asked));
+        try t.expectEqual(got, @as(f32, @floatCast(player.channels[player.newest].anchor)));
+    }
+    // A rig without the clip has nothing to put anywhere.
+    const before = player;
+    const others = comptime sorted(&.{.{ .name = name_low, .clip = low }});
+    try t.expect(!player.jump(.{ .skeleton = skeleton, .clips = &others, .start = name_low }, 0.5));
+    try t.expectEqual(before, player);
+}

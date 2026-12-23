@@ -168,9 +168,11 @@ pub const Figure = struct {
 
         var events: animation.Events = .{ .buffer = &self.fired };
         self.report = .{};
-        const summary = try animation.advance(world, animation.rigSource(rigs), dt, .{ .events = &events, .report = &self.report });
-        if (summary.unresolved != 0) return error.MissingMachine;
+        _ = try animation.advance(world, animation.rigSource(rigs), dt, .{ .events = &events, .report = &self.report });
+        // A mod's figures share the world, and one of theirs that does not build is not this one's.
+        if (animation.figureOf(world, e, animation.rigSource(rigs)) == null) return error.MissingMachine;
         for (events.fired()) |fired| {
+            if (!fired.entity.eql(e)) continue;
             if (fired.event.eql(footfall)) self.footfalls += 1;
             self.bytes(std.mem.asBytes(&fired.event.hash));
         }
@@ -218,14 +220,16 @@ pub const Figure = struct {
         const e = self.entity orelse return;
         errdefer self.joint_count = 0;
         const rig = rigs.get(self.rig) orelse return error.MissingRig;
-        const n = animation.evaluate(world, e, animation.rigSource(rigs), &self.scratch, &self.pose) orelse return error.NoAnimator;
-        const pose: anim.Pose = .{ .local = self.pose[0..n] };
+        const figure = animation.figureOf(world, e, animation.rigSource(rigs)) orelse return error.NoAnimator;
+        var gaze: [1]animation.Gaze = undefined;
+        var corrections: animation.Corrections = .{ .dt = dt };
         if (aimOf(rig.*)) |chain| if (hierarchy.worldTransform(world, e)) |to_world| {
             const near = if (eye) |at| at.sub(to_world.mulPoint(.zero)).length() <= gaze_reach else false;
-            self.aim.apply(rig.*, chain, pose, to_world, eye, if (near) 1 else 0, dt);
+            gaze[0] = .{ .chain = chain, .state = &self.aim, .target = eye, .wanted = if (near) 1 else 0 };
+            corrections.to_world = to_world;
+            corrections.gazes = &gaze;
         };
-        anim.skinMatrices(rig.skeleton, pose, self.matrices[0..n]);
-        self.joint_count = n;
+        self.joint_count = figure.present(corrections, &self.scratch, &self.pose, &self.matrices) orelse return error.NoAnimator;
     }
 
     /// Pose, feet, motion and heading. Events go in as `step` sees them.

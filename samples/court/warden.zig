@@ -34,6 +34,7 @@ const nav = @import("nav");
 const physics = @import("physics3d");
 const render3d = @import("render3d");
 const asset = @import("asset");
+const scene = @import("scene");
 const log = core.log.scoped(.court);
 const Vec3 = core.math.Vec3;
 const Mat4 = core.math.Mat4;
@@ -406,11 +407,8 @@ pub const Warden = struct {
             self.joint_count = 0;
             return;
         };
-        const n = rig.skeleton.jointCount();
-        const pose: anim.Pose = .{ .local = self.pose[0..n] };
-        anim.machine.evaluate(&self.stack, rig.*, machine.*, .{ .{ .local = self.scratch[0..n] }, .{ .local = self.scratch[n .. 2 * n] }, .{ .local = self.scratch[2 * n .. 3 * n] } }, pose);
-        anim.skinMatrices(rig.skeleton, pose, self.matrices[0..n]);
-        self.joint_count = n;
+        const figure: scene.animation.Figure = .{ .rig = rig, .stack = &self.stack, .machine = machine };
+        self.joint_count = figure.present(.{}, &self.scratch, &self.pose, &self.matrices).?;
     }
 
     /// `animation-ik.md` §14's steps 3 to 6, once a tick after the move: the pose, the feet on what
@@ -426,25 +424,32 @@ pub const Warden = struct {
             self.joint_count = 0;
             return;
         };
-        const n = rig.skeleton.jointCount();
-        const pose: anim.Pose = .{ .local = self.pose[0..n] };
-        anim.machine.evaluate(&self.stack, rig.*, machine.*, .{ .{ .local = self.scratch[0..n] }, .{ .local = self.scratch[n .. 2 * n] }, .{ .local = self.scratch[2 * n .. 3 * n] } }, pose);
-        const to_world = Mat4.trs(self.feet, Quat.fromAxisAngle(.up, self.yaw), .one);
+        var under: Under = .{ .warden = self, .world = world };
+        var gaze: [1]scene.animation.Gaze = undefined;
+        var corrections: scene.animation.Corrections = .{ .to_world = Mat4.trs(self.feet, Quat.fromAxisAngle(.up, self.yaw), .one), .dt = dt };
         if (!crossing_now and self.link == 0 and rig.legs.len != 0) {
-            var rays: [anim.max_legs]anim.Probe = undefined;
-            const probes = anim.Feet.probes(rig.*, pose, to_world, &rays);
-            for (probes, 0..) |probe, l| {
-                const hit = world.raycast(probe.origin, probe.direction, probe.distance, .{ .mask = ground_mask }) catch null;
-                self.grounds[l] = if (hit) |h| .{ .hit = true, .point = h.point, .normal = h.normal } else .{};
-            }
-            const contacts = anim.feet.contactWeights(rig.*, self.stack.base(), anim.machine.positions(&self.stack, machine.*));
-            self.feet_state.place(rig.*, pose, to_world, self.grounds[0..probes.len], contacts, dt, .{ .lock = self.lock });
+            corrections.feet = .{ .state = &self.feet_state, .ctx = &under, .ground = Under.look, .lock = self.lock };
             self.placed = true;
         }
-        if (aimOf(rig.*)) |chain| self.aim.apply(rig.*, chain, pose, to_world, look, if (look != null) 1 else 0, dt);
-        anim.skinMatrices(rig.skeleton, pose, self.matrices[0..n]);
-        self.joint_count = n;
+        if (aimOf(rig.*)) |chain| {
+            gaze[0] = .{ .chain = chain, .state = &self.aim, .target = look };
+            corrections.gazes = &gaze;
+        }
+        const figure: scene.animation.Figure = .{ .rig = rig, .stack = &self.stack, .machine = machine };
+        self.joint_count = figure.present(corrections, &self.scratch, &self.pose, &self.matrices).?;
     }
+
+    const Under = struct {
+        warden: *Warden,
+        world: *physics.World,
+
+        fn look(ctx: ?*anyopaque, leg: usize, probe: anim.Probe) anim.Ground {
+            const self: *Under = @ptrCast(@alignCast(ctx.?));
+            const hit = self.world.raycast(probe.origin, probe.direction, probe.distance, .{ .mask = ground_mask }) catch null;
+            self.warden.grounds[leg] = if (hit) |h| .{ .hit = true, .point = h.point, .normal = h.normal } else .{};
+            return self.warden.grounds[leg];
+        }
+    };
 
     fn finishTick(self: *Warden, before: Vec3, s: WardenSettings, rigs: ?*const asset.Rigs, dt: f32, across: ?Crossing, player: Vec3) !void {
         const moved = self.feet.sub(before);

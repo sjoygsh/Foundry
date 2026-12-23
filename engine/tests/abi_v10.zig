@@ -7,4 +7,7 @@ test {
     _ = @import("abi_effects.zig");
     _ = @import("abi_bodies.zig");
     _ = @import("abi_nav.zig");
+    _ = @import("abi_animation.zig");
+    // `render3d.Instances`' part of Step 8.
+    _ = @import("instances.zig");
 }

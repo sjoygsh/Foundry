@@ -227,6 +227,23 @@ pub const Player = extern struct {
         self.finish(rig, positions, dt, before, step, true);
     }
 
+    /// Puts the newest clip at `fraction` of itself between ticks, where the next tick carries on
+    /// from: nothing it passes over fires or travels. Clips in step with it go too. A fraction out of
+    /// range is the nearest in it. False, and nothing changes, with no clip the rig can play.
+    pub fn jump(self: *Player, rig: Rig, fraction: f32) bool {
+        if (self.newest >= max_channels) return false;
+        const leader = self.usable(rig, self.channels[self.newest]) orelse return false;
+        // Written so a NaN is 0.
+        const to: f64 = if (!(fraction > 0)) 0 else @min(fraction, 1);
+        for (&self.channels, 0..) |*channel, i| {
+            const entry = self.usable(rig, channel.*) orelse continue;
+            if (i != self.newest and !self.follows(entry, leader)) continue;
+            channel.anchor = to * entry.clip.duration;
+            channel.ticks = 0;
+        }
+        return true;
+    }
+
     /// What a tick starts with: a player safe to use at this step, and each channel's time.
     fn begin(self: *Player, rig: Rig, dt: f32, step: *Step) [max_channels]f64 {
         step.* = .{};

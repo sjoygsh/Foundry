@@ -8987,7 +8987,100 @@ typedef struct FoundryNavCrowdReport {
     uint64_t searches_total;
 } FoundryNavCrowdReport;
 
-/* v9 unchanged followed by 75 calls; version=10, size=sizeof(FoundryApi_v10). */
+/* == Animation (v10) ================================================================== */
+
+/*
+ * A figure is an entity with a foundry:animator component, and what draws it is an instance that
+ * follows the entity. The animator is the world's: it is saved, and it is what a tick plays, before
+ * your systems run. The instance is yours, and is not saved.
+ */
+
+#define FOUNDRY_ANIMATOR_MAX_LAYERS 3u
+#define FOUNDRY_ANIMATOR_MAX_LEGS 4u
+
+/* From the clip's start, or its end when played backward. */
+#define FOUNDRY_ANIMATOR_RESTART 0u
+/* From where it is if it still plays, and otherwise from where the clip before it is. */
+#define FOUNDRY_ANIMATOR_KEEP 1u
+
+/* 32 bytes. Start from foundry_animator_play(). */
+typedef struct FoundryAnimatorPlay {
+    uint32_t size;
+    /* FOUNDRY_ANIMATOR_RESTART or FOUNDRY_ANIMATOR_KEEP. */
+    uint32_t phase;
+    /* A clip or a blend, as the set names it. */
+    FoundryStr clip;
+    /* Seconds until it is all that shows. Zero cuts. */
+    float fade;
+    /* Below zero plays backward. At most 16 either way. */
+    float speed;
+} FoundryAnimatorPlay;
+
+static inline FoundryAnimatorPlay foundry_animator_play(void)
+{
+    FoundryAnimatorPlay d;
+    d.size = (uint32_t)sizeof d;
+    d.phase = FOUNDRY_ANIMATOR_RESTART;
+    d.clip.ptr = 0;
+    d.clip.len = 0u;
+    d.fade = 0.0f;
+    d.speed = 1.0f;
+    return d;
+}
+
+/* 80 bytes. Set `size` before the call. */
+typedef struct FoundryAnimatorState {
+    uint32_t size;
+    /* How many its machine has, or 1. Zero, as all below but the IDs, unless `resolved`. */
+    uint32_t layers;
+    FoundryContentId set;
+    /* Zero for none. */
+    FoundryContentId machine;
+    /* The layer's newest clip. */
+    FoundryStr clip;
+    /* Its machine's state. Empty with no machine, and before the first tick. */
+    FoundryStr state;
+    /* Ticks in that state. */
+    uint64_t ticks;
+    /* How far through the clip it is, 0 to 1. */
+    float fraction;
+    float speed;
+    /* How much of the layer shows, 0 to 1. */
+    float weight;
+    /* Its set and machine build. Otherwise it stands still, and plays on once they do. */
+    FoundryBool resolved;
+    /* The clip does not loop, and is at its end. */
+    FoundryBool finished;
+    uint8_t reserved[2];
+} FoundryAnimatorState;
+
+/* 20 bytes. Set `size` before the call. */
+typedef struct FoundryRootMotion {
+    uint32_t size;
+    /* In the figure's own frame as the tick began: turn it by the way it faced. */
+    FoundryVec3 translation;
+    /* Radians about up. */
+    float yaw;
+} FoundryRootMotion;
+
+/* 28 bytes. A ray in the world. */
+typedef struct FoundryFootProbe {
+    FoundryVec3 origin;
+    FoundryVec3 direction;
+    float distance;
+} FoundryFootProbe;
+
+/* 28 bytes. */
+typedef struct FoundryFootGround {
+    /* In the world. The normal need not be a unit. Neither is read without a hit. */
+    FoundryVec3 point;
+    FoundryVec3 normal;
+    /* False for a leg over nothing, which is left as its clip has it. */
+    FoundryBool hit;
+    uint8_t reserved[3];
+} FoundryFootGround;
+
+/* v9 unchanged followed by 89 calls; version=10, size=sizeof(FoundryApi_v10). */
 typedef struct FoundryApi_v10 {
     /* Always 10, and `sizeof(FoundryApi_v10)` as the host built it. Both are redundant with
      * `get_api`, and both are here for the case the query cannot reach: a crash dump on a
@@ -10171,6 +10264,57 @@ typedef struct FoundryApi_v10 {
      * moved it. */
     FoundryResult (*nav_crowd_place)(FoundryNavCrowd crowd, FoundryNavAgent agent, FoundryVec3 feet);
     FoundryResult (*nav_crowd_report)(FoundryNavCrowd crowd, FoundryNavCrowdReport *out);
+
+    /* -- animation (v10) -- */
+
+    /* Gives an entity a foundry:animator, which its world saves: a foundry:animation_set to play, and
+     * the foundry:animation_machine that decides what of it, or zero to decide with animator_play.
+     * FOUNDRY_ERR_NOT_FOUND for either missing, FOUNDRY_ERR_INVALID_ARGUMENT for one that does not
+     * build, and FOUNDRY_ERR_ALREADY_EXISTS for an entity that has an animator. To take it away,
+     * world_remove_component it. After a load nothing needs adding: it plays on. */
+    FoundryResult (*animator_add)(FoundryEntity entity, FoundryContentId set, FoundryContentId machine);
+    /* This one and the next two are for an animator with no machine, and FOUNDRY_ERR_REFUSED for one
+     * that has. FOUNDRY_ERR_NOT_FOUND for a clip the set does not have. */
+    FoundryResult (*animator_play)(FoundryEntity entity, const FoundryAnimatorPlay *desc);
+    /* The newest clip's. Zero holds it where it is. */
+    FoundryResult (*animator_set_speed)(FoundryEntity entity, float speed);
+    /* Puts the newest clip there, 0 to 1. What it passes over neither fires nor moves anybody. */
+    FoundryResult (*animator_seek)(FoundryEntity entity, float fraction);
+    /* FOUNDRY_ERR_NOT_FOUND for a layer it does not have. Without a machine there is only layer 0. */
+    FoundryResult (*animator_state)(FoundryEntity entity, uint32_t layer, FoundryAnimatorState *out);
+    /* A parameter of its machine's, by name. FOUNDRY_ERR_NOT_FOUND for one it does not have, and for
+     * no machine, or one that does not build. Set it in a system: the next tick sees it. */
+    FoundryResult (*animator_param_get)(FoundryEntity entity, FoundryStr name, float *out);
+    FoundryResult (*animator_param_set)(FoundryEntity entity, FoundryStr name, float value);
+    /* What its clips fired on the last tick, in order: in a system, on this one. Up to `capacity` are
+     * written, and `count` is how many there are. */
+    FoundryResult (*animator_events)(FoundryEntity entity, FoundryContentId *out, uint32_t capacity, uint32_t *count);
+    /* The move its clips made on the last tick, as animator_events: a wish for you to carry out.
+     * FOUNDRY_ERR_NOT_FOUND for a set whose clips carry none. */
+    FoundryResult (*animator_root_motion)(FoundryEntity entity, FoundryRootMotion *out);
+    /* render3d_instance_create, for a model that may be skinned as well. A skinned one is not drawn
+     * until it follows an entity. */
+    FoundryResult (*render3d_instance_create_ex)(FoundryMod self, FoundryContentId model, const FoundryMat4 *world, FoundryInstance *out);
+    /* Draws your skinned instance in the pose of an entity's animator, at the entity's world transform,
+     * the instance's own world within it. Frames between two ticks show a place between them. Follow
+     * again to start afresh, as when the entity is put somewhere else. A zero entity stops, and then
+     * the instance is not drawn. An entity that goes away is not drawn either, and after a load every
+     * entity is a new one, so follow yours again.
+     * FOUNDRY_ERR_UNSUPPORTED for an instance that takes no pose, and FOUNDRY_ERR_INVALID_ARGUMENT for
+     * a set made for another skeleton. */
+    FoundryResult (*render3d_instance_follow)(FoundryMod self, FoundryInstance instance, FoundryEntity entity);
+    /* Where to look for the ground under each leg the set declares, in its order, in the pose of this
+     * moment. Ask after the entity has moved. FOUNDRY_ERR_NOT_FOUND for an instance that follows
+     * nothing that can be posed, here and in the next two. */
+    FoundryResult (*render3d_instance_foot_probes)(FoundryInstance instance, FoundryFootProbe *out, uint32_t capacity, uint32_t *count);
+    /* What was found there, one for each leg, until you say otherwise: on each tick. The legs are bent
+     * to stand on it. `hold` keeps a planted foot where it landed, for a body that does not move just
+     * as its clips do. A count of 0 clears them, and the figure eases back to its clips.
+     * It changes what is drawn and nothing a system can read, as does the next. */
+    FoundryResult (*render3d_instance_feet)(FoundryInstance instance, const FoundryFootGround *grounds, uint32_t count, FoundryBool hold);
+    /* Turns one of the set's aim chains toward a point in the world, until you say otherwise. Null
+     * clears it. FOUNDRY_ERR_NOT_FOUND for a chain the set does not have. */
+    FoundryResult (*render3d_instance_aim)(FoundryInstance instance, FoundryStr chain, const FoundryVec3 *point);
 } FoundryApi_v10;
 
 

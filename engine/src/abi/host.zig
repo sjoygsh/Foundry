@@ -45,6 +45,7 @@ const author_types = @import("author_types.zig");
 const policy_mod = @import("policy.zig");
 const work_mod = @import("work.zig");
 const nav_mod = @import("navigation.zig");
+const animation_mod = @import("animation.zig");
 const frame_mod = @import("frame.zig");
 const look_mod = @import("look.zig");
 const body_calls = @import("calls_bodies.zig");
@@ -328,6 +329,14 @@ pub fn HostWithMixer(comptime E: type, comptime M: type) type {
         work: work_mod.Work = .{},
         /// Mods' navigation meshes and crowds. A crowd borrows its mesh from here.
         navigation: nav_mod.Navigation = .{},
+        /// The game's rigs, and what its own `scene.animation.advance` fired on the last tick, for a
+        /// host whose world has animation (`public-api-v10.md` §8). Without the rigs every
+        /// animator call answers `unavailable`, and without the events that one does. **A host that
+        /// lends them calls `pump`, then advances its world's animators, then runs its systems; and
+        /// `prepareFrame` before it submits its instances.** The rigs outlive the binding.
+        rigs: ?*asset.Rigs = null,
+        animator_events: ?*const scene.animation.Events = null,
+        animation: animation_mod.Animation = .{},
         /// Set by a host that calls `frame` every frame. Without it registering a frame callback
         /// answers `unavailable`, so a mod learns that it will never be drawn (ADR-0107).
         calls_frames: bool = false,
@@ -760,7 +769,7 @@ pub fn HostWithMixer(comptime E: type, comptime M: type) type {
                         else => owned.agents,
                     };
                 },
-                .animated_instances => 0,
+                .animated_instances => if (self.render3d_instances) |set| self.animation.used(set, who) else 0,
                 .voices, .screens => 0,
                 .jobs => self.work.used(who).count,
                 .job_bytes => self.work.used(who).bytes,
@@ -836,6 +845,13 @@ pub fn HostWithMixer(comptime E: type, comptime M: type) type {
             frame_mod.Of(Self).run(self, given);
         }
 
+        /// Poses what mods' instances follow, `alpha` of the way from the last tick but one to the
+        /// last. **Once a frame, after `frame` and before the host submits `render3d_instances`.**
+        pub fn prepareFrame(self: *Self, alpha: f32) void {
+            // Written so a NaN is the last tick itself.
+            self.animation.prepare(self, if (alpha < 1) @max(alpha, 0) else 1);
+        }
+
         /// Whether a frame callback is running here: what makes a call that changes the
         /// simulation answer `refused`. A job has no table at all, wherever it runs.
         pub fn inFrame() bool {
@@ -861,6 +877,7 @@ pub fn HostWithMixer(comptime E: type, comptime M: type) type {
         pub fn pump(self: *Self) void {
             self.work.advance(self);
             self.navigation.advance(self);
+            self.animation.advance(self);
         }
 
         /// A tick waited for work that was not ready. Said at 1, 2, 4, 8…, so a mod that asks
@@ -888,6 +905,7 @@ pub fn HostWithMixer(comptime E: type, comptime M: type) type {
             self.endHoldsOf(handle);
             self.work.releaseOwner(self, handle);
             self.navigation.releaseOwner(self, handle);
+            self.animation.releaseOwner(self, handle);
             if (self.render3d_instances) |instances| {
                 instances.releaseOwner(self.render3d_content, handle.bits);
                 if (instances.geometry) |set| set.releaseOwner(handle.bits);
@@ -948,6 +966,7 @@ pub fn HostWithMixer(comptime E: type, comptime M: type) type {
             }
             self.work.releaseOwner(self, null);
             self.navigation.releaseOwner(self, null);
+            self.animation.releaseOwner(self, null);
             self.releaseUiThemes();
             self.releaseRenderTextures();
             self.releaseAuthoring();

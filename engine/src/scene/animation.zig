@@ -449,31 +449,112 @@ pub fn motionOf(world: *const World, entity: Entity) ?RootMotion {
     return std.mem.bytesToValue(RootMotion, bytes);
 }
 
-/// One entity's pose, into a game's two buffers: `out` at least the rig's joint count, and
-/// `scratch` that, or three times it for an animator with a machine, whose layers and blends are
-/// mixed in it (`animation-ik.md` §7).
-/// Returns the joint count, or null with no animator, no rig, a machine that is gone, or buffers
-/// too short.
+/// One entity's pose, into a game's two buffers (`Figure.evaluate`). Returns the joint count, or
+/// null with no animator, no rig, a machine that is gone, or buffers too short.
 pub fn evaluate(world: *World, entity: Entity, rigs: RigSource, scratch: []Transform, out: []Transform) ?usize {
+    const figure = figureOf(world, entity, rigs) orelse return null;
+    return (figure.evaluate(scratch, out) orelse return null).local.len;
+}
+
+/// What an entity plays, resolved. Null with no animator, no rig, or a machine that is gone. A
+/// borrow, as `player`'s, and as the source's rigs are.
+pub fn figureOf(world: *World, entity: Entity, rigs: RigSource) ?Figure {
     const animator = animatorOf(world, entity) orelse return null;
     const rig = rigs.rig(animator.set) orelse return null;
-    const joints = rig.skeleton.jointCount();
-    if (out.len < joints) return null;
-    if (animator.machine.isNone()) {
-        if (scratch.len < joints) return null;
-        animator.constPlayer().evaluate(rig.*, .{ .local = scratch[0..joints] }, .{ .local = out[0..joints] });
-        return joints;
-    }
-    const machine = rigs.machine(animator.set, animator.machine) orelse return null;
-    if (scratch.len < 3 * joints) return null;
-    const lent = [3]anim.Pose{
-        .{ .local = scratch[0..joints] },
-        .{ .local = scratch[joints .. 2 * joints] },
-        .{ .local = scratch[2 * joints .. 3 * joints] },
-    };
-    anim.machine.evaluate(animator.constStack(), rig.*, machine.*, lent, .{ .local = out[0..joints] });
-    return joints;
+    if (animator.machine.isNone()) return .{ .rig = rig, .stack = animator.constStack() };
+    return .{ .rig = rig, .stack = animator.constStack(), .machine = rigs.machine(animator.set, animator.machine) orelse return null };
 }
+
+/// Legs to stand on what is under them (`animation-ik.md` §4). `anim` never sees the world, so the
+/// ground under each is asked for.
+pub const Footing = struct {
+    /// The figure's own, stepped here.
+    state: *anim.Feet,
+    ctx: ?*anyopaque,
+    /// What is where `probe` looks, for the rig's `leg`.
+    ground: *const fn (ctx: ?*anyopaque, leg: usize, probe: anim.Probe) anim.Ground,
+    lock: bool = true,
+};
+
+/// One of the rig's aim chains to turn (§5).
+pub const Gaze = struct {
+    chain: usize,
+    /// The figure's own, stepped here.
+    state: *anim.Aim,
+    target: ?Vec3,
+    wanted: f32 = 1,
+};
+
+/// What the world does to a pose, once a tick. The feet come first and then each gaze in order, so
+/// a figure looks from where it stands (§14).
+pub const Corrections = struct {
+    to_world: core.math.Mat4 = .identity,
+    dt: f32 = 0,
+    feet: ?Footing = null,
+    gazes: []const Gaze = &.{},
+};
+
+/// A stack and what it plays by: what a pose comes from. The one way from an animator to a palette
+/// (`public-api-v10.md` §8), for an entity's and for a stack a game keeps itself. Borrowed.
+pub const Figure = struct {
+    rig: *const anim.Rig,
+    stack: *const anim.Stack,
+    /// Null for a player a game drives by hand: the base layer alone.
+    machine: ?*const anim.Machine = null,
+
+    pub fn jointCount(figure: Figure) usize {
+        return figure.rig.skeleton.jointCount();
+    }
+
+    /// The pose as played, in `out`, which holds at least the joint count. `scratch` holds that, or
+    /// three times it with a machine, whose layers and blends are mixed in it (`animation-ik.md`
+    /// §7). Null if either is too short.
+    pub fn evaluate(figure: Figure, scratch: []Transform, out: []Transform) ?anim.Pose {
+        const n = figure.jointCount();
+        if (out.len < n) return null;
+        const pose: anim.Pose = .{ .local = out[0..n] };
+        const machine = figure.machine orelse {
+            if (scratch.len < n) return null;
+            figure.stack.players[0].evaluate(figure.rig.*, .{ .local = scratch[0..n] }, pose);
+            return pose;
+        };
+        if (scratch.len < 3 * n) return null;
+        const lent = [3]anim.Pose{
+            .{ .local = scratch[0..n] },
+            .{ .local = scratch[n .. 2 * n] },
+            .{ .local = scratch[2 * n .. 3 * n] },
+        };
+        anim.machine.evaluate(figure.stack, figure.rig.*, machine.*, lent, pose);
+        return pose;
+    }
+
+    /// Stands `pose` on its ground and turns its chains. Once a tick: it steps their states.
+    pub fn correct(figure: Figure, pose: anim.Pose, corrections: Corrections) void {
+        const rig = figure.rig.*;
+        const to_world = corrections.to_world;
+        if (corrections.feet) |feet| if (rig.legs.len != 0) {
+            var rays: [anim.max_legs]anim.Probe = undefined;
+            var grounds: [anim.max_legs]anim.Ground = undefined;
+            const probes = anim.Feet.probes(rig, pose, to_world, &rays);
+            for (probes, grounds[0..probes.len], 0..) |probe, *ground, leg| ground.* = feet.ground(feet.ctx, leg, probe);
+            const positions = if (figure.machine) |machine| anim.machine.positions(figure.stack, machine.*) else anim.Positions.none;
+            const contacts = anim.feet.contactWeights(rig, &figure.stack.players[0], positions);
+            feet.state.place(rig, pose, to_world, grounds[0..probes.len], contacts, corrections.dt, .{ .lock = feet.lock });
+        };
+        for (corrections.gazes) |gaze| gaze.state.apply(rig, gaze.chain, pose, to_world, gaze.target, gaze.wanted, corrections.dt);
+    }
+
+    /// `evaluate`, `correct` and the palette, whose length is the joint count. Null for a buffer too
+    /// short, with no state stepped.
+    pub fn present(figure: Figure, corrections: Corrections, scratch: []Transform, out: []Transform, palette: []core.math.Mat4) ?usize {
+        const n = figure.jointCount();
+        if (palette.len < n) return null;
+        const pose = figure.evaluate(scratch, out) orelse return null;
+        figure.correct(pose, corrections);
+        anim.skinMatrices(figure.rig.skeleton, pose, palette[0..n]);
+        return n;
+    }
+};
 
 // -- tests -------------------------------------------------------------------------
 
@@ -1489,4 +1570,45 @@ test "an animator is authored by naming a set and a machine" {
     try testing.expectError(error.ValueOutOfRange, f.world.spawn(&store, .fromString("t:broken")));
     _ = try advance(&f.world, rigSource(&fake), tick, .{});
     try testing.expectEqual(name_idle, stack(&f.world, entity).?.layers[0].state);
+}
+
+test "a figure is resolved whole or not at all, and presents its pose or nothing" {
+    var f: Fixture = undefined;
+    try f.init();
+    defer f.deinit();
+    const rigs = rigSource(&fake);
+    try testing.expect(figureOf(&f.world, try f.world.create(), rigs) == null);
+    try testing.expect(figureOf(&f.world, try f.spawn(set_gone), rigs) == null);
+    try testing.expect(figureOf(&f.world, try f.spawnWith(set_machine, id_gone_machine), rigs) == null);
+    try testing.expect(figureOf(&f.world, try f.spawn(set_walk), rigs).?.machine == null);
+
+    const entity = try f.spawnWith(set_machine, id_machine);
+    for (0..20) |_| _ = try advance(&f.world, rigs, tick, .{});
+    const figure = figureOf(&f.world, entity, rigs).?;
+    try testing.expect(figure.rig == &machine_rig and figure.machine == &machine_value);
+    try testing.expectEqual(@as(usize, 1), figure.jointCount());
+
+    var scratch: [3]Transform = undefined;
+    var played: [1]Transform = undefined;
+    var shown: [1]Transform = undefined;
+    var palette: [1]Mat4 = undefined;
+    try testing.expectEqual(@as(?usize, 1), evaluate(&f.world, entity, rigs, &scratch, &played));
+    try testing.expectEqual(@as(?usize, 1), figure.present(.{}, &scratch, &shown, &palette));
+    try testing.expectEqual(played, shown);
+    try testing.expectEqual(shown[0].translation.x, palette[0].cols[3][0]);
+    try testing.expect(shown[0].translation.x > 0.2);
+
+    // Too short, and nothing is stepped: a gaze keeps the state it had.
+    var aim: anim.Aim = .{};
+    const gazes = [_]Gaze{.{ .chain = 0, .state = &aim, .target = .zero }};
+    const corrections: Corrections = .{ .dt = tick, .gazes = &gazes };
+    var looking = machine_rig;
+    looking.aims = &.{.{ .name = 1, .chain = .{ .joints = &.{.{ .joint = 0, .share = 1 }} } }};
+    const gazer: Figure = .{ .rig = &looking, .stack = figure.stack, .machine = figure.machine };
+    try testing.expectEqual(@as(?usize, null), gazer.present(corrections, &scratch, &shown, palette[0..0]));
+    try testing.expectEqual(@as(?usize, null), gazer.present(corrections, &scratch, shown[0..0], &palette));
+    try testing.expectEqual(@as(?usize, null), gazer.present(corrections, scratch[0..2], &shown, &palette));
+    try testing.expectEqual(anim.Aim{}, aim);
+    try testing.expectEqual(@as(?usize, 1), gazer.present(corrections, &scratch, &shown, &palette));
+    try testing.expect(aim.aimed);
 }

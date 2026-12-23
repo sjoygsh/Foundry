@@ -1,7 +1,16 @@
 # Foundry Project State
 
 **Last updated:** 2026-12-23
-**Current handoff: M48 Step 7 of 15 is complete ([`public-api-v10.md`](docs/design/public-api-v10.md), accepted 2026-12-22 with ADR-0105 to ADR-0109). Stop before Step 8**, which is animation: a palette instances share, `render3d_instance_follow`, the animator's calls, and feet and aims; none of it is published yet. M47 is complete (tag `m47`). M46 and everything before it are pushed; M47's nine commits, its tag, M48's design, its first seven steps and one fix to M33 are not. The PC holds no Foundry checkout. The owner dropped M45's headphone unplug check on 2026-12-22, so nothing waits for hardware.
+**Current handoff: M48 Step 8 of 15 is complete ([`public-api-v10.md`](docs/design/public-api-v10.md), accepted 2026-12-22 with ADR-0105 to ADR-0109). Stop before Step 9**, which is sound: the clock and scheduled starts, voices placed in space, music under its hold, and the mix; none of it is published yet. M47 is complete (tag `m47`). M46 and everything before it are pushed; M47's nine commits, its tag, M48's design, its first eight steps and one fix to M33 are not. The PC holds no Foundry checkout. The owner dropped M45's headphone unplug check on 2026-12-22, so nothing waits for hardware.
+
+**M48 Step 8, animation (2026-12-23):**
+- **Fourteen calls,** 382 in all: a mod gives an entity an animator, plays it by hand or steers its machine, reads its events and moves, and has a skinned instance follow it, with feet that stand on the ground and joints that aim.
+- **A mod's figure survives a save with no work.** The boundary holds the sets and machines the world's animators name; the mod finds its entity again by a component of its own.
+- **`scene.animation.Figure`** is the one way from an animator to a palette. The pacer, the strafer and the court's warden use it, and every pinned hash is what it was.
+- **A figure is drawn between its last two ticks,** at a place computed after mods' systems have run, so its feet are not a tick behind it.
+- **A host lends `Host.rigs` and `Host.animator_events`,** calls `pump` before it advances animators and `prepareFrame(alpha)` before it submits. `sandbox3d` has the order now and lends them in Step 13.
+- **Thirty-nine guards** were broken and all are caught, two only after a test was made stricter.
+- **Bar (Mac):** `zig build test` 3,662/3,672 (ten skips), null 3,644/3,654, and `-Drhi=metal` 3,677/3,698 (21 skips). These also pass: `zig fmt`, all four `check` variants (Metal included), the four samples' thirty-frame runs, `fdt-check`, `zig build`, and the eight v10 fixtures as C99 and C++17 on three targets.
 
 **M48 Step 7, navigation (2026-12-23):**
 - **Eighteen calls,** 368 in all: a mod builds a navigation mesh from a recipe and boxes of its own, asks it for places and paths, and runs crowds on it. The mod moves the bodies.
