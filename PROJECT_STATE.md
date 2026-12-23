@@ -1,7 +1,9 @@
 # Foundry Project State
 
-**Last updated:** 2026-12-23
-**Current handoff: M48, Public API v10, is complete (tag `m48`). All fifteen steps are done ([`public-api-v10.md`](docs/design/public-api-v10.md), ADR-0105 to ADR-0109), and `FoundryApi_v10` is frozen at 445 calls. Next is M49, 3D in Lua, which has no design yet. Stop before designing it.** M46 and everything before it are pushed; M47's and M48's commits, their tags and one fix to M33 are not. The PC holds no Foundry checkout, and nothing waits for hardware.
+**Last updated:** 2026-12-24
+**Current handoff: M49, 3D in Lua, has a proposed design ([`lua-3d.md`](docs/design/lua-3d.md), ADR-0110 to ADR-0113), awaiting the owner's acceptance of §18. Stop before Step 1.** M48, Public API v10, is complete, and everything up to its tag `m48` was pushed on 2026-12-24. The PC holds no Foundry checkout, and nothing waits for hardware.
+
+**M49's design (proposed 2026-12-24):** script binding 3 over v6 to v10, in fifteen steps, with no new table version and bindings 1 and 2 unchanged. Documentation only: no code changed and no bar was run. M125 gains a network grant for each mod if the design is accepted.
 
 **M48 Step 15, the close (2026-12-23):**
 - **`FoundryApi_v10` is frozen,** v9 plus 152 calls, pinned beside v1 to v9.
