@@ -601,6 +601,8 @@ opportunistically.
    and a lost output is an event the mixer follows to the default ([`input.md`](input.md) §6).
    An unplug mid-music waits for the owner's headphones and belongs to M48; until then the
    loss stands on the null backend's script (input.md, Steps 10 and 11).)*
+   *(2026-12-22: the owner dropped that check. The null backend's script and the `sequencedMix` pin are
+   what the loss rests on; no real device has been unplugged.)*
 5. **Whether `foundry:sound` grows fields.** Loop points are the interesting candidate and
    would be additive (I8). Not invented before something asks.
 

@@ -525,17 +525,17 @@ complete and v6 frozen, and nothing names a contract the code does not have.
 
 | Deferred | Returns when |
 | --- | --- |
-| Animation through the ABI (poses, clips, skinned instances) | A mod needs an animated character; it would publish sampling over a model's named clips and a palette on an instance. **M48** (2026-11-06, M34's close): what it publishes is M34's `foundry:animator` and its events ([`animation-logic.md`](animation-logic.md) §12), not a pose |
-| A camera a mod writes | A mod needs a spectator or cutscene camera; it needs a host grant like `mods_write` |
-| Runtime meshes, materials and textures from a mod | A mod needs procedural geometry or materials it cannot ship as content. **M28 built them in `render3d`** ([`runtime-geometry.md`](runtime-geometry.md), ADR-0063), owned by handle and never content; **M48 publishes them** in `FoundryApi_v8`, with mod-owned handles and per-mod byte quotas |
+| Animation through the ABI (poses, clips, skinned instances) | A mod needs an animated character; it would publish sampling over a model's named clips and a palette on an instance. **M48** (2026-11-06, M34's close): what it publishes is M34's `foundry:animator` and its events ([`animation-logic.md`](animation-logic.md) §12), not a pose. **Done in M48 (2026-12-23)** |
+| A camera a mod writes | A mod needs a spectator or cutscene camera; it needs a host grant like `mods_write`. **Done in M48:** `render3d_camera_set`, by grant and held by one mod at a time |
+| Runtime meshes, materials and textures from a mod | A mod needs procedural geometry or materials it cannot ship as content. **M28 built them in `render3d`** ([`runtime-geometry.md`](runtime-geometry.md), ADR-0063), owned by handle and never content; **M48 published them** in `FoundryApi_v10`, with mod-owned handles and per-mod byte limits |
 | Mod-authored shaders and shading models | ADR-0015's trigger: a mod needs a look the engine's models cannot give |
-| Hull and mesh shapes, and `contacts`, for mod bodies | A mod's object is not a primitive and is not content |
+| Hull and mesh shapes, and `contacts`, for mod bodies | A mod's object is not a primitive and is not content. **Done in M48** |
 | An engine-declared "draws this model" component | A second host needs entity-driven drawing that a mod can join, or M26's sample does. **M26 did not fire it**: the court draws its level, beacons, gate and warden from its own state through `render3d`, and its mod is content only. It is M103's |
 | 3D in the Lua script host | A script mod needs 3D; the script host's surface is validation over the table and would grow with it |
-| Immediate-mode drawing through a frame callback | Retained instances measured as a burden for a real mod (thousands of short-lived objects a frame) |
-| Per-mod instance and body quotas | One mod starving another of a shared table in practice |
-| `render3d_stats` for mods | A mod with a use for frame counts |
-| A point or directional light accepted with zero cones | Mod authors keep tripping on it; it would be a later version's relaxation, since v6 refuses it and is frozen (Step 7) |
+| Immediate-mode drawing through a frame callback | Retained instances measured as a burden for a real mod (thousands of short-lived objects a frame). **Answered in M48:** 2D and UI are drawn in a frame callback; 3D stays retained, with runtime meshes, particles and a batch write for many objects ([ADR-0107](../adr/0107-mods-draw-2d-in-a-frame-callback.md)) |
+| Per-mod instance and body quotas | One mod starving another of a shared table in practice. **Done in M48:** limits per mod (ADR-0105) |
+| `render3d_stats` for mods | A mod with a use for frame counts. **Done in M48** |
+| A point or directional light accepted with zero cones | Mod authors keep tripping on it; it would be a later version's relaxation, since v6 refuses it and is frozen (Step 7). **Done in M48:** `render3d_light_create_ex` |
 
 ## 15. Decisions acceptance fixes
 
@@ -551,7 +551,7 @@ Every choice is recommended as written. Nothing blocks Step 1 once these are acc
 | 6 | The transform calls publish `hierarchy.md` §3.5's names, with refusals mapped to boundary codes and nothing written on refusal | §6 |
 | 7 | Queries are raycast, shape cast and overlap; bodies are sphere, capsule and box, static or kinematic; characters are published | §7, §8 |
 | 8 | **No camera write, no animation, no runtime meshes or materials, no shaders, no Lua** in v6, each with its trigger | §5, §14 |
-| 9 | `abi` is granted `render3d` and `physics3d`, never `rhi` or `anim` | §9 |
+| 9 | `abi` is granted `render3d` and `physics3d`, never `rhi` or `anim`. *(Since M48 it is granted `anim`, `nav` and `locale` too, [ADR-0109](../adr/0109-abi-sees-anim-nav-and-locale.md); still never `rhi`.)* | §9 |
 | 10 | `sandbox3d` gains a `prop` schema that a content mod adds records of, drawn and collided | §10 |
 | 11 | **`sandbox3d` becomes the first sample to load native code**, only for packages named in `FOUNDRY_SANDBOX3D_NATIVE` | §10 |
 | 12 | The two mods are `plinth` (content) and `orbiter` (native C99), generated and built in-repo | §10 |
@@ -601,7 +601,8 @@ gains its row). Step 1 added `engine/src/render3d/instances.zig`, exported as
   whenever the host had none, so the rule is the same in every frame instead.
   *Note, 2026-11-15 (M40):* the renderer now lets any spot or point light cast, but a retained
   light still never does. Mod lights that cast, and a light's source radius in the public table,
-  are M48's (`shadows-local.md` §15).
+  are M48's (`shadows-local.md` §15). *Since 2026-12-23 v10 has both; casting needs a grant and
+  counts against the mod's limit.*
 - **`submit` adds lights first, then draws instances**, each in ascending slot order. A light
   refused for room is counted in `Stats.instance_lights_dropped`. An instance whose draw content
   has made impossible (`InvalidModel`, `InvalidOverride`, `InvalidMaterial`, `InvalidMesh`,

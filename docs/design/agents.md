@@ -352,7 +352,9 @@ is needed. It answers `navigation.md` §6 and §7's two questions:
 - **No engine service, and the glue stays in the samples.** `app` owns no world, and a crowd
   belongs with the world it walks. The samples' two `gather`s differ, and M48's table is what
   will first need a shared form. M48's design decides what `abi` hands over, and the roadmap's
-  M48 line gains this at the close.
+  M48 line gains this at the close. *(2026-12-23, M48: the shared form is `app.NavRecipe`, which both
+  samples use, and `abi` keeps a mod's meshes and crowds in slots of the host's; ADR-0109. There is still
+  no engine service.)*
 
 ### 6.2 The corridor
 
@@ -584,7 +586,7 @@ values, so M48 can publish it without a redesign.
 **The ABI: nothing in M33.** The call count stays 264. A content mod reaches all of M33's
 content: `foundry:nav_area`, volumes and links are records, and `marsh` shows it. Search,
 crowds and `Report` reach the table in M48's `FoundryApi_v8`, and Lua in M49. M48's line gains
-that at the close.
+that at the close. *(They did, on 2026-12-23, in what became `FoundryApi_v10`.)*
 
 - **macOS (Metal):** everything new is pure Zig, and Steps 1–10 run here. The view stays a
   runtime mesh, and the panel an overlay panel.

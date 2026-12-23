@@ -106,3 +106,10 @@ The Step 3 Resolution in `public3d.md` records the completed real-loader hostile
 C99 conformance proofs and three seeded 10,000-call sweeps. They require no change to this
 decision or the published boundary. Sample hosting and the out-of-repository guide remain
 later steps; native Tier 3 remains unsandboxed.
+
+## Note — M48 (2026-12-23)
+
+ADR-0107 kept this decision's 3D rule. Mods now have a frame callback, for 2D and UI only; 3D is still
+retained instances and lights that the host submits, and a mod still changes only what it created. The
+trigger above, many short-lived objects, is met by runtime meshes, particles and one call that moves many
+instances. What v6 left out is in `FoundryApi_v10`, except shaders (M71) and 3D in Lua (M49).

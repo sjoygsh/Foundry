@@ -1,7 +1,15 @@
 # Foundry Project State
 
 **Last updated:** 2026-12-23
-**Current handoff: M48 Step 14 of 15 is built and verified ([`public-api-v10.md`](docs/design/public-api-v10.md), accepted 2026-12-22 with ADR-0105 to ADR-0109). Stop before Step 15**, the close: v10 frozen, each named document given its dated note, the ADRs into `CLAUDE.md` §4.1, and the tag. M47 is complete (tag `m47`). M46 and everything before it are pushed; M47's nine commits, its tag, M48's design, its first fourteen steps and one fix to M33 are not. The PC holds no Foundry checkout. The owner dropped M45's headphone unplug check on 2026-12-22, so nothing waits for hardware.
+**Current handoff: M48, Public API v10, is complete (tag `m48`). All fifteen steps are done ([`public-api-v10.md`](docs/design/public-api-v10.md), ADR-0105 to ADR-0109), and `FoundryApi_v10` is frozen at 445 calls. Next is M49, 3D in Lua, which has no design yet. Stop before designing it.** M46 and everything before it are pushed; M47's and M48's commits, their tags and one fix to M33 are not. The PC holds no Foundry checkout, and nothing waits for hardware.
+
+**M48 Step 15, the close (2026-12-23):**
+- **`FoundryApi_v10` is frozen,** v9 plus 152 calls, pinned beside v1 to v9.
+- **The roadmap's row was read against the table first.** Every item is there. Two things older designs expected of M48 were in neither its row nor its design, and now have owners: asset loaders registered by a mod (M115) and a mod's navigation mesh drawn for its author (M120).
+- **`public-abi.md` had named a contract that never existed:** v1 calling back a mod's asset loader and telling it of a reload. It is corrected.
+- **Every document the design names has its dated note,** and the README, which had stopped at M45, says M48.
+- **M49 inherits one duty:** the script host must mark its caller, so that a script can have a policy.
+- **Bar (Mac):** `zig build test` 3,730/3,740 (ten skips), null 3,712/3,722, and `-Drhi=metal` 3,745/3,766 (21 skips). These also pass: `zig fmt`, all four `check` variants, the four samples' thirty-frame runs, `fdt-check`, `abi-v10-test` on Metal, and the guides' 151 checks. Windows was not run again: since Step 14 the code changed by one comment and one test's pin.
 
 **M48 Step 14, `tinker` on Windows/Vulkan (2026-12-23):**
 - **The engine needed no change.** `tinker` ran all nine of its cases on the Arc A750 in a window, each with and without validation, and every validation log is clean.

@@ -1,6 +1,6 @@
 # Design: M45 — Input: action maps, rebinding, gamepads, captured motion in counts, and audio outputs
 
-**Status:** Accepted 2026-11-15, when the owner asked for Step 1 (with M41's, ADR-0082), with §16 as written. Steps 1 to 3 are done (2026-11-15), and Steps 4 to 8 (2026-11-16), the owner playing Step 8 on 2026-11-16, and Step 9 on Windows (2026-11-17), the owner playing it there; Parked 2026-11-17 by ADR-0091; Step 10's span split and Step 11's records done 2026-11-21, and Step 10's Linux runs on 2026-12-06, the owner playing it there with the keyboard and mouse. **Complete 2026-12-06, tag `m45`.** A real pad played it on Windows on 2026-12-08, and the owner closed the Linux pad check on that play (see the note at the end); a headphone unplug waits for the owner's hardware, owned by M48.
+**Status:** Accepted 2026-11-15, when the owner asked for Step 1 (with M41's, ADR-0082), with §16 as written. Steps 1 to 3 are done (2026-11-15), and Steps 4 to 8 (2026-11-16), the owner playing Step 8 on 2026-11-16, and Step 9 on Windows (2026-11-17), the owner playing it there; Parked 2026-11-17 by ADR-0091; Step 10's span split and Step 11's records done 2026-11-21, and Step 10's Linux runs on 2026-12-06, the owner playing it there with the keyboard and mouse. **Complete 2026-12-06, tag `m45`.** A real pad played it on Windows on 2026-12-08, and the owner closed the Linux pad check on that play (see the note at the end); the check of a real headphone unplug was dropped by the owner on 2026-12-22 (the last note).
 **Date:** 2026-11-15
 **Baseline:** `225fbb9`, tag `m40`. M0–M40 are complete. M41 (Environment), this milestone's
 lead under ADR-0082, is being designed at the same time and has no step yet.
@@ -638,6 +638,11 @@ Each changes what the player experiences or reveals the host, so each needs a gr
 already holds "per-mod tables and policy" and "what a mod may learn about its host". Step 11 writes
 them into M48's row. Its title becomes "Public API v9" and M49's "v6 to v9": the renumbering M27
 already did once (v7 then, M48 moving to v8).
+
+> **2026-12-23, M48:** all five are in `FoundryApi_v10` (v9 became M47's): `input_context_set`,
+> `input_binding_set` and `_clear`, `pointer_capture_set`, `input_rumble` and `audio_output_count`, `_name`
+> and `_choose`. Each needs a grant, but for contexts of the mod's own
+> ([`public-api-v10.md`](public-api-v10.md) §11).
 
 **The proof** is in Step 7:
 - `engine/tests/abi_input.zig`, with a C99 fixture that sees only `foundry.h` and is checked for
@@ -2450,3 +2455,9 @@ pad.** If a real pad on Linux ever misbehaves, this note is where the gap is.
 **The headphone unplug stays held** ("Headphones still not keep that holding"), owned by M48 as
 before. Evidence is in the Mac's ignored `.zig-cache/m45-windows-pad-2026-12-08/`; the PC's clone
 and scratch are deleted.
+
+## Note — 2026-12-22: the headphone unplug check dropped
+
+The owner dropped it as M48's design began: "headphones stay dropped". **No real output has ever been
+unplugged mid-music with Foundry running.** What stands in its place is the null backend's scripted loss
+(Step 3) and `sequencedMix`'s `.moves` pin. If a real unplug ever misbehaves, this note is where the gap is.

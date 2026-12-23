@@ -207,6 +207,11 @@ and is a snapshot, not a promise about the next call.
 
 ## 8. Callbacks: the engine calling into a mod
 
+> **2026-12-23, corrected at M48's close:** no version of the table registers an asset loader or a
+> content-reload notification. What calls a mod back is a system (v1), a component's hooks (v1), a saved
+> component's converters (v9), a job and the frame callback (both v10). Registering a loader is M115's, in
+> the roadmap. A mod learns of a reload by `content_generation` or its assets' revisions.
+
 Three things in `_v1` call back — a registered system, an asset loader, and a content-reload
 notification — and all three are the same shape, which is the shape the engine already uses:
 
@@ -793,6 +798,19 @@ must not settle them opportunistically. Question 1 was resolved by the M7 exit p
 > took v8 and M47 took v9, M48's table is `FoundryApi_v10`, and its asynchronous acquisition and
 > jobs land there. *M48's design ([`public-api-v10.md`](public-api-v10.md), accepted 2026-12-22)
 > answers questions 4, 5 and 6.*
+>
+> **M48 closed, 2026-12-23:** `FoundryApi_v10` is v9 unchanged plus 152 calls, 445 in all, and is
+> frozen beside v1–v9. It publishes what M27 to M47 built, and a host gives each mod a policy. Of §18's questions:
+> - **3, a mod's own storage:** answered by M47 for state that belongs in a save. A file of a mod's own has no
+>   call, and nothing has asked for one.
+> - **4, a table per mod:** no. There is one table, with grants, limits and holds per mod
+>   ([ADR-0105](../adr/0105-one-table-with-a-policy-per-mod.md)).
+> - **5, what a mod may learn about its host:** which game it is in, and nothing about whose machine it is
+>   ([ADR-0108](../adr/0108-what-a-mod-may-learn-about-its-host.md)).
+> - **6, threading:** a mod's job gets bytes and gives bytes, and no table call works on its thread
+>   ([ADR-0106](../adr/0106-a-mods-job-is-bytes-in-and-bytes-out.md)).
+>
+> Question 2, unloading and native reload, stays open and is M121's.
 
 ## 19. Implementation order
 

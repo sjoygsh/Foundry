@@ -754,8 +754,7 @@ fn extendV8(v8: Api_v8, tail: Api_v9_tail) Api_v9 {
 }
 
 /// v10 (`public-api-v10.md`, ADR-0105 to ADR-0109): what M27 to M47 built, by grant and within
-/// limits. Additive; v1-v9 are unchanged. **Not frozen until M48 closes**, so its steps append
-/// their calls here.
+/// limits. Additive; v1-v9 are unchanged. Frozen by M48's close, so what comes next is a v11.
 const Api_v10_tail = extern struct {
     mod_granted: *const fn (Mod, u32, ?*Bool) callconv(.c) Result,
     mod_limits: *const fn (Mod, ?*policy_types.ModLimits) callconv(.c) Result,

@@ -440,7 +440,7 @@ Each is the version before it unchanged, followed by its own calls.
 
 ## 12. A mod's own things, and the player's: `FoundryApi_v10`
 
-Version 10 is version 9 unchanged, followed by 152 calls. It is not frozen until M48 closes. What it adds:
+Version 10 is version 9 unchanged, followed by 152 calls. It is frozen, like those before it. What it adds:
 
 | For | Guide |
 | --- | --- |

@@ -1,6 +1,6 @@
 # ADR-0107: Mods draw in 2D and UI in a frame callback, and 3D stays retained
 
-**Status:** Accepted 2026-12-22, when the owner accepted M48's design (proposed the same day)
+**Status:** Accepted 2026-12-22, when the owner accepted M48's design (proposed the same day); implemented in M48 (2026-12-23, tag `m48`)
 **Date:** 2026-12-22
 
 ## Context
@@ -58,3 +58,9 @@ frame, and an emitter thousands of particles. M48 publishes both.
 - A mod shows a 3D need that a runtime mesh, particles and the batch write cannot meet, with its numbers.
 - Two mods' UI collide often enough that load order is not an answer.
 - M99 moves drawing off the main thread.
+
+## Implementation note — M48 (2026-12-23)
+
+Built as decided. A host may give mods a UI kernel of their own, as sandbox3d does, because a game may have to
+describe its own UI before it reads a key, earlier than its 2D is open. The batch write is
+`render3d_instances_set_worlds`.

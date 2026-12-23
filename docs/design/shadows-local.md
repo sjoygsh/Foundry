@@ -498,6 +498,9 @@ light is lit and unshadowed exactly as now. Whether a mod's light may cast, and 
 budget a host must grant; M48's row gains "mod lights that cast, by host grant, and a light's
 source radius", which Step 10 writes.
 
+> **2026-12-23, M48:** `render3d_light_create_ex` takes both. A light that casts needs the `shadows` grant,
+> and counts against the mod's limit of casting lights, two by default (ADR-0105).
+
 ### Platform assessment
 
 **Metal (macOS, Apple M5):**

@@ -707,14 +707,14 @@ fn tableText(comptime n: u32) []const u8 {
 }
 
 /// Wyhash of each frozen table's declaration, as M45 Step 7 found it (v8 as M47 Step 4 froze it,
-/// v9 as M47's close froze it).
+/// v9 as M47's close froze it, and v10 as M48's did).
 const frozen_tables = [_]u64{
     0x1afae4d7c9a7dedd, 0x5072dd7ddf094eef, 0xb76c5bd90f9f4d64, 0x92e5de40e0a6d7c6,
     0xf14692240f041ffe, 0x126b3f7f29827ee9, 0xc5e12b6608b98223, 0xf92010628f5d7792,
-    0xea767853081d6abf,
+    0xea767853081d6abf, 0xefcae51e5929f746,
 };
 
-test "v1 to v9 are byte-identical to the tables they were frozen as" {
+test "v1 to v10 are byte-identical to the tables they were frozen as" {
     // An additive table is a sibling, never an edit, and the offsets above would not notice a
     // changed comment or a renamed parameter: a C author reads both.
     var changed = false;

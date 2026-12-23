@@ -1,6 +1,6 @@
 # ADR-0109: `abi` sees `anim`, `nav` and `locale`
 
-**Status:** Accepted 2026-12-22, when the owner accepted M48's design (proposed the same day)
+**Status:** Accepted 2026-12-22, when the owner accepted M48's design (proposed the same day); implemented in M48 (2026-12-23, tag `m48`)
 **Date:** 2026-12-22
 
 ## Context
@@ -51,3 +51,9 @@ navigation mesh and animated instance need both, and `abi` must not grow a third
 
 - `abi` needs a module above L4, or `rhi`.
 - A host that publishes only a few groups measurably pays for the rest.
+
+## Implementation note — M48 (2026-12-23)
+
+Built as decided. The shared recipe code is `app.NavRecipe`, and the shared pose code `scene.animation.Figure`,
+which both samples' figures use with every pinned hash unchanged. `render3d.Instances` takes a palette by
+`setPose`.

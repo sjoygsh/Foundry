@@ -393,6 +393,10 @@ handle: an asset the host requested is completed by a mod's `asset_acquire` befo
 Asynchronous acquisition for mods is a new public shape, with a pending result, polling and
 cancellation, and it is M48's (ROADMAP, "jobs for native mods").
 
+> **2026-12-23, M48:** both exist in `FoundryApi_v10`: `asset_acquire_start`, `_poll` and `_release`, and
+> `job_start`, `_poll` and `_release` ([`public-api-v10.md`](public-api-v10.md) §4, ADR-0106).
+> `asset_acquire` is unchanged. A mod still cannot register an asset loader (§6.1): that is M115's.
+
 ## 7. A decode phase for every engine loader that works (`render2d`, `render3d`, `asset`, `audio`)
 
 | Loader | `decode` (background) | `finish` (main thread) |

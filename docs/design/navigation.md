@@ -475,6 +475,8 @@ The call count stays 264. A content mod reaches all of M32 today: `foundry:nav_m
 record, its sources are collision content, and `plinth` and `stout` show both. The table's
 navigation calls (building, locating, the view and M33's search) reach it in M48's
 `FoundryApi_v8`, and Lua in M49; the close adds them to M48's "also" clause.
+*(2026-12-23: M48 published building, locating and searching in `FoundryApi_v10`, and not the view. M32's
+close had left it out of M48's line, and M48's design never took it. It is M120's.)*
 
 ## 11. Verification, pins and budgets
 

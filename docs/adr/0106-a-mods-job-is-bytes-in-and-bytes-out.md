@@ -1,6 +1,6 @@
 # ADR-0106: A mod's job is bytes in and bytes out, and a tick sees it only when it said it would
 
-**Status:** Accepted 2026-12-22, when the owner accepted M48's design (proposed the same day)
+**Status:** Accepted 2026-12-22, when the owner accepted M48's design (proposed the same day); implemented in M48 (2026-12-23, tag `m48`)
 **Date:** 2026-12-22
 
 ## Context
@@ -64,3 +64,8 @@ no recorder, and "poll it in your update" is the first thing an author will writ
 - The waits for tick results are common in real mods, which would mean the number of ticks is the
   wrong thing to ask an author for.
 - M99 changes the pools.
+
+## Implementation note — M48 (2026-12-23)
+
+Built as decided. `tinker`'s 1,800 ticks hash the same whenever its background work ends, oldest first,
+newest first, only when waited for, or on a real pool, on Metal's Mac and on Windows.

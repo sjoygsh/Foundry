@@ -1,6 +1,6 @@
 # ADR-0108: A mod may learn which game it is in, and nothing about whose machine
 
-**Status:** Accepted 2026-12-22, when the owner accepted M48's design (proposed the same day)
+**Status:** Accepted 2026-12-22, when the owner accepted M48's design (proposed the same day); implemented in M48 (2026-12-23, tag `m48`)
 **Date:** 2026-12-22
 
 ## Context
@@ -46,3 +46,8 @@ and a locale list identify a person or a machine in the same way, each to its ow
 
 - A mod needs a fact on the "never" list for something a player would agree to.
 - M147's crash reports need to include what mods were told.
+
+## Implementation note — M48 (2026-12-23)
+
+Built as decided, as `host_info`, `render3d_stats`, `locale_current` and the `audio_output_*` calls. Foundry's
+version is `build.zig.zon`'s, which says 0.0.0 until a release sets it.

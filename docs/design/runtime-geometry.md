@@ -397,6 +397,9 @@ publish it as it is:
 What M48 has to add is per-mod quotas on bytes, which this milestone's `UploadLimits` already
 bound per `Uploads`.
 
+> **2026-12-23, M48:** published in `FoundryApi_v10` under these three rules, with a limit per mod on its
+> meshes, textures, materials and bytes ([`public-api-v10.md`](public-api-v10.md) §5).
+
 ## 10. Platform assessment
 
 - **Metal.** `MTLBuffer`s are allocated with tracked hazards, so a blit into a vertex buffer

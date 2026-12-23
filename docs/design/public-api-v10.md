@@ -1,6 +1,6 @@
 # Design: M48 — Public API v10: what M27–M47 built, by grant and within limits
 
-**Status:** Accepted 2026-12-22 as written (§17). Steps 1 to 14 are done; Step 15, the close, is next.
+**Status:** Accepted 2026-12-22 as written (§17). **Complete 2026-12-23, tag `m48`:** all fifteen steps are done, and `FoundryApi_v10` is frozen.
 **Date:** 2026-12-22
 **Baseline:** `d8a6078`, tag `m47` (not pushed). M0–M47 are complete.
 **Decisions:**
@@ -392,7 +392,7 @@ a mod's widgets join that focus order. A mod does not feed intents in, or two of
 
 ## 12. The header and the versions
 
-- `FoundryApi_v10` is v9 unchanged, followed by about 140 calls: about 430 in all, frozen at the close.
+- `FoundryApi_v10` is v9 unchanged, followed by about 140 calls: about 430 in all, frozen at the close. *(152 and 445 as built.)*
   The count is settled by the steps, as M47's was. What is fixed here is the groups, their names and rules.
 - `get_api(10)` and the native loader's `offered_api_versions` gain 10. v1 to v9 are untouched.
 - **New structs carry their size.** Each `FoundryXDesc` that v10 introduces begins with `uint32_t size`. A
@@ -584,7 +584,8 @@ Then ADR-0105 to ADR-0109 to implemented and into `CLAUDE.md` §4.1; §4.3's `ab
   reload.
 - **Immediate 3D:** not planned. ADR-0107's trigger is a need that a runtime mesh, particles and the batch
   write cannot meet.
-- **Isolating a native mod in a process:** not planned. Grants are consent, not containment (ADR-0105).
+- **Isolating a native mod in a process:** not planned here. Grants are consent, not containment (ADR-0105).
+  *(Corrected at the close: M148's row has it.)*
 
 ## 17. Decisions acceptance fixes
 
@@ -1253,5 +1254,32 @@ and is why the script now runs eight and alternates.
 `-Baseline` compares with another commit's install.
 
 **Not covered:** no pad was there to rumble.
+
+**Bar:** in `PROJECT_STATE.md`.
+
+## Resolution — Step 15: the close (2026-12-23)
+
+**`FoundryApi_v10` is frozen:** v9 unchanged plus 152 calls, 445 in all. `agreement.zig` pins its declaration beside v1 to v9.
+A wrong pin was put there first and failed the test. What comes next is a v11.
+
+**The row was read against the table before the freeze.** Every item in §13 has its calls. Two things that older designs expected
+of M48 were in neither the roadmap's row nor this design, and no version has them:
+- **a mod registering an asset loader** (`background.md` §6.1, and `public-abi.md` §8, which said v1 had it): M115's now;
+- **a mod's navigation mesh drawn for its author** (`navigation.md` §10, "the view"): M120's now.
+
+They were not added here, because a call added at a close would skip the review, guards and guide that every other call had.
+
+**Dated notes:**
+- `public-abi.md`: v10; §18's questions 3 to 6 answered and question 2 left to M121; §8 corrected, since nothing has ever
+  called back a mod's asset loader or told it of a reload;
+- `public3d.md` §14's rows and §15's ninth; `background.md` §6.6; `agents.md` §6.1 and §12; `navigation.md` §10;
+  `runtime-geometry.md` §9; `shadows-local.md` §13;
+- `input.md` and `audio.md`: the writes, and the headphone check dropped, saying that no real output has been unplugged;
+- ADR-0059, and an implementation note on each of ADR-0105 to ADR-0109;
+- §16 here: isolating a native mod is in M148's row, not unplanned.
+
+**Everything else:** ADR-0105 to ADR-0109 are implemented, there and in `CLAUDE.md` §4.1; §4.3's `mod`, `render3d`, `scene`, `app`
+and `abi`; §9's row. The roadmap's M48 is complete, and M49, M50, M115, M120 and M122 gain what this milestone left them, each named in
+its row. The guides call v10 frozen, and the README, which had stopped at M45, says M48. The PC and the Mac's scratch are clean.
 
 **Bar:** in `PROJECT_STATE.md`.

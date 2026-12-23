@@ -1,6 +1,6 @@
 # ADR-0105: One table, with a policy per mod
 
-**Status:** Accepted 2026-12-22, when the owner accepted M48's design (proposed the same day)
+**Status:** Accepted 2026-12-22, when the owner accepted M48's design (proposed the same day); implemented in M48 (2026-12-23, tag `m48`)
 **Date:** 2026-12-22
 
 ## Context
@@ -66,3 +66,12 @@ The boundary already knows who is calling. Every entry into native code goes thr
 - A host needs to change a mod's grants while it runs, and acquiring a hold again is not enough.
 - Script mods need a grant that native mods do not have, or the reverse.
 - A native mod can be isolated in a process of its own, which would make a grant enforceable.
+
+## Implementation note — M48 (2026-12-23)
+
+- **Use is counted and never kept.** The first cost above did not arise: `Host.used` walks what the mod owns
+  each time it is asked, so no release path can forget to uncount.
+- **Five things are held, not four:** the mix is held as well as the music.
+- **Casting a shadow is both** a grant, `shadows`, and a limit, because it spends what the host's own lights need.
+- **The script host does not mark its caller,** so M49 must make it do so before Lua can have a policy.
+- Process isolation, which would make a grant enforceable, is in M148's row.
