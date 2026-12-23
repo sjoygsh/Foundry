@@ -1,6 +1,6 @@
 # Design: M48 — Public API v10: what M27–M47 built, by grant and within limits
 
-**Status:** Accepted 2026-12-22 as written (§17). Steps 1 to 10 are done; Step 11 is next.
+**Status:** Accepted 2026-12-22 as written (§17). Steps 1 to 11 are done; Step 12 is next.
 **Date:** 2026-12-22
 **Baseline:** `d8a6078`, tag `m47` (not pushed). M0–M47 are complete.
 **Decisions:**
@@ -1063,5 +1063,47 @@ its plural, its layout and its font all follow, with its values kept.
 
 **Guards:** seventy-eight were broken, and all are caught, three of them only after a test was made stricter: which font is
 let go, a theme resolved after the language was chosen, and an item's own words in a repeat.
+
+**Bar:** in `PROJECT_STATE.md`.
+
+## Resolution — Step 11: input's writes, rumble and outputs (2026-12-23)
+
+**Seven calls,** 445 in all, in `abi/calls_controls.zig`: `input_context_set`, `input_binding_set`, `input_binding_clear`,
+`input_rumble`, `audio_output_count`, `audio_output_name` and `audio_output_choose`. What mods changed is kept in
+`abi/controls.zig`, to put back.
+
+**What the design had not settled:**
+- **A context is its first package's.** A mod that overrides the game's context has changed the record, and the context is
+  still the game's, so switching it takes the grant. The application's client has no package, and nothing is its own.
+- **"The same conflicts are refused" had no rule to point at.** `Map.conflicts` finds them and M45 left the answer to each
+  game. Here a source that another action reads at the same time is `ALREADY_EXISTS`, `FoundryBindingChange` names that
+  action, and nothing changes. A source the action reads already is not a new conflict, so a mod can add a key to an
+  action that shares one.
+- **`input_binding_clear` is never refused for a conflict:** the content's own bindings are what the game shipped.
+- **A change says what became of it:** saved, in force for this run only, or nothing to change. One that changes nothing
+  writes nothing, so a mod that asks every frame does not write a file every frame.
+- **An action whose record says `rebindable false` is `REFUSED`,** to set and to clear.
+- **What is put back when a mod goes:** contexts, rumble and the output. Each is one thing everybody shares, so the last to
+  ask has it, and what comes back is what the *host* had, never an earlier mod's choice. If the host has changed it since,
+  the host's word stands. **Bindings stay:** they are the player's file.
+- **A rumble is stopped only while it still runs.** One long over may have been followed by the game's.
+- **`audio_output_count` also says which output is chosen,** and takes the list its indices are of. Another asker's count
+  ends them: a stale index is refused, and never names somebody else's output.
+- **A name is held for whoever counted last,** and let go when that mod goes.
+- **A choice of output is for this run.** The game's own menu keeps a player's preference; a mod's choice is not one.
+- **Bindings and outputs are refused in a system,** since they write a file or tell of this machine. A context or a rumble
+  may come from one, where a game's rules are.
+
+**Below `abi`:** `app.Engine.setGamepadRumble` and `audio.Mixer.outputs`, each one line over the platform's.
+
+**The host's side:** nothing new to lend. `Host.input`, `Host.engine` and `Host.mixer` do it.
+
+**Tests:** `engine/tests/abi_controls.zig`, on a real engine over the null backends with a user directory of its own. The
+exit is `fixtures/controls_client.c`'s, loaded once with the grants and once without: with them its key is in the player's
+file and the next run starts with it; without them there is no file at all.
+
+**Guards:** forty-eight were broken, and all are caught, two of them only after a test was made stricter: a bad number
+beside a source that clashes, and an output the player chose between two of the mod's. Two more checks changed nothing
+when broken, because what followed them already held, and were taken out.
 
 **Bar:** in `PROJECT_STATE.md`.

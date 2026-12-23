@@ -1938,6 +1938,12 @@ pub fn EngineOf(comptime P: type, comptime G: type) type {
             return self.platform.setPointerCapture(self.window, captured);
         }
 
+        /// Turns a seated pad's two motors, for up to ten seconds; zeros stop them (`input.md` §4.3).
+        /// The last call has the motors. `Unsupported` is a normal answer from a pad with none.
+        pub fn setGamepadRumble(self: *Self, pad: platform.GamepadHandle, low: f32, high: f32, duration_ms: u32) platform.GamepadRumbleError!void {
+            return self.platform.setGamepadRumble(pad, low, high, duration_ms);
+        }
+
         /// Gives the window the application's icon, from bytes borrowed for the call
         /// (`vulkan.md` §9). The engine has no icon of its own to fall back on.
         ///

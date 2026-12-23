@@ -78,8 +78,8 @@ pub const max_outputs: usize = 32;
 /// One output, as `Platform.audioOutputs` lists it.
 ///
 /// **The name is host information**, and often a person's ("<name>'s headphones"). It is for a
-/// game's own menu and nothing else: the log never prints one, and the public table does not
-/// publish it (M48's "what a mod may learn about its host").
+/// game's own menu and nothing else: the log never prints one, and the public table gives it
+/// only to a mod granted it (ADR-0108).
 pub const OutputInfo = struct {
     id: OutputId,
     name_bytes: [max_output_name]u8 = @splat(0),

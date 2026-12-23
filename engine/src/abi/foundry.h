@@ -9424,7 +9424,42 @@ static inline FoundryUiTextOptions foundry_ui_text(void)
 #define FOUNDRY_UI_EASE_OUT_CUBIC 1
 #define FOUNDRY_UI_EASE_IN_OUT_CUBIC 2
 
-/* v9 unchanged followed by 145 calls; version=10, size=sizeof(FoundryApi_v10). */
+/* The values `saved` takes. */
+#define FOUNDRY_BINDINGS_UNCHANGED 0
+/* In the player's file. */
+#define FOUNDRY_BINDINGS_SAVED 1
+/* In force until the game ends. The file could not be written, or this run may not write it. */
+#define FOUNDRY_BINDINGS_THIS_RUN 2
+
+/* 16 bytes. Set `size` before the call. */
+typedef struct FoundryBindingChange {
+    uint32_t size;
+    /* FOUNDRY_BINDINGS_*. */
+    int32_t saved;
+    /* With FOUNDRY_ERR_ALREADY_EXISTS, the action that reads it. Zero otherwise. */
+    FoundryContentId conflict;
+} FoundryBindingChange;
+
+/* A binding with the numbers a record's has when it gives none. `source` is a source's name, such as
+ * "key.space". */
+static inline FoundryBinding foundry_binding(FoundryStr source)
+{
+    FoundryBinding b;
+    int i;
+    b.source = source;
+    b.axis = FOUNDRY_AXIS_X;
+    b.scale = 1.0f;
+    b.threshold = 0.5f;
+    b.deadzone = 0.15f;
+    b.overridden = 0;
+    for (i = 0; i < 7; ++i) b.reserved[i] = 0;
+    return b;
+}
+
+/* The system's own output, followed as it changes, in place of an index. */
+#define FOUNDRY_AUDIO_OUTPUT_DEFAULT 0xFFFFFFFFu
+
+/* v9 unchanged followed by 152 calls; version=10, size=sizeof(FoundryApi_v10). */
 typedef struct FoundryApi_v10 {
     /* Always 10, and `sizeof(FoundryApi_v10)` as the host built it. Both are redundant with
      * `get_api`, and both are here for the case the query cannot reach: a crash dump on a
@@ -10809,6 +10844,44 @@ typedef struct FoundryApi_v10 {
     /* A number on its way to `target`, which it takes `seconds` to reach from wherever it is. It begins
      * at `start`, the first time and after it has gone unasked for a while. */
     FoundryResult (*ui_animate)(FoundryUiId id, float start, float target, float seconds, int32_t ease, float *out);
+
+    /* -- controls that change something (v10) -- */
+
+    /* Switches a foundry:input_context on or off, from the next frame on. One your own package was the
+     * first to define is yours to switch; any other takes FOUNDRY_GRANT_INPUT_CONTEXTS.
+     * FOUNDRY_ERR_LIMIT when eight are on. Put back when you shut down, if it is still as you left it. */
+    FoundryResult (*input_context_set)(FoundryMod self, FoundryContentId context, FoundryBool on);
+    /* With FOUNDRY_GRANT_BINDINGS, and never in a system. **This is the player's own choice of controls,
+     * in their own file:** it stays when your mod has gone, and your own actions need the grant as well.
+     *
+     * Replaces all an action's bindings with 0 to 8 of yours; none leaves it unbound. Give back what
+     * input_action_binding told you to keep one. A source that another action reads at the same time is
+     * FOUNDRY_ERR_ALREADY_EXISTS, `out` names that action, and nothing changes; one this action reads
+     * already is kept. FOUNDRY_ERR_REFUSED for an action whose record lets nobody rebind it. `out` may
+     * be NULL. */
+    FoundryResult (*input_binding_set)(FoundryMod self, FoundryContentId action, const FoundryBinding *bindings, uint32_t count, FoundryBindingChange *out);
+    /* Back to the content's own bindings, whatever else reads them. */
+    FoundryResult (*input_binding_clear)(FoundryMod self, FoundryContentId action, FoundryBindingChange *out);
+    /* With FOUNDRY_GRANT_RUMBLE. How hard the slow, heavy motor and the fast, light one turn, from 0 to
+     * 1, for up to 10000 ms; zeros stop them. The last to ask has the motors, the game included, and
+     * yours stop when you shut down. FOUNDRY_ERR_NOT_FOUND for an empty slot, FOUNDRY_ERR_UNSUPPORTED
+     * for a pad with no motors: carry on without, and let no rule of yours depend on it. */
+    FoundryResult (*input_rumble)(FoundryMod self, uint32_t slot, float low, float high, uint32_t milliseconds);
+
+    /* -- audio outputs (v10) -- */
+
+    /* These three with FOUNDRY_GRANT_AUDIO_OUTPUTS, and never in a system.
+     *
+     * Looks at the outputs there are now, at most 32, and says which was chosen: its index, or
+     * FOUNDRY_AUDIO_OUTPUT_DEFAULT. Indices are of your last count, and FOUNDRY_ERR_INVALID_ARGUMENT
+     * once somebody else has counted: count, name and choose together. */
+    FoundryResult (*audio_output_count)(FoundryMod self, uint32_t *count, uint32_t *chosen);
+    /* **Often a person's name** ("Sam's headphones"). Show it to the player and keep it nowhere: write it
+     * to no log, file or server. Borrowed until the next count, whoever makes it. May be empty. */
+    FoundryResult (*audio_output_name)(FoundryMod self, uint32_t index, FoundryStr *out);
+    /* Moves all the game's sound there, for this run. FOUNDRY_AUDIO_OUTPUT_DEFAULT follows the system's.
+     * FOUNDRY_ERR_NOT_FOUND for one unplugged since you counted. Put back when you shut down. */
+    FoundryResult (*audio_output_choose)(FoundryMod self, uint32_t index);
 } FoundryApi_v10;
 
 

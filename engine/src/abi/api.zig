@@ -43,6 +43,8 @@ const audio_types = @import("audio_types.zig");
 const words_calls = @import("calls_words.zig");
 const panel_calls = @import("calls_panels.zig");
 const words_types = @import("words_types.zig");
+const controls_calls = @import("calls_controls.zig");
+const controls_types = @import("controls_types.zig");
 const mod_calls = @import("calls_mods.zig");
 const net_calls = @import("calls_net.zig");
 const net_types = @import("net_types.zig");
@@ -900,6 +902,13 @@ const Api_v10_tail = extern struct {
     ui_focus_set: *const fn (ui_types.Id) callconv(.c) Result,
     ui_focus_get: *const fn (ui_types.Id, ?*Bool) callconv(.c) Result,
     ui_animate: *const fn (ui_types.Id, f32, f32, f32, i32, ?*f32) callconv(.c) Result,
+    input_context_set: *const fn (Mod, ContentId, Bool) callconv(.c) Result,
+    input_binding_set: *const fn (Mod, ContentId, ?[*]const input_types.Binding, u32, ?*controls_types.BindingChange) callconv(.c) Result,
+    input_binding_clear: *const fn (Mod, ContentId, ?*controls_types.BindingChange) callconv(.c) Result,
+    input_rumble: *const fn (Mod, u32, f32, f32, u32) callconv(.c) Result,
+    audio_output_count: *const fn (Mod, ?*u32, ?*u32) callconv(.c) Result,
+    audio_output_name: *const fn (Mod, u32, ?*Str) callconv(.c) Result,
+    audio_output_choose: *const fn (Mod, u32) callconv(.c) Result,
 };
 const api_v9_fields = @typeInfo(Api_v9).@"struct".fields;
 const api_v10_tail_fields = @typeInfo(Api_v10_tail).@"struct".fields;
@@ -952,6 +961,7 @@ pub fn TableOf(comptime H: type) type {
     const sounds = sound_calls.Of(H);
     const texts = words_calls.Of(H);
     const panels = panel_calls.Of(H);
+    const controls = controls_calls.Of(H);
 
     return struct {
         pub const v1: Api_v1 = .{
@@ -1451,6 +1461,13 @@ pub fn TableOf(comptime H: type) type {
             .ui_focus_set = panels.uiFocusSet,
             .ui_focus_get = panels.uiFocusGet,
             .ui_animate = panels.uiAnimate,
+            .input_context_set = controls.inputContextSet,
+            .input_binding_set = controls.inputBindingSet,
+            .input_binding_clear = controls.inputBindingClear,
+            .input_rumble = controls.inputRumble,
+            .audio_output_count = controls.audioOutputCount,
+            .audio_output_name = controls.audioOutputName,
+            .audio_output_choose = controls.audioOutputChoose,
         });
 
         pub fn getApi(version: u32) callconv(.c) ?*const anyopaque {

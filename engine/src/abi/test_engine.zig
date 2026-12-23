@@ -14,6 +14,7 @@ const std = @import("std");
 const asset = @import("asset");
 const core = @import("core");
 const data = @import("data");
+const input = @import("input");
 const locale = @import("locale");
 const platform = @import("platform");
 
@@ -63,6 +64,9 @@ pub const TestEngine = struct {
     /// What `loadStrings` built, and the language chosen from it.
     string_set: locale.Strings = .empty,
     string_generation: u64 = 0,
+
+    /// No contexts, no bindings file and no pads: `engine/tests/abi_controls.zig` has the real ones.
+    actions: input.Actions = .init(&input.Map.empty),
 
     has_pointer: bool = true,
     pointer_captured: bool = false,
@@ -228,6 +232,14 @@ pub const TestEngine = struct {
     pub fn setPointerCapture(self: *Self, captured: bool) platform.PointerCaptureError!void {
         if (!self.has_pointer) return error.Unsupported;
         self.pointer_captured = captured;
+    }
+
+    pub fn saveBindings(_: *Self, _: *const input.Overrides) error{ OutOfMemory, UnknownAction, TooManyOverrides }!enum { written, read_only } {
+        return .read_only;
+    }
+
+    pub fn setGamepadRumble(_: *Self, _: platform.GamepadHandle, _: f32, _: f32, _: u32) platform.GamepadRumbleError!void {
+        return error.InvalidGamepad;
     }
 
     pub fn beginScope(self: *Self, name: []const u8) Scope {

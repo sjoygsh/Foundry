@@ -248,8 +248,8 @@ pub fn check(comptime Impl: type, comptime label: []const u8) void {
         // many were written. A device follows the system default (null) or plays through one
         // output, and a move rebinds the device's stream rather than reopening it, so the handle,
         // `AudioInfo` and the callback's clock carry on. A chosen output that disappears drops
-        // the device back to following the default, with `audio_output_lost`. Host policy, so
-        // nothing in the public C ABI reaches it before M48.
+        // the device back to following the default, with `audio_output_lost`. Host policy: a
+        // mod reaches it only by `FoundryApi_v10`'s grant.
         expectFn(P, label, "audioOutputs", &.{ *P, []audio.OutputInfo }, usize);
         expectFn(P, label, "setAudioOutput", &.{ *P, audio.AudioDeviceHandle, ?audio.OutputId }, AudioError!void);
         expectFn(P, label, "audioOutput", &.{ *P, audio.AudioDeviceHandle }, AudioError!?audio.OutputId);

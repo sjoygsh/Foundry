@@ -49,6 +49,7 @@ const animation_mod = @import("animation.zig");
 const frame_mod = @import("frame.zig");
 const look_mod = @import("look.zig");
 const words_mod = @import("words.zig");
+const controls_mod = @import("controls.zig");
 const body_calls = @import("calls_bodies.zig");
 const frame_types = @import("frame_types.zig");
 const render_calls = @import("calls_render.zig");
@@ -266,6 +267,8 @@ pub fn HostWithMixer(comptime E: type, comptime M: type) type {
         /// The fonts mods draw text in, and the layouts they run (`public-api-v10.md` §10).
         fonts: words_mod.Fonts = .{},
         screens: words_mod.Screens = .{},
+        /// The contexts, rumble and audio output mods changed, to put back (`public-api-v10.md` §11).
+        controls: controls_mod.Controls = .{},
         /// The engine's input, as the v8 calls publish it (`input.md` §10, ADR-0090): the frame
         /// and tick views, the map and the enabled contexts, borrowed. Absent, every input call
         /// answers `unavailable`. `Engine.inputSources` fills one; the host keeps it where this
@@ -880,9 +883,11 @@ pub fn HostWithMixer(comptime E: type, comptime M: type) type {
             return .wrap(core.Handle(ModSlot){ .index = index, .generation = slot.generation });
         }
 
-        /// Ends every hold `who` has: after a refused init, and after a shutdown.
+        /// Ends every hold `who` has, and puts back the controls and output it changed: after a
+        /// refused init, and after a shutdown.
         pub fn endHoldsOf(self: *Self, who: types.Mod) void {
             for (std.enums.values(mod.Grant)) |grant| if (self.hasHold(who, grant)) self.endHold(grant);
+            self.controls.release(self, who);
         }
 
         /// Begins a tick: work due on it is finished and becomes visible. The host calls this
@@ -1000,6 +1005,7 @@ pub fn HostWithMixer(comptime E: type, comptime M: type) type {
             self.releaseMods();
             self.mod_next = 0;
             for (std.enums.values(mod.Grant)) |grant| self.endHold(grant);
+            self.controls.release(self, null);
             if (bound == self) bound = null;
         }
 

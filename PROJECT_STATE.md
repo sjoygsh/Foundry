@@ -1,7 +1,16 @@
 # Foundry Project State
 
 **Last updated:** 2026-12-23
-**Current handoff: M48 Step 10 of 15 is complete ([`public-api-v10.md`](docs/design/public-api-v10.md), accepted 2026-12-22 with ADR-0105 to ADR-0109). Stop before Step 11**, which is input's writes, rumble and outputs: a mod's own contexts and bindings, a pad's rumble and the choice of audio output; none of it is published yet. M47 is complete (tag `m47`). M46 and everything before it are pushed; M47's nine commits, its tag, M48's design, its first ten steps and one fix to M33 are not. The PC holds no Foundry checkout. The owner dropped M45's headphone unplug check on 2026-12-22, so nothing waits for hardware.
+**Current handoff: M48 Step 11 of 15 is complete ([`public-api-v10.md`](docs/design/public-api-v10.md), accepted 2026-12-22 with ADR-0105 to ADR-0109). Stop before Step 12**, which is the hostile mod over all of v10, the external C99 client that calls every entry point, and the modding guides; none of them is written yet. M47 is complete (tag `m47`). M46 and everything before it are pushed; M47's nine commits, its tag, M48's design, its first eleven steps and one fix to M33 are not. The PC holds no Foundry checkout. The owner dropped M45's headphone unplug check on 2026-12-22, so nothing waits for hardware.
+
+**M48 Step 11, input's writes, rumble and outputs (2026-12-23):**
+- **Seven calls,** 445 in all: a mod switches input contexts, changes the player's bindings, rumbles a pad, and lists and chooses the audio output. Each is by grant, but for contexts of the mod's own.
+- **A rebinding goes to the player's file and stays there.** One that clashes with another action is refused and names it; one that changes nothing writes nothing.
+- **Contexts, rumble and the output are put back when the mod goes,** to what the host had, unless the host has changed them since.
+- **Bindings and outputs are refused in a system;** a context or a rumble may come from one.
+- **A host lends nothing new.**
+- **Forty-eight guards** were broken and all are caught, two only after a test was made stricter.
+- **Bar (Mac):** `zig build test` 3,712/3,722 (ten skips), null 3,694/3,704, and `-Drhi=metal` 3,727/3,748 (21 skips). These also pass: `zig fmt`, all four `check` variants (Metal included), the four samples' thirty-frame runs, `fdt-check`, `zig build`, and the eleven v10 fixtures as C99 and C++17 on three targets.
 
 **M48 Step 10, text, strings and UI (2026-12-23):**
 - **Forty calls,** 438 in all: a mod draws scalable text, says messages in the player's language, runs `foundry:ui_layout`s of its own, and has M44's widgets, popups, focus and motion for a panel built in code.

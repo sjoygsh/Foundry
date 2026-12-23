@@ -1685,6 +1685,11 @@ pub fn MixerOf(comptime P: type) type {
             return slot.started_at;
         }
 
+        /// The outputs there are now, in the OS's order, into `out`; how many were written.
+        pub fn outputs(self: *Self, out: []platform.OutputInfo) usize {
+            return self.plat.audioOutputs(out);
+        }
+
         /// Moves the sound to an output, or back to following the system default.
         ///
         /// **Nothing in mixing changes.** The platform binds the same device to another output,

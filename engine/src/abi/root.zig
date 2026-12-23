@@ -254,6 +254,7 @@ pub const nav_types = @import("nav_types.zig");
 pub const animation_types = @import("animation_types.zig");
 pub const audio_types = @import("audio_types.zig");
 pub const words_types = @import("words_types.zig");
+pub const controls_types = @import("controls_types.zig");
 pub const Frame = frame_types.Frame;
 pub const init_symbol = types.init_symbol;
 pub const shutdown_symbol = types.shutdown_symbol;
@@ -289,6 +290,7 @@ test {
     _ = @import("animation_types.zig");
     _ = @import("audio_types.zig");
     _ = @import("words_types.zig");
+    _ = @import("controls_types.zig");
     _ = @import("words_tests.zig");
     _ = @import("sweep.zig");
 }

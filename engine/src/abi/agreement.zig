@@ -32,6 +32,7 @@ const nav_types = @import("nav_types.zig");
 const animation_types = @import("animation_types.zig");
 const audio_types = @import("audio_types.zig");
 const words_types = @import("words_types.zig");
+const controls_types = @import("controls_types.zig");
 const mod = @import("mod");
 const platform = @import("platform");
 const input = @import("input");
@@ -1378,4 +1379,10 @@ test "the v10 text and panel values are the shapes the header states" {
     try testing.expectEqual(@as(usize, 16), @offsetOf(words_types.UiText, "color"));
     try testing.expectEqual(@as(usize, 32), @offsetOf(words_types.UiText, "has_color"));
     try testing.expectEqual(@as(usize, 33), @offsetOf(words_types.UiText, "distance"));
+}
+
+test "v10's binding change is the shape the header states" {
+    try testing.expectEqual(@as(usize, 16), @sizeOf(controls_types.BindingChange));
+    try testing.expectEqual(@as(usize, 4), @offsetOf(controls_types.BindingChange, "saved"));
+    try testing.expectEqual(@as(usize, 8), @offsetOf(controls_types.BindingChange, "conflict"));
 }
