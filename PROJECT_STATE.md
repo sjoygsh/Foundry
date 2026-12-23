@@ -1,7 +1,17 @@
 # Foundry Project State
 
 **Last updated:** 2026-12-23
-**Current handoff: M48 Step 8 of 15 is complete ([`public-api-v10.md`](docs/design/public-api-v10.md), accepted 2026-12-22 with ADR-0105 to ADR-0109). Stop before Step 9**, which is sound: the clock and scheduled starts, voices placed in space, music under its hold, and the mix; none of it is published yet. M47 is complete (tag `m47`). M46 and everything before it are pushed; M47's nine commits, its tag, M48's design, its first eight steps and one fix to M33 are not. The PC holds no Foundry checkout. The owner dropped M45's headphone unplug check on 2026-12-22, so nothing waits for hardware.
+**Current handoff: M48 Step 9 of 15 is complete ([`public-api-v10.md`](docs/design/public-api-v10.md), accepted 2026-12-22 with ADR-0105 to ADR-0109). Stop before Step 10**, which is text, strings and UI: scalable text, messages in the player's language, and a mod's own layouts; none of it is published yet. M47 is complete (tag `m47`). M46 and everything before it are pushed; M47's nine commits, its tag, M48's design, its first nine steps and one fix to M33 are not. The PC holds no Foundry checkout. The owner dropped M45's headphone unplug check on 2026-12-22, so nothing waits for hardware.
+
+**M48 Step 9, sound (2026-12-23):**
+- **Sixteen calls,** 398 in all: a mod starts a sound on an exact frame of the sample clock, places and fades it, and learns when it began and ended. While it holds the mix or the music it changes the listener, buses and effects, or plays its own playlists.
+- **What a holder sets stands beside what the game sets.** Gains multiply, so the player's volumes still count, and the game's own calls go on being remembered. When a hold ends the game has everything back, its playlist where it was left.
+- **A voice belongs to the mod that started it,** by v1's `audio_play` too. Voices are limited, and a mod that goes leaves none behind.
+- **Whatever follows the audio device is refused in a system.**
+- **Two faults in M30 and M31 are fixed:** a bus gain the game had set was lost when a reload changed the mix's shape, and a playlist whose resumed start was refused forgot its place.
+- **A host lends `Host.music`** beside its mixer; `sandbox3d` does in Step 13.
+- **Seventy-eight guards** were broken and all are caught, five only after a test was added or made stricter.
+- **Bar (Mac):** `zig build test` 3,674/3,684 (ten skips), null 3,656/3,666, and `-Drhi=metal` 3,689/3,710 (21 skips). These also pass: `zig fmt`, all four `check` variants (Metal included), the four samples' thirty-frame runs, `fdt-check`, `zig build`, and the nine v10 fixtures as C99 and C++17 on three targets.
 
 **M48 Step 8, animation (2026-12-23):**
 - **Fourteen calls,** 382 in all: a mod gives an entity an animator, plays it by hand or steers its machine, reads its events and moves, and has a skinned instance follow it, with feet that stand on the ground and joints that aim.

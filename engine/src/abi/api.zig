@@ -38,6 +38,8 @@ const nav_calls = @import("calls_nav.zig");
 const nav_types = @import("nav_types.zig");
 const animation_calls = @import("calls_animation.zig");
 const animation_types = @import("animation_types.zig");
+const sound_calls = @import("calls_sound.zig");
+const audio_types = @import("audio_types.zig");
 const mod_calls = @import("calls_mods.zig");
 const net_calls = @import("calls_net.zig");
 const net_types = @import("net_types.zig");
@@ -839,6 +841,22 @@ const Api_v10_tail = extern struct {
     render3d_instance_foot_probes: *const fn (d3.Instance, ?[*]animation_types.Probe, u32, ?*u32) callconv(.c) Result,
     render3d_instance_feet: *const fn (d3.Instance, ?[*]const animation_types.Ground, u32, Bool) callconv(.c) Result,
     render3d_instance_aim: *const fn (d3.Instance, Str, ?*const d3.Vec3) callconv(.c) Result,
+    audio_clock: *const fn (?*audio_types.Clock) callconv(.c) Result,
+    audio_sound_info: *const fn (ContentId, ?*audio_types.SoundInfo) callconv(.c) Result,
+    audio_report: *const fn (?*audio_types.Report) callconv(.c) Result,
+    audio_play_ex: *const fn (Mod, ?*const audio_types.PlayDesc, ?*Voice) callconv(.c) Result,
+    audio_voice_state: *const fn (Voice, ?*audio_types.VoiceState) callconv(.c) Result,
+    audio_voice_set_position: *const fn (Voice, ?*const d3.Vec3) callconv(.c) Result,
+    audio_voice_set_occlusion: *const fn (Voice, f32) callconv(.c) Result,
+    audio_voice_fade: *const fn (Voice, ?*const audio_types.FadeDesc) callconv(.c) Result,
+    audio_listener_set: *const fn (Mod, ?*const audio_types.Listener) callconv(.c) Result,
+    audio_bus_set_gain: *const fn (Mod, ContentId, f32, u32) callconv(.c) Result,
+    audio_effect_set: *const fn (Mod, ContentId, u32, ContentId, u32) callconv(.c) Result,
+    music_play: *const fn (Mod, ContentId) callconv(.c) Result,
+    music_stop: *const fn (Mod, f32) callconv(.c) Result,
+    music_stinger: *const fn (Mod, ContentId) callconv(.c) Result,
+    music_set_gain: *const fn (Mod, f32, f32) callconv(.c) Result,
+    music_current: *const fn (Mod, ?*ContentId) callconv(.c) Result,
 };
 const api_v9_fields = @typeInfo(Api_v9).@"struct".fields;
 const api_v10_tail_fields = @typeInfo(Api_v10_tail).@"struct".fields;
@@ -888,6 +906,7 @@ pub fn TableOf(comptime H: type) type {
     const bodies = body_calls.Of(H);
     const navs = nav_calls.Of(H);
     const figures = animation_calls.Of(H);
+    const sounds = sound_calls.Of(H);
 
     return struct {
         pub const v1: Api_v1 = .{
@@ -1331,6 +1350,22 @@ pub fn TableOf(comptime H: type) type {
             .render3d_instance_foot_probes = figures.render3dInstanceFootProbes,
             .render3d_instance_feet = figures.render3dInstanceFeet,
             .render3d_instance_aim = figures.render3dInstanceAim,
+            .audio_clock = sounds.audioClock,
+            .audio_sound_info = sounds.audioSoundInfo,
+            .audio_report = sounds.audioReport,
+            .audio_play_ex = sounds.audioPlayEx,
+            .audio_voice_state = sounds.audioVoiceState,
+            .audio_voice_set_position = sounds.audioVoiceSetPosition,
+            .audio_voice_set_occlusion = sounds.audioVoiceSetOcclusion,
+            .audio_voice_fade = sounds.audioVoiceFade,
+            .audio_listener_set = sounds.audioListenerSet,
+            .audio_bus_set_gain = sounds.audioBusSetGain,
+            .audio_effect_set = sounds.audioEffectSet,
+            .music_play = sounds.musicPlay,
+            .music_stop = sounds.musicStop,
+            .music_stinger = sounds.musicStinger,
+            .music_set_gain = sounds.musicSetGain,
+            .music_current = sounds.musicCurrent,
         });
 
         pub fn getApi(version: u32) callconv(.c) ?*const anyopaque {

@@ -71,13 +71,58 @@ pub const Tree = struct {
     voice_bus: []u16,
     /// Each unit's parameters as last sent, for a reload's comparison and `setEffect`'s checks.
     effect_values: []asset.mix.Effect,
+    /// Each bus's two gains besides its record's.
+    gains: []Gains,
+    /// The holder's parameters for each unit, in place of `effect_values`'.
+    held: []Held,
     // -- the callback's, once installed -----------------------------------------------
     /// The record's gain, changed by a reload.
     base: []f32,
-    /// The game's gain (`setBusGain`), ramped.
+    /// The product of `gains`, ramped.
     level: []voice.Ramp,
     /// The effects' state.
     units: []effects.Unit,
+
+    /// What multiplies a bus's record's gain: the game's (`Mixer.setBusGain`) and the holder's
+    /// (`Mixer.holdBusGain`), apart so that neither overwrites the other.
+    pub const Gains = struct {
+        game: f32 = 1,
+        held: f32 = 1,
+        /// The product has not reached the callback, whose ring was full.
+        owed: bool = false,
+
+        pub fn product(self: Gains) f32 {
+            return self.game * self.held;
+        }
+    };
+
+    pub const Held = struct {
+        effect: ?asset.mix.Effect = null,
+        /// As `Gains.owed`, for the parameters in force.
+        owed: bool = false,
+    };
+
+    /// Unit `unit`'s parameters in force: the holder's, or the game's.
+    pub fn inForce(self: *const Tree, unit: usize) asset.mix.Effect {
+        return self.held[unit].effect orelse self.effect_values[unit];
+    }
+
+    /// Takes the game's and the holder's gains, and the holder's effects where they still fit,
+    /// from the tree this one replaces. Before the callback has this one.
+    pub fn inherit(self: *Tree, from: *const Tree) void {
+        for (self.ids, 0..) |id, k| {
+            const old = from.indexOf(id) orelse continue;
+            self.gains[k] = .{ .game = from.gains[old].game, .held = from.gains[old].held };
+            self.level[k] = .hold(self.gains[k].product());
+            for (0..@min(self.unit_count[k], from.unit_count[old])) |slot| {
+                const effect = from.held[from.unit_first[old] + slot].effect orelse continue;
+                const unit = self.unit_first[k] + slot;
+                if (!effects.fixedEql(self.effect_values[unit], effect)) continue;
+                self.held[unit].effect = effect;
+                self.units[unit].set(effect, 0);
+            }
+        }
+    }
 
     /// Bus `index`'s effects, in order.
     pub fn chain(self: *Tree, index: u16) []effects.Unit {
@@ -131,6 +176,8 @@ pub const Tree = struct {
         gpa.free(self.unit_first);
         gpa.free(self.unit_count);
         gpa.free(self.effect_values);
+        gpa.free(self.gains);
+        gpa.free(self.held);
         gpa.destroy(self);
     }
 };
@@ -240,6 +287,12 @@ pub fn build(gpa: Allocator, store: *const asset.Store, root: ContentId, block: 
     // Each effect decoded where its ID resolves, and its state allocated now, on this thread.
     tree.effect_values = try gpa.alloc(asset.mix.Effect, units);
     errdefer gpa.free(tree.effect_values);
+    tree.gains = try gpa.alloc(Tree.Gains, n);
+    errdefer gpa.free(tree.gains);
+    @memset(tree.gains, .{});
+    tree.held = try gpa.alloc(Tree.Held, units);
+    errdefer gpa.free(tree.held);
+    @memset(tree.held, .{});
     tree.units = try gpa.alloc(effects.Unit, units);
     errdefer gpa.free(tree.units);
     var made: usize = 0;

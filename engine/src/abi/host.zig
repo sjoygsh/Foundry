@@ -280,6 +280,9 @@ pub fn HostWithMixer(comptime E: type, comptime M: type) type {
         /// Native converters, whose slots are the `ctx` of each `scene.Upgrade`.
         converters: [max_converters]Converter = @splat(.{}),
         mixer: ?*M = null,
+        /// The game's one sequencer over `mixer`, which a mod plays through while it holds the
+        /// music (`public-api-v10.md` §9). Both outlive the binding.
+        music: ?*audio.MusicOf(M) = null,
         collision: ?*physics2d.World = null,
         /// Must be the allocator the host uses for this collision world's storage.
         collision_allocator: ?Allocator = null,
@@ -770,7 +773,8 @@ pub fn HostWithMixer(comptime E: type, comptime M: type) type {
                     };
                 },
                 .animated_instances => if (self.render3d_instances) |set| self.animation.used(set, who) else 0,
-                .voices, .screens => 0,
+                .voices => if (self.mixer) |mixer| mixer.countOwned(who.bits) else 0,
+                .screens => 0,
                 .jobs => self.work.used(who).count,
                 .job_bytes => self.work.used(who).bytes,
             };
@@ -809,6 +813,7 @@ pub fn HostWithMixer(comptime E: type, comptime M: type) type {
         /// Ends a hold, whoever has it. The host calls this to take one back; the consumer
         /// learns when its next call that needed it answers `refused`.
         pub fn endHold(self: *Self, grant: mod.Grant) void {
+            const held = self.holds.get(grant) != null;
             self.holds.set(grant, null);
             switch (grant) {
                 .camera => self.held_camera = null,
@@ -818,6 +823,8 @@ pub fn HostWithMixer(comptime E: type, comptime M: type) type {
                     // The window went, or never could: either way nothing holds the pointer.
                     if (self.engine) |engine| engine.setPointerCapture(false) catch {};
                 },
+                .mix => if (held) if (self.mixer) |mixer| mixer.endHold(),
+                .music => if (held) if (self.music) |music| music.endHold(),
                 else => {},
             }
         }
@@ -911,6 +918,7 @@ pub fn HostWithMixer(comptime E: type, comptime M: type) type {
                 if (instances.geometry) |set| set.releaseOwner(handle.bits);
             }
             if (self.render3d_particles) |set| set.releaseOwner(handle.bits);
+            if (self.mixer) |mixer| mixer.stopOwned(handle.bits);
             if (self.collision3d) |world| {
                 if (self.collision3d_allocator) |gpa| {
                     for (&self.characters3d) |*entry| {

@@ -88,6 +88,17 @@ pub fn MusicOf(comptime M: type) type {
 
         /// What `setGain` set: a factor on every playlist's own gain.
         gain: f32 = 1,
+        /// The holder's factor beside it (`holdGain`).
+        held_gain: f32 = 1,
+        /// A holder chose what plays. The game's `play` and `stop` then only change `own`, and its
+        /// stingers are not heard.
+        taken: bool = false,
+        /// What the game would have playing, while `taken` or `owed`.
+        own: ?ContentId = null,
+        /// Some voice has not been told its level, for want of room in the mixer's ring.
+        level_owed: bool = false,
+        /// `own` is to be put back, and could not be yet.
+        owed: bool = false,
 
         // -- the playing playlist ---------------------------------------------------
         playlist_id: ?ContentId = null,
@@ -182,7 +193,7 @@ pub fn MusicOf(comptime M: type) type {
         /// Fades whatever still plays out over a tenth of a second, so tearing the sequencer
         /// down mid-track does not click.
         pub fn deinit(self: *Self) void {
-            self.stop(0.1);
+            _ = self.halt(0.1);
             self.* = undefined;
         }
 
@@ -192,6 +203,16 @@ pub fn MusicOf(comptime M: type) type {
         /// crossfade. With music playing under a tempo the switch lands on its next bar line,
         /// otherwise one lookahead from now (§8.3). The playlist already playing does nothing.
         pub fn play(self: *Self, id: ContentId) Error!void {
+            if (self.taken) {
+                _ = try self.readPlaylist(id);
+                self.own = id;
+                return;
+            }
+            try self.begin(id);
+            self.owed = false;
+        }
+
+        fn begin(self: *Self, id: ContentId) Error!void {
             if (self.playlist_id) |playing| if (playing.eql(id) and !self.ended) return;
             const value = try self.readPlaylist(id);
             const now = self.mixer.clock();
@@ -201,7 +222,7 @@ pub fn MusicOf(comptime M: type) type {
             var order_len: u8 = undefined;
             var position: u8 = 0;
             var start_frame: u64 = 0;
-            if (value.resumes) if (self.takeResume(id, &value)) |saved| {
+            if (value.resumes) if (self.savedResume(id, &value)) |saved| {
                 order = saved.order;
                 order_len = saved.order_len;
                 position = saved.position;
@@ -228,6 +249,8 @@ pub fn MusicOf(comptime M: type) type {
                 self.mixer.fade(head.voice, .{ .at = at, .frames = if (fade_in) @intCast(cf) else 0, .to = 0, .curve = .equal_power, .stop = true });
             }
 
+            // Only now is the place it was left at used up: a refused start keeps it.
+            self.forgetResume(id);
             self.playlist_id = id;
             self.playlist = value;
             self.order = order;
@@ -278,36 +301,57 @@ pub fn MusicOf(comptime M: type) type {
             self.resumes[0] = saved;
         }
 
-        /// The saved point for `id`, removed, if it still fits the playlist as it now reads.
-        fn takeResume(self: *Self, id: ContentId, value: *const Playlist) ?Resume {
-            for (&self.resumes) |*slot| if (slot.*) |r| if (r.playlist.eql(id)) {
-                slot.* = null;
+        /// The saved point for `id`, if it still fits the playlist as it now reads.
+        fn savedResume(self: *const Self, id: ContentId, value: *const Playlist) ?Resume {
+            for (self.resumes) |slot| if (slot) |r| if (r.playlist.eql(id)) {
                 if (r.order_len != value.track_count or r.position >= r.order_len) return null;
                 return r;
             };
             return null;
         }
 
+        fn forgetResume(self: *Self, id: ContentId) void {
+            for (&self.resumes) |*slot| if (slot.*) |r| if (r.playlist.eql(id)) {
+                slot.* = null;
+            };
+        }
+
         /// Fades every music voice out over `fade_seconds` from the next callback, and forgets
         /// the playlist. Stingers already playing finish.
         pub fn stop(self: *Self, fade_seconds: f32) void {
+            self.own = null;
+            if (!self.taken) self.owed = !self.halt(fade_seconds);
+        }
+
+        /// `stop`, whoever asks. False if the mixer could not take every fade: the voices it did
+        /// not take are kept, for another try.
+        fn halt(self: *Self, fade_seconds: f32) bool {
             if (self.head) |head| self.leave(head, self.mixer.clock());
             const frames: u32 = @intCast(self.seconds(fade_seconds));
+            var all = true;
             for (&self.voices) |*slot| if (slot.*) |v| {
-                self.mixer.fade(v.handle, .{ .frames = frames, .to = 0, .stop = true });
-                slot.* = null;
+                if (self.mixer.fadeChecked(v.handle, .{ .frames = frames, .to = 0, .stop = true })) slot.* = null else all = false;
             };
             self.deferred = @splat(null);
             self.duck = null;
             self.playlist_id = null;
             self.head = null;
             self.ended = false;
+            return all;
         }
 
         /// Plays a stinger at the next point its `quantize` names on the head track's grid,
         /// with the music ducked beneath it (§8.4). With no music, or no tempo, it plays one
         /// lookahead from now.
         pub fn stinger(self: *Self, id: ContentId) Error!void {
+            if (self.taken) {
+                _ = try self.readStinger(id);
+                return;
+            }
+            try self.sting(id);
+        }
+
+        fn sting(self: *Self, id: ContentId) Error!void {
             const value = try self.readStinger(id);
             const info = try self.mixer.soundInfo(value.sound);
             const now = self.mixer.clock();
@@ -336,7 +380,7 @@ pub fn MusicOf(comptime M: type) type {
             const held = if (self.duck) |d| d.until else 0;
             self.duck = .{ .factor = value.duck, .until = @max(until, held), .frames = frames };
             for (&self.voices) |*slot| if (slot.*) |v| {
-                self.mixer.fadeGainAt(v.handle, down, v.base * self.gain * value.duck, frames);
+                self.mixer.fadeGainAt(v.handle, down, v.base * self.level() * value.duck, frames);
                 self.release(v.handle, down, self.duck.?.until, v.base, frames);
             };
         }
@@ -345,11 +389,20 @@ pub fn MusicOf(comptime M: type) type {
         /// `fade_seconds`: the court's pause duck.
         pub fn setGain(self: *Self, gain: f32, fade_seconds: f32) void {
             self.gain = gain;
+            self.relevel(fade_seconds);
+        }
+
+        fn level(self: *const Self) f32 {
+            return self.gain * self.held_gain;
+        }
+
+        fn relevel(self: *Self, fade_seconds: f32) void {
             const frames: u32 = @intCast(self.seconds(fade_seconds));
             const now = self.mixer.clock();
             const factor = self.duckAt(now);
+            self.level_owed = false;
             for (self.voices) |slot| if (slot) |v| {
-                self.mixer.fadeGain(v.handle, v.base * gain * factor, frames);
+                if (!self.mixer.fadeGainChecked(v.handle, v.base * self.level() * factor, frames)) self.level_owed = true;
                 // This ramp takes the voice's one queued slot, which may hold a duck's release:
                 // queue the release again, behind it.
                 if (self.duck) |d| if (factor < 1) self.release(v.handle, now, d.until, v.base, d.frames);
@@ -364,12 +417,14 @@ pub fn MusicOf(comptime M: type) type {
                 if (!self.mixer.isPlaying(v.handle)) slot.* = null;
             };
             for (&self.deferred) |*slot| if (slot.*) |d| if (now > d.after) {
-                self.mixer.fadeGainAt(d.handle, d.at, d.base * self.gain, d.frames);
+                self.mixer.fadeGainAt(d.handle, d.at, d.base * self.level(), d.frames);
                 slot.* = null;
             };
             if (self.duck) |d| if (now >= d.until) {
                 self.duck = null;
             };
+            if (self.level_owed) self.relevel(return_fade);
+            if (self.owed) self.giveBack();
 
             const head = self.head orelse return;
             if (self.ended or self.playlist_id == null) return;
@@ -403,9 +458,82 @@ pub fn MusicOf(comptime M: type) type {
             return self.start_count;
         }
 
-        /// The playlist playing, if any.
+        /// The playlist the game has playing, if any: during a hold, what will play after it.
         pub fn current(self: *const Self) ?ContentId {
+            return if (self.taken or self.owed) self.own else self.heard();
+        }
+
+        // -- the held music (`public-api-v10.md` §9, ADR-0105) -----------------------
+        //
+        // One holder at a time, whom this file knows nothing about, plays in the game's place.
+        // The game goes on asking for what it wants, and has it when the hold ends.
+
+        /// Seconds the game's music takes to come back up, or the holder's to go.
+        const return_fade: f32 = 0.5;
+
+        /// The playlist sounding now, whoever chose it.
+        pub fn heard(self: *const Self) ?ContentId {
             return if (self.ended) null else self.playlist_id;
+        }
+
+        /// `play` for the holder. The game's playlist gives way as it would to another of its own.
+        pub fn holdPlay(self: *Self, id: ContentId) Error!void {
+            const was = self.current();
+            try self.begin(id);
+            self.take(was);
+        }
+
+        /// `stop` for the holder: silence until it plays something, or the hold ends.
+        pub fn holdStop(self: *Self, fade_seconds: f32) error{CommandQueueFull}!void {
+            const was = self.current();
+            const done = self.halt(fade_seconds);
+            self.take(was);
+            if (!done) return error.CommandQueueFull;
+        }
+
+        /// `was` is `current` from before, which is the game's own however often this is asked.
+        fn take(self: *Self, was: ?ContentId) void {
+            self.own = was;
+            self.taken = true;
+            self.owed = false;
+        }
+
+        /// `stinger` for the holder. It takes nothing: the game's playlist plays on under it.
+        pub fn holdStinger(self: *Self, id: ContentId) Error!void {
+            try self.sting(id);
+        }
+
+        /// The holder's factor on the music's level, beside `setGain`'s.
+        pub fn holdGain(self: *Self, gain: f32, fade_seconds: f32) void {
+            self.held_gain = gain;
+            self.relevel(fade_seconds);
+        }
+
+        /// Gives the music back: the game's playlist crossfades in, from where it was left if its
+        /// record says `resume`, or what plays fades out if the game wants none.
+        pub fn endHold(self: *Self) void {
+            if (self.held_gain != 1) self.holdGain(1, return_fade);
+            if (!self.taken) return;
+            self.taken = false;
+            self.owed = true;
+            self.giveBack();
+        }
+
+        fn giveBack(self: *Self) void {
+            if (self.own) |id| {
+                if (self.begin(id)) |_| {
+                    self.owed = false;
+                    return;
+                } else |err| switch (err) {
+                    // A frame or two away: `update` asks again.
+                    error.CommandQueueFull, error.NoFreeVoice, error.NoFreeStream => return,
+                    else => {
+                        log.warn("music: the game's own playlist could not come back ({t})", .{err});
+                        self.own = null;
+                    },
+                }
+            }
+            self.owed = !self.halt(return_fade);
         }
 
         // -- arithmetic -----------------------------------------------------------
@@ -489,7 +617,7 @@ pub fn MusicOf(comptime M: type) type {
             const factor = self.duckAt(at);
             const handle = try self.mixer.play(track, .{
                 .start_at = at,
-                .gain = base * self.gain * factor,
+                .gain = base * self.level() * factor,
                 .envelope = if (fade_in) 0 else 1,
                 .start_frame = start_frame,
                 .looping = looping,

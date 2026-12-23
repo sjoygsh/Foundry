@@ -65,6 +65,7 @@ pub const MixerOf = mixer.MixerOf;
 pub const Options = mixer.Options;
 pub const PlayParams = mixer.PlayParams;
 pub const MixError = mixer.MixError;
+pub const HoldError = mixer.HoldError;
 /// The bus tree, built from records (`mixing.md` §8, ADR-0067).
 pub const bus = @import("bus.zig");
 /// The engine's effects (`mixing.md` §9, ADR-0067).

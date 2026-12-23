@@ -92,6 +92,12 @@ pub const PlayParams = struct {
     occlusion: f32 = 0,
     /// Overrides the sound record's `priority` (0–255; higher is kept when voices run out).
     priority: ?u8 = null,
+    /// The bus it mixes into, in place of its sound record's. One the tree does not have is the
+    /// root, counted as `misrouted`.
+    bus: ?core.ContentId = null,
+    /// Whose voice it is, for `ownerOf`, `countOwned` and `stopOwned`. Opaque here; zero is the
+    /// game's own.
+    owner: u64 = 0,
 };
 
 pub const Listener = spatial.Listener;
@@ -154,6 +160,20 @@ pub const MixError = bus.BuildError || error{
     /// Four trees are already waiting for the callback to give them back. An `update` drains
     /// them.
     SwapPending,
+};
+
+/// What a change to the held mix can be refused with.
+pub const HoldError = error{
+    /// The listener cannot be heard from, or a gain is negative or not finite.
+    InvalidValue,
+    /// The mix has no such bus, or there is no mix.
+    NoSuchBus,
+    /// The bus has no effect in that slot.
+    NoSuchEffect,
+    /// The effect is of another kind, differs in a field that sizes memory, or has a value out of
+    /// range.
+    WrongEffect,
+    CommandQueueFull,
 };
 
 /// A command, game thread to callback thread. One way, always.
@@ -242,6 +262,11 @@ const Slot = struct {
     level: f32 = 1,
     envelope: f32 = 1,
     sequence: u64 = 0,
+    owner: u64 = 0,
+    /// The bus it was routed to, which a new tree routes it to again.
+    bus: ?core.ContentId = null,
+    /// `stopOwned` found the ring full: `update` sends the stop.
+    stop_owed: bool = false,
     /// A stolen voice still fading or not yet cut, whose references wait for the callback's
     /// word that it has stopped reading. The slot itself already plays its new voice.
     zombie: ?Zombie = null,
@@ -253,6 +278,7 @@ const Zombie = struct {
     sound: SoundHandle,
     held: asset.AssetHandle,
     stream: ?u32,
+    bus: ?core.ContentId,
     /// The fade voice it took, freed with it.
     fade: ?u32,
 };
@@ -444,6 +470,8 @@ pub fn MixerOf(comptime P: type) type {
         tasks: core.Tasks,
         /// Who hears the spatial voices: the last listener `setListener` accepted.
         listener: spatial.Basis = .{},
+        /// Who hears them instead, while somebody holds the mix (`holdListener`).
+        held_listener: ?spatial.Basis = null,
         /// Fade voices in use, by index past the slots (§7).
         fade_busy: []bool,
         steal_fade_frames: u32,
@@ -944,7 +972,7 @@ pub fn MixerOf(comptime P: type) type {
                     .position = position,
                     .attenuation = attenuation,
                     .occlusion = occlusion,
-                    .sent = spatial.place(self.listener, position, attenuation, occlusion, self.info.sample_rate),
+                    .sent = spatial.place(self.ears(), position, attenuation, occlusion, self.info.sample_rate),
                 };
             }
 
@@ -998,6 +1026,9 @@ pub fn MixerOf(comptime P: type) type {
             slot.envelope = params.envelope;
             self.sequence += 1;
             slot.sequence = self.sequence;
+            slot.owner = params.owner;
+            slot.bus = params.bus orelse stored.settings.bus;
+            slot.stop_owed = false;
             slot.playing = true;
             slot.sound = sound;
             slot.started_at = null;
@@ -1024,7 +1055,7 @@ pub fn MixerOf(comptime P: type) type {
                 .start = @intCast(start),
                 .feed = if (stream_index) |n| &self.streams[n].feed else null,
                 .placed = if (space) |s| s.sent else null,
-                .bus = self.route(stored.settings.bus, true),
+                .bus = self.route(slot.bus, true),
             } });
 
             if (!started) {
@@ -1079,7 +1110,8 @@ pub fn MixerOf(comptime P: type) type {
             for (candidate.effect_values, 0..) |value, u| {
                 if (std.meta.eql(value, current.effect_values[u])) continue;
                 const frames: u32 = @intCast(current.block);
-                if (!self.to_audio.push(.{ .effect = .{ .unit = @intCast(u), .effect = value, .frames = frames } })) return error.CommandQueueFull;
+                // A held effect stays as its holder set it, over the record's new values.
+                if (current.held[u].effect == null and !self.to_audio.push(.{ .effect = .{ .unit = @intCast(u), .effect = value, .frames = frames } })) return error.CommandQueueFull;
                 current.effect_values[u] = value;
             }
         }
@@ -1100,7 +1132,11 @@ pub fn MixerOf(comptime P: type) type {
             if (slot >= tree.unit_count[index]) return false;
             const unit = tree.unit_first[index] + slot;
             if (!effects.fixedEql(tree.effect_values[unit], effect)) return false;
-            if (!self.to_audio.push(.{ .effect = .{ .unit = unit, .effect = effect, .frames = frames } })) return false;
+            // Held, it is remembered, and heard when the hold ends.
+            if (tree.held[unit].effect == null) {
+                if (!self.to_audio.push(.{ .effect = .{ .unit = unit, .effect = effect, .frames = frames } })) return false;
+                tree.held[unit].owed = false;
+            }
             tree.effect_values[unit] = effect;
             return true;
         }
@@ -1110,19 +1146,15 @@ pub fn MixerOf(comptime P: type) type {
         fn handOver(self: *Self, tree: *bus.Tree) MixError!void {
             try self.retiring.ensureUnusedCapacity(self.gpa, 1);
             for (self.slots, 0..) |*slot, i| {
-                tree.voice_bus[i] = if (slot.playing) busIn(tree, self.soundBus(slot.sound)) else 0;
+                tree.voice_bus[i] = if (slot.playing) busIn(tree, slot.bus) else 0;
             }
             for (self.slots) |*slot| if (slot.zombie) |z| if (z.fade) |n| {
-                tree.voice_bus[self.slots.len + n] = busIn(tree, self.soundBus(z.sound));
+                tree.voice_bus[self.slots.len + n] = busIn(tree, z.bus);
             };
+            if (self.mirror) |old| tree.inherit(old);
             if (!self.to_audio.push(.{ .swap_mix = tree })) return error.CommandQueueFull;
             self.retiring.appendAssumeCapacity(self.mirror);
             self.mirror = tree;
-        }
-
-        fn soundBus(self: *Self, sound: SoundHandle) ?core.ContentId {
-            const stored = self.sounds.get(sound) orelse return null;
-            return stored.settings.bus;
         }
 
         fn busIn(tree: *const bus.Tree, id: ?core.ContentId) u16 {
@@ -1151,7 +1183,116 @@ pub fn MixerOf(comptime P: type) type {
             if (!std.math.isFinite(gain) or gain < 0) return false;
             const tree = self.mirror orelse return false;
             const index = tree.indexOf(id) orelse return false;
-            return self.to_audio.push(.{ .bus_gain = .{ .index = index, .gain = gain, .frames = frames } });
+            var gains = tree.gains[index];
+            gains.game = gain;
+            return self.sendGains(tree, index, gains, frames);
+        }
+
+        fn sendGains(self: *Self, tree: *bus.Tree, index: u16, gains: bus.Tree.Gains, frames: u32) bool {
+            if (!self.to_audio.push(.{ .bus_gain = .{ .index = index, .gain = gains.product(), .frames = frames } })) return false;
+            tree.gains[index] = .{ .game = gains.game, .held = gains.held };
+            return true;
+        }
+
+        // -- the held mix (`public-api-v10.md` §9, ADR-0105) ---------------------------
+        //
+        // One holder at a time, whom this file knows nothing about, changes the mix beside the
+        // game: its gains multiply the game's, and its listener and effects stand in for them.
+        // The game's own calls go on being remembered, so `endHold` has nothing to ask it.
+
+        fn ears(self: *const Self) spatial.Basis {
+            return self.held_listener orelse self.listener;
+        }
+
+        /// Hears the spatial voices from `listener` in place of the game's; null is the game's.
+        pub fn holdListener(self: *Self, listener: ?Listener) HoldError!void {
+            self.held_listener = if (listener) |l| spatial.basis(l) orelse return error.InvalidValue else null;
+        }
+
+        /// Ramps the holder's factor on bus `id` to `gain` over `frames`.
+        pub fn holdBusGain(self: *Self, id: core.ContentId, gain: f32, frames: u32) HoldError!void {
+            if (!std.math.isFinite(gain) or gain < 0) return error.InvalidValue;
+            const tree = self.mirror orelse return error.NoSuchBus;
+            const index = tree.indexOf(id) orelse return error.NoSuchBus;
+            var gains = tree.gains[index];
+            gains.held = gain;
+            if (!self.sendGains(tree, index, gains, frames)) return error.CommandQueueFull;
+        }
+
+        /// Puts `effect` in force in slot `slot` of bus `id`, as `setEffect` would; null puts the
+        /// game's own back.
+        pub fn holdEffect(self: *Self, id: core.ContentId, slot: u32, effect: ?asset.mix.Effect, frames: u32) HoldError!void {
+            const tree = self.mirror orelse return error.NoSuchBus;
+            const index = tree.indexOf(id) orelse return error.NoSuchBus;
+            if (slot >= tree.unit_count[index]) return error.NoSuchEffect;
+            const unit: u16 = @intCast(tree.unit_first[index] + slot);
+            if (effect) |value| {
+                value.validate() catch return error.WrongEffect;
+                if (!effects.fixedEql(tree.effect_values[unit], value)) return error.WrongEffect;
+            }
+            const next = effect orelse tree.effect_values[unit];
+            if (!self.to_audio.push(.{ .effect = .{ .unit = unit, .effect = next, .frames = frames } })) return error.CommandQueueFull;
+            tree.held[unit] = .{ .effect = effect };
+        }
+
+        /// Gives the whole mix back to the game, over a tenth of a second. What a full ring
+        /// refuses is sent by a later `update`.
+        pub fn endHold(self: *Self) void {
+            self.held_listener = null;
+            const tree = self.mirror orelse return;
+            for (tree.gains) |*g| if (g.held != 1) {
+                g.held = 1;
+                g.owed = true;
+            };
+            for (tree.held) |*u| if (u.effect != null) {
+                u.* = .{ .owed = true };
+            };
+            self.sendOwed();
+        }
+
+        fn sendOwed(self: *Self) void {
+            const tree = self.mirror orelse return;
+            const frames = self.info.sample_rate / 10;
+            for (tree.gains, 0..) |g, k| {
+                if (g.owed and !self.sendGains(tree, @intCast(k), g, frames)) return;
+            }
+            for (tree.held, 0..) |*u, k| {
+                if (!u.owed) continue;
+                if (!self.to_audio.push(.{ .effect = .{ .unit = @intCast(k), .effect = tree.inForce(k), .frames = frames } })) return;
+                u.owed = false;
+            }
+        }
+
+        // -- owners ------------------------------------------------------------------
+
+        /// Who started a voice, or null once it is not playing.
+        pub fn ownerOf(self: *const Self, handle: VoiceHandle) ?u64 {
+            return (self.liveSlotConst(handle) orelse return null).owner;
+        }
+
+        /// How many voices `owner` started and still has. One it stopped counts until `update`
+        /// hears that it has gone, since its slot is not free before.
+        pub fn countOwned(self: *const Self, owner: u64) u32 {
+            var n: u32 = 0;
+            for (self.slots) |slot| n += @intFromBool(slot.playing and slot.owner == owner);
+            return n;
+        }
+
+        /// Stops every voice `owner` started. What a full ring refuses is sent by a later
+        /// `update`, so none is left playing with nobody to stop it.
+        pub fn stopOwned(self: *Self, owner: u64) void {
+            for (self.slots) |*slot| if (slot.playing and slot.owner == owner) {
+                slot.stop_owed = true;
+            };
+            self.sendStops();
+        }
+
+        fn sendStops(self: *Self) void {
+            for (self.slots, 0..) |*slot, index| {
+                if (!slot.playing or !slot.stop_owed) continue;
+                if (!self.stopChecked(.{ .index = @intCast(index), .generation = slot.generation })) return;
+                slot.stop_owed = false;
+            }
         }
 
         /// Frames the mix delays the longest path from a bus to the device: the sum of the
@@ -1239,7 +1380,7 @@ pub fn MixerOf(comptime P: type) type {
             // Room for this and the play after it was checked before anything was claimed.
             const pushed = self.to_audio.push(.{ .steal = .{ .victim = victim, .into = spare, .frames = self.steal_fade_frames } });
             std.debug.assert(pushed);
-            slot.zombie = .{ .generation = slot.generation, .sound = slot.sound, .held = slot.held, .stream = slot.stream, .fade = spare };
+            slot.zombie = .{ .generation = slot.generation, .sound = slot.sound, .held = slot.held, .stream = slot.stream, .bus = slot.bus, .fade = spare };
             slot.playing = false;
             slot.sound = .none;
             slot.held = .none;
@@ -1320,7 +1461,7 @@ pub fn MixerOf(comptime P: type) type {
             for (self.slots, 0..) |*slot, index| {
                 if (!slot.playing) continue;
                 const space = &(slot.space orelse continue);
-                const placed = spatial.place(self.listener, space.position, space.attenuation, space.occlusion, self.info.sample_rate);
+                const placed = spatial.place(self.ears(), space.position, space.attenuation, space.occlusion, self.info.sample_rate);
                 if (placed.eql(space.sent)) continue;
                 const handle: VoiceHandle = .{ .index = @intCast(index), .generation = slot.generation };
                 if (self.to_audio.push(.{ .spatial = .{ .voice = handle, .placed = placed } })) space.sent = placed;
@@ -1645,6 +1786,8 @@ pub fn MixerOf(comptime P: type) type {
                 // hazard one: `play` acquired it and this is the other end of that.
                 if (!held.isNone()) self.assets.release(held);
             }
+            self.sendStops();
+            self.sendOwed();
             self.placeSpatial();
             self.pumpStreams();
         }

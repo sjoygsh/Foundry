@@ -62,7 +62,8 @@ fn wavBytes(gpa: Allocator, frames: u32, period: u32) ![]u8 {
     return out.toOwnedSlice(gpa);
 }
 
-const Stack = struct {
+/// Shared with `abi_sound.zig`.
+pub const Stack = struct {
     gpa: Allocator,
     os: *platform.os.Os,
     plat: *null_backend.Platform,
@@ -79,7 +80,7 @@ const Stack = struct {
         return initWith(.{ .channels = 1, .sample_rate = rate, .buffer_frames = buffer });
     }
 
-    fn initWith(options: audio.Options) !*Stack {
+    pub fn initWith(options: audio.Options) !*Stack {
         const gpa = testing.allocator;
         const os = try platform.os.Os.init(gpa, .{ .app_name = "foundry-music", .env = &.{} });
         errdefer os.deinit();
@@ -115,7 +116,7 @@ const Stack = struct {
         return self;
     }
 
-    fn deinit(self: *Stack) void {
+    pub fn deinit(self: *Stack) void {
         self.mixer.shutdown();
         self.assets.deinit(self.gpa);
         self.mixer.deinit();
@@ -131,7 +132,7 @@ const Stack = struct {
         self.gpa.destroy(self);
     }
 
-    fn writeWav(self: *Stack, rel: []const u8, frames: u32, period: u32) !void {
+    pub fn writeWav(self: *Stack, rel: []const u8, frames: u32, period: u32) !void {
         const bytes = try wavBytes(self.gpa, frames, period);
         defer self.gpa.free(bytes);
         const path = try platform.os.joinPath(self.gpa, &.{ self.dir, rel });
@@ -141,7 +142,7 @@ const Stack = struct {
     }
 
     /// Compiles text into a package and loads it after any loaded before it.
-    fn loadPackage(self: *Stack, name: []const u8, source: []const u8) !void {
+    pub fn loadPackage(self: *Stack, name: []const u8, source: []const u8) !void {
         var doc = try data.parser.parse(self.gpa, "content.fdt", source, .{
             .namespace = name[0..std.mem.indexOfScalar(u8, name, ':').?],
         }, &self.diags);
@@ -158,7 +159,7 @@ const Stack = struct {
         try self.assets.mount(self.gpa, handle, self.dir);
     }
 
-    fn step(self: *Stack) ![]const f32 {
+    pub fn step(self: *Stack) ![]const f32 {
         return self.plat.stepAudio(self.mixer.device, buffer);
     }
 };
@@ -792,6 +793,31 @@ test "a resume playlist resumes its track where it was left, and one without sta
         try testing.expectEqual(want.frame, got.frame);
         try testing.expect(got.id.eql(id(want.id)));
     }
+}
+
+test "a place a playlist was left at is used once: played through, it starts from its beginning" {
+    const s = try Stack.init();
+    defer s.deinit();
+    try s.writeWav("music/a.wav", 12_000, 61);
+    try s.writeWav("music/x.wav", 30_000, 211);
+    try s.loadPackage("t:content",
+        \\foundry:sound t:music.a { source "music/a.wav" }
+        \\foundry:sound t:music.x { source "music/x.wav" }
+        \\foundry:music_playlist t:music.once { tracks [ t:music.a ] crossfade 0 loop false resume true }
+        \\foundry:music_playlist t:music.chase { tracks [ t:music.x ] crossfade 0 }
+    );
+    var music = Music.init(s.gpa, s.mixer, &s.assets, .{ .lookahead_frames = 1024 });
+    defer music.deinit();
+    try music.play(id("t:music.once"));
+    for (0..20) |_| _ = try frame(s, &music);
+    try music.play(id("t:music.chase"));
+    for (0..20) |_| _ = try frame(s, &music);
+    try music.play(id("t:music.once"));
+    try testing.expectEqual(@as(u64, 20 * 256), music.head.?.start_frame);
+    for (0..60) |_| _ = try frame(s, &music);
+    try testing.expectEqual(null, music.current());
+    try music.play(id("t:music.once"));
+    try testing.expectEqual(@as(u64, 0), music.head.?.start_frame);
 }
 
 const pin_source =

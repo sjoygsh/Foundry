@@ -1,6 +1,6 @@
 # Design: M48 — Public API v10: what M27–M47 built, by grant and within limits
 
-**Status:** Accepted 2026-12-22 as written (§17). Steps 1 to 8 are done; Step 9 is next.
+**Status:** Accepted 2026-12-22 as written (§17). Steps 1 to 9 are done; Step 10 is next.
 **Date:** 2026-12-22
 **Baseline:** `d8a6078`, tag `m47` (not pushed). M0–M47 are complete.
 **Decisions:**
@@ -968,5 +968,51 @@ loaded into another session, it ends with the same bits as the one that never st
 
 **Guards:** thirty-nine were broken, and all are caught, two of them only after a test was made stricter. Eight mutations did
 not apply or compile and were rewritten.
+
+**Bar:** in `PROJECT_STATE.md`.
+
+## Resolution — Step 9: sound (2026-12-23)
+
+**Sixteen calls,** 398 in all: `audio_clock`, `_sound_info`, `_report`, `_play_ex`, `_voice_state`,
+`_voice_set_position`, `_voice_set_occlusion` and `_voice_fade`; under the mix's hold `audio_listener_set`,
+`_bus_set_gain` and `_effect_set`; and under the music's `music_play`, `_stop`, `_stinger`, `_set_gain` and `_current`.
+They are `abi/calls_sound.zig`.
+
+**What §9 did not list, and why:**
+- **`audio_voice_state`** tells a mod whether its sound has begun, on which frame, and by `INVALID_HANDLE` that it ended.
+- **`audio_sound_info` and `audio_report`.** `music.md` §8 says a mod could write the sequencer through this table, and
+  that needs a sound's length. `mixing.md` §12 left the stealing counters to M48.
+- **`audio_effect_set` takes an effect record's ID** and not values, so an effect stays content and is checked as such.
+
+**What the design had not settled:**
+- **What a holder sets stands beside what the game sets, never over it.** Gains multiply, so the player's volume and a
+  pause's duck still count. The holder's listener, effects and playlist stand in for the game's, whose own calls go on
+  being remembered. So a hold can end, by release, by the host or by the mod's going, with nothing for the game to do.
+- **The game's music comes back where it was left,** if its record says `resume`, and as what the game last asked for. A
+  stinger or a gain alone does not take the playlist. Once the playlist is taken, the game's stingers are not heard.
+- **A full command ring loses nothing.** What a hold's end or a refused mod's stop could not send, `update` sends later.
+- **A voice belongs to whoever started it,** by v1's `audio_play` too. v1's count toward the limit and are never refused
+  for it. A stopped voice counts until the callback has let it go, since its slot is not free before.
+- **A bus the game's mix leaves out is the root,** counted in `misrouted`, as a sound record's own is. An ID that is no
+  bus is `NOT_FOUND`.
+- **Whatever follows the device is refused in a system:** the clock, a voice's state, a sound's length, the report and
+  the playlist heard. The header says that no other answer here may decide anything in a system either.
+
+**In `audio`:** `PlayParams.bus` and `.owner`; `Mixer.holdListener`, `holdBusGain`, `holdEffect` and `endHold`; `ownerOf`,
+`countOwned` and `stopOwned`; and `Music.holdPlay`, `holdStop`, `holdStinger`, `holdGain`, `endHold` and `heard`.
+
+**Two faults in M30 and M31, found and fixed here:**
+- A bus gain the game had set was lost when a reload changed the mix's shape. It is now carried to the new tree.
+- A playlist whose resumed start was refused forgot where it had been left. It now keeps the place until it starts.
+
+**The host's side:** lend `Host.music` beside `Host.mixer`. Step 13 does, in `sandbox3d`.
+
+**Tests:** `engine/tests/abi_sound.zig` has the exit and the refusals, on the null backend's stepped device.
+`fixtures/sound_client.c` schedules a sound 1,234 frames ahead, in the middle of a buffer; its first sample is on that
+frame. Loaded without the grants, the same library is refused the mix and the music and changes neither. M30's and
+M31's pinned mixes are what they were.
+
+**Guards:** seventy-eight were broken, and all are caught, five of them only after a test was added or made
+stricter. One was a condition that could not matter, and is gone.
 
 **Bar:** in `PROJECT_STATE.md`.

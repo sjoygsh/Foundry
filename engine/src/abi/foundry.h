@@ -9080,7 +9080,163 @@ typedef struct FoundryFootGround {
     uint8_t reserved[3];
 } FoundryFootGround;
 
-/* v9 unchanged followed by 89 calls; version=10, size=sizeof(FoundryApi_v10). */
+/* == Sound, the mix and music (v10) =================================================== */
+
+/*
+ * A sound you start is yours, and stops when your mod goes. The mix and the music are everybody's:
+ * they need FOUNDRY_GRANT_MIX and FOUNDRY_GRANT_MUSIC, and the hold on each. What you set there
+ * stands beside what the game sets, so the player's volumes still count, and all of it is undone
+ * when your hold ends.
+ *
+ * Times are frames of audio_clock, which moves with the audio device and not with ticks. Whatever
+ * follows it is FOUNDRY_ERR_REFUSED in a system. A system may start a sound and change one, but a
+ * sound may end at any moment, so decide nothing there by what these calls answer.
+ */
+
+/* As the sound's record says. */
+#define FOUNDRY_AUDIO_PRIORITY_DEFAULT (-1)
+
+/* A voice is as loud as its gain times its envelope: one for how loud it is meant to be, the other
+ * for coming and going. */
+#define FOUNDRY_FADE_ENVELOPE 0u
+#define FOUNDRY_FADE_GAIN 1u
+
+#define FOUNDRY_FADE_LINEAR 0u
+/* Two sounds that cross by this keep one loudness. */
+#define FOUNDRY_FADE_EQUAL_POWER 1u
+
+/* 16 bytes. Set `size` before the call, as in each below that a call fills. */
+typedef struct FoundryAudioClock {
+    uint32_t size;
+    /* Frames in a second. */
+    uint32_t rate;
+    /* Where the next buffer begins. */
+    uint64_t frame;
+} FoundryAudioClock;
+
+/* 24 bytes. */
+typedef struct FoundrySoundInfo {
+    uint32_t size;
+    /* Decoded as it plays: start it a second ahead for a start on its frame. */
+    FoundryBool streamed;
+    /* Its record gives a region to loop. */
+    FoundryBool loops;
+    uint8_t reserved[2];
+    /* How long it lasts on the clock, at a pitch of 1. */
+    uint64_t frames;
+    /* How long it is in its own frames, which FoundryPlayDesc.start_frame counts. */
+    uint64_t source_frames;
+} FoundrySoundInfo;
+
+/* 36 bytes. Everybody's sounds, and all but the first and last since the game began. */
+typedef struct FoundryAudioReport {
+    uint32_t size;
+    uint32_t voices;
+    /* Voices taken for one of no lower priority, and how many of those had no time to fade. */
+    uint32_t stolen;
+    uint32_t cut;
+    /* Starts whose frame had passed, which began at once. */
+    uint32_t late_starts;
+    /* Buffers in which a streamed sound was not decoded in time. */
+    uint32_t underruns;
+    /* Plays on a bus the game's mix does not have, heard on its root. */
+    uint32_t misrouted;
+    /* Changes refused because too many came at once. */
+    uint32_t dropped;
+    /* Frames between the clock and what leaves the mix. */
+    uint32_t latency;
+} FoundryAudioReport;
+
+/* 88 bytes. Start from foundry_play(). */
+typedef struct FoundryPlayDesc {
+    uint32_t size;
+    /* 0 to 255, or FOUNDRY_AUDIO_PRIORITY_DEFAULT. When no voice is free the lowest gives way. */
+    int32_t priority;
+    FoundryContentId sound;
+    /* The clock's frame its first sample lands on. Zero is as soon as it can. */
+    uint64_t start_at;
+    /* The frame of the sound to begin on. */
+    uint64_t start_frame;
+    /* A foundry:audio_bus and a foundry:audio_attenuation in place of the sound's. Zero is its own. */
+    FoundryContentId bus;
+    FoundryContentId attenuation;
+    /* 0 to 4. */
+    float gain;
+    /* -1 left, 1 right. Not read with a position. */
+    float pan;
+    float pitch;
+    /* 0 to 1. Zero for one that audio_voice_fade will bring in. */
+    float envelope;
+    /* Metres, in the world. Read when `spatial`, as are occlusion and attenuation. */
+    FoundryVec3 position;
+    /* 0 in the open, 1 fully behind something. */
+    float occlusion;
+    FoundryBool looping;
+    FoundryBool spatial;
+    uint8_t reserved[6];
+} FoundryPlayDesc;
+
+static inline FoundryPlayDesc foundry_play(FoundryContentId sound)
+{
+    FoundryPlayDesc d;
+    uint32_t i;
+    d.size = (uint32_t)sizeof d;
+    d.priority = FOUNDRY_AUDIO_PRIORITY_DEFAULT;
+    d.sound = sound;
+    d.start_at = 0u;
+    d.start_frame = 0u;
+    d.bus.hash = 0u;
+    d.attenuation.hash = 0u;
+    d.gain = 1.0f;
+    d.pan = 0.0f;
+    d.pitch = 1.0f;
+    d.envelope = 1.0f;
+    d.position.x = 0.0f;
+    d.position.y = 0.0f;
+    d.position.z = 0.0f;
+    d.occlusion = 0.0f;
+    d.looping = 0;
+    d.spatial = 0;
+    for (i = 0u; i < 6u; ++i) d.reserved[i] = 0u;
+    return d;
+}
+
+/* 16 bytes. */
+typedef struct FoundryVoiceState {
+    uint32_t size;
+    FoundryBool started;
+    uint8_t reserved[3];
+    /* The frame it started on. Zero until it has. */
+    uint64_t started_at;
+} FoundryVoiceState;
+
+/* 32 bytes. */
+typedef struct FoundryFadeDesc {
+    uint32_t size;
+    /* FOUNDRY_FADE_ENVELOPE or FOUNDRY_FADE_GAIN. */
+    uint32_t what;
+    /* The clock's frame it begins on. Zero is as soon as it can. */
+    uint64_t at;
+    /* How long it takes. Zero sets it at once. */
+    uint32_t frames;
+    /* 0 to 1 for an envelope, 0 to 4 for a gain. */
+    float to;
+    /* FOUNDRY_FADE_LINEAR or FOUNDRY_FADE_EQUAL_POWER. A gain's is linear. */
+    uint32_t curve;
+    /* The voice ends with it. An envelope's only. */
+    FoundryBool stop;
+    uint8_t reserved[3];
+} FoundryFadeDesc;
+
+/* 40 bytes. Metres, in the world. The directions need not be units, but may not be parallel. */
+typedef struct FoundryListener {
+    uint32_t size;
+    FoundryVec3 position;
+    FoundryVec3 forward;
+    FoundryVec3 up;
+} FoundryListener;
+
+/* v9 unchanged followed by 105 calls; version=10, size=sizeof(FoundryApi_v10). */
 typedef struct FoundryApi_v10 {
     /* Always 10, and `sizeof(FoundryApi_v10)` as the host built it. Both are redundant with
      * `get_api`, and both are here for the case the query cannot reach: a crash dump on a
@@ -10315,6 +10471,55 @@ typedef struct FoundryApi_v10 {
     /* Turns one of the set's aim chains toward a point in the world, until you say otherwise. Null
      * clears it. FOUNDRY_ERR_NOT_FOUND for a chain the set does not have. */
     FoundryResult (*render3d_instance_aim)(FoundryInstance instance, FoundryStr chain, const FoundryVec3 *point);
+
+    /* -- sound (v10) -- */
+
+    /* FOUNDRY_ERR_REFUSED in a system, as are the next two and audio_voice_state. */
+    FoundryResult (*audio_clock)(FoundryAudioClock *out);
+    /* What a sound is, loading it if it has not been. */
+    FoundryResult (*audio_sound_info)(FoundryContentId sound, FoundrySoundInfo *out);
+    FoundryResult (*audio_report)(FoundryAudioReport *out);
+    /* audio_play, and all it could not say. FOUNDRY_ERR_LIMIT past your voices: one you stopped counts
+     * for a frame or two more. FOUNDRY_ERR_NOT_FOUND for a sound, bus or attenuation that is not one,
+     * and FOUNDRY_ERR_INVALID_ARGUMENT for a start_frame past the sound's end. */
+    FoundryResult (*audio_play_ex)(FoundryMod self, const FoundryPlayDesc *desc, FoundryVoice *out);
+    /* This and the next three are for a voice you started, by audio_play too, and FOUNDRY_ERR_REFUSED for
+     * another's. FOUNDRY_ERR_INVALID_HANDLE is how you learn that it ended. */
+    FoundryResult (*audio_voice_state)(FoundryVoice voice, FoundryVoiceState *out);
+    /* This and the next are heard from the next frame. FOUNDRY_ERR_UNSUPPORTED for a voice that was
+     * started without a position. */
+    FoundryResult (*audio_voice_set_position)(FoundryVoice voice, const FoundryVec3 *position);
+    FoundryResult (*audio_voice_set_occlusion)(FoundryVoice voice, float amount);
+    /* From wherever it is by then. One may wait behind the one under way, and a third replaces it. */
+    FoundryResult (*audio_voice_fade)(FoundryVoice voice, const FoundryFadeDesc *desc);
+
+    /* -- the mix, which needs FOUNDRY_GRANT_MIX held (v10) -- */
+
+    /* Who hears the sounds that have a position. Null is the game's own again. */
+    FoundryResult (*audio_listener_set)(FoundryMod self, const FoundryListener *listener);
+    /* A factor on a foundry:audio_bus, 0 to 4, beside its record's and the player's own.
+     * FOUNDRY_ERR_NOT_FOUND for a bus the game's mix does not have. */
+    FoundryResult (*audio_bus_set_gain)(FoundryMod self, FoundryContentId bus, float gain, uint32_t frames);
+    /* Gives the effect in a bus's `slot`, counted as its record lists them, the values of an effect record
+     * of the same kind; a filter moves there over `frames`. Zero is the game's own again.
+     * FOUNDRY_ERR_INVALID_ARGUMENT for another kind, or one that differs in what cannot change as it
+     * runs: a delay's time, a reverb's size or predelay, a limiter's lookahead. */
+    FoundryResult (*audio_effect_set)(FoundryMod self, FoundryContentId bus, uint32_t slot, FoundryContentId effect, uint32_t frames);
+
+    /* -- music, which needs FOUNDRY_GRANT_MUSIC held (v10) -- */
+
+    /* Plays a foundry:music_playlist, crossfading from what plays now and on its next bar if it has a
+     * tempo. From here to the end of your hold the game's own music and stingers are not heard. What it
+     * asks for meanwhile it has then. */
+    FoundryResult (*music_play)(FoundryMod self, FoundryContentId playlist);
+    /* Silence until you play something or your hold ends. The fade is in seconds, at most 600. */
+    FoundryResult (*music_stop)(FoundryMod self, float fade);
+    /* Plays a foundry:music_stinger over the music, yours or the game's. */
+    FoundryResult (*music_stinger)(FoundryMod self, FoundryContentId stinger);
+    /* A factor on the music, 0 to 4, beside the game's own. */
+    FoundryResult (*music_set_gain)(FoundryMod self, float gain, float fade);
+    /* The playlist heard now, or zero. FOUNDRY_ERR_REFUSED in a system. */
+    FoundryResult (*music_current)(FoundryMod self, FoundryContentId *out);
 } FoundryApi_v10;
 
 

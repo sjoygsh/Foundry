@@ -47,6 +47,8 @@ pub fn Of(comptime H: type) type {
                 .pan = pan,
                 .pitch = pitch,
                 .looping = types.boolIn(looping),
+                // Counted and stopped with its mod's others (`public-api-v10.md` §9).
+                .owner = (h.caller() orelse types.Mod.none).bits,
             }) catch |err| return playFailure(err);
             dst.* = .wrap(handle);
             return .ok;
@@ -104,11 +106,13 @@ pub fn Of(comptime H: type) type {
     };
 }
 
-fn playFailure(err: anyerror) Result {
+pub fn playFailure(err: anyerror) Result {
     return switch (err) {
         error.NoFreeVoice, error.NoFreeStream, error.CommandQueueFull => .limit,
-        error.UnknownSound, error.AssetNotFound, error.SourceMissing => .not_found,
-        error.WrongSchema, error.SourceRejected => .invalid_argument,
+        error.UnknownSound, error.AssetNotFound, error.SourceMissing, error.UnknownAttenuation, error.NotAPlaylist, error.NotAStinger => .not_found,
+        error.WrongSchema, error.SourceRejected, error.InvalidStart, error.InvalidPosition => .invalid_argument,
+        // A playlist's or a stinger's record, which the log names.
+        error.Unreadable, error.UnknownOrder, error.UnknownQuantize, error.NotASound, error.NoTracks, error.TooManyTracks, error.InvalidCrossfade, error.InvalidGain, error.InvalidTempo, error.InvalidBeatsPerBar, error.InvalidFirstBeat, error.InvalidDuck, error.InvalidDuckFade => .invalid_argument,
         error.NoLoader => .unavailable,
         error.UnsupportedVersion => .unsupported,
         error.InvalidAsset => .invalid_argument,

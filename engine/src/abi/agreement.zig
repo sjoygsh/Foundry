@@ -30,6 +30,7 @@ const effects_types = @import("effects_types.zig");
 const body_types = @import("body_types.zig");
 const nav_types = @import("nav_types.zig");
 const animation_types = @import("animation_types.zig");
+const audio_types = @import("audio_types.zig");
 const mod = @import("mod");
 const platform = @import("platform");
 const input = @import("input");
@@ -662,6 +663,23 @@ test "the v10 navigation values are the shapes the header states" {
     inline for (.{ .{ "size", 0 }, .{ "state", 4 }, .{ "displacement", 8 }, .{ "on_link", 20 }, .{ "complete", 21 }, .{ "reserved", 22 }, .{ "position", 24 }, .{ "velocity", 36 }, .{ "link_t", 48 } }) |field| try testing.expectEqual(@as(usize, field[1]), @offsetOf(nav_types.Wish, field[0]));
     try testing.expectEqual(@as(usize, 48), @sizeOf(nav_types.CrowdReport));
     inline for (.{ .{ "size", 0 }, .{ "agents", 4 }, .{ "agents_in", 8 }, .{ "searches_last_step", 32 }, .{ "searches_most", 36 }, .{ "searches_total", 40 } }) |field| try testing.expectEqual(@as(usize, field[1]), @offsetOf(nav_types.CrowdReport, field[0]));
+}
+
+test "the v10 sound values are the shapes the header states" {
+    try testing.expectEqual(@as(usize, 16), @sizeOf(audio_types.Clock));
+    inline for (.{ .{ "size", 0 }, .{ "rate", 4 }, .{ "frame", 8 } }) |field| try testing.expectEqual(@as(usize, field[1]), @offsetOf(audio_types.Clock, field[0]));
+    try testing.expectEqual(@as(usize, 24), @sizeOf(audio_types.SoundInfo));
+    inline for (.{ .{ "size", 0 }, .{ "streamed", 4 }, .{ "loops", 5 }, .{ "reserved", 6 }, .{ "frames", 8 }, .{ "source_frames", 16 } }) |field| try testing.expectEqual(@as(usize, field[1]), @offsetOf(audio_types.SoundInfo, field[0]));
+    try testing.expectEqual(@as(usize, 36), @sizeOf(audio_types.Report));
+    inline for (.{ .{ "size", 0 }, .{ "voices", 4 }, .{ "stolen", 8 }, .{ "cut", 12 }, .{ "late_starts", 16 }, .{ "underruns", 20 }, .{ "misrouted", 24 }, .{ "dropped", 28 }, .{ "latency", 32 } }) |field| try testing.expectEqual(@as(usize, field[1]), @offsetOf(audio_types.Report, field[0]));
+    try testing.expectEqual(@as(usize, 88), @sizeOf(audio_types.PlayDesc));
+    inline for (.{ .{ "size", 0 }, .{ "priority", 4 }, .{ "sound", 8 }, .{ "start_at", 16 }, .{ "start_frame", 24 }, .{ "bus", 32 }, .{ "attenuation", 40 }, .{ "gain", 48 }, .{ "pan", 52 }, .{ "pitch", 56 }, .{ "envelope", 60 }, .{ "position", 64 }, .{ "occlusion", 76 }, .{ "looping", 80 }, .{ "spatial", 81 }, .{ "reserved", 82 } }) |field| try testing.expectEqual(@as(usize, field[1]), @offsetOf(audio_types.PlayDesc, field[0]));
+    try testing.expectEqual(@as(usize, 16), @sizeOf(audio_types.VoiceState));
+    inline for (.{ .{ "size", 0 }, .{ "started", 4 }, .{ "reserved", 5 }, .{ "started_at", 8 } }) |field| try testing.expectEqual(@as(usize, field[1]), @offsetOf(audio_types.VoiceState, field[0]));
+    try testing.expectEqual(@as(usize, 32), @sizeOf(audio_types.FadeDesc));
+    inline for (.{ .{ "size", 0 }, .{ "what", 4 }, .{ "at", 8 }, .{ "frames", 16 }, .{ "to", 20 }, .{ "curve", 24 }, .{ "stop", 28 }, .{ "reserved", 29 } }) |field| try testing.expectEqual(@as(usize, field[1]), @offsetOf(audio_types.FadeDesc, field[0]));
+    try testing.expectEqual(@as(usize, 40), @sizeOf(audio_types.Listener));
+    inline for (.{ .{ "size", 0 }, .{ "position", 4 }, .{ "forward", 16 }, .{ "up", 28 } }) |field| try testing.expectEqual(@as(usize, field[1]), @offsetOf(audio_types.Listener, field[0]));
 }
 
 test "the v10 animation values are the shapes the header states" {
