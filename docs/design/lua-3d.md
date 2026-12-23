@@ -639,3 +639,32 @@ value too, where none is written, and so refused a join that fits. It is mended,
 
 **Bar (Mac):** `zig build test` 3,802/3,812 (10 skips), null 3,784/3,794 (10), and `-Drhi=metal` 3,817/3,838 (21).
 These also pass: `zig fmt`, all four `check` variants, the four samples' thirty-frame runs, `fdt-check`, and `abi-v10-test` on Metal.
+
+## Resolution — Step 6: things to see (2026-12-24)
+
+Binding 3 has runtime meshes, textures and materials, particles, the environment, tone and exposure, the camera and the pointer:
+27 more rows.
+
+**How Lua gives many values.** An array is a flat table of numbers, `{ x, y, z, x, y, z }`, or a string of their bytes from `string.pack`.
+- **Indices start at zero,** as in the header. A triangle's numbers are data for the GPU, not places in a Lua table.
+- **Counts are filled in** and are not fields a script sees. Arrays that share a count must agree, and a wrong one is named.
+- **An empty array is refused.** Leaving the field out is how to say none.
+- **A table costs one instruction for each number,** spent before any memory is taken. A string costs one for each 64 bytes, so a large mesh
+  is made of strings.
+- **Memory for a call's arrays belongs to the VM,** within its heap limit, and is held until the call returns.
+
+**What else the step settled:**
+- **Flags are a table of names,** `{ double_sided = true }`, for reading as for writing.
+- **A material or texture may be content or a script's own.** One field takes either, and a refusal says so.
+- **What a script leaves out begins as the header's `foundry_runtime_material()` has it,** which a test holds to the header.
+- **Emitters are the tick's.** Meshes, textures and materials may be made on either side. Asking how an upload stands, and for the
+  frame's exposure, is the frame's alone, since those answers follow the machine.
+
+**The exit holds:** a mesh computed in Lua, painted by a texture computed in Lua, reads back the texture's colours at their places on Metal. The null
+device runs the same test without the colours.
+
+**Fourteen guards** were broken. Nine were caught at once and four after a sharper test. The fourteenth, a copy for bytes that are not
+aligned, changes nothing today, because Lua places every string on an 8-byte boundary. It stays, since Lua does not promise that.
+
+**Bar (Mac):** `zig build test` 3,810/3,820 (10 skips), null 3,792/3,802 (10), and `-Drhi=metal` 3,825/3,846 (21).
+These also pass: `zig fmt`, all four `check` variants, the four samples' thirty-frame runs, `fdt-check`, and `abi-v10-test` on Metal.

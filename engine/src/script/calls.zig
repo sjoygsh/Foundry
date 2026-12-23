@@ -26,12 +26,18 @@ pub const Rule = union(enum) {
     maybe,
     number,
     flag,
+    /// A `u32` that is one.
+    wide_flag,
     /// One of these.
     one_of: *const c.ScriptNames,
     /// A bit for each of these.
     bits: *const c.ScriptNames,
     /// The same, over an array of 64-bit words.
     set: *const c.ScriptNames,
+    /// A field that points at many numbers, and the field that says how many values they are.
+    flat: [:0]const u8,
+    /// A field that points at up to `limit` values, likewise.
+    items: struct { count: [:0]const u8, limit: u32 },
 };
 
 pub const Param = union(enum) {
@@ -43,6 +49,8 @@ pub const Param = union(enum) {
     widget,
     /// An array the entry reads, of at most this many, and then how many it has.
     items: Items,
+    /// Numbers, as a flat table or a string of bytes; `void` in the header is bytes.
+    flat,
     count,
     /// An array the entry fills, of at most this many; how many fit; and how many it wrote.
     list: Items,
@@ -129,6 +137,21 @@ const field_rules = [_]FieldRule{
     .{ .type = c.FoundryActionState, .field = "kind", .rule = .{ .one_of = namesOf("FOUNDRY_ACTION_", &.{}, false) } },
     .{ .type = c.FoundryLight3DDesc, .field = "kind", .rule = .{ .one_of = literal(&.{ "directional", "point", "spot" }) } },
     .{ .type = c.FoundryLight3DDesc, .field = "casts_shadow", .rule = .flag },
+    .{ .type = c.FoundryRuntimeMeshDesc, .field = "flags", .rule = .{ .bits = namesOf("FOUNDRY_MESH_", &.{}, true) } },
+    .{ .type = c.FoundryRuntimeMeshDesc, .field = "positions", .rule = .{ .flat = "vertex_count" } },
+    .{ .type = c.FoundryRuntimeMeshDesc, .field = "normals", .rule = .{ .flat = "vertex_count" } },
+    .{ .type = c.FoundryRuntimeMeshDesc, .field = "tangents", .rule = .{ .flat = "vertex_count" } },
+    .{ .type = c.FoundryRuntimeMeshDesc, .field = "uvs", .rule = .{ .flat = "vertex_count" } },
+    .{ .type = c.FoundryRuntimeMeshDesc, .field = "colors", .rule = .{ .flat = "vertex_count" } },
+    .{ .type = c.FoundryRuntimeMeshDesc, .field = "indices", .rule = .{ .flat = "index_count" } },
+    .{ .type = c.FoundryRuntimeMeshDesc, .field = "submeshes", .rule = .{ .items = .{ .count = "submesh_count", .limit = 64 } } },
+    .{ .type = c.FoundryRuntimeTextureDesc, .field = "color_space", .rule = .{ .one_of = namesOf("FOUNDRY_COLOR_SPACE_", &.{}, false) } },
+    .{ .type = c.FoundryRuntimeTextureDesc, .field = "filter", .rule = .{ .one_of = namesOf("FOUNDRY_FILTER_", &.{}, false) } },
+    .{ .type = c.FoundryRuntimeTextureDesc, .field = "wrap", .rule = .{ .one_of = namesOf("FOUNDRY_WRAP_", &.{}, false) } },
+    .{ .type = c.FoundryRuntimeTextureDesc, .field = "mipmaps", .rule = .wide_flag },
+    .{ .type = c.FoundryRuntimeTextureDesc, .field = "pixels", .rule = .{ .flat = "pixel_bytes" } },
+    .{ .type = c.FoundryRuntimeMaterialDesc, .field = "flags", .rule = .{ .bits = namesOf("FOUNDRY_MATERIAL_", &.{}, true) } },
+    .{ .type = c.FoundryRuntimeMaterialDesc, .field = "alpha_mode", .rule = .{ .one_of = namesOf("FOUNDRY_ALPHA_", &.{}, false) } },
     .{ .type = c.FoundryBinding, .field = "axis", .rule = .{ .one_of = namesOf("FOUNDRY_AXIS_", &.{}, false) } },
     .{ .type = c.FoundryBinding, .field = "overridden", .rule = .flag },
 };
@@ -143,8 +166,10 @@ const handles = [_]Handle{
     .{ .type = c.FoundryComponentType, .tag = c.TAG_COMPONENT_TYPE, .what = "a component type", .scoped = true },
     .{ .type = c.FoundryInstance, .tag = c.TAG_INSTANCE, .what = "an instance", .made = c.SCRIPT_MADE_INSTANCE },
     .{ .type = c.FoundryLight, .tag = c.TAG_LIGHT, .what = "a light", .made = c.SCRIPT_MADE_LIGHT },
-    .{ .type = c.FoundryRuntimeMesh, .tag = c.TAG_RUNTIME_MESH, .what = "a runtime mesh" },
-    .{ .type = c.FoundryRuntimeMaterial, .tag = c.TAG_RUNTIME_MATERIAL, .what = "a runtime material" },
+    .{ .type = c.FoundryRuntimeMesh, .tag = c.TAG_RUNTIME_MESH, .what = "a runtime mesh", .made = c.SCRIPT_MADE_MESH },
+    .{ .type = c.FoundryRuntimeTexture, .tag = c.TAG_RUNTIME_TEXTURE, .what = "a runtime texture", .made = c.SCRIPT_MADE_TEXTURE },
+    .{ .type = c.FoundryRuntimeMaterial, .tag = c.TAG_RUNTIME_MATERIAL, .what = "a runtime material", .made = c.SCRIPT_MADE_MATERIAL },
+    .{ .type = c.FoundryParticleEmitter, .tag = c.TAG_EMITTER, .what = "a particle emitter", .made = c.SCRIPT_MADE_EMITTER },
 };
 
 const no_turn: c.FoundryQuat = .{ .x = 0, .y = 0, .z = 0, .w = 1 };
@@ -159,15 +184,30 @@ const initials = [_]Initial{
         const kept = light;
         break :blk kept;
     } },
+    // `foundry_runtime_material()`'s, which a test holds it to.
+    .{ .type = c.FoundryRuntimeMaterialDesc, .value = &blk: {
+        var material = std.mem.zeroes(c.FoundryRuntimeMaterialDesc);
+        material.size = @sizeOf(c.FoundryRuntimeMaterialDesc);
+        material.base_color = @splat(1);
+        material.alpha_cutoff = 0.5;
+        material.roughness = 1;
+        material.normal_scale = 1;
+        material.occlusion_strength = 1;
+        material.emissive_strength = 1;
+        const kept = material;
+        break :blk kept;
+    } },
 };
 
 /// Structs that are one of their fields, and what a refusal asks for.
 const Either = struct { type: type, what: [:0]const u8 };
 const eithers = [_]Either{
     .{ .type = c.FoundryMaterialRef, .what = "a material's id or a runtime material" },
+    .{ .type = c.FoundryTextureRef, .what = "a texture's id or a runtime texture" },
 };
 
 const hold: u8 = c.SCRIPT_MADE_HOLD;
+const upload = namesOf("FOUNDRY_RUNTIME_", &.{}, false);
 fn ending(comptime T: type) Mark {
     return .{ .param = 1, .kind = handleOf(T).?.made };
 }
@@ -221,6 +261,40 @@ const rows = [_]Row{
     .{ .entry = "render3d_light_set_ex", .when = running, .params = &.{ .{ .in = .auto }, .{ .in = .auto } } },
     .{ .entry = "render3d_light_destroy", .when = running, .ends = ending(c.FoundryLight), .params = &.{.{ .in = .auto }} },
     .{ .entry = "render3d_model_lights_create", .when = running, .params = &.{ .self, .{ .in = .auto }, .{ .list = .{ .limit = 64 } }, .capacity, .found } },
+
+    .{ .entry = "render3d_instances_set_worlds", .when = running, .params = &.{ .self, .{ .items = .{ .limit = 1024 } }, .{ .items = .{ .limit = 1024 } }, .count } },
+    .{ .entry = "render3d_stats", .when = running, .params = &.{.{ .out = .auto }} },
+
+    // What a script computes (ADR-0063). How its upload stands is the frame's to ask, never a tick's.
+    .{ .entry = "runtime_mesh_create", .when = running, .params = &.{ .self, .{ .in = .auto }, .{ .out = .auto } } },
+    .{ .entry = "runtime_mesh_update", .when = running, .params = &.{ .{ .in = .auto }, .{ .in = .auto } } },
+    .{ .entry = "runtime_mesh_destroy", .when = running, .ends = ending(c.FoundryRuntimeMesh), .params = &.{.{ .in = .auto }} },
+    .{ .entry = "runtime_mesh_state", .when = frame, .params = &.{ .{ .in = .auto }, .{ .out = .{ .one_of = upload } } } },
+    .{ .entry = "runtime_texture_create", .when = running, .params = &.{ .self, .{ .in = .auto }, .{ .out = .auto } } },
+    .{ .entry = "runtime_texture_write", .when = running, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .in = .auto }, .{ .in = .auto }, .{ .in = .auto }, .flat, .count } },
+    .{ .entry = "runtime_texture_destroy", .when = running, .ends = ending(c.FoundryRuntimeTexture), .params = &.{.{ .in = .auto }} },
+    .{ .entry = "runtime_texture_state", .when = frame, .params = &.{ .{ .in = .auto }, .{ .out = .{ .one_of = upload } } } },
+    .{ .entry = "runtime_material_create", .when = running, .params = &.{ .self, .{ .in = .auto }, .{ .out = .auto } } },
+    .{ .entry = "runtime_material_set", .when = running, .params = &.{ .{ .in = .auto }, .{ .in = .auto } } },
+    .{ .entry = "runtime_material_destroy", .when = running, .ends = ending(c.FoundryRuntimeMaterial), .params = &.{.{ .in = .auto }} },
+    .{ .entry = "runtime_material_state", .when = frame, .params = &.{ .{ .in = .auto }, .{ .out = .{ .one_of = upload } } } },
+
+    // Particles, stepped on the tick, so only a tick may touch them (ADR-0064).
+    .{ .entry = "particles_create", .when = changing, .params = &.{ .self, .{ .in = .auto }, .{ .in = .auto }, .{ .in = .auto }, .{ .out = .auto } } },
+    .{ .entry = "particles_destroy", .when = changing, .ends = ending(c.FoundryParticleEmitter), .params = &.{.{ .in = .auto }} },
+    .{ .entry = "particles_set_transform", .when = changing, .params = &.{ .{ .in = .auto }, .{ .in = .auto } } },
+    .{ .entry = "particles_play", .when = changing, .params = &.{.{ .in = .auto }} },
+    .{ .entry = "particles_stop", .when = changing, .params = &.{.{ .in = .auto }} },
+    .{ .entry = "particles_clear", .when = changing, .params = &.{.{ .in = .auto }} },
+    .{ .entry = "particles_count", .when = running, .params = &.{ .{ .in = .auto }, .{ .out = .auto } } },
+
+    // What a hold is for: the camera, the pointer and the look (ADR-0105).
+    .{ .entry = "render3d_camera_get", .when = running, .params = &.{.{ .out = .auto }} },
+    .{ .entry = "render3d_camera_set", .when = running, .params = &.{ .self, .{ .in = .auto } } },
+    .{ .entry = "pointer_capture_set", .when = running, .params = &.{ .self, .{ .in = .flag } } },
+    .{ .entry = "frame_environment_set", .when = running, .params = &.{ .self, .{ .in = .maybe } } },
+    .{ .entry = "frame_tone_set", .when = running, .params = &.{ .self, .{ .in = .maybe } } },
+    .{ .entry = "frame_exposure", .when = frame, .params = &.{.{ .out = .auto }} },
 
     // A panel, in the frame (ADR-0107). A widget is named by a string, or by its own text.
     .{ .entry = "ui_push_id", .when = frame, .params = &.{.{ .in = .auto }} },
@@ -334,15 +408,6 @@ pub const withheld = [_]Withheld{
 };
 
 pub const coming = [_]Coming{
-    .{ .step = 6, .entries = &.{
-        "render3d_camera_get",           "render3d_stats",        "render3d_camera_set",      "pointer_capture_set",
-        "runtime_mesh_create",           "runtime_mesh_update",   "runtime_mesh_destroy",     "runtime_mesh_state",
-        "runtime_texture_create",        "runtime_texture_write", "runtime_texture_destroy",  "runtime_texture_state",
-        "runtime_material_create",       "runtime_material_set",  "runtime_material_destroy", "runtime_material_state",
-        "render3d_instances_set_worlds", "particles_create",      "particles_destroy",        "particles_set_transform",
-        "particles_play",                "particles_stop",        "particles_clear",          "particles_count",
-        "frame_environment_set",         "frame_tone_set",        "frame_exposure",
-    } },
     .{ .step = 7, .entries = &.{
         "physics_create_body",           "physics_destroy_body",        "physics_move_body",         "physics_query_point",
         "physics_query_aabb",            "physics_query_ray",           "physics_body_contacts",     "physics3d_overlap",
@@ -453,7 +518,11 @@ pub fn misfit(comptime row: Row) ?[]const u8 {
     if (row.when == 0 or row.when & ~any != 0) return "the row does not say when it may be called";
     for (params, row.params, 0..) |param, said, i| {
         const P = param.type.?;
-        const pointer: ?std.builtin.Type.Pointer = if (@typeInfo(P) == .pointer) @typeInfo(P).pointer else null;
+        const pointer: ?std.builtin.Type.Pointer = switch (@typeInfo(P)) {
+            .pointer => |to| to,
+            .optional => |o| if (@typeInfo(o.child) == .pointer) @typeInfo(o.child).pointer else null,
+            else => null,
+        };
         switch (said) {
             .self => if (P != c.FoundryMod) return "'self' is not a FoundryMod",
             .widget => {
@@ -475,6 +544,12 @@ pub fn misfit(comptime row: Row) ?[]const u8 {
                 if (!to.is_const) return "items are a pointer the entry writes through";
                 if (unread(to.child, of.rule, false)) |why| return why;
                 if (!followed(row.params[i + 1 ..], .items, .count)) return "no count follows the items";
+            },
+            .flat => {
+                const to = pointer orelse return "numbers are not a pointer";
+                if (!to.is_const) return "numbers are a pointer the entry writes through";
+                if (to.child != anyopaque and numberOf(to.child) == null) return "that does not hold numbers alone";
+                if (!followed(row.params[i + 1 ..], .flat, .count)) return "no count follows the numbers";
             },
             .list => |of| {
                 const to = pointer orelse return "a list is not a pointer";
@@ -532,8 +607,10 @@ fn unread(comptime T: type, comptime rule: Rule, comptime out: bool) ?[]const u8
                 return "a bare u8 or i32 must be called a number, a flag or one of some names",
             .number, .one_of => {},
             .flag => if (T != u8) return "a flag is a FoundryBool",
-            .bits => if (!out) return "bits are only read" else if (int.signedness != .unsigned) return "bits are unsigned",
+            .wide_flag => if (T != u32) return "a wide flag is a u32",
+            .bits => if (int.signedness != .unsigned) return "bits are unsigned",
             .set => return "a set is an array of 64-bit words",
+            .flat, .items => return "one number is not many",
             .maybe => unreachable,
         },
         .float => if (rule != .auto) return "a float needs no rule",
@@ -547,8 +624,20 @@ fn unread(comptime T: type, comptime rule: Rule, comptime out: bool) ?[]const u8
             if (T == c.FoundryMod or T == c.FoundryCursor) return "that handle needs a row kind of its own";
             if (info.fields.len == 1 and std.mem.eql(u8, info.fields[0].name, "bits")) return "calls.zig does not name that handle";
             for (info.fields, 0..) |field, i| {
-                if (isHidden(field.name, i)) continue;
+                if (isHidden(T, field.name, i)) continue;
                 const said = fieldRule(T, field.name);
+                if (said.rule == .flat or said.rule == .items) {
+                    if (out) return "many values behind a pointer are only given";
+                    const to = if (@typeInfo(field.type) == .pointer) @typeInfo(field.type).pointer else return "many values are behind a pointer";
+                    // The translated header has no `const` on a pointer to a constant array.
+                    if (!to.is_const and @typeInfo(to.child) != .array) return "many values are behind a pointer the entry writes through";
+                    const count = if (said.rule == .flat) said.rule.flat else said.rule.items.count;
+                    if (@FieldType(T, count) != u32 and @FieldType(T, count) != u64) return "a count is an unsigned integer";
+                    if (said.rule == .flat) {
+                        if (numberOf(to.child) == null) return T_name(T) ++ "." ++ field.name ++ ": that does not hold numbers alone";
+                    } else if (unread(to.child, .auto, false)) |why| return T_name(T) ++ "." ++ field.name ++ ": " ++ why;
+                    continue;
+                }
                 const array: ?std.builtin.Type.Array = if (@typeInfo(field.type) == .array) @typeInfo(field.type).array else null;
                 if (said.rule == .set) {
                     if (!out) return "a set is only read";
@@ -585,8 +674,32 @@ fn initialOf(comptime T: type) ?*const anyopaque {
     return null;
 }
 
-/// `size` in front, and padding: filled in here, and never seen in Lua.
-fn isHidden(comptime name: []const u8, comptime index: usize) bool {
+/// The number a type is made of and nothing else, or null: `f32`, `[4]f32` and `FoundryVec3` all of
+/// `f32`.
+fn numberOf(comptime T: type) ?type {
+    switch (@typeInfo(T)) {
+        .int, .float => return if (@sizeOf(T) == 1 or @sizeOf(T) == 4) T else null,
+        .array => |array| return numberOf(array.child),
+        .@"struct" => |info| {
+            for (info.fields) |field| if (field.type != info.fields[0].type) return null;
+            return numberOf(info.fields[0].type);
+        },
+        else => return null,
+    }
+}
+
+/// `size` in front, padding, and the count of what a pointer beside it points at: filled in here,
+/// and never seen in Lua.
+fn isHidden(comptime T: type, comptime name: []const u8, comptime index: usize) bool {
+    for (field_rules) |said| {
+        if (said.type != T) continue;
+        const count = switch (said.rule) {
+            .flat => |count| count,
+            .items => |of| of.count,
+            else => continue,
+        };
+        if (std.mem.eql(u8, count, name)) return true;
+    }
     return (index == 0 and std.mem.eql(u8, name, "size")) or std.mem.startsWith(u8, name, "reserved");
 }
 
@@ -645,6 +758,7 @@ fn Layout(comptime row: Row) type {
                         .out => c.SCRIPT_ROLE_OUT,
                         .widget => c.SCRIPT_ROLE_WIDGET,
                         .items => c.SCRIPT_ROLE_ITEMS,
+                        .flat => c.SCRIPT_ROLE_FLAT,
                         .count => c.SCRIPT_ROLE_COUNT,
                         .list => c.SCRIPT_ROLE_LIST,
                         .capacity => c.SCRIPT_ROLE_CAPACITY,
@@ -657,6 +771,7 @@ fn Layout(comptime row: Row) type {
                         .in, .out => |rule| typeOf(Value, rule),
                         .widget, .count, .capacity, .found => typeOf(Value, .auto),
                         .items, .list => |of| typeOf(@typeInfo(Value).pointer.child, of.rule),
+                        .flat => typeOf(numberOf(Pointed(Value)).?, .number),
                     },
                     .offset = offset,
                     .limit = switch (said) {
@@ -666,7 +781,7 @@ fn Layout(comptime row: Row) type {
                         else => 0,
                     },
                     .stride = switch (said) {
-                        .items, .list => @sizeOf(@typeInfo(Value).pointer.child),
+                        .items, .list, .flat => @sizeOf(Pointed(Value)),
                         else => 0,
                     },
                     .walk = switch (said) {
@@ -686,7 +801,7 @@ fn Layout(comptime row: Row) type {
             inline for (@typeInfo(F).@"fn".params, params, row.params, 0..) |param, slot, said, i| {
                 const at: *Held(param.type.?, said) = @ptrCast(@alignCast(storage + slot.offset));
                 args[i] = switch (said) {
-                    .zero, .items, .list => at.*,
+                    .zero, .items, .flat, .list => at.*,
                     else => if (@typeInfo(param.type.?) == .pointer) at else at.*,
                 };
             }
@@ -698,8 +813,17 @@ fn Layout(comptime row: Row) type {
 /// What storage holds for a parameter: the value, or what a pointer points at. An array lies apart,
 /// and its address is held.
 fn Held(comptime P: type, comptime said: Param) type {
-    if (said == .items or said == .list or said == .zero) return P;
+    if (said == .items or said == .flat or said == .list or said == .zero) return P;
     return if (@typeInfo(P) == .pointer) @typeInfo(P).pointer.child else P;
+}
+
+/// What an array holds. `void` is bytes.
+fn Pointed(comptime P: type) type {
+    const T = switch (@typeInfo(P)) {
+        .optional => |o| @typeInfo(o.child).pointer.child,
+        else => @typeInfo(P).pointer.child,
+    };
+    return if (T == anyopaque) u8 else T;
 }
 
 fn typeOf(comptime T: type, comptime rule: Rule) c.ScriptType {
@@ -714,7 +838,7 @@ fn typeOf(comptime T: type, comptime rule: Rule) c.ScriptType {
                     out.kind = c.SCRIPT_KIND_INTEGER;
                     out.what = "an integer";
                 },
-                .flag => {
+                .flag, .wide_flag => {
                     out.kind = c.SCRIPT_KIND_FLAG;
                     out.what = "a boolean";
                 },
@@ -725,9 +849,10 @@ fn typeOf(comptime T: type, comptime rule: Rule) c.ScriptType {
                 },
                 .bits => |names| {
                     out.kind = c.SCRIPT_KIND_NAME_BITS;
+                    out.what = "a table of names, each true";
                     out.names = names;
                 },
-                .set, .maybe => unreachable,
+                .set, .maybe, .flat, .items => unreachable,
             }
         },
         .float => {
@@ -772,7 +897,7 @@ fn structOf(comptime T: type) *const c.ScriptStruct {
         const shown = blk: {
             @setEvalBranchQuota(100_000);
             var count = 0;
-            for (all, 0..) |field, i| count += @intFromBool(!isHidden(field.name, i));
+            for (all, 0..) |field, i| count += @intFromBool(!isHidden(T, field.name, i));
             break :blk count;
         };
         const list = blk: {
@@ -780,7 +905,7 @@ fn structOf(comptime T: type) *const c.ScriptStruct {
             var out: [shown]c.ScriptField = undefined;
             var at = 0;
             for (all, 0..) |field, i| {
-                if (isHidden(field.name, i)) continue;
+                if (isHidden(T, field.name, i)) continue;
                 const said = fieldRule(T, field.name);
                 var described = std.mem.zeroes(c.ScriptField);
                 described.name = field.name;
@@ -789,6 +914,16 @@ fn structOf(comptime T: type) *const c.ScriptStruct {
                     described.type.kind = c.SCRIPT_KIND_NAME_SET;
                     described.type.width = @sizeOf(field.type);
                     described.type.names = said.rule.set;
+                } else if (said.rule == .flat or said.rule == .items) {
+                    const Of = Pointed(field.type);
+                    const count = if (said.rule == .flat) said.rule.flat else said.rule.items.count;
+                    const one = typeOf(if (said.rule == .flat) numberOf(Of).? else Of, if (said.rule == .flat) .number else .auto);
+                    described.type.kind = if (said.rule == .flat) c.SCRIPT_KIND_FLAT else c.SCRIPT_KIND_ITEMS;
+                    described.type.of = &one;
+                    described.type.stride = @sizeOf(Of);
+                    described.type.limit = if (said.rule == .items) said.rule.items.limit else 0;
+                    described.count_offset = @offsetOf(T, count);
+                    described.count_width = @sizeOf(@FieldType(T, count));
                 } else if (@typeInfo(field.type) == .array) {
                     const array = @typeInfo(field.type).array;
                     described.count = array.len;

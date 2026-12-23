@@ -69,13 +69,8 @@ const Fixture = struct {
     }
 };
 
-const Pixels = [models.target_size * models.target_size * 4]u8;
-
-/// The colour at a point of the frame, as r, g, b.
-fn at(f: *Fixture, pixels: *const Pixels, x: usize, y: usize) [3]u8 {
-    const p = pixels[(y * models.target_size + x) * 4 ..][0..3].*;
-    return if (f.stack.device.capabilities().surface_format == .bgra8_unorm_srgb) .{ p[2], p[1], p[0] } else p;
-}
+const Pixels = models.Pixels;
+const shows = models.expectColour;
 
 test "abi_geometry: a C mod's computed mesh draws with its painted texture, within its limit" {
     const f = try Fixture.init(core.tasks.immediate);
@@ -99,9 +94,9 @@ test "abi_geometry: a C mod's computed mesh draws with its painted texture, with
 
     var pixels: Pixels = undefined;
     try t.expectEqual(@as(u32, 1), try f.frame(&pixels));
-    try shows(f, &pixels, 11, 16, .{ 1, 0, 0 });
-    try shows(f, &pixels, 20, 16, .{ 0, 1, 0 });
-    try shows(f, &pixels, 2, 2, .{ 0, 0, 1 });
+    try shows(f.stack, &pixels, 11, 16, .{ 1, 0, 0 });
+    try shows(f.stack, &pixels, 20, 16, .{ 0, 1, 0 });
+    try shows(f.stack, &pixels, 2, 2, .{ 0, 0, 1 });
     const repaint = item.library.symbol(*const fn () callconv(.c) R, "geometry_client_repaint").?;
     {
         const scope = f.host.enterCaller(item.self);
@@ -109,25 +104,10 @@ test "abi_geometry: a C mod's computed mesh draws with its painted texture, with
         try t.expectEqual(R.ok, repaint());
     }
     try t.expectEqual(@as(u32, 1), try f.frame(&pixels));
-    try shows(f, &pixels, 11, 16, .{ 1, 1, 1 });
-    try shows(f, &pixels, 20, 16, .{ 0, 1, 0 });
+    try shows(f.stack, &pixels, 11, 16, .{ 1, 1, 1 });
+    try shows(f.stack, &pixels, 20, 16, .{ 0, 1, 0 });
     f.host.refuseMod(item.self);
     try t.expectEqual(@as(u32, 0), f.geometry.meshes.count() + f.geometry.textures.count() + f.geometry.materials.count());
-}
-
-/// That a point shows `colour`, as the frame's tone map shows it. Nothing on the null device,
-/// which draws no pixels: `zig build abi-v10-test -Drhi=metal` is where this proves anything.
-fn shows(f: *Fixture, pixels: *const Pixels, x: usize, y: usize, colour: [3]f32) !void {
-    if (rhi.backend == .null) return;
-    const got = at(f, pixels, x, y);
-    for (render.lighting.toneMap(colour), got) |linear, byte| {
-        const encoded = if (linear <= 0.0031308) linear * 12.92 else 1.055 * std.math.pow(f32, linear, 1.0 / 2.4) - 0.055;
-        const expected: i32 = @intFromFloat(@round(std.math.clamp(encoded, 0, 1) * 255));
-        if (@abs(@as(i32, byte) - expected) > @as(i32, if (rhi.backend == .vulkan) 3 else 2)) {
-            std.debug.print("({d}, {d}) is {any}, not {any}\n", .{ x, y, got, colour });
-            return error.WrongPixel;
-        }
-    }
 }
 
 const corners = [_]d3.Vec3{ .{ .x = -1, .y = -1, .z = -2 }, .{ .x = 1, .y = -1, .z = -2 }, .{ .x = 1, .y = 1, .z = -2 }, .{ .x = -1, .y = 1, .z = -2 } };
@@ -415,8 +395,8 @@ test "abi_geometry: no answer depends on the pool, and the newest contents arriv
             for (expected.items) |r| try t.expectEqual(R.ok, r);
             try t.expectEqual(@as(u32, 1), try f.frame(&picture));
             // Both writes of a pair arrived, and nothing between them changed.
-            for ([_][2]usize{ .{ 10, 10 }, .{ 22, 22 } }) |p| try shows(f, &picture, p[0], p[1], .{ 1, 1, 1 });
-            try shows(f, &picture, 10, 22, .{ 1, 0, 0 });
+            for ([_][2]usize{ .{ 10, 10 }, .{ 22, 22 } }) |p| try shows(f.stack, &picture, p[0], p[1], .{ 1, 1, 1 });
+            try shows(f.stack, &picture, 10, 22, .{ 1, 0, 0 });
         }
         for ([_]*const fn (*Fixture) anyerror!void{ Step.none, Step.all, Step.one }) |step| {
             var manual: core.tasks.Manual = try .init(t.allocator, 64);
@@ -471,11 +451,11 @@ test "abi_geometry: a mipmapped texture is itself from a distance, before and af
     try t.expectEqual(R.ok, api.render3d_instance_create_mesh(f.b, mesh, &.{.{ .runtime = material }}, 1, &small, &instance));
     var pixels: Pixels = undefined;
     _ = try f.frame(&pixels);
-    try shows(f, &pixels, 16, 16, .{ 1, 0, 0 });
+    try shows(f.stack, &pixels, 16, 16, .{ 1, 0, 0 });
     const green = [_]u8{ 0, 255, 0, 255 } ** 16;
     try t.expectEqual(R.ok, api.runtime_texture_write(texture, 0, 0, 4, 4, &green, green.len));
     _ = try f.frame(&pixels);
-    try shows(f, &pixels, 16, 16, .{ 0, 1, 0 });
+    try shows(f.stack, &pixels, 16, 16, .{ 0, 1, 0 });
 }
 
 test "abi_geometry: state is for the screen, and a waiting instance draws nothing rather than part" {

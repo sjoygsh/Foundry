@@ -198,6 +198,24 @@ pub const Stack = struct {
     }
 };
 
+pub const Pixels = [target_bytes]u8;
+
+/// That a point of a frame shows `colour`, as the frame's tone map shows it. Nothing on the null
+/// device, which draws no pixels: the bar's Metal run is where this proves anything.
+pub fn expectColour(stack: *Stack, pixels: *const Pixels, x: usize, y: usize, colour: [3]f32) !void {
+    if (rhi.backend == .null) return;
+    const p = pixels[(y * target_size + x) * 4 ..][0..3].*;
+    const got: [3]u8 = if (stack.device.capabilities().surface_format == .bgra8_unorm_srgb) .{ p[2], p[1], p[0] } else p;
+    for (render3d.lighting.toneMap(colour), got) |linear, byte| {
+        const encoded = if (linear <= 0.0031308) linear * 12.92 else 1.055 * std.math.pow(f32, linear, 1.0 / 2.4) - 0.055;
+        const expected: i32 = @intFromFloat(@round(std.math.clamp(encoded, 0, 1) * 255));
+        if (@abs(@as(i32, byte) - expected) > @as(i32, if (rhi.backend == .vulkan) 3 else 2)) {
+            std.debug.print("({d}, {d}) is {any}, not {any}\n", .{ x, y, got, colour });
+            return error.WrongPixel;
+        }
+    }
+}
+
 pub fn quadFile(gpa: Allocator) ![]u8 {
     const submeshes = [_]asset.Submesh{.{ .first_index = 0, .index_count = 6 }};
     const streams = [_]asset.MeshStream{

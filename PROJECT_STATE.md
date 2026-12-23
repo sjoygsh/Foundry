@@ -1,7 +1,14 @@
 # Foundry Project State
 
 **Last updated:** 2026-12-24
-**Current handoff: Step 5 of M49, 3D in Lua, is complete ([`lua-3d.md`](docs/design/lua-3d.md), ADR-0110 to ADR-0113, accepted 2026-12-24). The owner asked on 2026-12-24 for Steps 2 to 13 in a row, stopping before Step 14, the PC. Next is Step 6: runtime geometry, materials, particles, the look, the camera and the pointer.** Everything up to tag `m48` is pushed; M49 is not. The PC holds no Foundry checkout, and nothing waits for hardware.
+**Current handoff: Step 6 of M49, 3D in Lua, is complete ([`lua-3d.md`](docs/design/lua-3d.md), ADR-0110 to ADR-0113, accepted 2026-12-24). The owner asked on 2026-12-24 for Steps 2 to 13 in a row, stopping before Step 14, the PC. Next is Step 7: bodies and finding a way.** Everything up to tag `m48` is pushed; M49 is not. The PC holds no Foundry checkout, and nothing waits for hardware.
+
+**M49 Step 6, things to see (2026-12-24):**
+- **A script can make meshes, textures and materials,** run particle emitters, set the sky, the tone and the exposure, and hold the camera and the pointer.
+- **An array is a flat table of numbers or a string of their bytes.** Counts are filled in. A table costs an instruction for each number, a string one for each 64 bytes.
+- **The exit holds:** a mesh and a texture computed in Lua read back the right colours on Metal.
+- **Fourteen guards** were broken. Thirteen are caught, four of them after a sharper test, and one guards against something Lua does not do today.
+- **Bar (Mac):** `zig build test` 3,810/3,820 (10 skips), null 3,792/3,802 (10), and `-Drhi=metal` 3,825/3,846 (21). These also pass: `zig fmt`, all four `check` variants, the four samples' thirty-frame runs, `fdt-check`, and `abi-v10-test` on Metal.
 
 **M49 Step 5, the language (2026-12-24):**
 - **Lua has angles that are the same everywhere:** `math.sin` to `math.acos`, from `core.trig`, pinned by hash. `core.trig` gains `sinCos` in radians and `atan2`.

@@ -31,6 +31,8 @@ typedef enum ScriptTag {
     TAG_LIGHT,
     TAG_RUNTIME_MESH,
     TAG_RUNTIME_MATERIAL,
+    TAG_RUNTIME_TEXTURE,
+    TAG_EMITTER,
 } ScriptTag;
 
 /* What a script makes and the slot must end for it (ADR-0112), by kind. `made.zig` says how each is
@@ -40,6 +42,10 @@ typedef enum ScriptMadeKind {
     SCRIPT_MADE_NOTHING = 0,
     SCRIPT_MADE_INSTANCE,
     SCRIPT_MADE_LIGHT,
+    SCRIPT_MADE_EMITTER,
+    SCRIPT_MADE_MATERIAL,
+    SCRIPT_MADE_TEXTURE,
+    SCRIPT_MADE_MESH,
     /* `bits` is the grant. */
     SCRIPT_MADE_HOLD,
 } ScriptMadeKind;
@@ -49,7 +55,7 @@ typedef enum ScriptKind {
     SCRIPT_KIND_INTEGER = 0,
     /* `width` bytes: 4 or 8. Finite, both ways. */
     SCRIPT_KIND_FLOAT,
-    /* A FoundryBool. */
+    /* A FoundryBool, or a wider integer that is 0 or 1. */
     SCRIPT_KIND_FLAG,
     /* A FoundryStr. */
     SCRIPT_KIND_TEXT,
@@ -61,7 +67,7 @@ typedef enum ScriptKind {
     SCRIPT_KIND_HANDLE,
     /* An integer that is one of `names`. */
     SCRIPT_KIND_NAME,
-    /* An integer whose bits are `names`' values: a table of the names that are set. Out only. */
+    /* An integer whose bits are `names`' values: a table of the names that are set. */
     SCRIPT_KIND_NAME_BITS,
     /* An array of 64-bit words, the same. `width` is the array's size in bytes. Out only. */
     SCRIPT_KIND_NAME_SET,
@@ -72,6 +78,11 @@ typedef enum ScriptKind {
     /* A FoundryMat4: sixteen numbers, or in its place a table with `translation`, `rotation` and
      * `scale`, each its identity when left out. Out as the sixteen. */
     SCRIPT_KIND_MATRIX,
+    /* The address of many numbers, each an `of` and `stride` bytes of them to a value: a flat table
+     * of the numbers, or a string of their bytes, little end first. A field, and in only. */
+    SCRIPT_KIND_FLAT,
+    /* The address of up to `limit` values, each an `of`, given as a table. Likewise. */
+    SCRIPT_KIND_ITEMS,
 } ScriptKind;
 
 typedef struct ScriptName {
@@ -86,7 +97,8 @@ typedef struct ScriptNames {
 
 typedef struct ScriptStruct ScriptStruct;
 
-typedef struct ScriptType {
+typedef struct ScriptType ScriptType;
+struct ScriptType {
     ScriptKind kind;
     uint32_t width;
     uint8_t is_signed;
@@ -101,7 +113,10 @@ typedef struct ScriptType {
     const char *what;
     const ScriptNames *names;
     const ScriptStruct *fields;
-} ScriptType;
+    const ScriptType *of;
+    uint32_t stride;
+    uint32_t limit;
+};
 
 typedef struct ScriptField {
     const char *name;
@@ -112,6 +127,10 @@ typedef struct ScriptField {
     uint32_t stride;
     /* Names the array is indexed by, in place of 1 to `count`. */
     const ScriptNames *keys;
+    /* For FLAT and ITEMS, where the number of values goes and how wide it is. Fields that share one
+     * must have as many as each other. */
+    uint32_t count_offset;
+    uint32_t count_width;
 } ScriptField;
 
 struct ScriptStruct {
@@ -138,7 +157,9 @@ typedef enum ScriptRole {
     SCRIPT_ROLE_WIDGET,
     /* An array the entry reads: a table of up to `limit`. The storage holds its address. */
     SCRIPT_ROLE_ITEMS,
-    /* How many the ITEMS before it have. Two arrays before it must agree. */
+    /* Numbers, as SCRIPT_KIND_FLAT has them. `type` is one of them. */
+    SCRIPT_ROLE_FLAT,
+    /* How many the ITEMS or FLAT before it have. Two arrays before it must agree. */
     SCRIPT_ROLE_COUNT,
     /* An array the entry fills, of at most `limit`, answered as a table. */
     SCRIPT_ROLE_LIST,

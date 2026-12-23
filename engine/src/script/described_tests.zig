@@ -28,6 +28,11 @@ const test_rows = [_]calls.Row{
     .{ .entry = "content_find", .params = &.{ .{ .in = .auto }, .{ .out = .auto } } },
     .{ .entry = "audio_output_count", .when = update, .params = &.{ .self, .{ .out = .auto }, .{ .out = .auto } } },
     .{ .entry = "ui_separator", .params = &.{} },
+    .{ .entry = "runtime_mesh_create", .when = update, .params = &.{ .self, .{ .in = .auto }, .{ .out = .auto } } },
+    .{ .entry = "runtime_texture_create", .when = update, .params = &.{ .self, .{ .in = .auto }, .{ .out = .auto } } },
+    .{ .entry = "runtime_material_create", .when = update, .params = &.{ .self, .{ .in = .auto }, .{ .out = .auto } } },
+    .{ .entry = "runtime_texture_write", .when = update, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .in = .auto }, .{ .in = .auto }, .{ .in = .auto }, .flat, .count } },
+    .{ .entry = "render3d_instances_set_worlds", .when = update, .params = &.{ .self, .{ .items = .{ .limit = 4 } }, .{ .items = .{ .limit = 4 } }, .count } },
     .{ .entry = "host_info", .params = &.{.{ .out = .auto }} },
     .{ .entry = "input_keyboard", .params = &.{.{ .out = .auto }} },
     .{ .entry = "input_gamepad", .params = &.{ .{ .in = .auto }, .{ .out = .auto } } },
@@ -52,6 +57,16 @@ const Fake = struct {
     var transform: c.FoundryTransform = undefined;
     var info_size: u32 = 0;
     var grant: u32 = 0;
+    /// What the last mesh, texture or material held, copied while the call could read it.
+    var numbers: [64]f32 = undefined;
+    var indices: [16]u32 = undefined;
+    var bytes: [64]u8 = undefined;
+    var mesh: c.FoundryRuntimeMeshDesc = undefined;
+    var texture: c.FoundryRuntimeTextureDesc = undefined;
+    var material: c.FoundryRuntimeMaterialDesc = undefined;
+    var submesh: c.FoundrySubmesh = undefined;
+    /// Meshes whose first vertex was not where the test put it.
+    var spoiled: u32 = 0;
 
     fn reset() void {
         v2 = std.mem.zeroes(c.FoundryApi_v2);
@@ -76,6 +91,10 @@ const Fake = struct {
         v10.audio_output_count = &outputs;
         v10.ui_separator = &separator;
         v10.host_info = &hostInfo;
+        v10.runtime_mesh_create = &meshCreate;
+        v10.runtime_texture_create = &textureCreate;
+        v10.runtime_material_create = &materialCreate;
+        v10.runtime_texture_write = &textureWrite;
         v10.input_keyboard = &keyboard;
         v10.input_gamepad = &gamepad;
         v10.mod_hold_acquire = &hold;
@@ -165,6 +184,45 @@ const Fake = struct {
         return answer;
     }
 
+    fn meshCreate(_: c.FoundryMod, desc: [*c]const c.FoundryRuntimeMeshDesc, out: [*c]c.FoundryRuntimeMesh) callconv(.c) c.FoundryResult {
+        made += 1;
+        mesh = desc.*;
+        if (mesh.positions) |from| for (from[0..mesh.vertex_count], 0..) |v, i| {
+            numbers[i * 3 ..][0..3].* = .{ v.x, v.y, v.z };
+        };
+        if (mesh.positions != null and mesh.uvs != null and numbers[1] != 1) spoiled += 1;
+        if (mesh.uvs) |from| for (from[0..mesh.vertex_count], 0..) |uv, i| {
+            numbers[32 + i * 2 ..][0..2].* = uv;
+        };
+        if (mesh.indices) |from| @memcpy(indices[0..@min(mesh.index_count, indices.len)], from[0..@min(mesh.index_count, indices.len)]);
+        if (mesh.submeshes) |from| submesh = from[mesh.submesh_count - 1];
+        out.*.bits = 31;
+        return answer;
+    }
+
+    fn textureCreate(_: c.FoundryMod, desc: [*c]const c.FoundryRuntimeTextureDesc, out: [*c]c.FoundryRuntimeTexture) callconv(.c) c.FoundryResult {
+        made += 1;
+        texture = desc.*;
+        if (texture.pixels) |from| @memcpy(bytes[0..texture.pixel_bytes], from[0..texture.pixel_bytes]);
+        out.*.bits = 32;
+        return answer;
+    }
+
+    fn materialCreate(_: c.FoundryMod, desc: [*c]const c.FoundryRuntimeMaterialDesc, out: [*c]c.FoundryRuntimeMaterial) callconv(.c) c.FoundryResult {
+        made += 1;
+        material = desc.*;
+        out.*.bits = 33;
+        return answer;
+    }
+
+    fn textureWrite(_: c.FoundryRuntimeTexture, x: u32, _: u32, _: u32, height: u32, pixels: ?*const anyopaque, size: u64) callconv(.c) c.FoundryResult {
+        made += 1;
+        indices[0..2].* = .{ x, height };
+        const kept = @min(size, bytes.len);
+        @memcpy(bytes[0..kept], @as([*]const u8, @ptrCast(pixels.?))[0..kept]);
+        return answer;
+    }
+
     fn hostInfo(out: [*c]c.FoundryHostInfo) callconv(.c) c.FoundryResult {
         info_size = out.*.size;
         out.*.application.hash = 77;
@@ -247,6 +305,151 @@ const Bound = struct {
         try testing.expectEqual(before, Fake.made);
     }
 };
+
+test "a mesh's arrays are tables of numbers or strings of their bytes, and their counts are filled in" {
+    var bound: Bound = .{};
+    try bound.init(.{});
+    defer bound.deinit();
+    try bound.ok(
+        \\local mesh = foundry.runtime_mesh_create({ positions = { 0, 1, 2, 3, 4, 5, 6, 7, 8.5 }, uvs = { 0, 1, 0.25, 0.5, 1, 0 },
+        \\    indices = { 0, 1, 2 }, submeshes = { { first_index = 0, index_count = 0 }, { first_index = 1, index_count = 2 } }, flags = { generate_tangents = true } })
+        \\return mesh and 1
+    );
+    try testing.expectEqual(@as(u32, @sizeOf(c.FoundryRuntimeMeshDesc)), Fake.mesh.size);
+    try testing.expectEqual([3]u32{ 3, 3, 2 }, .{ Fake.mesh.vertex_count, Fake.mesh.index_count, Fake.mesh.submesh_count });
+    try testing.expectEqual(@as(u32, c.FOUNDRY_MESH_GENERATE_TANGENTS), Fake.mesh.flags);
+    try testing.expectEqualSlices(f32, &.{ 0, 1, 2, 3, 4, 5, 6, 7, 8.5 }, Fake.numbers[0..9]);
+    try testing.expectEqualSlices(f32, &.{ 0, 1, 0.25, 0.5, 1, 0 }, Fake.numbers[32..38]);
+    try testing.expectEqualSlices(u32, &.{ 0, 1, 2 }, Fake.indices[0..3]);
+    try testing.expectEqual([2]u32{ 1, 2 }, .{ Fake.submesh.first_index, Fake.submesh.index_count });
+    try testing.expect(Fake.mesh.normals == null and Fake.mesh.colors == null and Fake.mesh.tangents == null);
+
+    Fake.numbers = @splat(0);
+    Fake.indices = @splat(0);
+    try bound.ok(
+        \\local nine = string.pack("fffffffff", 0, 1, 2, 3, 4, 5, 6, 7, 8.5)
+        \\foundry.runtime_mesh_create({ positions = nine, indices = string.pack("I4I4I4I4I4I4", 2, 1, 0, 0, 1, 4294967295), flags = { generate_tangents = false } })
+        \\return 1
+    );
+    try testing.expectEqualSlices(f32, &.{ 0, 1, 2, 3, 4, 5, 6, 7, 8.5 }, Fake.numbers[0..9]);
+    try testing.expectEqualSlices(u32, &.{ 2, 1, 0, 0, 1, 4294967295 }, Fake.indices[0..6]);
+    try testing.expectEqual([3]u32{ 3, 6, 0 }, .{ Fake.mesh.vertex_count, Fake.mesh.index_count, Fake.mesh.flags });
+
+    try bound.ok(
+        \\foundry.runtime_texture_create({ width = 1, height = 2, filter = "nearest", mipmaps = true, pixels = "\xff\0\1\2abcd" })
+        \\return 1
+    );
+    try testing.expectEqualStrings("\xff\x00\x01\x02abcd", Fake.bytes[0..Fake.texture.pixel_bytes]);
+    try testing.expectEqual([4]u32{ 1, 2, c.FOUNDRY_FILTER_NEAREST, 1 }, .{ Fake.texture.width, Fake.texture.height, Fake.texture.filter, Fake.texture.mipmaps });
+    try bound.ok("local t = foundry.runtime_texture_create({ width = 1, height = 1, pixels = { 9, 8, 7, 255 } }) foundry.runtime_texture_write(t, 5, 0, 1, 2, 'abcdefgh') return 1");
+    try testing.expectEqualStrings("abcdefgh", Fake.bytes[0..8]);
+    try testing.expectEqual([2]u32{ 5, 2 }, Fake.indices[0..2].*);
+}
+
+test "an array read first is still there when the last has been read" {
+    // Somewhere here is a VM with so little room that the last array is only had by collecting
+    // everything nobody holds.
+    var finished: u32 = 0;
+    for (0..90) |more| {
+        var bound: Bound = .{};
+        bound.init(.{ .heap_limit = (32 + more * 4) * 1024 }) catch continue;
+        defer bound.deinit();
+        Fake.spoiled = 0;
+        if (bound.runtime.run(
+            \\local many = {} for i = 1, 6000 do many[i] = 1 end
+            \\for i = 1, 5 do
+            \\    foundry.runtime_mesh_create({ positions = { 0, 1, 2 }, uvs = { 0, 1 }, indices = many })
+            \\end
+            \\return 1
+        , .update)) |_| {
+            finished += 1;
+        } else |err| try testing.expectEqual(error.MemoryLimit, err);
+        try testing.expectEqual(@as(u32, 0), Fake.spoiled);
+    }
+    // Some had room and some had not, so the ones between were tried.
+    try testing.expect(finished > 10 and finished < 90);
+}
+
+test "a material begins as the header's own does" {
+    var bound: Bound = .{};
+    try bound.init(.{});
+    defer bound.deinit();
+    try bound.ok("return foundry.runtime_material_create({}) and 1");
+    const plain = c.foundry_runtime_material();
+    try testing.expectEqualSlices(u8, std.mem.asBytes(&plain), std.mem.asBytes(&Fake.material));
+    try bound.ok(
+        \\local paint = foundry.runtime_texture_create({ width = 1, height = 1, pixels = "abcd" })
+        \\return foundry.runtime_material_create({ base_color = { 1, 0.5, 0, 1 }, alpha_mode = "blend", flags = { double_sided = true, no_shadow = true },
+        \\    base_color_texture = paint, normal_texture = "demo:textures.bumps" }) and 1
+    );
+    try testing.expectEqual([4]f32{ 1, 0.5, 0, 1 }, Fake.material.base_color);
+    try testing.expectEqual(@as(u32, c.FOUNDRY_ALPHA_BLEND), Fake.material.alpha_mode);
+    try testing.expectEqual(@as(u32, c.FOUNDRY_MATERIAL_DOUBLE_SIDED | c.FOUNDRY_MATERIAL_NO_SHADOW), Fake.material.flags);
+    try testing.expectEqual([2]u64{ 32, 0 }, .{ Fake.material.base_color_texture.runtime.bits, Fake.material.base_color_texture.content.hash });
+    try testing.expectEqual([2]u64{ 0, 77 }, .{ Fake.material.normal_texture.runtime.bits, Fake.material.normal_texture.content.hash });
+}
+
+test "arrays that cannot be right are refused before the call, by the place that is wrong" {
+    var bound: Bound = .{};
+    try bound.init(.{});
+    defer bound.deinit();
+    const P = "positions = { 0, 1, 2, 3, 4, 5, 6, 7, 8 }";
+    const cases = [_][2][]const u8{
+        .{ "{ positions = { 1, 2 } }", "argument 1.positions must have 3 numbers for each value" },
+        .{ "{ positions = 'abcdefghijk' }", "argument 1.positions must have 12 bytes for each value" },
+        .{ "{ positions = 'abcdefghijklmnop' }", "argument 1.positions must have 12 bytes for each value" },
+        .{ "{ positions = {} }", "argument 1.positions is empty" },
+        .{ "{ positions = '' }", "argument 1.positions is empty" },
+        .{ "{ positions = 3 }", "argument 1.positions must be a table of numbers or a string of their bytes" },
+        .{ "{ positions = { 1, 2, 'x' } }", "argument 1.positions[3] must be a number" },
+        .{ "{ positions = { 1, 2, 1 / 0 } }", "argument 1.positions[3] is not finite" },
+        .{ "{ positions = { 1, { 2 }, 3 } }", "argument 1.positions[2] must be a number" },
+        .{ "{ " ++ P ++ ", normals = { 0, 1, 0 } }", "must have as many values as the others" },
+        .{ "{ " ++ P ++ ", uvs = string.pack('ff', 0, 0) }", "argument 1.uvs must have as many values as the others" },
+        .{ "{ indices = { -1 } }", "argument 1.indices[1] is out of range" },
+        .{ "{ indices = { 4294967296 } }", "argument 1.indices[1] is out of range" },
+        .{ "{ indices = { 0.5 } }", "argument 1.indices[1] must be an integer" },
+        .{ "{ indices = 'abc' }", "argument 1.indices must have 4 bytes for each value" },
+        .{ "{ submeshes = {} }", "argument 1.submeshes is empty" },
+        .{ "{ submeshes = { { first_index = 0 } } }", "argument 1.submeshes[1].index_count is missing" },
+        .{ "{ submeshes = { 1 } }", "argument 1.submeshes[1] must be a table" },
+        .{ "{ vertex_count = 3 }", "has no field 'vertex_count'" },
+        .{ "{ flags = { generate_tangent = true } }", "argument 1.flags has a name this call does not know" },
+        .{ "{ flags = { generate_tangents = 1 } }", "argument 1.flags.generate_tangents must be a boolean" },
+        .{ "{ flags = { 'generate_tangents' } }", "argument 1.flags has a name this call does not know" },
+        .{ "{ flags = 1 }", "argument 1.flags must be a table of names, each true" },
+    };
+    inline for (cases) |case| try bound.refused("foundry.runtime_mesh_create(" ++ case[0] ++ ")", .update, .invalid_argument, case[1]);
+    try bound.refused("local s = {} for i = 1, 65 do s[i] = { first_index = 0, index_count = 0 } end foundry.runtime_mesh_create({ submeshes = s })", .update, .invalid_argument, "has more than 64 values");
+    // An argument of its own, as a field is.
+    for ([_][2][]const u8{ .{ "''", "argument 6 is empty" }, .{ "{}", "argument 6 is empty" }, .{ "4", "argument 6 must be a table of numbers or" } }) |case| {
+        var source: [160]u8 = undefined;
+        const text = try std.fmt.bufPrint(&source, "foundry.runtime_texture_write(foundry.runtime_texture_create({{ pixels = 'abcd' }}), 0, 0, 0, 0, {s})", .{case[0]});
+        try testing.expectError(error.RuntimeFailed, bound.runtime.run(text, .update));
+        try testing.expect(std.mem.indexOf(u8, bound.runtime.diagnostic(), case[1]) != null);
+    }
+    try bound.refused("foundry.runtime_texture_create({ pixels = { 256 } })", .update, .invalid_argument, "argument 1.pixels[1] is out of range");
+    try bound.refused("foundry.runtime_texture_create({ mipmaps = 1 })", .update, .invalid_argument, "argument 1.mipmaps must be a boolean");
+    try bound.refused("foundry.runtime_material_create({ base_color_texture = 4 })", .update, .invalid_argument, "argument 1.base_color_texture must be a texture's id or a runtime texture");
+    // Nor is something that is neither.
+    try bound.refused("foundry.runtime_material_create({ base_color_texture = foundry.world_transform_get })", .update, .invalid_argument, "must be a texture's id or a runtime texture");
+}
+
+test "a table of numbers costs an instruction for each, whatever becomes of it" {
+    var bound: Bound = .{};
+    try bound.init(.{});
+    defer bound.deinit();
+    // Thirty of these are more numbers than a tick has instructions, and two are not.
+    const many =
+        \\local t = {} for i = 1, 5000 do t[i] = 0 end
+        \\local texture = foundry.runtime_texture_create({ width = 1, height = 1, pixels = 'abcd' })
+        \\
+    ;
+    try bound.ok(many ++ "for i = 1, 2 do foundry.runtime_texture_write(texture, 0, 0, 0, 0, t) end return 1");
+    try testing.expectError(error.InstructionLimit, bound.runtime.run(many ++ "for i = 1, 30 do foundry.runtime_texture_write(texture, 0, 0, 0, 0, t) end", .update));
+    // As bytes a large mesh costs almost nothing; as a table, a unit for each number.
+    try bound.ok("local many = string.pack('c200000', '') local before = foundry.runtime_texture_write and 1 return #many == 200000 and before");
+}
 
 test "every entry of the table has a row or a reason, in the numbers the design gives" {
     comptime var total: usize = 0;

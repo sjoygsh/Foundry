@@ -13,15 +13,12 @@
 #include <stdio.h>
 #include <string.h>
 
-/* An instruction moves about this many bytes, so that is what they cost. */
-#define BYTES_PER_INSTRUCTION 64u
-
 static int too_much(lua_State *state, const char *message) {
     foundry_script_from_state(state)->failure = SCRIPT_FAILURE_NATIVE_WORK;
     return luaL_error(state, "%s", message);
 }
 
-static void charge(lua_State *state, uint64_t units) {
+void foundry_script_charge_work(lua_State *state, uint64_t units) {
     FoundryScript *script = foundry_script_from_state(state);
     if (units > script->active_instruction_limit ||
         script->instructions > script->active_instruction_limit - units) {
@@ -202,7 +199,7 @@ static const char *format_at(lua_State *state, const char *fn) {
     if (strlen(format) != length) {
         luaL_error(state, "invalid_argument: %s: the format has a zero byte in it", fn);
     }
-    charge(state, 1u + length);
+    foundry_script_charge_work(state, 1u + length);
     return format;
 }
 
@@ -295,7 +292,7 @@ static int string_pack(lua_State *state) {
                     return luaL_error(state, "invalid_argument: %s: argument %d must be a string", fn, taken);
                 }
                 text = lua_tolstring(state, taken, &length);
-                charge(state, length / BYTES_PER_INSTRUCTION);
+                foundry_script_charge_work(state, length / FOUNDRY_SCRIPT_BYTES_PER_INSTRUCTION);
                 if (item.kind == PACK_COUNTED) {
                     if (!fits((lua_Integer)length, item.size, 0)) {
                         return luaL_error(state, "invalid_argument: %s: argument %d is too long for a count of %d byte%s", fn,
@@ -308,7 +305,7 @@ static int string_pack(lua_State *state) {
                 }
                 add(state, &out, text, length);
                 if (item.kind == PACK_FIXED) {
-                    charge(state, (item.size - length) / BYTES_PER_INSTRUCTION);
+                    foundry_script_charge_work(state, (item.size - length) / FOUNDRY_SCRIPT_BYTES_PER_INSTRUCTION);
                     while (length < item.size) {
                         static const uint8_t zeros[64] = {0};
                         size_t some = item.size - length < sizeof(zeros) ? item.size - length : sizeof(zeros);
@@ -418,7 +415,7 @@ static int string_unpack(lua_State *state) {
             case PACK_PADDING:
                 break;
             default:
-                charge(state, size / BYTES_PER_INSTRUCTION);
+                foundry_script_charge_work(state, size / FOUNDRY_SCRIPT_BYTES_PER_INSTRUCTION);
                 lua_pushlstring(state, (const char *)bytes + used, size);
                 break;
         }
@@ -493,7 +490,7 @@ static int table_concat(lua_State *state) {
         if ((lua_Unsigned)last - (lua_Unsigned)first >= FOUNDRY_SCRIPT_MAX_JOINED) {
             return too_much(state, "native_work_limit: table.concat: more than 65,536 values");
         }
-        charge(state, (uint64_t)(last - first) + 1u);
+        foundry_script_charge_work(state, (uint64_t)(last - first) + 1u);
     }
     for (i = first; i <= last; ++i) {
         const char *text;
@@ -525,7 +522,7 @@ static int table_concat(lua_State *state) {
             between_length > FOUNDRY_SCRIPT_MAX_PACKED - held - length) {
             return too_much(state, "native_work_limit: table.concat: the result is longer than 1 MiB");
         }
-        charge(state, (length + between_length) / BYTES_PER_INSTRUCTION);
+        foundry_script_charge_work(state, (length + between_length) / FOUNDRY_SCRIPT_BYTES_PER_INSTRUCTION);
         luaL_addlstring(&out, text, length);
         if (i < last) {
             luaL_addlstring(&out, between, between_length);

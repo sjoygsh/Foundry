@@ -68,6 +68,22 @@ static void write_integer(uint8_t *into, uint64_t value, uint32_t width) {
     }
 }
 
+static uint64_t load_integer(const uint8_t *from, uint32_t width) {
+    if (width == 1u) {
+        return *from;
+    }
+    if (width == 4u) {
+        uint32_t narrow;
+        memcpy(&narrow, from, sizeof(narrow));
+        return narrow;
+    }
+    {
+        uint64_t value;
+        memcpy(&value, from, sizeof(value));
+        return value;
+    }
+}
+
 static void read_integer(lua_State *state, const ScriptCall *call, int index,
                          const ScriptType *type, uint8_t *into, const Path *path) {
     uint64_t value;
@@ -218,6 +234,113 @@ static void read_matrix(lua_State *state, FoundryScript *script, const ScriptCal
     memcpy(into, &matrix, sizeof(matrix));
 }
 
+/* A set of names, each `true`, or `false` for what leaving it out says too. */
+static void read_bits(lua_State *state, const ScriptCall *call, int index, const ScriptType *type,
+                      uint8_t *into, const Path *path) {
+    uint64_t bits = 0;
+    uint32_t i;
+    (void)foundry_script_unwrap(state, index);
+    if (lua_type(state, index) != LUA_TTABLE) {
+        refuse_kind(state, call, path, type->what);
+    }
+    lua_pushnil(state);
+    while (lua_next(state, index) != 0) {
+        const char *name = lua_type(state, -2) == LUA_TSTRING ? lua_tostring(state, -2) : "";
+        Path at = {path, name, 0};
+        for (i = 0; i < type->names->count && strcmp(type->names->items[i].text, name) != 0; ++i) {
+        }
+        if (i == type->names->count) {
+            refuse(state, call, path, "has a name this call does not know");
+        }
+        if (lua_type(state, -1) != LUA_TBOOLEAN) {
+            refuse_kind(state, call, &at, "a boolean");
+        }
+        if (lua_toboolean(state, -1)) {
+            bits |= (uint64_t)1 << type->names->items[i].value;
+        }
+        lua_pop(state, 1);
+    }
+    write_integer(into, bits, type->width);
+}
+
+/* Memory for the call, which lives until it has answered. Each block keeps the one before it, and
+ * the last is in a stack slot of its own, so taking one leaves the stack as it was. */
+static uint8_t *scratch(lua_State *state, FoundryScript *script, uint32_t count, uint32_t stride) {
+    size_t size = (size_t)count * stride;
+    uint8_t *memory;
+    luaL_checkstack(state, 2, "a described call");
+    memory = (uint8_t *)lua_newuserdatauv(state, size == 0 ? 1u : size, 1);
+    memset(memory, 0, size == 0 ? 1u : size);
+    lua_pushvalue(state, script->scratch);
+    (void)lua_setiuservalue(state, -2, 1);
+    lua_replace(state, script->scratch);
+    return memory;
+}
+
+/* Many numbers, `stride` bytes of them to a value. A string's bytes are read where they are, since
+ * the argument that holds it stays until the call returns; every machine Foundry runs on keeps its
+ * numbers little end first, as the string has them. */
+static uint32_t read_flat(lua_State *state, FoundryScript *script, const ScriptCall *call, int index,
+                          const ScriptType *number, uint32_t stride, const uint8_t **out,
+                          const Path *path) {
+    uint32_t each = stride / number->width;
+    char problem[96];
+    size_t given, i;
+    uint8_t *memory;
+    if (lua_type(state, index) == LUA_TSTRING) {
+        const char *bytes = lua_tolstring(state, index, &given);
+        if (given == 0) {
+            refuse(state, call, path, "is empty");
+        }
+        if (given % stride != 0) {
+            (void)snprintf(problem, sizeof(problem), "must have %u bytes for each value",
+                           (unsigned)stride);
+            refuse(state, call, path, problem);
+        }
+        foundry_script_charge_work(state, given / FOUNDRY_SCRIPT_BYTES_PER_INSTRUCTION);
+        *out = (const uint8_t *)bytes;
+        if ((uintptr_t)bytes % number->width != 0) {
+            memory = scratch(state, script, (uint32_t)(given / stride), stride);
+            memcpy(memory, bytes, given);
+            *out = memory;
+        }
+        return (uint32_t)(given / stride);
+    }
+    (void)foundry_script_unwrap(state, index);
+    if (lua_type(state, index) != LUA_TTABLE) {
+        refuse_kind(state, call, path, "a table of numbers or a string of their bytes");
+    }
+    given = (size_t)lua_rawlen(state, index);
+    if (given == 0) {
+        refuse(state, call, path, "is empty");
+    }
+    if (given % each != 0) {
+        (void)snprintf(problem, sizeof(problem), "must have %u numbers for each value", (unsigned)each);
+        refuse(state, call, path, problem);
+    }
+    /* Before the memory, so that a table that claims a great length costs nothing. */
+    foundry_script_charge_work(state, given);
+    memory = scratch(state, script, (uint32_t)given, number->width);
+    for (i = 0; i < given; ++i) {
+        Path item = {path, NULL, (uint32_t)i + 1u};
+        uint8_t *into = memory + i * number->width;
+        lua_rawgeti(state, index, (lua_Integer)i + 1);
+        if (number->kind == SCRIPT_KIND_FLOAT) {
+            read_float(state, call, lua_gettop(state), number, into, &item);
+        } else {
+            read_integer(state, call, lua_gettop(state), number, into, &item);
+        }
+        lua_pop(state, 1);
+    }
+    *out = memory;
+    return (uint32_t)(given / each);
+}
+
+/* Up to `limit` values, each read by `type`. */
+static uint32_t read_many(lua_State *state, FoundryScript *script, const ScriptCall *call, int index,
+                          const ScriptType *type, uint32_t stride, uint32_t limit,
+                          const uint8_t **out, const Path *path);
+
 /* A struct that is one of its fields: the first whose kind this value has. */
 static void read_either(lua_State *state, FoundryScript *script, const ScriptCall *call, int index,
                         const ScriptType *type, uint8_t *into, const Path *path);
@@ -251,7 +374,7 @@ static void read_value(lua_State *state, FoundryScript *script, const ScriptCall
             if (lua_type(state, index) != LUA_TBOOLEAN) {
                 refuse_kind(state, call, path, type->what);
             }
-            *into = lua_toboolean(state, index) ? 1u : 0u;
+            write_integer(into, lua_toboolean(state, index) ? 1u : 0u, type->width);
             break;
         case SCRIPT_KIND_TEXT: {
             FoundryStr text;
@@ -310,8 +433,12 @@ static void read_value(lua_State *state, FoundryScript *script, const ScriptCall
             read_matrix(state, script, call, index, type, into, path);
             break;
         case SCRIPT_KIND_NAME_BITS:
+            read_bits(state, call, index, type, into, path);
+            break;
         case SCRIPT_KIND_NAME_SET:
-            /* `calls.zig` builds no row that reads one. */
+        case SCRIPT_KIND_FLAT:
+        case SCRIPT_KIND_ITEMS:
+            /* `calls.zig` builds no row that reads one: the last two are `read_field`'s. */
             refuse(state, call, path, "cannot be given");
             break;
     }
@@ -348,6 +475,25 @@ static int is_field(const ScriptStruct *type, const char *name, size_t length) {
 static void read_field(lua_State *state, FoundryScript *script, const ScriptCall *call, int index,
                        const ScriptField *field, uint8_t *into, const Path *path) {
     uint32_t i;
+    if (field->type.kind == SCRIPT_KIND_FLAT || field->type.kind == SCRIPT_KIND_ITEMS) {
+        const uint8_t *memory = NULL;
+        uint8_t *counted = into + field->count_offset;
+        uint64_t before = load_integer(counted, field->count_width);
+        uint32_t count = field->type.kind == SCRIPT_KIND_FLAT
+            ? read_flat(state, script, call, index, field->type.of, field->type.stride, &memory, path)
+            : read_many(state, script, call, index, field->type.of, field->type.stride,
+                        field->type.limit, &memory, path);
+        /* None are empty, so a zero is a count not written yet. */
+        if (count == 0) {
+            refuse(state, call, path, "is empty");
+        }
+        if (before != 0 && before != count) {
+            refuse(state, call, path, "must have as many values as the others");
+        }
+        write_integer(counted, count, field->count_width);
+        memcpy(into + field->offset, &memory, sizeof(memory));
+        return;
+    }
     if (field->count == 0) {
         read_value(state, script, call, index, &field->type, into + field->offset, path);
         return;
@@ -418,22 +564,6 @@ static void read_struct(lua_State *state, FoundryScript *script, const ScriptCal
 
 /* -- Out ------------------------------------------------------------------------------- */
 
-static uint64_t load_integer(const uint8_t *from, uint32_t width) {
-    if (width == 1u) {
-        return *from;
-    }
-    if (width == 4u) {
-        uint32_t narrow;
-        memcpy(&narrow, from, sizeof(narrow));
-        return narrow;
-    }
-    {
-        uint64_t value;
-        memcpy(&value, from, sizeof(value));
-        return value;
-    }
-}
-
 static void push_struct(lua_State *state, FoundryScript *script, const ScriptCall *call,
                         const ScriptStruct *type, const uint8_t *from);
 
@@ -468,7 +598,7 @@ static void push_out(lua_State *state, FoundryScript *script, const ScriptCall *
             }
             break;
         case SCRIPT_KIND_FLAG:
-            lua_pushboolean(state, *from != 0);
+            lua_pushboolean(state, load_integer(from, type->width) != 0);
             break;
         case SCRIPT_KIND_TEXT: {
             FoundryStr text;
@@ -535,7 +665,9 @@ static void push_out(lua_State *state, FoundryScript *script, const ScriptCall *
             }
             break;
         case SCRIPT_KIND_WIDGET:
-            /* `calls.zig` builds no row that answers one: a name does not come back from it. */
+        case SCRIPT_KIND_FLAT:
+        case SCRIPT_KIND_ITEMS:
+            /* `calls.zig` builds no row that answers one. */
             lua_pushnil(state);
             break;
     }
@@ -674,43 +806,46 @@ typedef struct Reading {
     uint64_t handle;
 } Reading;
 
-/* Memory for an array, which stays on the stack until the call has answered. */
-static uint8_t *scratch(lua_State *state, uint32_t count, uint32_t stride) {
-    size_t size = (size_t)count * stride;
-    uint8_t *memory = (uint8_t *)lua_newuserdatauv(state, size == 0 ? 1u : size, 0);
-    memset(memory, 0, size == 0 ? 1u : size);
-    return memory;
-}
-
-static void read_items(lua_State *state, FoundryScript *script, const ScriptCall *call,
-                       const ScriptParam *param, uint8_t *into, Reading *reading, const Path *path) {
-    int index = reading->taken;
+static uint32_t read_many(lua_State *state, FoundryScript *script, const ScriptCall *call, int index,
+                          const ScriptType *type, uint32_t stride, uint32_t limit,
+                          const uint8_t **out, const Path *path) {
     uint8_t *memory;
-    size_t count;
-    uint32_t i;
+    size_t count, i;
     (void)foundry_script_unwrap(state, index);
     if (lua_type(state, index) != LUA_TTABLE) {
         refuse_kind(state, call, path, "a table");
     }
-    count = lua_rawlen(state, index);
-    if (count > param->limit) {
+    count = (size_t)lua_rawlen(state, index);
+    if (count > limit) {
         char problem[64];
-        (void)snprintf(problem, sizeof(problem), "has more than %u values", (unsigned)param->limit);
+        (void)snprintf(problem, sizeof(problem), "has more than %u values", (unsigned)limit);
         refuse(state, call, path, problem);
     }
+    foundry_script_charge_work(state, count);
+    memory = scratch(state, script, (uint32_t)count, stride);
+    for (i = 0; i < count; ++i) {
+        Path item = {path, NULL, (uint32_t)i + 1u};
+        lua_rawgeti(state, index, (lua_Integer)i + 1);
+        read_value(state, script, call, lua_gettop(state), type, memory + i * stride, &item);
+        lua_pop(state, 1);
+    }
+    *out = memory;
+    return (uint32_t)count;
+}
+
+/* An argument that is many values. */
+static void read_array(lua_State *state, FoundryScript *script, const ScriptCall *call,
+                       const ScriptParam *param, uint8_t *into, Reading *reading, const Path *path) {
+    const uint8_t *memory = NULL;
+    uint32_t count = param->role == SCRIPT_ROLE_FLAT
+        ? read_flat(state, script, call, reading->taken, &param->type, param->stride, &memory, path)
+        : read_many(state, script, call, reading->taken, &param->type, param->stride, param->limit,
+                    &memory, path);
     if (reading->arrays > 0 && reading->items != count) {
         refuse(state, call, path, "must have as many values as the one before it");
     }
-    memory = scratch(state, (uint32_t)count, param->stride);
-    for (i = 0; i < count; ++i) {
-        Path item = {path, NULL, i + 1u};
-        lua_rawgeti(state, index, (lua_Integer)i + 1);
-        read_value(state, script, call, lua_gettop(state), &param->type, memory + i * param->stride,
-                   &item);
-        lua_pop(state, 1);
-    }
     memcpy(into, &memory, sizeof(memory));
-    reading->items = (uint32_t)count;
+    reading->items = count;
     reading->arrays += 1u;
 }
 
@@ -777,11 +912,12 @@ static void read_arguments(lua_State *state, FoundryScript *script, const Script
                 }
                 break;
             case SCRIPT_ROLE_ITEMS:
+            case SCRIPT_ROLE_FLAT:
                 reading->taken += 1;
                 if (reading->taken > reading->given) {
-                    refuse_kind(state, call, &path, "a table");
+                    refuse_kind(state, call, &path, param->role == SCRIPT_ROLE_FLAT ? "a table of numbers or a string of their bytes" : "a table");
                 }
-                read_items(state, script, call, param, into, reading, &path);
+                read_array(state, script, call, param, into, reading, &path);
                 break;
             case SCRIPT_ROLE_COUNT:
                 write_integer(into, reading->items, param->type.width);
@@ -795,7 +931,7 @@ static void read_arguments(lua_State *state, FoundryScript *script, const Script
                     FOUNDRY_SCRIPT_MAX_MADE - script->made->count < reading->capacity) {
                     reading->capacity = FOUNDRY_SCRIPT_MAX_MADE - script->made->count;
                 }
-                memory = scratch(state, reading->capacity, param->stride);
+                memory = scratch(state, script, reading->capacity, param->stride);
                 if (param->type.kind == SCRIPT_KIND_STRUCT && param->type.fields->sized) {
                     for (item = 0; item < reading->capacity; ++item) {
                         memcpy(memory + item * param->stride, &param->type.fields->size,
@@ -952,6 +1088,8 @@ static int described_call(lua_State *state) {
     memset(&storage, 0, sizeof(storage));
     memset(&reading, 0, sizeof(reading));
     reading.given = lua_gettop(state);
+    lua_pushnil(state);
+    script->scratch = lua_gettop(state);
     read_arguments(state, script, call, &storage, &reading);
 
     if (call->owned != 0) {

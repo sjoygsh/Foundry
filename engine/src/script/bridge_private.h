@@ -107,6 +107,8 @@ struct FoundryScript {
     const ScriptCall *calls;
     uint32_t call_count;
     const FoundryScriptMath *math;
+    /* The stack slot that keeps a described call's memory while it runs. */
+    int scratch;
     uint32_t binding;
     FoundryMod self;
     FoundryScriptLedger *ledger;
@@ -210,6 +212,11 @@ void foundry_script_push_frame_view(lua_State *state);
 void foundry_script_take_messages(lua_State *state, FoundryScript *script);
 /* Adds `send` to the table on top of the stack. */
 void foundry_script_install_send(lua_State *state);
+
+/* Work done in C, in instructions: they are spent, or the invocation ends. */
+void foundry_script_charge_work(lua_State *state, uint64_t units);
+/* An instruction moves about this many bytes, so that is what they cost. */
+#define FOUNDRY_SCRIPT_BYTES_PER_INSTRUCTION 64u
 
 /* -- The language (language.c) ----------------------------------------------------------- */
 

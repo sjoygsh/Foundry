@@ -23,6 +23,10 @@ const Rule = struct {
 const rules = [_]Rule{
     .{ .kind = c.SCRIPT_MADE_INSTANCE, .where = .either, .end = handle("render3d_instance_destroy") },
     .{ .kind = c.SCRIPT_MADE_LIGHT, .where = .either, .end = handle("render3d_light_destroy") },
+    .{ .kind = c.SCRIPT_MADE_EMITTER, .where = .tick, .end = handle("particles_destroy") },
+    .{ .kind = c.SCRIPT_MADE_MATERIAL, .where = .either, .end = handle("runtime_material_destroy") },
+    .{ .kind = c.SCRIPT_MADE_TEXTURE, .where = .either, .end = handle("runtime_texture_destroy") },
+    .{ .kind = c.SCRIPT_MADE_MESH, .where = .either, .end = handle("runtime_mesh_destroy") },
     .{ .kind = c.SCRIPT_MADE_HOLD, .where = .either, .end = &releaseHold },
 };
 

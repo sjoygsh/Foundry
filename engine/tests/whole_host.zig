@@ -135,6 +135,8 @@ pub const Whole = struct {
     drawn_2d: usize = 0,
     ui_commands: usize = 0,
     stats: render.Stats = undefined,
+    /// Where the next frame is read back to, if anywhere.
+    pixels: ?*models.Pixels = null,
 
     pub fn init(policy: ?abi.PolicySource) !*Whole {
         const stack = try models.Stack.init(1);
@@ -308,7 +310,7 @@ pub const Whole = struct {
         try w.stack.renderer.begin(view);
         try w.set.submit(&w.stack.content, &w.stack.renderer);
         try w.particles.draw();
-        try w.stack.finish(null);
+        try w.stack.finish(w.pixels);
         try std.testing.expectEqual(@as(usize, 0), w.stack.violations());
         w.stats = w.stack.renderer.frameStats();
 
