@@ -457,7 +457,7 @@ test "a v3 theme sets the transitions, the tooltip and two colours, and an older
 const grid_line = "font { texture t:textures.font  cell_w 8  cell_h 8  columns 16  count 95 }";
 
 /// The base theme in version 2's shape: a face where the grid was.
-fn faceTheme(gpa: Allocator, id: []const u8, face: []const u8) ![]u8 {
+pub fn faceTheme(gpa: Allocator, id: []const u8, face: []const u8) ![]u8 {
     const renamed = try std.fmt.allocPrint(gpa, "{s} {{", .{id});
     defer gpa.free(renamed);
     const first = try std.mem.replaceOwned(u8, gpa, base_theme, "t:ui.theme {", renamed);

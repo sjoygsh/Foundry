@@ -12,6 +12,7 @@ const app = @import("app");
 const asset = @import("asset");
 const core = @import("core");
 const data = @import("data");
+const locale = @import("locale");
 const mod = @import("mod");
 const platform = @import("platform");
 const render2d = @import("render2d");
@@ -578,6 +579,15 @@ pub const Themes = struct {
     host: Host = .{},
 
     pub fn init() !*Themes {
+        return initWith(theirThemes);
+    }
+
+    fn theirThemes(self: *Themes) anyerror!void {
+        return self.writeContent(20);
+    }
+
+    /// `write` puts the package and its files in `dir` before the engine loads them.
+    pub fn initWith(write: *const fn (*Themes) anyerror!void) !*Themes {
         const self = try gpa.create(Themes);
         errdefer gpa.destroy(self);
         self.tmp = testing.tmpDir(.{});
@@ -597,7 +607,7 @@ pub const Themes = struct {
             try self.os.createDirPath(std.fs.path.dirname(path).?);
             try self.os.writeFile(path, png);
         }
-        try self.writeContent(20);
+        try write(self);
 
         self.engine = try Engine.init(gpa, .{
             .headless = true,
@@ -645,13 +655,20 @@ pub const Themes = struct {
             try source.print(gpa, theme_template, .{ try std.fmt.bufPrint(&name, "t:ui.extra{d}", .{i}), "1", line_height });
         }
 
+        try self.writePackage(source.items);
+    }
+
+    pub fn writePackage(self: *Themes, source: []const u8) !void {
         var registry: data.Registry = .init(gpa, .default);
         defer registry.deinit(gpa);
         try asset.schemas.registerAll(gpa, &registry);
         try asset.ui_theme.registerAll(gpa, &registry);
+        try asset.ui_layout.registerAll(gpa, &registry);
+        try locale.schemas.registerAll(gpa, &registry);
         var diags: data.Diagnostics = .init(gpa, .default);
         defer diags.deinit(gpa);
-        var doc = try data.parser.parse(gpa, "t.fdt", source.items, .{ .namespace = "t" }, &diags);
+        errdefer for (diags.items.items) |d| std.debug.print("{s}\n", .{d.message});
+        var doc = try data.parser.parse(gpa, "t.fdt", source, .{ .namespace = "t" }, &diags);
         defer doc.deinit(gpa);
         var package = try data.check.Package.init(gpa, "t:content", 1, .default);
         defer package.deinit(gpa);

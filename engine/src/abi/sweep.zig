@@ -270,7 +270,7 @@ test "no call of any version works inside a job, on a pool thread or on this one
         var status: work_types.JobStatus = .{};
         try testing.expectEqual(Result.ok, table_v10.job_poll(job, &status));
         try testing.expectEqual(work_types.succeeded, status.state);
-        try testing.expectEqual(@as(u32, 397), Trespass.made);
+        try testing.expectEqual(@as(u32, 437), Trespass.made);
         try testing.expectEqual(@as(u32, 0), Trespass.answered);
         // And this thread has its table back.
         try testing.expectEqual(Result.ok, table_v10.job_release(job));
@@ -446,12 +446,12 @@ test "get_api hands out v1 to v10 side by side and refuses unknown versions" {
             try testing.expectEqual(@offsetOf(Api_v9, field.name), @offsetOf(Api_v10, field.name));
         }
     }
-    // 398 entries so far (`public-api-v10.md` §12): v9's 293, and Steps 1 to 9's 105.
+    // 438 entries so far (`public-api-v10.md` §12): v9's 293, and Steps 1 to 10's 145.
     var calls_v10: usize = 0;
     inline for (@typeInfo(Api_v10).@"struct".fields) |field| {
         if (comptime isCall(field.type)) calls_v10 += 1;
     }
-    try testing.expectEqual(@as(usize, 398), calls_v10);
+    try testing.expectEqual(@as(usize, 438), calls_v10);
 
     // Refused legibly rather than by crashing, which is the whole reason the entry point
     // takes a query function instead of the table.

@@ -1,6 +1,6 @@
 # Design: M48 — Public API v10: what M27–M47 built, by grant and within limits
 
-**Status:** Accepted 2026-12-22 as written (§17). Steps 1 to 9 are done; Step 10 is next.
+**Status:** Accepted 2026-12-22 as written (§17). Steps 1 to 10 are done; Step 11 is next.
 **Date:** 2026-12-22
 **Baseline:** `d8a6078`, tag `m47` (not pushed). M0–M47 are complete.
 **Decisions:**
@@ -1014,5 +1014,54 @@ M31's pinned mixes are what they were.
 
 **Guards:** seventy-eight were broken, and all are caught, five of them only after a test was added or made
 stricter. One was a condition that could not matter, and is gone.
+
+**Bar:** in `PROJECT_STATE.md`.
+
+## Resolution — Step 10: text, strings and UI (2026-12-23)
+
+**Forty calls,** 438 in all. `abi/calls_words.zig` has scalable text (two), and strings and languages (four).
+`abi/calls_panels.zig` has layouts (`ui_screen_*`, eighteen) and the kernel's later parts (sixteen). What they keep
+between calls is `abi/words.zig`.
+
+**What §10 did not list, and why:**
+- **`ui_screen_field_text`** reads a field's words, which do not fit in `ui_screen_changed`'s answer.
+- **`ui_screen_focus`** puts the focus on a node by name: `ui_focus_set` takes an id, and a layout's nodes have none a mod
+  can know.
+- **`ui_screen_report`** says what the layout lacked and what it had too little room for, as `ui.Screen` tells a game.
+- **`ui_stepper` and `ui_icon_button`** are M44's other two widgets.
+- **`ui_popup_end` ends a popup or a modal,** and there is no `ui_modal_end`.
+
+**What the design had not settled:**
+- **What a mod gives a screen is copied, and nothing of the mod's is written.** `ui_screen_changed` answers the new value,
+  and the mod keeps it or not. `ui.Screen` binds pointers, which a mod's could not safely be.
+- **A name the layout lacks is `OK`,** and counted. The layout is content another mod may replace, and a panel must not
+  fail for that.
+- **A screen is begun once a frame.** Its answers last until the next frame. One begun and not run is left open, as a
+  panel is: `ui_end` refuses, and a frame callback's count goes up.
+- **Each screen has a seed of its own,** so two on one layout, or a mod's and the game's, are different widgets.
+- **Text, strings, languages and layouts are refused in a system.** Two players of one game read different languages, so
+  nothing that depends on one may reach a simulation.
+- **`locale_choose` takes a language the content has,** or none. The engine also accepts one it lacks, for a preference
+  whose mod is switched off; a mod gets `NOT_FOUND`.
+- **A font is named and never held by the mod.** The host holds the sixteen used last, and none past a content reload.
+- **A popup's id leaves out the region,** unlike a widget's: it is opened by a button in one panel and described from
+  another. Pushed ids still count.
+- **A mod's tooltip is never the game's widget's.** A frame callback starts with no widget before it.
+- **Limits:** eight screens a mod, 1,024 items a repeat, 4,096 values a screen in a frame, sixteen arguments a message.
+
+**In `ui`:** `Screen.valueFor` and `Screen.focus`.
+
+**A gap in M46, closed here:** a theme resolved through the table never had the language's fallback fonts, so a letter its
+face lacks was a box. It has them now, and follows a change of language.
+
+**The host's side:** nothing new to lend. `Host.ui_context` and `Host.renderer` do it.
+
+**Tests:** `abi/words_tests.zig` has the rules. `engine/tests/abi_words.zig` has the exit, on a real engine, renderer and
+fonts: `fixtures/words_client.c`'s panel is drawn between two buttons of a game that has no code for it, and the focus
+goes from the first through the mod's three stops to the last. The player then changes language, and the mod's message,
+its plural, its layout and its font all follow, with its values kept.
+
+**Guards:** seventy-eight were broken, and all are caught, three of them only after a test was made stricter: which font is
+let go, a theme resolved after the language was chosen, and an item's own words in a repeat.
 
 **Bar:** in `PROJECT_STATE.md`.

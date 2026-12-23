@@ -31,6 +31,7 @@ const body_types = @import("body_types.zig");
 const nav_types = @import("nav_types.zig");
 const animation_types = @import("animation_types.zig");
 const audio_types = @import("audio_types.zig");
+const words_types = @import("words_types.zig");
 const mod = @import("mod");
 const platform = @import("platform");
 const input = @import("input");
@@ -1340,4 +1341,41 @@ test "the v5 networking values are the shapes and numbers the header states" {
     try testing.expectEqual(@as(i32, 5), net_types.peerState(.active));
     try testing.expectEqual(@as(i32, 11), net_types.failure(.certificate_expired));
     try testing.expectEqual(@as(i32, 23), net_types.failure(.internal));
+}
+
+test "the v10 text and panel values are the shapes the header states" {
+    try testing.expectEqual(@as(usize, 8), @sizeOf(words_types.Screen));
+    try testing.expectEqual(@as(usize, 32), @sizeOf(words_types.TextStyle));
+    try testing.expectEqual(@as(usize, 4), @offsetOf(words_types.TextStyle, "pixel_size"));
+    try testing.expectEqual(@as(usize, 8), @offsetOf(words_types.TextStyle, "font"));
+    try testing.expectEqual(@as(usize, 16), @offsetOf(words_types.TextStyle, "wrap_width"));
+    try testing.expectEqual(@as(usize, 20), @offsetOf(words_types.TextStyle, "alignment"));
+    try testing.expectEqual(@as(usize, 24), @offsetOf(words_types.TextStyle, "distance"));
+    try testing.expectEqual(@as(usize, 56), @sizeOf(words_types.StringArg));
+    try testing.expectEqual(@as(usize, 16), @offsetOf(words_types.StringArg, "kind"));
+    try testing.expectEqual(@as(usize, 24), @offsetOf(words_types.StringArg, "integer"));
+    try testing.expectEqual(@as(usize, 32), @offsetOf(words_types.StringArg, "number"));
+    try testing.expectEqual(@as(usize, 40), @offsetOf(words_types.StringArg, "text"));
+    try testing.expectEqual(@as(usize, 40), @sizeOf(words_types.Locale));
+    try testing.expectEqual(@as(usize, 4), @offsetOf(words_types.Locale, "chosen"));
+    try testing.expectEqual(@as(usize, 8), @offsetOf(words_types.Locale, "tag"));
+    try testing.expectEqual(@as(usize, 24), @offsetOf(words_types.Locale, "name"));
+    try testing.expectEqual(@as(usize, 16), @sizeOf(words_types.Change));
+    try testing.expectEqual(@as(usize, 4), @offsetOf(words_types.Change, "changed"));
+    try testing.expectEqual(@as(usize, 5), @offsetOf(words_types.Change, "checked"));
+    try testing.expectEqual(@as(usize, 8), @offsetOf(words_types.Change, "value"));
+    try testing.expectEqual(@as(usize, 12), @offsetOf(words_types.Change, "choice"));
+    try testing.expectEqual(@as(usize, 40), @sizeOf(words_types.ScreenReport));
+    try testing.expectEqual(@as(usize, 4), @offsetOf(words_types.ScreenReport, "missing"));
+    try testing.expectEqual(@as(usize, 8), @offsetOf(words_types.ScreenReport, "unused"));
+    try testing.expectEqual(@as(usize, 12), @offsetOf(words_types.ScreenReport, "overflowing"));
+    try testing.expectEqual(@as(usize, 16), @offsetOf(words_types.ScreenReport, "widest"));
+    try testing.expectEqual(@as(usize, 32), @offsetOf(words_types.ScreenReport, "widest_by"));
+    try testing.expectEqual(@as(usize, 36), @sizeOf(words_types.UiText));
+    try testing.expectEqual(@as(usize, 4), @offsetOf(words_types.UiText, "alignment"));
+    try testing.expectEqual(@as(usize, 8), @offsetOf(words_types.UiText, "width"));
+    try testing.expectEqual(@as(usize, 12), @offsetOf(words_types.UiText, "scale"));
+    try testing.expectEqual(@as(usize, 16), @offsetOf(words_types.UiText, "color"));
+    try testing.expectEqual(@as(usize, 32), @offsetOf(words_types.UiText, "has_color"));
+    try testing.expectEqual(@as(usize, 33), @offsetOf(words_types.UiText, "distance"));
 }

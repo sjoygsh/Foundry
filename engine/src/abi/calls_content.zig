@@ -696,7 +696,7 @@ pub fn Of(comptime H: type) type {
 /// has for one. That detects a reload and a container that grew or shrank, which is every
 /// mutation a walk can actually survive into. Two changes that cancel exactly are not
 /// distinguishable in thirty-two bits, and saying so is better than implying otherwise.
-fn walkGeneration(content_generation: u64, count: u32) u32 {
+pub fn walkGeneration(content_generation: u64, count: u32) u32 {
     const folded = @as(u32, @truncate(content_generation)) ^ (count *% 0x9e37_79b9);
     // Zero is `begin`, so it is the one value a live walk may not have.
     return if (folded == 0) std.math.maxInt(u32) else folded;

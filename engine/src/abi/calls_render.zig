@@ -459,7 +459,7 @@ fn fontValue(value: Font, texture: render2d.TextureHandle) !render2d.BitmapFont 
     };
 }
 
-fn textOptionsValue(value: TextOptions) !render2d.TextOptions {
+pub fn textOptionsValue(value: TextOptions) !render2d.TextOptions {
     const blend = blendValue(value.blend) orelse return error.InvalidArgument;
     if (!validVec2(value.position) or !finite(value.scale) or !validColor(value.tint) or
         !finite(value.letter_spacing) or !finite(value.line_spacing))
@@ -515,7 +515,7 @@ fn assetAcquireFailure(err: asset.AcquireError) Result {
     };
 }
 
-fn renderFailure(err: anyerror) Result {
+pub fn renderFailure(err: anyerror) Result {
     return switch (err) {
         error.InvalidTexture => .invalid_handle,
         error.InvalidAtlas => .invalid_handle,

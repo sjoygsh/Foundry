@@ -1,7 +1,17 @@
 # Foundry Project State
 
 **Last updated:** 2026-12-23
-**Current handoff: M48 Step 9 of 15 is complete ([`public-api-v10.md`](docs/design/public-api-v10.md), accepted 2026-12-22 with ADR-0105 to ADR-0109). Stop before Step 10**, which is text, strings and UI: scalable text, messages in the player's language, and a mod's own layouts; none of it is published yet. M47 is complete (tag `m47`). M46 and everything before it are pushed; M47's nine commits, its tag, M48's design, its first nine steps and one fix to M33 are not. The PC holds no Foundry checkout. The owner dropped M45's headphone unplug check on 2026-12-22, so nothing waits for hardware.
+**Current handoff: M48 Step 10 of 15 is complete ([`public-api-v10.md`](docs/design/public-api-v10.md), accepted 2026-12-22 with ADR-0105 to ADR-0109). Stop before Step 11**, which is input's writes, rumble and outputs: a mod's own contexts and bindings, a pad's rumble and the choice of audio output; none of it is published yet. M47 is complete (tag `m47`). M46 and everything before it are pushed; M47's nine commits, its tag, M48's design, its first ten steps and one fix to M33 are not. The PC holds no Foundry checkout. The owner dropped M45's headphone unplug check on 2026-12-22, so nothing waits for hardware.
+
+**M48 Step 10, text, strings and UI (2026-12-23):**
+- **Forty calls,** 438 in all: a mod draws scalable text, says messages in the player's language, runs `foundry:ui_layout`s of its own, and has M44's widgets, popups, focus and motion for a panel built in code.
+- **What a mod gives a screen is copied,** and it asks for what changed. A name the layout lacks is counted, never an error, because another mod may replace the layout.
+- **A mod's widgets join the game's focus order,** and each screen's are its own, on one layout or two.
+- **Text, strings, languages and layouts are refused in a system,** since two players of one game read different languages.
+- **A gap in M46 is closed:** a theme resolved through the table never had the language's fallback fonts.
+- **A host lends nothing new.**
+- **Seventy-eight guards** were broken and all are caught, three only after a test was made stricter.
+- **Bar (Mac):** `zig build test` 3,702/3,712 (ten skips), null 3,684/3,694, and `-Drhi=metal` 3,717/3,738 (21 skips). These also pass: `zig fmt`, all four `check` variants (Metal included), the four samples' thirty-frame runs, `fdt-check`, `zig build`, and the ten v10 fixtures as C99 and C++17 on three targets.
 
 **M48 Step 9, sound (2026-12-23):**
 - **Sixteen calls,** 398 in all: a mod starts a sound on an exact frame of the sample clock, places and fades it, and learns when it began and ended. While it holds the mix or the music it changes the listener, buses and effects, or plays its own playlists.

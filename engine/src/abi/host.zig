@@ -48,6 +48,7 @@ const nav_mod = @import("navigation.zig");
 const animation_mod = @import("animation.zig");
 const frame_mod = @import("frame.zig");
 const look_mod = @import("look.zig");
+const words_mod = @import("words.zig");
 const body_calls = @import("calls_bodies.zig");
 const frame_types = @import("frame_types.zig");
 const render_calls = @import("calls_render.zig");
@@ -260,6 +261,11 @@ pub fn HostWithMixer(comptime E: type, comptime M: type) type {
         ui_theme_base_skin: ?ui.Skin = null,
         ui_frame_theme: types.Theme = .none,
         ui_completed_theme: types.Theme = .none,
+        /// The string generation the themes' fallback fonts are for.
+        ui_theme_strings: u64 = 0,
+        /// The fonts mods draw text in, and the layouts they run (`public-api-v10.md` §10).
+        fonts: words_mod.Fonts = .{},
+        screens: words_mod.Screens = .{},
         /// The engine's input, as the v8 calls publish it (`input.md` §10, ADR-0090): the frame
         /// and tick views, the map and the enabled contexts, borrowed. Absent, every input call
         /// answers `unavailable`. `Engine.inputSources` fills one; the host keeps it where this
@@ -774,7 +780,7 @@ pub fn HostWithMixer(comptime E: type, comptime M: type) type {
                 },
                 .animated_instances => if (self.render3d_instances) |set| self.animation.used(set, who) else 0,
                 .voices => if (self.mixer) |mixer| mixer.countOwned(who.bits) else 0,
-                .screens => 0,
+                .screens => self.screens.used(who),
                 .jobs => self.work.used(who).count,
                 .job_bytes => self.work.used(who).bytes,
             };
@@ -913,6 +919,7 @@ pub fn HostWithMixer(comptime E: type, comptime M: type) type {
             self.work.releaseOwner(self, handle);
             self.navigation.releaseOwner(self, handle);
             self.animation.releaseOwner(self, handle);
+            self.screens.releaseOwner(handle);
             if (self.render3d_instances) |instances| {
                 instances.releaseOwner(self.render3d_content, handle.bits);
                 if (instances.geometry) |set| set.releaseOwner(handle.bits);
@@ -975,6 +982,8 @@ pub fn HostWithMixer(comptime E: type, comptime M: type) type {
             self.work.releaseOwner(self, null);
             self.navigation.releaseOwner(self, null);
             self.animation.releaseOwner(self, null);
+            self.screens.releaseOwner(null);
+            if (self.engine) |engine| self.fonts.release(&engine.assets);
             self.releaseUiThemes();
             self.releaseRenderTextures();
             self.releaseAuthoring();
@@ -1326,6 +1335,17 @@ pub fn HostWithMixer(comptime E: type, comptime M: type) type {
             if (self.ui_context) |ctx| if (ctx.in_frame) return error.Refused;
             self.releaseUiThemes();
             self.ui_theme_content_generation = generation;
+        }
+
+        /// Gives each theme's face the chosen language's fonts to fall back on (ADR-0100), when
+        /// the language has moved since. Between frames, as `syncUiThemes` is.
+        pub fn syncThemeFonts(self: *Self) void {
+            const engine = self.engine orelse return;
+            if (self.ui_theme_strings == engine.stringGeneration()) return;
+            self.ui_theme_strings = engine.stringGeneration();
+            for (&self.ui_themes) |*slot| {
+                if (slot.theme) |*theme| theme.useFallbacks(engine.gpa, &engine.assets, engine.localeFonts());
+            }
         }
 
         pub fn findUiTheme(self: *Self, id: core.ContentId) ?types.Theme {

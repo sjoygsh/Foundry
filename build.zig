@@ -1868,7 +1868,9 @@ pub fn build(b: *std.Build) void {
     const animator_client = testNativeLibrary(b, target, optimize, "animator_client", "engine/tests/fixtures/animator_client.c", c_mod_flags);
     // v10's sound, mix and music, from C (`public-api-v10.md` §9).
     const sound_client = testNativeLibrary(b, target, optimize, "sound_client", "engine/tests/fixtures/sound_client.c", c_mod_flags);
-    for ([_]*std.Build.Step.Compile{ pipeline_mod, shutdown_mod, no_init_mod, refused_mod, unknown_mod, no_shutdown_mod, callback_refused_mod, author_mod, author_job_mod, hostile3d_mod, render3d_client, input_client, saves_client, policy_client, job_client, frame_client, geometry_client, effects_client, bodies_client, nav_client, animator_client, sound_client }) |library| {
+    // v10's text, strings and panels, from C (`public-api-v10.md` §10).
+    const words_client = testNativeLibrary(b, target, optimize, "words_client", "engine/tests/fixtures/words_client.c", c_mod_flags);
+    for ([_]*std.Build.Step.Compile{ pipeline_mod, shutdown_mod, no_init_mod, refused_mod, unknown_mod, no_shutdown_mod, callback_refused_mod, author_mod, author_job_mod, hostile3d_mod, render3d_client, input_client, saves_client, policy_client, job_client, frame_client, geometry_client, effects_client, bodies_client, nav_client, animator_client, sound_client, words_client }) |library| {
         check_step.dependOn(&library.step);
     }
 
@@ -1895,6 +1897,7 @@ pub fn build(b: *std.Build) void {
     pipeline_options.addOptionPath("nav_client_path", nav_client.getEmittedBin());
     pipeline_options.addOptionPath("animator_client_path", animator_client.getEmittedBin());
     pipeline_options.addOptionPath("sound_client_path", sound_client.getEmittedBin());
+    pipeline_options.addOptionPath("words_client_path", words_client.getEmittedBin());
     // M30 Step 5 measures a stream's margin against the gallery's decodes (`music.md` §6.2).
     pipeline_options.addOptionPath("gallery_dir", b.path("samples/sandbox3d/content/models"));
     // M41 Step 4 pins the bytes the shipped environments prefilter to (`environment.md` §7.2).
@@ -1929,9 +1932,9 @@ pub fn build(b: *std.Build) void {
     b.step("abi-public3d-proof", "Run M25 native conformance, hostile init and three 10,000-call sweeps").dependOn(&b.addRunArtifact(public3d_proof).step);
     // v10's behaviour tests on their own (also in `zig build test`), for M48's steps.
     const abi_v10_mod = b.createModule(.{ .root_source_file = b.path("engine/tests/abi_v10.zig"), .target = target, .optimize = optimize });
-    for ([_][]const u8{ "core", "data", "platform", "rhi", "asset", "author", "render3d", "render2d", "ui", "app", "abi", "scene", "physics3d", "nav", "anim", "audio", "mod" }) |name| abi_v10_mod.addImport(name, modules.get(name).?);
+    for ([_][]const u8{ "core", "data", "platform", "rhi", "asset", "author", "render3d", "render2d", "ui", "app", "abi", "scene", "physics3d", "nav", "anim", "audio", "mod", "locale" }) |name| abi_v10_mod.addImport(name, modules.get(name).?);
     abi_v10_mod.addImport("mod_pipeline_options", pipeline_options.createModule());
-    const abi_v10_tests = b.addTest(.{ .root_module = abi_v10_mod, .filters = &.{ "abi_policy", "abi_frame", "abi_geometry", "abi_effects", "abi_bodies", "abi_nav", "abi_animation", "abi_sound", "M48 a posed" } });
+    const abi_v10_tests = b.addTest(.{ .root_module = abi_v10_mod, .filters = &.{ "abi_policy", "abi_frame", "abi_geometry", "abi_effects", "abi_bodies", "abi_nav", "abi_animation", "abi_sound", "abi_words", "M48 a posed" } });
     b.step("abi-v10-test", "Run FoundryApi_v10's behaviour tests").dependOn(&b.addRunArtifact(abi_v10_tests).step);
 
     // Real native windows on this machine's own window system (`vulkan.md` §4, M13 Step 2).

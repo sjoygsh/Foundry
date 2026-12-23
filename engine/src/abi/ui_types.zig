@@ -36,7 +36,7 @@ pub const State = struct {
     pub const max_id_depth: u32 = 32;
     pub const max_container_depth: u32 = 32;
 
-    pub const ContainerKind = enum { panel, row, scroll };
+    pub const ContainerKind = enum { panel, row, scroll, popup };
 
     /// The boundary's shadow of one open kernel container. The depths are captured after
     /// the begin operation, so a close can prove that no other caller (or an earlier

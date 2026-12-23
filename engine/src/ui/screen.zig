@@ -240,6 +240,21 @@ pub const Screen = struct {
         return if (self.results[at].item) |i| i else null;
     }
 
+    /// The value `node` was given, for item `i` of its repeat when it is in one: after `run`,
+    /// where a change was written. For a caller that keeps no pointers of its own, as a mod's.
+    pub fn valueFor(self: *Screen, node: []const u8, i: ?usize) ?Value {
+        const at = self.layout.find(node) orelse return null;
+        return self.valueOf(at, if (i) |n| std.math.cast(u32, n) else null, false);
+    }
+
+    /// Puts the focus on `node`, in the first item of any repeat it is in. False when the layout
+    /// lacks it.
+    pub fn focus(self: *const Screen, node: []const u8) bool {
+        const at = self.layout.find(node) orelse return false;
+        self.ctx.setFocus(self.firstId(at));
+        return true;
+    }
+
     pub fn report(self: *const Screen) Report {
         return .{ .missing = self.missing +| self.layout.unresolved, .unused = self.unused, .overflowing = self.overflowing, .widest = self.widest, .widest_by = self.widest_by };
     }

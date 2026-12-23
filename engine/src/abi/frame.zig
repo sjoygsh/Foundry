@@ -10,6 +10,7 @@
 const std = @import("std");
 const core = @import("core");
 
+const calls_panels = @import("calls_panels.zig");
 const calls_ui = @import("calls_ui.zig");
 const frame_types = @import("frame_types.zig");
 const types = @import("types.zig");
@@ -39,6 +40,7 @@ pub const Callback = struct {
 
 pub fn Of(comptime H: type) type {
     return struct {
+        const Panels = calls_panels.Of(H);
         const Ui = calls_ui.Of(H);
 
         pub fn run(h: *H, frame: frame_types.Frame) void {
@@ -73,6 +75,8 @@ pub fn Of(comptime H: type) type {
             h.ui_state.depth = 1;
             h.ui_state.id_floor = 1;
             h.scope_depth = 0;
+            // A tooltip is the widget's before it, and there is none of this mod's yet.
+            if (h.ui_context) |ctx| ctx.last_widget = .none;
 
             const given = frame;
             {
@@ -83,7 +87,7 @@ pub fn Of(comptime H: type) type {
                 slot.frame.run.?(slot.frame.ctx, &given);
             }
 
-            const left_open = unwind(h);
+            const left_open = unwind(h, h.modHandle(slot));
             h.ui_state = outer_ui;
             h.scope_depth = outer_depth;
             // A view a mod selected is not the next one's. Selecting is not leaving open: there
@@ -103,9 +107,11 @@ pub fn Of(comptime H: type) type {
         }
 
         /// Closes what the callback left open, innermost first. Whether there was anything.
-        fn unwind(h: *H) bool {
+        fn unwind(h: *H, who: types.Mod) bool {
             const state = &h.ui_state;
-            const open = state.container_depth != 0 or state.depth != state.id_floor or
+            // A screen begun and never run described nothing, so there is nothing to close.
+            const unrun = if (h.ui_context) |ctx| h.screens.abandon(who, ctx) else false;
+            const open = unrun or state.container_depth != 0 or state.depth != state.id_floor or
                 state.disabled_depth != 0 or h.scope_depth != 0;
             while (h.scope_depth != 0) : (h.scope_depth -= 1) h.engine.?.endScope();
             if (h.ui_context) |ctx| {
@@ -115,6 +121,7 @@ pub fn Of(comptime H: type) type {
                         .panel => Ui.uiEndPanel(),
                         .row => Ui.uiEndRow(),
                         .scroll => Ui.uiEndScroll(),
+                        .popup => Panels.uiPopupEnd(),
                     };
                     if (closed == .ok) continue;
                     // Only out of memory, and then the host's frame has already lost commands.

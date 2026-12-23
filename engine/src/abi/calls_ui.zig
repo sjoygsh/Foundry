@@ -42,7 +42,9 @@ pub fn Of(comptime H: type) type {
             return h.ui_context;
         }
 
-        fn frame() ?struct { host: *H, context: *ui.Context } {
+        pub const Frame = struct { host: *H, context: *ui.Context };
+
+        pub fn frame() ?Frame {
             const h = H.current() orelse return null;
             const ctx = h.ui_context orelse return null;
             if (!ctx.in_frame) return null;
@@ -52,39 +54,39 @@ pub fn Of(comptime H: type) type {
         /// An optional frame cannot distinguish an absent UI context from a call made
         /// outside a frame. Keep those refusal codes distinct: an empty host is
         /// `unavailable`, while a supplied context that is not open is `refused`.
-        fn frameFailure() Result {
+        pub fn frameFailure() Result {
             const h = H.current() orelse return .unavailable;
             const ctx = h.ui_context orelse return .unavailable;
             return if (ctx.in_frame) .ok else .refused;
         }
 
-        fn resultOf(err: Allocator.Error) Result {
+        pub fn resultOf(err: Allocator.Error) Result {
             return switch (err) {
                 error.OutOfMemory => .out_of_memory,
             };
         }
 
-        fn finite(value: f32) bool {
+        pub fn finite(value: f32) bool {
             return std.math.isFinite(value);
         }
 
-        fn validRect(value: Rect) bool {
+        pub fn validRect(value: Rect) bool {
             return finite(value.x) and finite(value.y) and finite(value.w) and finite(value.h);
         }
 
-        fn toRect(value: Rect) core.math.Rect {
+        pub fn toRect(value: Rect) core.math.Rect {
             return .init(value.x, value.y, value.w, value.h);
         }
 
-        fn toVec(value: ui_types.Vec2) core.math.Vec2 {
+        pub fn toVec(value: ui_types.Vec2) core.math.Vec2 {
             return .init(value.x, value.y);
         }
 
-        fn validId(value: Id) bool {
+        pub fn validId(value: Id) bool {
             return !value.isNone();
         }
 
-        fn text(value: Str) ?[]const u8 {
+        pub fn text(value: Str) ?[]const u8 {
             if (value.len > max_text_bytes) return null;
             return value.utf8();
         }
@@ -102,12 +104,12 @@ pub fn Of(comptime H: type) type {
             return seed.childIndex(@intCast(value.bits));
         }
 
-        fn resultId(ctx: *ui.Context, h: *const H, value: Id) ?ui.Id {
+        pub fn resultId(ctx: *ui.Context, h: *const H, value: Id) ?ui.Id {
             if (!validId(value)) return null;
             return internalId(ctx, h, value);
         }
 
-        fn validColor(value: ui_types.Color) bool {
+        pub fn validColor(value: ui_types.Color) bool {
             return finite(value.r) and finite(value.g) and finite(value.b) and finite(value.a);
         }
 
@@ -141,7 +143,7 @@ pub fn Of(comptime H: type) type {
                 value.scrollbar >= 0;
         }
 
-        fn toColor(value: ui_types.Color) ui.Color {
+        pub fn toColor(value: ui_types.Color) ui.Color {
             return .{ .r = value.r, .g = value.g, .b = value.b, .a = value.a };
         }
 
@@ -230,8 +232,9 @@ pub fn Of(comptime H: type) type {
             ) catch return .out_of_memory;
             for (diags.items.items) |diagnostic| log.warn("{s}", .{diagnostic.message});
             const theme = resolved orelse return .refused;
-            const handle = h.putUiTheme(id, theme) catch {
-                var owned = theme;
+            var owned = theme;
+            owned.useFallbacks(engine.gpa, &engine.assets, engine.localeFonts());
+            const handle = h.putUiTheme(id, owned) catch {
                 owned.deinit(&engine.assets);
                 return .limit;
             };
@@ -297,6 +300,7 @@ pub fn Of(comptime H: type) type {
             if (ctx.in_frame or h.ui_state.depth != 0 or h.ui_state.container_depth != 0 or
                 h.ui_state.disabled_depth != 0) return .refused;
             h.syncUiThemes() catch return .refused;
+            h.syncThemeFonts();
             const input = h.ui_input orelse return .unavailable;
             if (!validRect(view.*)) return .invalid_argument;
 
@@ -314,7 +318,8 @@ pub fn Of(comptime H: type) type {
             const ctx = h.ui_context orelse return .unavailable;
             if (!ctx.in_frame) return .refused;
 
-            const balanced = h.ui_state.depth == 0 and
+            const balanced = !h.screens.abandon(null, ctx) and
+                h.ui_state.depth == 0 and
                 h.ui_state.container_depth == 0 and
                 h.ui_state.disabled_depth == 0 and
                 ctx.regions.depth() == 0 and
@@ -522,6 +527,11 @@ pub fn Of(comptime H: type) type {
         }
 
         pub fn uiTextField(id: Id, buffer: ?[*]u8, capacity: u64, length: ?*u64, changed: ?*Bool) callconv(.c) Result {
+            return edit(id, buffer, capacity, length, changed, null);
+        }
+
+        /// A field of one line, or an area `rows` lines tall.
+        pub fn edit(id: Id, buffer: ?[*]u8, capacity: u64, length: ?*u64, changed: ?*Bool, rows: ?u32) Result {
             const length_out = length orelse return .invalid_argument;
             const changed_out = changed orelse return .invalid_argument;
             const active = frame() orelse return frameFailure();
@@ -542,7 +552,10 @@ pub fn Of(comptime H: type) type {
             defer if (cap != 0) active.context.gpa.free(scratch);
             if (used != 0) @memcpy(scratch[0..used], source[0..used]);
             var scratch_len = used;
-            const did_change = ui.textField(active.context, effective, scratch, &scratch_len) catch |err| return resultOf(err);
+            const did_change = (if (rows) |n|
+                ui.textArea(active.context, effective, scratch, &scratch_len, n)
+            else
+                ui.textField(active.context, effective, scratch, &scratch_len)) catch |err| return resultOf(err);
             if (scratch_len > cap) return .internal;
             if (scratch_len != 0) @memcpy(buffer.?[0..scratch_len], scratch[0..scratch_len]);
             length_out.* = scratch_len;

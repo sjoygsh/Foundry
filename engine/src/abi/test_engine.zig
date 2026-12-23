@@ -14,6 +14,7 @@ const std = @import("std");
 const asset = @import("asset");
 const core = @import("core");
 const data = @import("data");
+const locale = @import("locale");
 const platform = @import("platform");
 
 const Allocator = std.mem.Allocator;
@@ -59,6 +60,10 @@ pub const TestEngine = struct {
     /// Names in the order they were opened, so a test can see what the profiler was told.
     scope_names: std.ArrayList([]const u8) = .empty,
 
+    /// What `loadStrings` built, and the language chosen from it.
+    string_set: locale.Strings = .empty,
+    string_generation: u64 = 0,
+
     has_pointer: bool = true,
     pointer_captured: bool = false,
 
@@ -99,6 +104,7 @@ pub const TestEngine = struct {
 
     pub fn deinit(self: *Self) void {
         self.scope_names.deinit(self.gpa);
+        self.string_set.deinit(self.gpa);
         self.counters.deinit(self.gpa);
         self.arena.deinit();
         self.assets.deinit(self.gpa);
@@ -139,6 +145,37 @@ pub const TestEngine = struct {
         try self.blobs.append(self.gpa, owned);
 
         return self.store.add(self.gpa, name, owned, &self.schemas, &self.diags);
+    }
+
+    /// Builds the strings from the packages loaded so far, with no language chosen, as a load does.
+    pub fn loadStrings(self: *Self) !void {
+        const built = try locale.Strings.build(self.gpa, &self.store);
+        self.string_set.deinit(self.gpa);
+        self.string_set = built;
+        try self.setLocale("");
+    }
+
+    pub fn strings(self: *Self) *locale.Strings {
+        return &self.string_set;
+    }
+
+    pub fn stringGeneration(self: *const Self) u64 {
+        return self.string_generation;
+    }
+
+    pub fn chosenLocale(self: *const Self) ?*const locale.Locale {
+        return self.string_set.chosen();
+    }
+
+    pub fn localeFonts(self: *const Self) []const core.ContentId {
+        return (self.string_set.chosen() orelse return &.{}).fonts();
+    }
+
+    /// As `app.Engine`'s, with no operating system's list behind it.
+    pub fn setLocale(self: *Self, tag: []const u8) error{InvalidLocale}!void {
+        if (tag.len > 0 and !locale.tag.valid(tag)) return error.InvalidLocale;
+        self.string_set.choose(if (tag.len == 0) .{} else .negotiate(&self.string_set, &.{tag}));
+        self.string_generation +%= 1;
     }
 
     /// A directory of this engine's own, made on first use.

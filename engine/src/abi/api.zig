@@ -40,6 +40,9 @@ const animation_calls = @import("calls_animation.zig");
 const animation_types = @import("animation_types.zig");
 const sound_calls = @import("calls_sound.zig");
 const audio_types = @import("audio_types.zig");
+const words_calls = @import("calls_words.zig");
+const panel_calls = @import("calls_panels.zig");
+const words_types = @import("words_types.zig");
 const mod_calls = @import("calls_mods.zig");
 const net_calls = @import("calls_net.zig");
 const net_types = @import("net_types.zig");
@@ -857,6 +860,46 @@ const Api_v10_tail = extern struct {
     music_stinger: *const fn (Mod, ContentId) callconv(.c) Result,
     music_set_gain: *const fn (Mod, f32, f32) callconv(.c) Result,
     music_current: *const fn (Mod, ?*ContentId) callconv(.c) Result,
+    render_draw_face_text: *const fn (?*const words_types.TextStyle, Str, ?*const render_types.TextOptions) callconv(.c) Result,
+    render_measure_face_text: *const fn (?*const words_types.TextStyle, Str, ?*const render_types.TextOptions, ?*render_types.Vec2) callconv(.c) Result,
+    string_format: *const fn (ContentId, Str, ?[*]const words_types.StringArg, u32, ?[*]u8, u64, ?*u64) callconv(.c) Result,
+    locale_current: *const fn (?*Str) callconv(.c) Result,
+    locale_next: *const fn (?*Cursor, ?*words_types.Locale) callconv(.c) Result,
+    locale_choose: *const fn (Mod, Str) callconv(.c) Result,
+    ui_screen_open: *const fn (Mod, ContentId, ?*words_types.Screen) callconv(.c) Result,
+    ui_screen_close: *const fn (words_types.Screen) callconv(.c) Result,
+    ui_screen_begin: *const fn (words_types.Screen) callconv(.c) Result,
+    ui_screen_text: *const fn (words_types.Screen, Str, u32, Str) callconv(.c) Result,
+    ui_screen_value: *const fn (words_types.Screen, Str, u32, f32) callconv(.c) Result,
+    ui_screen_checked: *const fn (words_types.Screen, Str, u32, Bool) callconv(.c) Result,
+    ui_screen_choice: *const fn (words_types.Screen, Str, u32, ?[*]const Str, u32, u32) callconv(.c) Result,
+    ui_screen_field: *const fn (words_types.Screen, Str, u32, Str, u32) callconv(.c) Result,
+    ui_screen_visible: *const fn (words_types.Screen, Str, Bool) callconv(.c) Result,
+    ui_screen_enabled: *const fn (words_types.Screen, Str, Bool) callconv(.c) Result,
+    ui_screen_count: *const fn (words_types.Screen, Str, u32) callconv(.c) Result,
+    ui_screen_focus: *const fn (words_types.Screen, Str) callconv(.c) Result,
+    ui_screen_run: *const fn (words_types.Screen) callconv(.c) Result,
+    ui_screen_clicked: *const fn (words_types.Screen, Str, ?*Bool) callconv(.c) Result,
+    ui_screen_changed: *const fn (words_types.Screen, Str, ?*words_types.Change) callconv(.c) Result,
+    ui_screen_item: *const fn (words_types.Screen, Str, ?*u32) callconv(.c) Result,
+    ui_screen_field_text: *const fn (words_types.Screen, Str, u32, ?[*]u8, u64, ?*u64) callconv(.c) Result,
+    ui_screen_report: *const fn (words_types.Screen, ?*words_types.ScreenReport) callconv(.c) Result,
+    ui_text_ex: *const fn (Str, ?*const words_types.UiText) callconv(.c) Result,
+    ui_text_area: *const fn (ui_types.Id, ?[*]u8, u64, ?*u64, u32, ?*Bool) callconv(.c) Result,
+    ui_dropdown: *const fn (ui_types.Id, ?[*]const Str, u32, ?*u32, ?*Bool) callconv(.c) Result,
+    ui_radio_group: *const fn (ui_types.Id, ?[*]const Str, u32, i32, ?*u32, ?*Bool) callconv(.c) Result,
+    ui_stepper: *const fn (ui_types.Id, ?[*]const Str, u32, ?*u32, ?*Bool) callconv(.c) Result,
+    ui_progress: *const fn (f32) callconv(.c) Result,
+    ui_icon_button: *const fn (ui_types.Id, Str, Str, ?*Bool) callconv(.c) Result,
+    ui_popup_open: *const fn (ui_types.Id) callconv(.c) Result,
+    ui_popup_close: *const fn (ui_types.Id) callconv(.c) Result,
+    ui_popup_begin: *const fn (ui_types.Id, ?*const ui_types.Rect, ui_types.Vec2, i32, ?*Bool) callconv(.c) Result,
+    ui_modal_begin: *const fn (ui_types.Id, ui_types.Vec2, ?*Bool) callconv(.c) Result,
+    ui_popup_end: *const fn () callconv(.c) Result,
+    ui_tooltip: *const fn (Str) callconv(.c) Result,
+    ui_focus_set: *const fn (ui_types.Id) callconv(.c) Result,
+    ui_focus_get: *const fn (ui_types.Id, ?*Bool) callconv(.c) Result,
+    ui_animate: *const fn (ui_types.Id, f32, f32, f32, i32, ?*f32) callconv(.c) Result,
 };
 const api_v9_fields = @typeInfo(Api_v9).@"struct".fields;
 const api_v10_tail_fields = @typeInfo(Api_v10_tail).@"struct".fields;
@@ -907,6 +950,8 @@ pub fn TableOf(comptime H: type) type {
     const navs = nav_calls.Of(H);
     const figures = animation_calls.Of(H);
     const sounds = sound_calls.Of(H);
+    const texts = words_calls.Of(H);
+    const panels = panel_calls.Of(H);
 
     return struct {
         pub const v1: Api_v1 = .{
@@ -1366,6 +1411,46 @@ pub fn TableOf(comptime H: type) type {
             .music_stinger = sounds.musicStinger,
             .music_set_gain = sounds.musicSetGain,
             .music_current = sounds.musicCurrent,
+            .render_draw_face_text = texts.renderDrawFaceText,
+            .render_measure_face_text = texts.renderMeasureFaceText,
+            .string_format = texts.stringFormat,
+            .locale_current = texts.localeCurrent,
+            .locale_next = texts.localeNext,
+            .locale_choose = texts.localeChoose,
+            .ui_screen_open = panels.uiScreenOpen,
+            .ui_screen_close = panels.uiScreenClose,
+            .ui_screen_begin = panels.uiScreenBegin,
+            .ui_screen_text = panels.uiScreenText,
+            .ui_screen_value = panels.uiScreenValue,
+            .ui_screen_checked = panels.uiScreenChecked,
+            .ui_screen_choice = panels.uiScreenChoice,
+            .ui_screen_field = panels.uiScreenField,
+            .ui_screen_visible = panels.uiScreenVisible,
+            .ui_screen_enabled = panels.uiScreenEnabled,
+            .ui_screen_count = panels.uiScreenCount,
+            .ui_screen_focus = panels.uiScreenFocus,
+            .ui_screen_run = panels.uiScreenRun,
+            .ui_screen_clicked = panels.uiScreenClicked,
+            .ui_screen_changed = panels.uiScreenChanged,
+            .ui_screen_item = panels.uiScreenItem,
+            .ui_screen_field_text = panels.uiScreenFieldText,
+            .ui_screen_report = panels.uiScreenReport,
+            .ui_text_ex = panels.uiTextEx,
+            .ui_text_area = panels.uiTextArea,
+            .ui_dropdown = panels.uiDropdown,
+            .ui_radio_group = panels.uiRadioGroup,
+            .ui_stepper = panels.uiStepper,
+            .ui_progress = panels.uiProgress,
+            .ui_icon_button = panels.uiIconButton,
+            .ui_popup_open = panels.uiPopupOpen,
+            .ui_popup_close = panels.uiPopupClose,
+            .ui_popup_begin = panels.uiPopupBegin,
+            .ui_modal_begin = panels.uiModalBegin,
+            .ui_popup_end = panels.uiPopupEnd,
+            .ui_tooltip = panels.uiTooltip,
+            .ui_focus_set = panels.uiFocusSet,
+            .ui_focus_get = panels.uiFocusGet,
+            .ui_animate = panels.uiAnimate,
         });
 
         pub fn getApi(version: u32) callconv(.c) ?*const anyopaque {

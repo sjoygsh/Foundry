@@ -9236,7 +9236,195 @@ typedef struct FoundryListener {
     FoundryVec3 up;
 } FoundryListener;
 
-/* v9 unchanged followed by 105 calls; version=10, size=sizeof(FoundryApi_v10). */
+/* == Words and panels (v10) =========================================================== */
+
+/*
+ * Scalable text, the player's language, and layouts of your own (public-api-v10.md §10).
+ *
+ * **Which language is chosen is the player's affair and no system's.** Two players of one game read
+ * different words, and measure them differently. So text, strings, languages and layouts are all
+ * FOUNDRY_ERR_REFUSED in a system.
+ */
+
+#define FOUNDRY_ALIGN_LEFT 0
+#define FOUNDRY_ALIGN_CENTER 1
+#define FOUNDRY_ALIGN_RIGHT 2
+
+/* 32 bytes. Start from foundry_text(). */
+typedef struct FoundryTextStyle {
+    uint32_t size;
+    /* 4 to 256. */
+    uint32_t pixel_size;
+    /* A foundry:font. What it has no glyph for is drawn from the chosen language's fonts. */
+    FoundryContentId font;
+    /* Breaks lines at this width, in the units it is drawn in. Zero does not break them. */
+    float wrap_width;
+    /* FOUNDRY_ALIGN_*, within the wrap width, or within the widest line when there is none. */
+    int32_t alignment;
+    /* For text whose scale changes from frame to frame: it stays sharp. */
+    FoundryBool distance;
+    uint8_t reserved[7];
+} FoundryTextStyle;
+
+static inline FoundryTextStyle foundry_text(FoundryContentId font, uint32_t pixel_size)
+{
+    FoundryTextStyle s;
+    uint32_t i;
+    s.size = (uint32_t)sizeof s;
+    s.pixel_size = pixel_size;
+    s.font = font;
+    s.wrap_width = 0.0f;
+    s.alignment = FOUNDRY_ALIGN_LEFT;
+    s.distance = 0;
+    for (i = 0; i < 7u; i++) s.reserved[i] = 0;
+    return s;
+}
+
+#define FOUNDRY_ARG_INT 0u
+#define FOUNDRY_ARG_FLOAT 1u
+#define FOUNDRY_ARG_STRING 2u
+
+/* 56 bytes. What a message names in braces. Start from one of the three below. */
+typedef struct FoundryStringArg {
+    /* At most 32 bytes. */
+    FoundryStr name;
+    /* FOUNDRY_ARG_*: which of the three that follow is read. */
+    uint32_t kind;
+    uint32_t reserved;
+    int64_t integer;
+    double number;
+    FoundryStr text;
+} FoundryStringArg;
+
+static inline FoundryStringArg foundry_arg_int(FoundryStr name, int64_t value)
+{
+    FoundryStringArg a;
+    a.name = name;
+    a.kind = FOUNDRY_ARG_INT;
+    a.reserved = 0u;
+    a.integer = value;
+    a.number = 0.0;
+    a.text.ptr = 0;
+    a.text.len = 0u;
+    return a;
+}
+
+static inline FoundryStringArg foundry_arg_float(FoundryStr name, double value)
+{
+    FoundryStringArg a = foundry_arg_int(name, 0);
+    a.kind = FOUNDRY_ARG_FLOAT;
+    a.number = value;
+    return a;
+}
+
+static inline FoundryStringArg foundry_arg_string(FoundryStr name, FoundryStr value)
+{
+    FoundryStringArg a = foundry_arg_int(name, 0);
+    a.kind = FOUNDRY_ARG_STRING;
+    a.text = value;
+    return a;
+}
+
+/* 40 bytes. Set `size` before the call. */
+typedef struct FoundryLocale {
+    uint32_t size;
+    FoundryBool chosen;
+    uint8_t reserved[3];
+    /* "pl", and what its speakers call it. Borrowed. */
+    FoundryStr tag;
+    FoundryStr name;
+} FoundryLocale;
+
+/*
+ * A foundry:ui_layout, run by you each frame. Begin it, give its nodes what they show, run it, and
+ * ask what the player did:
+ *
+ *     api->ui_screen_begin(screen);
+ *     api->ui_screen_value(screen, volume, FOUNDRY_UI_EVERY_ITEM, settings.volume);
+ *     api->ui_screen_run(screen);
+ *     api->ui_screen_changed(screen, volume, &change);
+ *     if (change.changed) settings.volume = change.value;
+ *
+ * **Nodes go by name,** since a layout is content that another mod may replace. A name it lacks is
+ * FOUNDRY_OK and does nothing: ui_screen_report counts those.
+ *
+ * **What you give is copied.** Nothing of yours is written, and a change is yours to keep: give the
+ * old value again next frame and the widget goes back to it.
+ */
+typedef struct FoundryUiScreen { uint64_t bits; } FoundryUiScreen;
+
+/* For `item`, when the node is in no repeat, or for all the repeat's items that are given none of
+ * their own. */
+#define FOUNDRY_UI_EVERY_ITEM 0xFFFFFFFFu
+
+/* 16 bytes. Set `size` before the call. */
+typedef struct FoundryUiChange {
+    uint32_t size;
+    FoundryBool changed;
+    /* To what, by the node's kind: a checkbox, a slider, or one of several. */
+    FoundryBool checked;
+    uint8_t reserved[2];
+    float value;
+    uint32_t choice;
+} FoundryUiChange;
+
+/* 40 bytes. Set `size` before the call. */
+typedef struct FoundryUiScreenReport {
+    uint32_t size;
+    /* What the layout's nodes needed and were not given, and what you gave that no node uses. */
+    uint32_t missing;
+    uint32_t unused;
+    /* Nodes too narrow for their words, which a longer language shows first; the worst of them,
+     * borrowed, and by how much. */
+    uint32_t overflowing;
+    FoundryStr widest;
+    float widest_by;
+    uint32_t reserved;
+} FoundryUiScreenReport;
+
+/* 36 bytes. Start from foundry_ui_text(). */
+typedef struct FoundryUiTextOptions {
+    uint32_t size;
+    /* FOUNDRY_ALIGN_*. */
+    int32_t alignment;
+    /* Breaks lines at this width. Zero is the region's own. */
+    float width;
+    /* Above 0, times the style's. */
+    float scale;
+    /* In place of the style's, when `has_color`. */
+    FoundryUiColor color;
+    FoundryBool has_color;
+    /* As FoundryTextStyle's. */
+    FoundryBool distance;
+    uint8_t reserved[2];
+} FoundryUiTextOptions;
+
+static inline FoundryUiTextOptions foundry_ui_text(void)
+{
+    FoundryUiTextOptions o;
+    o.size = (uint32_t)sizeof o;
+    o.alignment = FOUNDRY_ALIGN_LEFT;
+    o.width = 0.0f;
+    o.scale = 1.0f;
+    o.color.r = o.color.g = o.color.b = o.color.a = 1.0f;
+    o.has_color = 0;
+    o.distance = 0;
+    o.reserved[0] = o.reserved[1] = 0;
+    return o;
+}
+
+#define FOUNDRY_UI_AXIS_VERTICAL 0
+#define FOUNDRY_UI_AXIS_HORIZONTAL 1
+
+/* Under its anchor, or to the right of it: on the other side when there is no room. */
+#define FOUNDRY_UI_POPUP_BELOW 0
+#define FOUNDRY_UI_POPUP_RIGHT 1
+
+#define FOUNDRY_UI_EASE_LINEAR 0
+#define FOUNDRY_UI_EASE_OUT_CUBIC 1
+#define FOUNDRY_UI_EASE_IN_OUT_CUBIC 2
+
+/* v9 unchanged followed by 145 calls; version=10, size=sizeof(FoundryApi_v10). */
 typedef struct FoundryApi_v10 {
     /* Always 10, and `sizeof(FoundryApi_v10)` as the host built it. Both are redundant with
      * `get_api`, and both are here for the case the query cannot reach: a crash dump on a
@@ -10520,6 +10708,107 @@ typedef struct FoundryApi_v10 {
     FoundryResult (*music_set_gain)(FoundryMod self, float gain, float fade);
     /* The playlist heard now, or zero. FOUNDRY_ERR_REFUSED in a system. */
     FoundryResult (*music_current)(FoundryMod self, FoundryContentId *out);
+
+    /* -- words (v10) -- */
+
+    /* render_draw_text in a scalable font. FOUNDRY_ERR_NOT_FOUND for a font that is not one. */
+    FoundryResult (*render_draw_face_text)(const FoundryTextStyle *style, FoundryStr text, const FoundryRenderTextOptions *options);
+    /* The box it would be drawn in, given the same. */
+    FoundryResult (*render_measure_face_text)(const FoundryTextStyle *style, FoundryStr text, const FoundryRenderTextOptions *options, FoundryRenderVec2 *out);
+    /* A message of a foundry:string_table's domain, in the player's language or the nearest that has
+     * it, with at most 16 arguments. Your own tables are content and need no call to register.
+     * `length` is written when it does not fit as well, which is FOUNDRY_ERR_LIMIT, and `buffer` may
+     * be NULL when `capacity` is 0. An argument it wants and was not given shows as its name in white
+     * brackets. FOUNDRY_ERR_NOT_FOUND for a message no table has. */
+    FoundryResult (*string_format)(FoundryContentId domain, FoundryStr key, const FoundryStringArg *args, uint32_t count, uint8_t *buffer, uint64_t capacity, uint64_t *length);
+    /* The chosen language's tag, borrowed. Empty when none is, and each domain is then in its own
+     * base language. */
+    FoundryResult (*locale_current)(FoundryStr *out);
+    /* Walks the languages there are, by tag. */
+    FoundryResult (*locale_next)(FoundryCursor *cursor, FoundryLocale *out);
+    /* Needs FOUNDRY_GRANT_LANGUAGE. One of those tags, or empty for the system's own choice. Every word
+     * changes at once, the game's too. FOUNDRY_ERR_NOT_FOUND for a language that is not there. */
+    FoundryResult (*locale_choose)(FoundryMod self, FoundryStr tag);
+
+    /* -- layouts (v10) -- */
+
+    /* Keep it for as long as you show it; FOUNDRY_ERR_LIMIT past your screens. Each is a set of widgets
+     * of its own, on one layout or on two. FOUNDRY_ERR_NOT_FOUND for what is not a foundry:ui_layout. */
+    FoundryResult (*ui_screen_open)(FoundryMod self, FoundryContentId layout, FoundryUiScreen *out);
+    FoundryResult (*ui_screen_close)(FoundryUiScreen screen);
+    /* Once a frame, while the UI is open. It is laid out over the whole of it, in the player's language.
+     * FOUNDRY_ERR_NOT_FOUND for a layout that cannot be used as its content now is: try again next
+     * frame, or not. The log says why. A screen begun and never run was left open: ui_end is then
+     * refused, or the frame counts against your callback. */
+    FoundryResult (*ui_screen_begin)(FoundryUiScreen screen);
+    /* From here to ui_screen_run, FOUNDRY_ERR_REFUSED when it has not been begun.
+     * The words for `@name`, wherever the layout has it. Those it spells `#key` it finds for itself. */
+    FoundryResult (*ui_screen_text)(FoundryUiScreen screen, FoundryStr name, uint32_t item, FoundryStr text);
+    /* A slider's, or a progress bar's from 0 to 1. */
+    FoundryResult (*ui_screen_value)(FoundryUiScreen screen, FoundryStr node, uint32_t item, float value);
+    FoundryResult (*ui_screen_checked)(FoundryUiScreen screen, FoundryStr node, uint32_t item, FoundryBool checked);
+    /* A dropdown's, a radio group's or a stepper's: at most 256 to choose from. */
+    FoundryResult (*ui_screen_choice)(FoundryUiScreen screen, FoundryStr node, uint32_t item, const FoundryStr *options, uint32_t count, uint32_t selected);
+    /* A text field's or area's words, and how many bytes they may grow to. */
+    FoundryResult (*ui_screen_field)(FoundryUiScreen screen, FoundryStr node, uint32_t item, FoundryStr text, uint32_t capacity);
+    /* This and the next are for a node and all that is in it. */
+    FoundryResult (*ui_screen_visible)(FoundryUiScreen screen, FoundryStr node, FoundryBool visible);
+    FoundryResult (*ui_screen_enabled)(FoundryUiScreen screen, FoundryStr node, FoundryBool enabled);
+    /* How many items a repeat draws, at most 1024. */
+    FoundryResult (*ui_screen_count)(FoundryUiScreen screen, FoundryStr node, uint32_t items);
+    /* Gives a node the focus, in its repeat's first item. A layout that names one gives it by itself as
+     * it opens. FOUNDRY_ERR_NOT_FOUND for a node it lacks. */
+    FoundryResult (*ui_screen_focus)(FoundryUiScreen screen, FoundryStr node);
+    /* Draws it, and takes what the player does. The answers below are of this run, and
+     * FOUNDRY_ERR_REFUSED before it and from the next frame on. */
+    FoundryResult (*ui_screen_run)(FoundryUiScreen screen);
+    FoundryResult (*ui_screen_clicked)(FoundryUiScreen screen, FoundryStr node, FoundryBool *out);
+    FoundryResult (*ui_screen_changed)(FoundryUiScreen screen, FoundryStr node, FoundryUiChange *out);
+    /* Which item of its repeat it was clicked or changed in. FOUNDRY_ERR_NOT_FOUND when in none. */
+    FoundryResult (*ui_screen_item)(FoundryUiScreen screen, FoundryStr node, uint32_t *out);
+    /* A field's words now, whether or not they changed, as string_format gives a message's. */
+    FoundryResult (*ui_screen_field_text)(FoundryUiScreen screen, FoundryStr node, uint32_t item, uint8_t *buffer, uint64_t capacity, uint64_t *length);
+    FoundryResult (*ui_screen_report)(FoundryUiScreen screen, FoundryUiScreenReport *out);
+
+    /* -- more widgets (v10) -- */
+
+    /* ui_label over as many lines as it takes. */
+    FoundryResult (*ui_text_ex)(FoundryStr text, const FoundryUiTextOptions *options);
+    /* ui_text_field over 1 to 256 rows. */
+    FoundryResult (*ui_text_area)(FoundryUiId id, uint8_t *buffer, uint64_t capacity, uint64_t *length, uint32_t rows, FoundryBool *changed);
+    /* One of at most 256, in this and the next two. */
+    FoundryResult (*ui_dropdown)(FoundryUiId id, const FoundryStr *options, uint32_t count, uint32_t *selected, FoundryBool *changed);
+    FoundryResult (*ui_radio_group)(FoundryUiId id, const FoundryStr *options, uint32_t count, int32_t axis, uint32_t *selected, FoundryBool *changed);
+    FoundryResult (*ui_stepper)(FoundryUiId id, const FoundryStr *options, uint32_t count, uint32_t *selected, FoundryBool *changed);
+    /* Filled from 0 to 1. */
+    FoundryResult (*ui_progress)(float fraction);
+    /* A button with an icon of the theme it is drawn in, and `text` beside it when not empty.
+     * FOUNDRY_ERR_NOT_FOUND for an icon that theme lacks, and nothing is drawn. */
+    FoundryResult (*ui_icon_button)(FoundryUiId id, FoundryStr icon, FoundryStr text, FoundryBool *clicked);
+
+    /* -- layers, focus and motion (v10) -- */
+
+    /* Opens a popup or a modal, to be described from here on with the same id. Its id does not depend on
+     * the region you name it in, as a widget's does; ids you have pushed count. */
+    FoundryResult (*ui_popup_open)(FoundryUiId id);
+    FoundryResult (*ui_popup_close)(FoundryUiId id);
+    /* Each frame. When `open` comes back 1, describe what is in it and end it. When it comes back 0, end
+     * nothing. A press outside a popup closes it. */
+    FoundryResult (*ui_popup_begin)(FoundryUiId id, const FoundryUiRect *anchor, FoundryUiVec2 size, int32_t placement, FoundryBool *open);
+    /* In the middle, and holding everything under it: the game's UI as well. Only ui_popup_close closes
+     * it. */
+    FoundryResult (*ui_modal_begin)(FoundryUiId id, FoundryUiVec2 size, FoundryBool *open);
+    /* Ends either. */
+    FoundryResult (*ui_popup_end)(void);
+    /* For the widget described just before it. */
+    FoundryResult (*ui_tooltip)(FoundryStr text);
+    /* The focus moves by the player's pad or keys, over the game's widgets and yours alike. Call these
+     * where you describe the widget, since its region is part of what it is. */
+    FoundryResult (*ui_focus_set)(FoundryUiId id);
+    FoundryResult (*ui_focus_get)(FoundryUiId id, FoundryBool *out);
+    /* A number on its way to `target`, which it takes `seconds` to reach from wherever it is. It begins
+     * at `start`, the first time and after it has gone unasked for a while. */
+    FoundryResult (*ui_animate)(FoundryUiId id, float start, float target, float seconds, int32_t ease, float *out);
 } FoundryApi_v10;
 
 

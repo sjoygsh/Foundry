@@ -9,6 +9,7 @@ test {
     _ = @import("abi_nav.zig");
     _ = @import("abi_animation.zig");
     _ = @import("abi_sound.zig");
+    _ = @import("abi_words.zig");
     // `render3d.Instances`' part of Step 8.
     _ = @import("instances.zig");
 }

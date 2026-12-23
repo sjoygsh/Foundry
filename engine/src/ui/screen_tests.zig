@@ -266,6 +266,37 @@ test "a repeat runs its child once per item, each its own widget, and a hidden n
     try testing.expectEqual(row.y + 3 * row.h + 2 * 2 + 2, s.rectOf("tip").?.y);
 }
 
+var bar_nodes = [_]Node{
+    .{ .name = "rows", .kind = .repeat },
+    .{ .name = "row", .kind = .progress, .parent = 0 },
+    .{ .name = "tip", .kind = .label, .parent = 0, .text = .{ .literal = "Tip" } },
+};
+
+test "a caller that keeps no pointers asks for a node's value, and puts the focus by name" {
+    tree.link(&bar_nodes);
+    const seed = Id.ofContent(.fromString("t:bars"));
+    const layout: tree.Layout = .{ .nodes = &bar_nodes, .root = 0, .seed = seed };
+    var ctx: Context = .init(testing.allocator, testStyle());
+    defer ctx.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    ctx.begin(framed(away, .up, 1), viewport);
+    defer ctx.end();
+    var s = try Screen.begin(&ctx, &layout, arena.allocator());
+    try s.valueAt("row", null, .{ .progress = 0.25 });
+    try s.valueAt("row", 1, .{ .progress = 0.5 });
+    // The item's own, or what every item shares.
+    try testing.expectEqual(@as(f32, 0.5), s.valueFor("row", 1).?.progress);
+    try testing.expectEqual(@as(f32, 0.25), s.valueFor("row", 2).?.progress);
+    try testing.expectEqual(@as(f32, 0.25), s.valueFor("row", null).?.progress);
+    try testing.expect(s.valueFor("tip", null) == null and s.valueFor("gone", null) == null);
+
+    try testing.expect(s.focus("row"));
+    try testing.expect(ctx.isFocused(seed.child("rows").childIndex(0).child("row")));
+    try testing.expect(!s.focus("gone"));
+    try testing.expect(ctx.isFocused(seed.child("rows").childIndex(0).child("row")));
+}
+
 test "a repeat whose count is not given draws nothing and is counted missing" {
     tree.link(&list_nodes);
     const layout: tree.Layout = .{ .nodes = &list_nodes, .root = 0 };
