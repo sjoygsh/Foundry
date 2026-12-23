@@ -376,6 +376,8 @@ test "a struct that says less begins as the header's own does" {
         .{ c.FoundryBody3DDescEx, c.foundry_body3d() },
         .{ c.FoundryNavCrowdDesc, c.foundry_nav_crowd() },
         .{ c.FoundryNavAgentDesc, c.foundry_nav_agent() },
+        .{ c.FoundryAnimatorPlay, c.foundry_animator_play() },
+        .{ c.FoundryPlayDesc, c.foundry_play(.{ .hash = 0 }) },
     }) |each| {
         const ours: *const each[0] = @ptrCast(@alignCast((comptime calls.initialOf(each[0])).?));
         try testing.expectEqualDeep(each[1], ours.*);
@@ -515,6 +517,8 @@ test "a row that does not fit its entry says why, and is what refuses to build" 
         .{ .row = .{ .entry = "nav_mesh_build", .looks = 2, .params = &.{ .self, .{ .in = .auto }, .{ .items = .{ .limit = 8 } }, .count, .{ .in = .auto }, .{ .out = .auto } } }, .why = "not a number of ticks" },
         .{ .row = .{ .entry = "host_info", .params = &.{.whether} }, .why = "after an answer" },
         .{ .row = .{ .entry = "host_info", .mine = 1, .params = &.{.{ .out = .auto }} }, .why = "does not keep 'mine'" },
+        .{ .row = .{ .entry = "audio_voice_set_occlusion", .params = &.{ .{ .in = .or_null }, .{ .in = .auto } } }, .why = "only a pointer may be null" },
+        .{ .row = .{ .entry = "audio_play_ex", .params = &.{ .self, .{ .in = .auto }, .{ .out = .or_null } } }, .why = "may be left out" },
         .{ .row = .{ .entry = "input_gamepad_slots", .params = &.{.{ .out = .maybe }} }, .why = "may be nil" },
         // A struct field nobody has said the meaning of.
         .{ .row = .{ .entry = "ui_text_ex", .params = &.{ .{ .in = .auto }, .{ .in = .auto } } }, .why = "FoundryUiTextOptions.alignment" },

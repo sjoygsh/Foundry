@@ -24,6 +24,7 @@ const rules = [_]Rule{
     .{ .kind = c.SCRIPT_MADE_INSTANCE, .where = .either, .end = handle("render3d_instance_destroy") },
     .{ .kind = c.SCRIPT_MADE_LIGHT, .where = .either, .end = handle("render3d_light_destroy") },
     .{ .kind = c.SCRIPT_MADE_EMITTER, .where = .tick, .end = handle("particles_destroy") },
+    .{ .kind = c.SCRIPT_MADE_VOICE, .where = .either, .end = handle("audio_stop") },
     .{ .kind = c.SCRIPT_MADE_NAV_CROWD, .where = .tick, .end = handle("nav_crowd_destroy") },
     .{ .kind = c.SCRIPT_MADE_NAV_MESH, .where = .tick, .end = handle("nav_mesh_destroy") },
     .{ .kind = c.SCRIPT_MADE_NAV_VIEW, .where = .frame, .end = handle("nav_mesh_destroy") },

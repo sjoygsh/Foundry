@@ -5,4 +5,5 @@ test {
     _ = @import("script_things.zig");
     _ = @import("script_look.zig");
     _ = @import("script_bodies.zig");
+    _ = @import("script_moving.zig");
 }

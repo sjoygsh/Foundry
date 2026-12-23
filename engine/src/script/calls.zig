@@ -24,6 +24,8 @@ pub const Rule = union(enum) {
     auto,
     /// A handle, an id or one of either, or nil for none; or a struct in `initials`, or nil for that.
     maybe,
+    /// A struct behind a pointer, or nil for no pointer.
+    or_null,
     number,
     flag,
     /// A `u32` that is one.
@@ -207,13 +209,30 @@ const field_rules = [_]FieldRule{
     .{ .type = c.FoundryNavWish, .field = "on_link", .rule = .flag },
     .{ .type = c.FoundryNavWish, .field = "complete", .rule = .flag },
     .{ .type = c.FoundryNavCrowdReport, .field = "agents_in", .keys = nav_states },
+    // Figures.
+    .{ .type = c.FoundryAnimatorPlay, .field = "phase", .rule = .{ .one_of = namesOf("FOUNDRY_ANIMATOR_", &.{"FOUNDRY_ANIMATOR_MAX_"}, false) } },
+    .{ .type = c.FoundryAnimatorState, .field = "machine", .rule = .maybe },
+    .{ .type = c.FoundryAnimatorState, .field = "resolved", .rule = .flag },
+    .{ .type = c.FoundryAnimatorState, .field = "finished", .rule = .flag },
+    .{ .type = c.FoundryFootGround, .field = "hit", .rule = .flag },
+
+    // Sound.
+    .{ .type = c.FoundrySoundInfo, .field = "streamed", .rule = .flag },
+    .{ .type = c.FoundrySoundInfo, .field = "loops", .rule = .flag },
+    .{ .type = c.FoundryPlayDesc, .field = "priority", .rule = .number },
+    .{ .type = c.FoundryPlayDesc, .field = "looping", .rule = .flag },
+    .{ .type = c.FoundryPlayDesc, .field = "spatial", .rule = .flag },
+    .{ .type = c.FoundryVoiceState, .field = "started", .rule = .flag },
+    .{ .type = c.FoundryFadeDesc, .field = "what", .rule = .{ .one_of = literal(&.{ "envelope", "gain" }) } },
+    .{ .type = c.FoundryFadeDesc, .field = "curve", .rule = .{ .one_of = literal(&.{ "linear", "equal_power" }) } },
+    .{ .type = c.FoundryFadeDesc, .field = "stop", .rule = .flag },
     .{ .type = c.FoundryBinding, .field = "axis", .rule = .{ .one_of = namesOf("FOUNDRY_AXIS_", &.{}, false) } },
     .{ .type = c.FoundryBinding, .field = "overridden", .rule = .flag },
 };
 
 /// The handles Lua may hold. A handle type that is not here cannot cross. `made` is what the ledger
 /// keeps one as, for what a script can make.
-const Handle = struct { type: type, tag: u8, what: [:0]const u8, scoped: bool = false, made: u8 = 0 };
+const Handle = struct { type: type, tag: u8, what: [:0]const u8, scoped: bool = false, made: u8 = 0, fleeting: bool = false };
 const handles = [_]Handle{
     .{ .type = c.FoundryEntity, .tag = c.TAG_ENTITY, .what = "an entity" },
     .{ .type = c.FoundryRecord, .tag = c.TAG_RECORD, .what = "a record", .scoped = true },
@@ -232,6 +251,7 @@ const handles = [_]Handle{
     .{ .type = c.FoundryNavMesh, .tag = c.TAG_NAV_MESH, .what = "a navigation mesh", .made = c.SCRIPT_MADE_NAV_MESH },
     .{ .type = c.FoundryNavCrowd, .tag = c.TAG_NAV_CROWD, .what = "a crowd", .made = c.SCRIPT_MADE_NAV_CROWD },
     .{ .type = c.FoundryNavAgent, .tag = c.TAG_NAV_AGENT, .what = "an agent" },
+    .{ .type = c.FoundryVoice, .tag = c.TAG_VOICE, .what = "a voice", .made = c.SCRIPT_MADE_VOICE, .fleeting = true },
 };
 
 const no_turn: c.FoundryQuat = .{ .x = 0, .y = 0, .z = 0, .w = 1 };
@@ -251,7 +271,8 @@ const initials = [_]Initial{
     .{ .type = c.FoundryShape3D, .value = &std.mem.zeroes(c.FoundryShape3D) },
     .{ .type = c.FoundryFilter3D, .value = &std.mem.zeroInit(c.FoundryFilter3D, .{ .mask = std.math.maxInt(u32) }) },
     .{ .type = c.FoundryNavFilter, .value = &std.mem.zeroes(c.FoundryNavFilter) },
-    // These four are the header's own `foundry_*()`, which a test holds them to.
+    .{ .type = c.FoundryFootGround, .value = &std.mem.zeroes(c.FoundryFootGround) },
+    // The rest are the header's own `foundry_*()`, which a test holds them to.
     .{ .type = c.FoundryBody3DDescEx, .value = &std.mem.zeroInit(c.FoundryBody3DDescEx, .{
         .size = @sizeOf(c.FoundryBody3DDescEx),
         .pose = .{ .position = std.mem.zeroes(c.FoundryVec3), .rotation = no_turn },
@@ -267,6 +288,14 @@ const initials = [_]Initial{
         .blocked_ticks = 60,
         .horizon = 1.5,
     } },
+    .{ .type = c.FoundryAnimatorPlay, .value = &std.mem.zeroInit(c.FoundryAnimatorPlay, .{ .size = @sizeOf(c.FoundryAnimatorPlay), .speed = 1 }) },
+    .{ .type = c.FoundryPlayDesc, .value = &std.mem.zeroInit(c.FoundryPlayDesc, .{
+        .size = @sizeOf(c.FoundryPlayDesc),
+        .priority = c.FOUNDRY_AUDIO_PRIORITY_DEFAULT,
+        .gain = 1,
+        .pitch = 1,
+        .envelope = 1,
+    }) },
     .{ .type = c.FoundryNavAgentDesc, .value = &std.mem.zeroInit(c.FoundryNavAgentDesc, .{
         .size = @sizeOf(c.FoundryNavAgentDesc),
         .radius = 0.3,
@@ -432,6 +461,44 @@ const rows = [_]Row{
     .{ .entry = "nav_crowd_place", .when = changing, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .in = .auto } } },
     .{ .entry = "nav_crowd_report", .when = running, .params = &.{ .{ .in = .auto }, .{ .out = .auto } } },
 
+    // Figures (ADR-0071 to ADR-0074). What moves one is the tick's; how it stands is only drawn.
+    .{ .entry = "animator_add", .when = changing, .owned = 1, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .in = .maybe } } },
+    .{ .entry = "animator_play", .when = changing, .owned = 1, .params = &.{ .{ .in = .auto }, .{ .in = .auto } } },
+    .{ .entry = "animator_set_speed", .when = changing, .owned = 1, .params = &.{ .{ .in = .auto }, .{ .in = .auto } } },
+    .{ .entry = "animator_seek", .when = changing, .owned = 1, .params = &.{ .{ .in = .auto }, .{ .in = .auto } } },
+    .{ .entry = "animator_state", .when = running, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .out = .auto } } },
+    .{ .entry = "animator_param_get", .when = running, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .out = .auto } } },
+    .{ .entry = "animator_param_set", .when = changing, .owned = 1, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .in = .auto } } },
+    .{ .entry = "animator_events", .when = running, .params = &.{ .{ .in = .auto }, .{ .list = .{ .limit = 32 } }, .capacity, .found } },
+    .{ .entry = "animator_root_motion", .when = running, .params = &.{ .{ .in = .auto }, .{ .out = .auto } } },
+    .{ .entry = "render3d_instance_follow", .when = running, .params = &.{ .self, .{ .in = .auto }, .{ .in = .maybe } } },
+    .{ .entry = "render3d_instance_foot_probes", .when = running, .params = &.{ .{ .in = .auto }, .{ .list = .{ .limit = c.FOUNDRY_ANIMATOR_MAX_LEGS } }, .capacity, .found } },
+    .{ .entry = "render3d_instance_feet", .when = running, .params = &.{ .{ .in = .auto }, .{ .items = .{ .limit = c.FOUNDRY_ANIMATOR_MAX_LEGS } }, .count, .{ .in = .flag } } },
+    .{ .entry = "render3d_instance_aim", .when = running, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .in = .or_null } } },
+
+    // Sound (ADR-0066 to ADR-0068). What follows the device is the frame's to ask. v1's four controls
+    // look at no owner, so the ledger does.
+    .{ .entry = "audio_play_ex", .when = running, .params = &.{ .self, .{ .in = .auto }, .{ .out = .auto } } },
+    .{ .entry = "audio_stop", .when = running, .mine = 1, .params = &.{.{ .in = .auto }} },
+    .{ .entry = "audio_set_gain", .when = running, .mine = 1, .params = &.{ .{ .in = .auto }, .{ .in = .auto } } },
+    .{ .entry = "audio_set_pan", .when = running, .mine = 1, .params = &.{ .{ .in = .auto }, .{ .in = .auto } } },
+    .{ .entry = "audio_set_pitch", .when = running, .mine = 1, .params = &.{ .{ .in = .auto }, .{ .in = .auto } } },
+    .{ .entry = "audio_voice_state", .when = frame, .params = &.{ .{ .in = .auto }, .{ .out = .auto } } },
+    .{ .entry = "audio_voice_set_position", .when = running, .params = &.{ .{ .in = .auto }, .{ .in = .auto } } },
+    .{ .entry = "audio_voice_set_occlusion", .when = running, .params = &.{ .{ .in = .auto }, .{ .in = .auto } } },
+    .{ .entry = "audio_voice_fade", .when = running, .params = &.{ .{ .in = .auto }, .{ .in = .auto } } },
+    .{ .entry = "audio_clock", .when = frame, .params = &.{.{ .out = .auto }} },
+    .{ .entry = "audio_sound_info", .when = frame, .params = &.{ .{ .in = .auto }, .{ .out = .auto } } },
+    .{ .entry = "audio_report", .when = frame, .params = &.{.{ .out = .auto }} },
+    .{ .entry = "audio_listener_set", .when = running, .params = &.{ .self, .{ .in = .or_null } } },
+    .{ .entry = "audio_bus_set_gain", .when = running, .params = &.{ .self, .{ .in = .auto }, .{ .in = .auto }, .{ .in = .auto } } },
+    .{ .entry = "audio_effect_set", .when = running, .params = &.{ .self, .{ .in = .auto }, .{ .in = .auto }, .{ .in = .maybe }, .{ .in = .auto } } },
+    .{ .entry = "music_play", .when = running, .params = &.{ .self, .{ .in = .auto } } },
+    .{ .entry = "music_stop", .when = running, .params = &.{ .self, .{ .in = .auto } } },
+    .{ .entry = "music_stinger", .when = running, .params = &.{ .self, .{ .in = .auto } } },
+    .{ .entry = "music_set_gain", .when = running, .params = &.{ .self, .{ .in = .auto }, .{ .in = .auto } } },
+    .{ .entry = "music_current", .when = frame, .params = &.{ .self, .{ .out = .maybe } } },
+
     // What a hold is for: the camera, the pointer and the look (ADR-0105).
     .{ .entry = "render3d_camera_get", .when = running, .params = &.{.{ .out = .auto }} },
     .{ .entry = "render3d_camera_set", .when = running, .params = &.{ .self, .{ .in = .auto } } },
@@ -552,15 +619,6 @@ pub const withheld = [_]Withheld{
 };
 
 pub const coming = [_]Coming{
-    .{ .step = 8, .entries = &.{
-        "audio_stop",             "audio_set_gain",        "audio_set_pan",            "audio_set_pitch",           "animator_add",
-        "animator_play",          "animator_set_speed",    "animator_seek",            "animator_state",            "animator_param_get",
-        "animator_param_set",     "animator_events",       "animator_root_motion",     "render3d_instance_follow",  "render3d_instance_foot_probes",
-        "render3d_instance_feet", "render3d_instance_aim", "audio_clock",              "audio_sound_info",          "audio_report",
-        "audio_play_ex",          "audio_voice_state",     "audio_voice_set_position", "audio_voice_set_occlusion", "audio_voice_fade",
-        "audio_listener_set",     "audio_bus_set_gain",    "audio_effect_set",         "music_play",                "music_stop",
-        "music_stinger",          "music_set_gain",        "music_current",
-    } },
     .{ .step = 9, .entries = &.{
         "package_count",             "package_next",          "package_find",             "package_id",           "package_name",
         "package_version",           "package_order",         "asset_acquire",            "asset_release",        "render_texture_of_asset",
@@ -662,6 +720,7 @@ pub fn misfit(comptime row: Row) ?[]const u8 {
             .in => |rule| {
                 if (P == c.FoundryMod) return "a FoundryMod never comes from Lua";
                 if (pointer) |to| if (!to.is_const) return "an in value is a pointer the entry writes through";
+                if (rule == .or_null and pointer == null) return "only a pointer may be null";
                 if (unread(if (pointer) |to| to.child else P, rule, false)) |why| return why;
             },
             .out => |rule| {
@@ -739,6 +798,10 @@ fn mismarked(comptime row: Row, comptime params: []const std.builtin.Type.Fn.Par
 
 /// Why a value of this type cannot cross under this rule, or null when it can.
 fn unread(comptime T: type, comptime rule: Rule, comptime out: bool) ?[]const u8 {
+    if (rule == .or_null) {
+        if (out or @typeInfo(T) != .@"struct") return "only a struct that is given may be left out";
+        return unread(T, .auto, false);
+    }
     if (rule == .maybe) {
         if (T == c.FoundryContentId or handleOf(T) != null or (eitherOf(T) != null and !out) or (initialOf(T) != null and !out)) return null;
         return "only a handle, an id, one of either or a struct with a beginning may be nil";
@@ -754,7 +817,7 @@ fn unread(comptime T: type, comptime rule: Rule, comptime out: bool) ?[]const u8
             .set => return "a set is an array of 64-bit words",
             .flat, .items => return "one number is not many",
             .result => if (T != c.FoundryResult or !out) return "that is not a FoundryResult",
-            .maybe => unreachable,
+            .maybe, .or_null => unreachable,
         },
         .float => if (rule != .auto) return "a float needs no rule",
         .@"struct" => |info| {
@@ -895,6 +958,8 @@ fn Layout(comptime row: Row) type {
                 const Value = Held(param.type.?, said);
                 const offset = std.mem.alignForward(usize, end, @alignOf(Value));
                 end = offset + @sizeOf(Value);
+                const nullable = said == .in and said.in == .or_null;
+                if (nullable) end += 1;
                 slot.* = .{
                     .role = switch (said) {
                         .self => c.SCRIPT_ROLE_SELF,
@@ -935,6 +1000,7 @@ fn Layout(comptime row: Row) type {
                         .counted => |field| @offsetOf(Value, field) + 1,
                         else => 0,
                     },
+                    .present = if (nullable) end else 0,
                     .walk = switch (said) {
                         .cursor, .resumes, .begins => |walk| @intFromEnum(walk),
                         else => 0,
@@ -953,7 +1019,10 @@ fn Layout(comptime row: Row) type {
                 const at: *Held(param.type.?, said) = @ptrCast(@alignCast(storage + slot.offset));
                 args[i] = switch (said) {
                     .zero, .items, .flat, .list => at.*,
-                    else => if (@typeInfo(param.type.?) == .pointer) at else at.*,
+                    else => if (@typeInfo(param.type.?) == .pointer) blk: {
+                        if (slot.present != 0 and storage[slot.present - 1] == 0) break :blk null;
+                        break :blk at;
+                    } else at.*,
                 };
             }
             return @call(.auto, entry, args);
@@ -980,7 +1049,7 @@ fn Pointed(comptime P: type) type {
 fn typeOf(comptime T: type, comptime rule: Rule) c.ScriptType {
     var out = std.mem.zeroes(c.ScriptType);
     out.width = @sizeOf(T);
-    out.maybe = @intFromBool(rule == .maybe);
+    out.maybe = @intFromBool(rule == .maybe or rule == .or_null);
     switch (@typeInfo(T)) {
         .int => |int| {
             out.is_signed = @intFromBool(int.signedness == .signed);
@@ -1004,7 +1073,7 @@ fn typeOf(comptime T: type, comptime rule: Rule) c.ScriptType {
                     out.names = names;
                 },
                 .result => out.kind = c.SCRIPT_KIND_RESULT,
-                .set, .maybe, .flat, .items => unreachable,
+                .set, .maybe, .or_null, .flat, .items => unreachable,
             }
         },
         .float => {
@@ -1028,6 +1097,7 @@ fn typeOf(comptime T: type, comptime rule: Rule) c.ScriptType {
             out.tag = handle.tag;
             out.scoped = @intFromBool(handle.scoped);
             out.made = handle.made;
+            out.fleeting = @intFromBool(handle.fleeting);
             out.what = handle.what;
         } else if (T == c.FoundryMat4) {
             out.kind = c.SCRIPT_KIND_MATRIX;

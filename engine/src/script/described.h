@@ -40,6 +40,7 @@ typedef enum ScriptTag {
     TAG_NAV_MESH,
     TAG_NAV_CROWD,
     TAG_NAV_AGENT,
+    TAG_VOICE,
 } ScriptTag;
 
 /* What a script makes and the slot must end for it (ADR-0112), by kind. `made.zig` says how each is
@@ -50,6 +51,8 @@ typedef enum ScriptMadeKind {
     SCRIPT_MADE_INSTANCE,
     SCRIPT_MADE_LIGHT,
     SCRIPT_MADE_EMITTER,
+    /* It ends by itself, and is swept out when the ledger is full. */
+    SCRIPT_MADE_VOICE,
     /* Its agents go with it. */
     SCRIPT_MADE_NAV_CROWD,
     SCRIPT_MADE_NAV_MESH,
@@ -124,6 +127,8 @@ struct ScriptType {
     uint8_t scoped;
     /* A handle or an id that may be nil, for none; or a struct that may be, for its initial. */
     uint8_t maybe;
+    /* It ends by itself, so a stale one is an answer and not a mistake. */
+    uint8_t fleeting;
     /* A handle's ScriptMadeKind, when the call that answers it makes the thing. */
     uint8_t made;
     /* What a refusal calls it: "a content id", "a number". */
@@ -204,6 +209,8 @@ typedef struct ScriptParam {
     uint32_t walk;
     /* For an OUT struct that says how many the LIST before it has: where in it, from 1. */
     uint32_t counted;
+    /* For an IN that may be nil for no pointer: the byte, from 1, that says it was given. */
+    uint32_t present;
 } ScriptParam;
 
 /* Makes the call from its storage. An entry the table leaves NULL is FOUNDRY_ERR_UNAVAILABLE. */

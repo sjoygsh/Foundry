@@ -753,6 +753,17 @@ static void check_time(lua_State *state, const FoundryScript *script, const Scri
     }
 }
 
+/* Whether a call is about something that ends by itself, which its script can only find out by asking. */
+static int is_fleeting(const ScriptCall *call) {
+    uint32_t i;
+    for (i = 0; i < call->param_count; ++i) {
+        if (call->params[i].role == SCRIPT_ROLE_IN && call->params[i].type.fleeting) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 /* `nil, name` for what a correct script meets; raises for a mistake or a failure. */
 static int answer_failure(lua_State *state, FoundryScript *script, const ScriptCall *call,
                           FoundryResult result) {
@@ -763,9 +774,17 @@ static int answer_failure(lua_State *state, FoundryScript *script, const ScriptC
         case FOUNDRY_ERR_UNSUPPORTED:
         case FOUNDRY_ERR_LIMIT:
         case FOUNDRY_ERR_REFUSED:
+        case FOUNDRY_ERR_ALREADY_EXISTS:
             lua_pushnil(state);
             lua_pushstring(state, foundry_script_result_label(result));
             return 2;
+        case FOUNDRY_ERR_INVALID_HANDLE:
+            if (is_fleeting(call)) {
+                lua_pushnil(state);
+                lua_pushliteral(state, "stale_handle");
+                return 2;
+            }
+            return foundry_script_raise_result(state, script, call->name, result);
         default:
             return foundry_script_raise_result(state, script, call->name, result);
     }
@@ -924,6 +943,9 @@ static void read_arguments(lua_State *state, FoundryScript *script, const Script
                     refuse_kind(state, call, &path, param->type.what);
                 }
                 read_value(state, script, call, reading->taken, &param->type, into, &path);
+                if (param->present != 0 && lua_type(state, reading->taken) != LUA_TNIL) {
+                    storage->bytes[param->present - 1u] = 1u;
+                }
                 if (param->type.kind == SCRIPT_KIND_HANDLE) {
                     memcpy(&reading->handle, into, sizeof(reading->handle));
                 }
@@ -1000,6 +1022,29 @@ static uint32_t may_make(const ScriptCall *call) {
 static uint64_t marked(const ScriptCall *call, const Storage *storage, uint8_t param) {
     const ScriptParam *which = &call->params[param - 1u];
     return load_integer(storage->bytes + which->offset, which->type.width);
+}
+
+/* Forgets the sounds that have ended. An occlusion out of range is refused for a voice that plays and
+ * changes nothing, and in a tick as in a frame a voice that does not is an invalid handle. */
+static void made_sweep(FoundryScript *script) {
+    FoundryScriptMade *made = script->made;
+    uint32_t i, kept = 0;
+    if (script->api10->audio_voice_set_occlusion == NULL) {
+        return;
+    }
+    for (i = 0; i < made->count; ++i) {
+        FoundryScriptThing thing = made->things[i];
+        if (thing.kind == SCRIPT_MADE_VOICE) {
+            FoundryVoice voice;
+            voice.bits = thing.bits;
+            if (script->api10->audio_voice_set_occlusion(voice, 2.0f) == FOUNDRY_ERR_INVALID_HANDLE) {
+                continue;
+            }
+        }
+        made->things[kept] = thing;
+        kept += 1u;
+    }
+    made->count = kept;
 }
 
 /* A mesh to look at and one to walk on are one kind of handle and end in different places. */
@@ -1147,6 +1192,9 @@ static int described_call(lua_State *state) {
     if (call->mine != 0 &&
         made_find(script->made, call->params[call->mine - 1u].type.made,
                   marked(call, &storage, call->mine)) < 0) {
+        if (is_fleeting(call)) {
+            return answer_failure(state, script, call, FOUNDRY_ERR_INVALID_HANDLE);
+        }
         return luaL_error(state, "contract: %s: %s this script did not make, or has ended", call->name,
                           call->params[call->mine - 1u].type.what);
     }
@@ -1157,6 +1205,9 @@ static int described_call(lua_State *state) {
     }
     if (call->spawns) {
         foundry_script_count_spawn(state, script, call->name);
+    }
+    if (may_make(call) > FOUNDRY_SCRIPT_MAX_MADE - script->made->count) {
+        made_sweep(script);
     }
     if (may_make(call) > FOUNDRY_SCRIPT_MAX_MADE - script->made->count) {
         lua_pushnil(state);

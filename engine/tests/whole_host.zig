@@ -137,6 +137,8 @@ pub const Whole = struct {
     stats: render.Stats = undefined,
     /// Where the next frame is read back to, if anywhere.
     pixels: ?*models.Pixels = null,
+    /// Every sample heard, both channels, if anywhere is given for them.
+    heard: ?*std.ArrayList(f32) = null,
 
     pub fn init(policy: ?abi.PolicySource) !*Whole {
         const stack = try models.Stack.init(1);
@@ -314,7 +316,9 @@ pub const Whole = struct {
         try std.testing.expectEqual(@as(usize, 0), w.stack.violations());
         w.stats = w.stack.renderer.frameStats();
 
-        for (try w.engine.platform.stepAudio(w.mixer.device, buffer_frames)) |sample| try std.testing.expect(std.math.isFinite(sample));
+        const samples = try w.engine.platform.stepAudio(w.mixer.device, buffer_frames);
+        for (samples) |sample| try std.testing.expect(std.math.isFinite(sample));
+        if (w.heard) |heard| try heard.appendSlice(gpa, samples);
         w.mixer.update();
         w.music.update();
     }

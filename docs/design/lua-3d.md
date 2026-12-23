@@ -694,3 +694,29 @@ Binding 3 has 2D and 3D collision and navigation: 46 more rows, with 151 calls l
 
 **Bar (Mac):** `zig build test` 3,815/3,825 (10 skips), null 3,797/3,807 (10), and `-Drhi=metal` 3,830/3,851 (21).
 These also pass: `zig fmt`, all four `check` variants, the four samples' thirty-frame runs, `fdt-check`, and `abi-v10-test` on Metal.
+
+## Resolution — Step 8: animation and sound (2026-12-24)
+
+Binding 3 has animators, foot and aim correction, sounds, voices, the listener, the mix and music: 33 more rows, with 118 calls left to bind.
+
+**What the step settled:**
+- **An animator changes only in a tick, and only by its entity's owner.** Its events are one table, with no separate count.
+- **A voice that has ended is an answer,** `nil, "stale_handle"`, and not a fault. A voice ends by itself, so a script cannot know. Every other stale
+  handle still stops the script.
+- **`already_exists` is an answer too,** `nil, "already_exists"`.
+- **A full ledger drops the voices that have ended** before it refuses a new one. Without this, a script with a long life would run out of room by
+  playing short sounds.
+- **The first voice controls are checked against the ledger,** since v1 published them without an owner.
+- **The clock, the report, a sound's facts, a voice's state and the current music are the frame's to ask.** They follow the machine's audio device.
+- **`audio_play` is not in binding 3.** `audio_play_ex` does all it did.
+- **`audio_listener_set(nil)` gives the listener back to the game.** The binding tells a struct left out from one that is there.
+
+**The exit holds:**
+- A script's figure walks by its machine, stops on a step and survives a save.
+- A sound starts on its exact frame.
+
+**Nine guards** were broken. Eight were caught at once. The ninth, a listener that is given but passed on as none, needed a test of its own, and is now
+caught. One of the eight first failed only to compile, and was broken again another way.
+
+**Bar (Mac):** `zig build test` 3,821/3,831 (10 skips), null 3,803/3,813 (10), and `-Drhi=metal` 3,836/3,857 (21).
+These also pass: `zig fmt`, all four `check` variants, the four samples' thirty-frame runs, `fdt-check`, and `abi-v10-test` on Metal.
