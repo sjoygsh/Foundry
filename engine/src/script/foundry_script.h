@@ -39,10 +39,12 @@ typedef enum FoundryScriptStatus {
 
 /* What an invocation may do. Preparation — top-level evaluation, and later `init` and
  * `migrate` — may read content and the world but may not change the world or log live
- * (scripting.md §11). Only an update may. */
+ * (scripting.md §11). Only an update may. A frame draws, and may write the log, but not change
+ * the world (lua-3d.md §5). */
 typedef enum FoundryScriptPhase {
     FOUNDRY_SCRIPT_PHASE_PREPARE = 0,
     FOUNDRY_SCRIPT_PHASE_UPDATE = 1,
+    FOUNDRY_SCRIPT_PHASE_FRAME = 2,
 } FoundryScriptPhase;
 
 /* A stable reason a script stopped, so a host can act on a class of failure rather than on
@@ -93,6 +95,7 @@ typedef struct FoundryScriptMetrics {
     size_t heap_peak;
     uint64_t prepare_instructions_peak;
     uint64_t update_instructions_peak;
+    uint64_t frame_instructions_peak;
     uint32_t abi_calls_peak;
     uint32_t spawns_peak;
     uint32_t logs_peak;
@@ -107,6 +110,8 @@ typedef struct FoundryScriptConfig {
      * Preparation happens outside simulation and compiles a whole file, so it gets its own
      * larger budget (scripting.md §8). Zero spends `instruction_limit` in both phases. */
     uint64_t prepare_instruction_limit;
+    /* Instructions one frame may execute. Zero spends `instruction_limit`. */
+    uint64_t frame_instruction_limit;
     uint32_t hook_period;
     size_t fail_after_allocations;
     uint8_t inject_teardown_failure;
@@ -142,6 +147,7 @@ typedef struct FoundryScriptResult {
 #define FOUNDRY_SCRIPT_DEFAULT_HEAP_LIMIT (8u * 1024u * 1024u)
 #define FOUNDRY_SCRIPT_DEFAULT_INSTRUCTION_LIMIT 100000u
 #define FOUNDRY_SCRIPT_DEFAULT_PREPARE_INSTRUCTION_LIMIT 1000000u
+#define FOUNDRY_SCRIPT_DEFAULT_FRAME_INSTRUCTION_LIMIT 100000u
 #define FOUNDRY_SCRIPT_DEFAULT_HOOK_PERIOD 100u
 #define FOUNDRY_SCRIPT_DEFAULT_ABI_CALLS 2048u
 #define FOUNDRY_SCRIPT_DEFAULT_SPAWNS 8u
@@ -159,6 +165,11 @@ typedef struct FoundryScriptResult {
  * the walk accepts always fits; the bound exists so a host can refuse a buffer request it
  * could not have produced. */
 #define FOUNDRY_SCRIPT_MAX_SNAPSHOT (FOUNDRY_SCRIPT_MAX_STATE_BYTES + 48u * FOUNDRY_SCRIPT_MAX_STATE_ENTRIES)
+
+/* What a frame may have waiting for the next tick (lua-3d.md §5). */
+#define FOUNDRY_SCRIPT_MAX_MESSAGES 64u
+#define FOUNDRY_SCRIPT_MAX_MESSAGE_BYTES (16u * 1024u)
+#define FOUNDRY_SCRIPT_MAX_MESSAGE_NAME 64u
 
 /* A binding 2 module's `migrations` table (saves.md §6): at most 16 component types, and at
  * most 64 (type, old version) pairs in all. */
@@ -195,6 +206,10 @@ FoundryScriptStatus foundry_script_load_module(FoundryScript *script,
                                                const char *chunk_name);
 FoundryScriptStatus foundry_script_init_state(FoundryScript *script);
 FoundryScriptStatus foundry_script_update(FoundryScript *script, const FoundryStep *step);
+/* Binding 3's `frame(state, frame, own, view)`, on the module's frame side (lua-3d.md §5). A module
+ * without one has nothing to call, and calling it is an invalid argument. */
+FoundryScriptStatus foundry_script_frame(FoundryScript *script, const FoundryFrame *frame);
+int foundry_script_has_frame(const FoundryScript *script);
 /* The `state_version` the loaded module declared, or zero before one is loaded. */
 uint32_t foundry_script_state_version(const FoundryScript *script);
 

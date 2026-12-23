@@ -81,7 +81,8 @@ struct FoundryScript {
     size_t fail_after_allocations;
     uint64_t instruction_limit;
     uint64_t prepare_instruction_limit;
-    /* Whichever of the two the current invocation is spending. */
+    uint64_t frame_instruction_limit;
+    /* Whichever of the three the current invocation is spending. */
     uint64_t active_instruction_limit;
     uint64_t instructions;
     uint32_t hook_period;
@@ -120,6 +121,7 @@ struct FoundryScript {
     uint32_t logs;
     uint64_t prepare_instructions_peak;
     uint64_t update_instructions_peak;
+    uint64_t frame_instructions_peak;
     uint32_t abi_calls_peak;
     uint32_t spawns_peak;
     uint32_t logs_peak;
@@ -136,6 +138,12 @@ struct FoundryScript {
     uint32_t state_version;
     /* The step the running update was handed, copied before the invocation begins. */
     FoundryStep step;
+    /* The frame side (lua-3d.md §5): whether the module has a `frame`, the frame it was handed, and
+     * what waits in the queue its messages are in. */
+    uint8_t has_frame;
+    FoundryFrame frame;
+    uint32_t message_count;
+    size_t message_bytes;
     /* The state tree being written or read, and the version a migration is coming from. */
     ScriptSnapshot snapshot;
     uint32_t migrate_from;
@@ -166,6 +174,30 @@ void foundry_script_open_binding(lua_State *state);
 /* `described.c`: adds each call to the table on top of the stack, under its name. */
 void foundry_script_install_calls(lua_State *state, const ScriptCall *calls, uint32_t count);
 
+/* `views.c`: tables a script may read and not write. */
+typedef enum ScriptViewKind {
+    SCRIPT_VIEW_LIBRARY = 1,
+    SCRIPT_VIEW_STATE,
+    SCRIPT_VIEW_OWN,
+} ScriptViewKind;
+
+/* Binding 3's bootstrap: the view metatable, and an empty `own`, `view` and message queue. */
+void foundry_script_open_views(lua_State *state);
+/* Replaces the table on top of the stack with its view. */
+void foundry_script_push_view(lua_State *state, ScriptViewKind kind);
+int foundry_script_is_view(lua_State *state, int index);
+/* Replaces a view at `index`, an absolute one, with its table; answers whether it was a view.
+ * For C that only reads: a script never gets the table itself. */
+int foundry_script_unwrap(lua_State *state, int index);
+/* Empties `own`, `view` and the queue: for a start, a reload or a load. */
+void foundry_script_reset_sides(lua_State *state, FoundryScript *script);
+void foundry_script_push_own(lua_State *state);
+void foundry_script_push_frame_view(lua_State *state);
+/* Pushes the waiting messages as an array and leaves none waiting. */
+void foundry_script_take_messages(lua_State *state, FoundryScript *script);
+/* Adds `send` to the table on top of the stack. */
+void foundry_script_install_send(lua_State *state);
+
 /* What `described.c` shares with the hand-written wrappers in `binding.c`, so that a budget, a
  * value and a message are made one way. `enter` and `charge` raise as they do there. */
 FoundryScript *foundry_script_enter(lua_State *state, const char *fn);
@@ -176,6 +208,8 @@ int foundry_script_raise_result(lua_State *state, FoundryScript *script, const c
 const ScriptValue *foundry_script_test_value(lua_State *state, int index);
 void foundry_script_push_value(lua_State *state, uint32_t tag, uint64_t bits, int scoped);
 void foundry_script_push_u64(lua_State *state, uint64_t value);
+/* A value of its own that equals `value`: a generator that draws apart from the first. */
+void foundry_script_push_copy(lua_State *state, const ScriptValue *value);
 FoundryStr foundry_script_check_text(lua_State *state, FoundryScript *script, int index,
                                      const char *fn);
 void foundry_script_push_text(lua_State *state, FoundryScript *script, FoundryStr text,

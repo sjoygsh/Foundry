@@ -52,6 +52,8 @@ typedef enum ScriptKind {
     SCRIPT_KIND_NAME_SET,
     /* A struct, as a table. */
     SCRIPT_KIND_STRUCT,
+    /* A FoundryUiId, given as the widget's name. In only. */
+    SCRIPT_KIND_WIDGET,
 } ScriptKind;
 
 typedef struct ScriptName {
@@ -105,6 +107,8 @@ typedef enum ScriptRole {
     SCRIPT_ROLE_SELF = 0,
     SCRIPT_ROLE_IN,
     SCRIPT_ROLE_OUT,
+    /* A FoundryUiId taken from the text that follows it, which is the next argument. */
+    SCRIPT_ROLE_WIDGET,
 } ScriptRole;
 
 typedef struct ScriptParam {

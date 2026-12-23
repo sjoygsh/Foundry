@@ -20,6 +20,7 @@ const app = @import("app");
 const mod = @import("mod");
 const abi = @import("abi");
 const script = @import("script");
+const ui = @import("ui");
 
 const testing = std.testing;
 const gpa = testing.allocator;
@@ -184,6 +185,8 @@ pub const Session = struct {
         policy: ?abi.PolicySource = null,
         input: ?*const app.InputSources = null,
         info: ?app.HostInfo = null,
+        /// A UI for a frame the caller runs, which makes this a host that calls frames.
+        ui: ?*ui.Context = null,
     };
 
     pub fn initWith(self: *Session, package_source: []const u8, script_source: []const u8, binding: u32, extras: Extras) !void {
@@ -240,6 +243,9 @@ pub const Session = struct {
             .policy = extras.policy,
             .input = extras.input,
             .info = extras.info,
+            .ui_context = extras.ui,
+            .ui_input = if (extras.ui != null) .{} else null,
+            .calls_frames = extras.ui != null,
         };
         self.host.bind();
         self.self = try self.host.issueMod(core.ContentId.fromString("demo:mod"), "demo:mod");
@@ -276,7 +282,7 @@ pub const Session = struct {
 
     /// The game's F5: the script's state into its storage, then the world with the package
     /// set and every package's storage.
-    fn save(self: *Session, out: *std.ArrayList(u8)) !void {
+    pub fn save(self: *Session, out: *std.ArrayList(u8)) !void {
         if (try self.manager.saveState(self.slot)) |state| {
             defer gpa.free(state.bytes);
             try self.storages.setState(core.ContentId.fromString("demo:mod"), state.version, state.bytes);

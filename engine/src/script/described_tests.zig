@@ -284,6 +284,8 @@ test "a row that does not fit its entry says why, and is what refuses to build" 
         .{ .row = .{ .entry = "mod_granted", .params = &.{ .self, .{ .in = .flag }, .{ .out = .flag } } }, .why = "a flag is a FoundryBool" },
         .{ .row = .{ .entry = "mod_granted", .params = &.{ .self, .{ .out = .auto }, .{ .out = .flag } } }, .why = "not a pointer" },
         .{ .row = .{ .entry = "render3d_camera_set", .params = &.{ .self, .{ .out = .auto } } }, .why = "only reads" },
+        .{ .row = .{ .entry = "ui_label", .params = &.{.widget} }, .why = "not a FoundryUiId" },
+        .{ .row = .{ .entry = "ui_push_id", .params = &.{.widget} }, .why = "no text follows" },
         // A struct field nobody has said the meaning of.
         .{ .row = .{ .entry = "ui_text_ex", .params = &.{ .{ .in = .auto }, .{ .in = .auto } } }, .why = "FoundryUiTextOptions.alignment" },
         // Shapes that have no kind yet: a cursor, bytes, and a handle nobody has named.
@@ -355,7 +357,8 @@ test "binding 3 publishes exactly its rows, beside what binding 2 has" {
             try testing.expectEqual(@as(i64, 1), try runtime.execute(text));
         };
     }
-    try testing.expectEqual(counts[0] + @as(i64, @intCast(calls.table.len)), counts[1]);
+    // And `send`, which reaches no table.
+    try testing.expectEqual(counts[0] + @as(i64, @intCast(calls.table.len)) + 1, counts[1]);
 }
 
 test "a struct is a table with the header's names, both ways" {

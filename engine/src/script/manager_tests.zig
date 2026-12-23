@@ -43,6 +43,12 @@ const Host = struct {
     var table: c.FoundryApi_v2 = undefined;
     /// v9 for binding 2: v2's entries, then the two this file needs (saves.md §6).
     var table9: c.FoundryApi_v9 = undefined;
+    /// v10 for binding 3: v9's, then the frame callback.
+    var table10: c.FoundryApi_v10 = undefined;
+    var frame_result: c.FoundryResult = 0;
+    var frame_registrations: u32 = 0;
+    var frame_desc: ?c.FoundryFrameCallbackDesc = null;
+    var in_system: bool = false;
     var converters_result: c.FoundryResult = 0;
     var converters_given: u32 = 0;
     var sources: [max_sources]Source = undefined;
@@ -83,9 +89,37 @@ const Host = struct {
         log_count = 0;
         converters_result = c.FOUNDRY_OK;
         converters_given = 0;
+        frame_result = c.FOUNDRY_OK;
+        frame_registrations = 0;
+        frame_desc = null;
+        in_system = false;
+    }
+
+    /// Only from inside a system, where a real host knows who is asking.
+    fn frameRegister(self: c.FoundryMod, desc: [*c]const c.FoundryFrameCallbackDesc) callconv(.c) c.FoundryResult {
+        if (self.bits == 0 or desc.*.size != @sizeOf(c.FoundryFrameCallbackDesc)) return c.FOUNDRY_ERR_INVALID_ARGUMENT;
+        if (!in_system) return c.FOUNDRY_ERR_REFUSED;
+        frame_registrations += 1;
+        if (frame_result == c.FOUNDRY_OK) frame_desc = desc.*;
+        return frame_result;
+    }
+
+    fn frame(index: u64) void {
+        const desc = frame_desc orelse return;
+        const given: c.FoundryFrame = .{ .size = @sizeOf(c.FoundryFrame), .delta = 0.02, .alpha = 0.5, .reserved = 0, .extent = .{ .x = 640, .y = 360 }, .index = index };
+        desc.run.?(desc.ctx, &given);
     }
 
     fn getApi(version: u32) callconv(.c) ?*const anyopaque {
+        if (version == 10) {
+            _ = getApi(9);
+            table10 = std.mem.zeroes(c.FoundryApi_v10);
+            @memcpy(std.mem.asBytes(&table10)[0..@sizeOf(c.FoundryApi_v9)], std.mem.asBytes(&table9));
+            table10.version = 10;
+            table10.size = @sizeOf(c.FoundryApi_v10);
+            table10.frame_callback_register = &frameRegister;
+            return &table10;
+        }
         if (version == 9) {
             table9 = std.mem.zeroes(c.FoundryApi_v9);
             @memcpy(std.mem.asBytes(&table9)[0..@sizeOf(c.FoundryApi_v2)], std.mem.asBytes(&table));
@@ -151,6 +185,8 @@ const Host = struct {
     /// One fixed step through every registered system, in registration order.
     fn tick(n: u64) void {
         const step: c.FoundryStep = .{ .tick = n, .delta_ns = 16_666_667 };
+        in_system = true;
+        defer in_system = false;
         for (systems[0..system_count]) |system| {
             if (system.update) |update| update(system.ctx, &step);
         }
@@ -1095,4 +1131,114 @@ test "a saved state too short, or with a ledger past its bound, disables the pac
         try testing.expectEqual(script.Loaded.failed, manager.loadState(slot, 1, bytes));
         try testing.expectEqual(script.Status.faulted, slot.status);
     }
+}
+
+// -- Binding 3's frame side (`lua-3d.md` §5) --------------------------------------------
+
+const framed_module =
+    \\return {
+    \\    state_version = 1,
+    \\    init = function() return { heard = 0 } end,
+    \\    update = function(state, step)
+    \\        for _, m in ipairs(step.messages) do
+    \\            state.heard = state.heard + m.value
+    \\            foundry.log_write("info", m.name .. " " .. tostring(state.heard))
+    \\        end
+    \\    end,
+    \\    frame = function(state, frame, own, view)
+    \\        view.turns = (view.turns or 0) + 1
+    \\        foundry.send("turn", view.turns)
+    \\    end,
+    \\}
+;
+
+test "a package joins the frame from its first tick, once, and keeps its turn through a reload" {
+    Host.reset();
+    var manager = try managerFor(.{});
+    defer manager.deinit();
+    const slot = try manager.add(Host.publish("demo:mod", "demo:scripts.main", framed_module, 3));
+    manager.activateAll();
+    try testing.expectEqual(script.Status.ready, slot.status);
+    // Not before a tick: outside its system the host would not know who asks.
+    try testing.expectEqual(@as(u32, 0), Host.frame_registrations);
+    Host.tick(1);
+    Host.tick(2);
+    try testing.expectEqual(@as(u32, 1), Host.frame_registrations);
+
+    Host.frame(1);
+    Host.frame(2);
+    Host.tick(3);
+    try testing.expect(Host.logged("turn 3"));
+
+    // A message still waiting, and the view's own count, are the old code's: both go.
+    Host.frame(3);
+    Host.edit("demo:scripts.main", framed_module ++ " ");
+    try testing.expectEqual(script.Reload.reloaded, manager.pollReload().outcome);
+    Host.log_count = 0;
+    Host.tick(4);
+    try testing.expectEqual(@as(usize, 0), Host.log_count);
+    Host.frame(4);
+    Host.tick(5);
+    // The state came across at 3, and the new view counted from 1.
+    try testing.expect(Host.logged("turn 4"));
+    try testing.expectEqual(@as(u32, 1), Host.frame_registrations);
+}
+
+test "a reload may bring the first frame, and take it away" {
+    Host.reset();
+    var manager = try managerFor(.{});
+    defer manager.deinit();
+    const slot = try manager.add(Host.publish("demo:mod", "demo:scripts.main", "return { state_version = 1, init = function() return { heard = 0 } end, update = function() end }", 3));
+    manager.activateAll();
+    Host.tick(1);
+    try testing.expectEqual(@as(u32, 0), Host.frame_registrations);
+    Host.edit("demo:scripts.main", framed_module);
+    try testing.expectEqual(script.Reload.reloaded, manager.pollReload().outcome);
+    Host.tick(2);
+    Host.frame(1);
+    Host.tick(3);
+    try testing.expect(Host.logged("turn 1"));
+    Host.edit("demo:scripts.main", "return { state_version = 1, init = function() return {} end, update = function() end }");
+    try testing.expectEqual(script.Reload.reloaded, manager.pollReload().outcome);
+    Host.frame(2);
+    try testing.expectEqual(script.Status.ready, slot.status);
+}
+
+test "a host that calls no frames runs the package, and says so once" {
+    Host.reset();
+    Host.frame_result = c.FOUNDRY_ERR_UNAVAILABLE;
+    var manager = try managerFor(.{});
+    defer manager.deinit();
+    const slot = try manager.add(Host.publish("demo:mod", "demo:scripts.main", framed_module, 3));
+    manager.activateAll();
+    for (1..5) |n| Host.tick(n);
+    try testing.expectEqual(script.Status.ready, slot.status);
+    try testing.expectEqual(@as(u32, 1), Host.frame_registrations);
+    try testing.expectEqual(@as(usize, 1), Host.log_count);
+    try testing.expect(Host.logged("its frame never runs"));
+}
+
+test "an error in frame stops the package as one in update does, and its state is kept" {
+    Host.reset();
+    var manager = try managerFor(.{});
+    defer manager.deinit();
+    const failing = "return { state_version = 1, init = function() return { heard = 7 } end, update = function() end,\n" ++
+        "frame = function(state) state.heard = 1 end }";
+    const slot = try manager.add(Host.publish("demo:mod", "demo:scripts.main", failing, 3));
+    manager.activateAll();
+    Host.tick(1);
+    Host.frame(1);
+    try testing.expectEqual(script.Status.faulted, slot.status);
+    try testing.expect(Host.logged("demo:scripts.main:2"));
+    try testing.expect(Host.logged("frame, tick 1: contract"));
+    try testing.expect(Host.logged("'heard': state is read-only in a frame"));
+    // The host calls on, and nothing answers.
+    Host.frame(2);
+    Host.tick(2);
+    Host.edit("demo:scripts.main", framed_module);
+    try testing.expectEqual(script.Reload.reloaded, manager.pollReload().outcome);
+    Host.tick(3);
+    Host.frame(3);
+    Host.tick(4);
+    try testing.expect(Host.logged("turn 8"));
 }

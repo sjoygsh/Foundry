@@ -59,15 +59,17 @@ pub const Metrics = struct {
     heap_peak: usize,
     prepare_instructions_peak: u64,
     update_instructions_peak: u64,
+    frame_instructions_peak: u64,
     abi_calls_peak: u32,
     spawns_peak: u32,
     logs_peak: u32,
 };
 
-/// What an invocation may do. Preparation reads; only an update changes the world or logs.
+/// What an invocation may do. Preparation reads; only an update changes the world; a frame draws.
 pub const Phase = enum(u32) {
     prepare = 0,
     update = 1,
+    frame = 2,
 };
 
 /// Why an invocation stopped, as something a host can branch on (scripting.md §13). The
@@ -134,6 +136,8 @@ pub const Config = struct {
     /// than an update's because it compiles a whole file and runs outside simulation
     /// (scripting.md §8).
     prepare_instruction_limit: u64 = c.FOUNDRY_SCRIPT_DEFAULT_PREPARE_INSTRUCTION_LIMIT,
+    /// What one `frame` may execute, apart from the tick's (`lua-3d.md` §5).
+    frame_instruction_limit: u64 = c.FOUNDRY_SCRIPT_DEFAULT_FRAME_INSTRUCTION_LIMIT,
     hook_period: u32 = c.FOUNDRY_SCRIPT_DEFAULT_HOOK_PERIOD,
     /// Shared across every VM a host runs. Null charges this VM's heap limit alone.
     budget: ?*Budget = null,
@@ -223,6 +227,7 @@ pub const Runtime = struct {
             .heap_limit = config.heap_limit,
             .instruction_limit = config.instruction_limit,
             .prepare_instruction_limit = config.prepare_instruction_limit,
+            .frame_instruction_limit = config.frame_instruction_limit,
             .hook_period = config.hook_period,
             .fail_after_allocations = config.fail_after_allocations,
             .inject_teardown_failure = @intFromBool(config.inject_teardown_failure),
@@ -295,6 +300,20 @@ pub const Runtime = struct {
         const script = self.script orelse return error.NotInitialized;
         var value = step;
         return check(status(c.foundry_script_update(script, &value)));
+    }
+
+    /// Whether the loaded module has a `frame`, which needs a host that calls frames.
+    pub fn hasFrame(self: *const Runtime) bool {
+        const script = self.script orelse return false;
+        return c.foundry_script_has_frame(script) != 0;
+    }
+
+    /// Calls `frame(state, frame, own, view)` on the module's frame side, where nothing it does
+    /// reaches the simulation but the messages it sends.
+    pub fn frame(self: *Runtime, given: c.FoundryFrame) Error!void {
+        const script = self.script orelse return error.NotInitialized;
+        var value = given;
+        return check(status(c.foundry_script_frame(script, &value)));
     }
 
     /// The `state_version` the loaded module declared, or zero before one is loaded.
@@ -389,6 +408,7 @@ pub const Runtime = struct {
             .heap_peak = measured.heap_peak,
             .prepare_instructions_peak = measured.prepare_instructions_peak,
             .update_instructions_peak = measured.update_instructions_peak,
+            .frame_instructions_peak = measured.frame_instructions_peak,
             .abi_calls_peak = measured.abi_calls_peak,
             .spawns_peak = measured.spawns_peak,
             .logs_peak = measured.logs_peak,
@@ -449,6 +469,7 @@ test {
     _ = @import("adversarial_tests.zig");
     _ = @import("binding_tests.zig");
     _ = @import("described_tests.zig");
+    _ = @import("frame_tests.zig");
     _ = @import("manager_tests.zig");
     _ = manager;
 }

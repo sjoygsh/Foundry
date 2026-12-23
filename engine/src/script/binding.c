@@ -365,7 +365,9 @@ static int f_log_write(lua_State *state) {
     FoundryLogLevel level = -1;
     FoundryResult result;
     int i;
-    require_update(state, script, fn);
+    if (script->phase != FOUNDRY_SCRIPT_PHASE_FRAME) {
+        require_update(state, script, fn);
+    }
     level_text = check_text(state, script, 1, fn);
     for (i = 0; i < 5; ++i) {
         if (strlen(levels[i]) == level_text.len &&
@@ -1785,6 +1787,8 @@ void foundry_script_open_binding(lua_State *state) {
     if (foundry_script_from_state(state)->binding >= 3u) {
         FoundryScript *script = foundry_script_from_state(state);
         foundry_script_install_calls(state, script->calls, script->call_count);
+        foundry_script_install_send(state);
+        foundry_script_push_view(state, SCRIPT_VIEW_LIBRARY);
     }
     lua_setglobal(state, "foundry");
 }
@@ -1814,6 +1818,13 @@ const ScriptValue *foundry_script_test_value(lua_State *state, int index) {
 
 void foundry_script_push_value(lua_State *state, uint32_t tag, uint64_t bits, int scoped) {
     (void)push_value(state, tag, bits, scoped);
+}
+
+void foundry_script_push_copy(lua_State *state, const ScriptValue *value) {
+    ScriptValue *copy = push_value(state, value->tag, value->bits, 0);
+    copy->kind = value->kind;
+    copy->serial = value->serial;
+    copy->extra = value->extra;
 }
 
 void foundry_script_push_u64(lua_State *state, uint64_t value) {

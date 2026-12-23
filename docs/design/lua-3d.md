@@ -494,3 +494,45 @@ binding that did not exist, which now asks for 4.
 
 **Bar (Mac):** `zig build test` 3,745/3,755 (ten skips), null 3,727/3,737, and `-Drhi=metal` 3,760/3,781 (21 skips). These also
 pass: `zig fmt`, all four `check` variants, the four samples' thirty-frame runs, `fdt-check`, and `abi-v10-test` on Metal.
+
+## Resolution — Step 2: the frame side (2026-12-24)
+
+A binding 3 module may have a `frame`, and its panel's button changes the game by a message.
+
+**Where it is.** `views.c` has the read-only views, `foundry.send` and the queue. `bridge.c` evaluates the file a second time
+and calls `frame`. `manager.zig` asks the host for the turn. Six UI calls moved forward from Step 9's list, because a
+panel with a button needs them: `ui_push_id`, `ui_pop_id`, `ui_begin_panel`, `ui_end_panel`, `ui_label` and `ui_button`. 246
+calls are left to bind.
+
+**What the step settled:**
+- **The frame side is told its frame:** `frame` has `delta`, `alpha`, `extent` (`x`, `y`) and `index`.
+- **A message is `{ name =, value = }`** in `step.messages`, which is always there and is empty when nothing was sent. It
+  is a copy made when it is sent, of up to 16 nested tables. A name has 1 to 64 bytes. An entity or a content ID may be
+  sent, and a value that dies with the frame, such as a record, may not. Each table counts 16 bytes against the 16 KiB and each
+  value 8, so empty tables are not free.
+- **A function in `state` or `own` cannot be reached from `frame`.** It would run with the simulation's own locals, which is
+  the one way round the split that a view would otherwise leave open. Reading one raises.
+- **The same table gives the same view** for as long as either is held, so `state.at == state.at`, and a frame that reads
+  the same state each time makes nothing new.
+- **Library tables are one set of views for both sides,** not two sets of tables. Nothing can write to either, so there is nothing to
+  keep apart. Each side's globals are its own.
+- **`update` cannot change a library either.** Under bindings 1 and 2 it still can.
+- **The policy and input reads work in `frame` too,** where the host also knows who is asking, and input is then the
+  frame's. `log_write` works there. What changes the world does not, and the binding says so before the host would refuse.
+- **A widget is named by a string,** hashed, since a `FoundryUiId` is a number an author has no use for. A button is named by
+  its own text, and `ui_push_id` tells two with the same text apart.
+- **A wrong time names the right ones:** "may be called only in update or frame".
+- **`setup` is still refused,** until Step 3.
+
+**Tests.** The exit runs a real host with a real UI at 30, 60 and 180 frames a second with one recorded click. The script's
+state after each of thirty ticks, and the saved world at the end, hash the same in all three, while its frame draws from the
+state's generator and counts in a local that shares its name with the simulation's. Without the click the run is the same up to the
+tick after the release, and another from there. Beside it: what each side may read, thirteen ways to write to what a
+frame may only read, messages and their limits, a load emptying `own`, `view` and the queue, both budgets, memory refused at
+every allocation from the first load to the second tick, and the manager's part through a reload, a fault and a host that calls
+no frames.
+
+**Eighteen guards** were broken and all are caught. One was not at first: nothing had sent a value that dies with its frame.
+
+**Bar (Mac):** `zig build test` 3,763/3,773 (10 skips), null 3,745/3,755 (10), and `-Drhi=metal` 3,778/3,799 (21).
+These also pass: `zig fmt`, all four `check` variants, the four samples' thirty-frame runs, `fdt-check`, and `abi-v10-test` on Metal.

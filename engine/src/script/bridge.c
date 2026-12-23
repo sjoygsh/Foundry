@@ -31,6 +31,8 @@ static int script_runner(lua_State *state);
  * them: the environment publishes no registry access at all (scripting.md §8). */
 static const char module_registry_key = 0;
 static const char state_registry_key = 0;
+static const char frame_registry_key = 0;
+static const char frame_globals_key = 0;
 
 FoundryScript *foundry_script_from_state(lua_State *state) {
     FoundryScript *script = NULL;
@@ -295,7 +297,7 @@ static int base_error(lua_State *state) {
 
 static int base_type(lua_State *state) {
     luaL_checkany(state, 1);
-    lua_pushstring(state, luaL_typename(state, 1));
+    lua_pushstring(state, foundry_script_is_view(state, 1) ? "table" : luaL_typename(state, 1));
     return 1;
 }
 
@@ -384,7 +386,9 @@ static int ipairs_iterator(lua_State *state) {
 }
 
 static int base_ipairs(lua_State *state) {
-    luaL_checktype(state, 1, LUA_TTABLE);
+    if (!foundry_script_is_view(state, 1)) {
+        luaL_checktype(state, 1, LUA_TTABLE);
+    }
     lua_pushcfunction(state, ipairs_iterator);
     lua_pushvalue(state, 1);
     lua_pushinteger(state, 0);
@@ -423,7 +427,7 @@ static int compare_keys(const void *left, const void *right) {
     return (a->length > b->length) - (a->length < b->length);
 }
 
-/* Upvalues: the sorted key snapshot, the position, and the table being walked. */
+/* Upvalues: the sorted key snapshot, the position, and the table being walked, or its view. */
 static int pairs_iterator(lua_State *state) {
     lua_Integer position = lua_tointeger(state, lua_upvalueindex(2)) + 1;
     lua_pushinteger(state, position);
@@ -432,7 +436,11 @@ static int pairs_iterator(lua_State *state) {
         return 1;
     }
     lua_pushvalue(state, -1);
-    lua_rawget(state, lua_upvalueindex(3));
+    if (lua_type(state, lua_upvalueindex(3)) == LUA_TTABLE) {
+        lua_rawget(state, lua_upvalueindex(3));
+    } else {
+        lua_gettable(state, lua_upvalueindex(3));
+    }
     return 2;
 }
 
@@ -441,9 +449,13 @@ static int pairs_iterator(lua_State *state) {
 static int base_pairs(lua_State *state) {
     size_t count = 0, index = 0, i;
     PairKey *keys;
+    int view;
 
-    luaL_checktype(state, 1, LUA_TTABLE);
     lua_settop(state, 1);
+    /* The keys are the table's; what they lead to is the view's to answer. */
+    lua_pushvalue(state, 1);
+    view = foundry_script_unwrap(state, 1);
+    luaL_checktype(state, 1, LUA_TTABLE);
     lua_pushnil(state);
     while (lua_next(state, 1) != 0) {
         int type;
@@ -487,9 +499,9 @@ static int base_pairs(lua_State *state) {
         lua_rawseti(state, -2, (lua_Integer)i + 1);
     }
     lua_pushinteger(state, 0);
-    lua_pushvalue(state, 1);
+    lua_pushvalue(state, view ? 2 : 1);
     lua_pushcclosure(state, pairs_iterator, 3);
-    lua_pushvalue(state, 1);
+    lua_pushvalue(state, view ? 2 : 1);
     lua_pushnil(state);
     return 3;
 }
@@ -741,15 +753,21 @@ static const luaL_Reg string_library[] = {
 
 /* No `luaL_openlibs` and no deletion afterwards: a name is present only because it is
  * listed here. Strings get no metatable, so `("x"):rep(...)` reaches nothing. */
-static void install_environment(lua_State *state) {
+static void install_environment(lua_State *state, int views) {
     lua_pushglobaltable(state);
     luaL_setfuncs(state, base_library, 0);
     lua_pop(state, 1);
     lua_createtable(state, 0, 6);
     luaL_setfuncs(state, math_library, 0);
+    if (views) {
+        foundry_script_push_view(state, SCRIPT_VIEW_LIBRARY);
+    }
     lua_setglobal(state, "math");
     lua_createtable(state, 0, 6);
     luaL_setfuncs(state, string_library, 0);
+    if (views) {
+        foundry_script_push_view(state, SCRIPT_VIEW_LIBRARY);
+    }
     lua_setglobal(state, "string");
 }
 
@@ -766,9 +784,25 @@ static void script_hook(lua_State *state, lua_Debug *debug) {
 
 static int bootstrap_function(lua_State *state) {
     FoundryScript *script = foundry_script_from_state(state);
-    install_environment(state);
+    if (script->binding >= 3u) {
+        foundry_script_open_views(state);
+    }
+    install_environment(state, script->binding >= 3u);
     if (script->api != NULL) {
         foundry_script_open_binding(state);
+    }
+    if (script->binding >= 3u) {
+        /* The frame side's globals, made now, before a script can have changed the first ones. The
+         * libraries are the same views: nothing can write to them from either side. */
+        static const char *const shared[] = {"math", "string", "foundry"};
+        size_t i;
+        lua_newtable(state);
+        luaL_setfuncs(state, base_library, 0);
+        for (i = 0; i < sizeof(shared) / sizeof(shared[0]); ++i) {
+            lua_getglobal(state, shared[i]);
+            lua_setfield(state, -2, shared[i]);
+        }
+        lua_rawsetp(state, LUA_REGISTRYINDEX, &frame_globals_key);
     }
     return 0;
 }
@@ -859,7 +893,9 @@ static FoundryScriptStatus status_from_failure(ScriptFailure failure) {
 static void begin_invocation(FoundryScript *script, FoundryScriptPhase phase) {
     script->instructions = 0;
     script->active_instruction_limit = phase == FOUNDRY_SCRIPT_PHASE_PREPARE
-        ? script->prepare_instruction_limit : script->instruction_limit;
+        ? script->prepare_instruction_limit
+        : phase == FOUNDRY_SCRIPT_PHASE_FRAME ? script->frame_instruction_limit
+                                              : script->instruction_limit;
     script->failure = SCRIPT_FAILURE_NONE;
     script->terminal = 0;
     script->phase = phase;
@@ -878,7 +914,9 @@ static void begin_invocation(FoundryScript *script, FoundryScriptPhase phase) {
 static FoundryScriptStatus finish_invocation(FoundryScript *script,
                                              FoundryScriptStatus status) {
     uint64_t *instruction_peak = script->phase == FOUNDRY_SCRIPT_PHASE_PREPARE
-        ? &script->prepare_instructions_peak : &script->update_instructions_peak;
+        ? &script->prepare_instructions_peak
+        : script->phase == FOUNDRY_SCRIPT_PHASE_FRAME ? &script->frame_instructions_peak
+                                                      : &script->update_instructions_peak;
     if (script->instructions > *instruction_peak) {
         *instruction_peak = script->instructions;
     }
@@ -935,7 +973,9 @@ FoundryScriptStatus foundry_script_create(FoundryScript **out,
         config->hook_period > config->instruction_limit ||
         config->hook_period > (uint32_t)INT_MAX || config->allocator == NULL ||
         (config->prepare_instruction_limit != 0 &&
-         config->hook_period > config->prepare_instruction_limit)) {
+         config->hook_period > config->prepare_instruction_limit) ||
+        (config->frame_instruction_limit != 0 &&
+         config->hook_period > config->frame_instruction_limit)) {
         return FOUNDRY_SCRIPT_INVALID_ARGUMENT;
     }
     *out = NULL;
@@ -984,6 +1024,8 @@ FoundryScriptStatus foundry_script_create(FoundryScript **out,
     /* Zero means one budget for both phases, which is what a zeroed C config asks for. */
     script->prepare_instruction_limit = config->prepare_instruction_limit == 0
         ? config->instruction_limit : config->prepare_instruction_limit;
+    script->frame_instruction_limit = config->frame_instruction_limit == 0
+        ? config->instruction_limit : config->frame_instruction_limit;
     script->active_instruction_limit = script->instruction_limit;
     script->hook_period = config->hook_period;
     /* `=` so Lua spells the name literally in its own messages rather than wrapping it in
@@ -1042,7 +1084,8 @@ FoundryScriptStatus foundry_script_execute(FoundryScript *script,
     if (script == NULL || script->state == NULL || source == NULL || result == NULL ||
         source_len == 0 || source_len > FOUNDRY_SCRIPT_MAX_SOURCE ||
         memchr(source, '\0', source_len) != NULL ||
-        (phase != FOUNDRY_SCRIPT_PHASE_PREPARE && phase != FOUNDRY_SCRIPT_PHASE_UPDATE)) {
+        (phase != FOUNDRY_SCRIPT_PHASE_PREPARE && phase != FOUNDRY_SCRIPT_PHASE_UPDATE &&
+         phase != FOUNDRY_SCRIPT_PHASE_FRAME)) {
         return FOUNDRY_SCRIPT_INVALID_ARGUMENT;
     }
     if (source_len >= sizeof(LUA_SIGNATURE) - 1 &&
@@ -1077,11 +1120,13 @@ FoundryScriptStatus foundry_script_execute(FoundryScript *script,
  * lifecycle field is an ordinary authoring mistake and deserves to be told, not traced.
  */
 
-static const char *const module_fields[] = {"state_version", "init", "update", "migrate", "migrations"};
+static const char *const module_fields[] = {"state_version", "init", "update", "migrate", "migrations",
+                                            "frame"};
 
-/* `migrations` is binding 2's (saves.md §6); under binding 1 it is a misspelling like any. */
+/* `migrations` is binding 2's (saves.md §6) and `frame` binding 3's (lua-3d.md §4); under an earlier
+ * one it is a misspelling like any. */
 static int recognised_field(const FoundryScript *script, const char *name, size_t length) {
-    size_t known = script->binding >= 2u ? 5u : 4u;
+    size_t known = script->binding >= 3u ? 6u : script->binding >= 2u ? 5u : 4u;
     for (size_t i = 0; i < known; ++i) {
         if (strlen(module_fields[i]) == length && memcmp(module_fields[i], name, length) == 0) {
             return 1;
@@ -1105,8 +1150,11 @@ static int validate_module(lua_State *state, FoundryScript *script, int index) {
         const char *name = lua_tolstring(state, -2, &length);
         if (!recognised_field(script, name, length)) {
             diagnostic_contract(script,
-                                script->binding >= 2u
-                                    ? "contract: the module has no field '%.*s'; this binding recognises "
+                                script->binding >= 3u
+                                    ? "contract: the module has no field '%.*s'; binding 3 recognises "
+                                      "state_version, init, update, frame, migrate and migrations"
+                                : script->binding == 2u
+                                    ? "contract: the module has no field '%.*s'; binding 2 recognises "
                                       "state_version, init, update, migrate and migrations"
                                     : "contract: the module has no field '%.*s'; §11 recognises "
                                       "state_version, init, update and migrate",
@@ -1145,6 +1193,16 @@ static int validate_module(lua_State *state, FoundryScript *script, int index) {
     if (migrate != LUA_TNIL && migrate != LUA_TFUNCTION) {
         diagnostic_contract(script, "contract: migrate must be a function when it is present");
         return 0;
+    }
+
+    if (script->binding >= 3u) {
+        int frame = lua_getfield(state, index, "frame");
+        lua_pop(state, 1);
+        if (frame != LUA_TNIL && frame != LUA_TFUNCTION) {
+            diagnostic_contract(script, "contract: frame must be a function when it is present");
+            return 0;
+        }
+        script->has_frame = frame == LUA_TFUNCTION;
     }
 
     script->state_version = (uint32_t)version;
@@ -1290,8 +1348,8 @@ static int validate_state_root(lua_State *state, FoundryScript *script) {
 
 /* -- The three entry points ------------------------------------------------------------ */
 
-static int module_loader(lua_State *state) {
-    FoundryScript *script = foundry_script_from_state(state);
+/* Runs the package's text on one side, leaving the table it returned on the stack. */
+static int evaluate_module(lua_State *state, FoundryScript *script, int frame_side) {
     if (script->inject_compile_failure != 0) {
         script->failure = SCRIPT_FAILURE_MEMORY;
         diagnostic_literal(script, "load: injected allocation failure");
@@ -1304,6 +1362,11 @@ static int module_loader(lua_State *state) {
         diagnostic_from_stack(script, state, "load");
         lua_settop(state, 0);
         return 0;
+    }
+    if (frame_side) {
+        /* A chunk's first upvalue is its `_ENV`, which the loader made the simulation's. */
+        lua_rawgetp(state, LUA_REGISTRYINDEX, &frame_globals_key);
+        (void)lua_setupvalue(state, -2, 1);
     }
     status = lua_pcall(state, 0, 1, 0);
     if (status != LUA_OK) {
@@ -1320,13 +1383,45 @@ static int module_loader(lua_State *state) {
         lua_settop(state, 0);
         return 0;
     }
+    return 1;
+}
+
+static int module_loader(lua_State *state) {
+    FoundryScript *script = foundry_script_from_state(state);
+    if (!evaluate_module(state, script, 0)) {
+        return 0;
+    }
     if (!validate_module(state, script, lua_gettop(state))) {
         lua_settop(state, 0);
         return 0;
     }
     lua_rawsetp(state, LUA_REGISTRYINDEX, &module_registry_key);
+    if (script->has_frame) {
+        /* Again, for the frame side: the same text with its own globals and locals (ADR-0111). Only
+         * its `frame` is ever called, and the first evaluation's never is. */
+        if (!evaluate_module(state, script, 1)) {
+            return 0;
+        }
+        if (lua_getfield(state, -1, "frame") != LUA_TFUNCTION) {
+            diagnostic_contract(script, "contract: the script returned a frame the first time and not the second");
+            lua_settop(state, 0);
+            return 0;
+        }
+        lua_rawsetp(state, LUA_REGISTRYINDEX, &frame_registry_key);
+        lua_settop(state, 0);
+    }
     script->has_module = 1;
     return 0;
+}
+
+/* The table on top of the stack becomes the state. What the last one was given to build on goes
+ * with it: `own`, the frame's `view`, and every message that was waiting (lua-3d.md §5). */
+static void keep_state(lua_State *state, FoundryScript *script) {
+    if (script->binding >= 3u) {
+        foundry_script_reset_sides(state, script);
+    }
+    lua_rawsetp(state, LUA_REGISTRYINDEX, &state_registry_key);
+    script->has_state = 1;
 }
 
 static int init_runner(lua_State *state) {
@@ -1353,8 +1448,7 @@ static int init_runner(lua_State *state) {
         lua_settop(state, 0);
         return 0;
     }
-    lua_rawsetp(state, LUA_REGISTRYINDEX, &state_registry_key);
-    script->has_state = 1;
+    keep_state(state, script);
     return 0;
 }
 
@@ -1370,12 +1464,51 @@ static int update_runner(lua_State *state) {
     lua_setfield(state, -2, "tick");
     lua_pushinteger(state, (lua_Integer)script->step.delta_ns);
     lua_setfield(state, -2, "delta_ns");
-    int status = lua_pcall(state, 2, 0, 0);
+    int given = 2;
+    if (script->binding >= 3u) {
+        foundry_script_take_messages(state, script);
+        lua_setfield(state, -2, "messages");
+        foundry_script_push_own(state);
+        given = 3;
+    }
+    int status = lua_pcall(state, given, 0, 0);
     if (status != LUA_OK) {
         if (script->failure == SCRIPT_FAILURE_NONE) {
             script->failure = status == LUA_ERRMEM ? SCRIPT_FAILURE_MEMORY : SCRIPT_FAILURE_RUNTIME;
         }
         diagnostic_from_stack(script, state, "update");
+        lua_settop(state, 0);
+    }
+    return 0;
+}
+
+static int frame_runner(lua_State *state) {
+    FoundryScript *script = foundry_script_from_state(state);
+    lua_rawgetp(state, LUA_REGISTRYINDEX, &frame_registry_key);
+    lua_rawgetp(state, LUA_REGISTRYINDEX, &state_registry_key);
+    foundry_script_push_view(state, SCRIPT_VIEW_STATE);
+    lua_createtable(state, 0, 4);
+    lua_pushnumber(state, (lua_Number)script->frame.delta);
+    lua_setfield(state, -2, "delta");
+    lua_pushnumber(state, (lua_Number)script->frame.alpha);
+    lua_setfield(state, -2, "alpha");
+    lua_createtable(state, 0, 2);
+    lua_pushnumber(state, (lua_Number)script->frame.extent.x);
+    lua_setfield(state, -2, "x");
+    lua_pushnumber(state, (lua_Number)script->frame.extent.y);
+    lua_setfield(state, -2, "y");
+    lua_setfield(state, -2, "extent");
+    foundry_script_push_u64(state, script->frame.index);
+    lua_setfield(state, -2, "index");
+    foundry_script_push_own(state);
+    foundry_script_push_view(state, SCRIPT_VIEW_OWN);
+    foundry_script_push_frame_view(state);
+    int status = lua_pcall(state, 4, 0, 0);
+    if (status != LUA_OK) {
+        if (script->failure == SCRIPT_FAILURE_NONE) {
+            script->failure = status == LUA_ERRMEM ? SCRIPT_FAILURE_MEMORY : SCRIPT_FAILURE_RUNTIME;
+        }
+        diagnostic_from_stack(script, state, "frame");
         lua_settop(state, 0);
     }
     return 0;
@@ -1405,6 +1538,7 @@ FoundryScriptStatus foundry_script_load_module(FoundryScript *script, const uint
     script->source_len = source_len;
     script->has_module = 0;
     script->has_state = 0;
+    script->has_frame = 0;
     script->state_version = 0;
     return invoke(script, module_loader, FOUNDRY_SCRIPT_PHASE_PREPARE);
 }
@@ -1425,6 +1559,19 @@ FoundryScriptStatus foundry_script_update(FoundryScript *script, const FoundrySt
     }
     script->step = *step;
     return invoke(script, update_runner, FOUNDRY_SCRIPT_PHASE_UPDATE);
+}
+
+int foundry_script_has_frame(const FoundryScript *script) {
+    return script != NULL && script->has_module != 0 && script->has_frame != 0;
+}
+
+FoundryScriptStatus foundry_script_frame(FoundryScript *script, const FoundryFrame *frame) {
+    if (script == NULL || script->state == NULL || frame == NULL ||
+        !foundry_script_has_frame(script) || script->has_state == 0) {
+        return FOUNDRY_SCRIPT_INVALID_ARGUMENT;
+    }
+    script->frame = *frame;
+    return invoke(script, frame_runner, FOUNDRY_SCRIPT_PHASE_FRAME);
 }
 
 uint32_t foundry_script_state_version(const FoundryScript *script) {
@@ -1893,8 +2040,7 @@ static int restore_runner(lua_State *state) {
         lua_settop(state, 0);
         return 0;
     }
-    lua_rawsetp(state, LUA_REGISTRYINDEX, &state_registry_key);
-    script->has_state = 1;
+    keep_state(state, script);
     return 0;
 }
 
@@ -1956,8 +2102,7 @@ static int migrate_runner(lua_State *state) {
         lua_settop(state, 0);
         return 0;
     }
-    lua_rawsetp(state, LUA_REGISTRYINDEX, &state_registry_key);
-    script->has_state = 1;
+    keep_state(state, script);
     return 0;
 }
 
@@ -2207,6 +2352,7 @@ void foundry_script_metrics(const FoundryScript *script, FoundryScriptMetrics *o
     out->heap_peak = script->heap_peak;
     out->prepare_instructions_peak = script->prepare_instructions_peak;
     out->update_instructions_peak = script->update_instructions_peak;
+out->frame_instructions_peak = script->frame_instructions_peak;
     out->abi_calls_peak = script->abi_calls_peak;
     out->spawns_peak = script->spawns_peak;
     out->logs_peak = script->logs_peak;

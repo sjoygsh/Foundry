@@ -37,6 +37,8 @@ pub const Param = union(enum) {
     self,
     in: Rule,
     out: Rule,
+    /// A widget's id, taken from the text that is the next parameter.
+    widget,
 };
 
 pub const Row = struct {
@@ -47,7 +49,10 @@ pub const Row = struct {
 
 const prepare: u32 = 1 << c.FOUNDRY_SCRIPT_PHASE_PREPARE;
 const update: u32 = 1 << c.FOUNDRY_SCRIPT_PHASE_UPDATE;
-const any = prepare | update;
+const frame: u32 = 1 << c.FOUNDRY_SCRIPT_PHASE_FRAME;
+/// Where the host knows which mod is asking.
+const running = update | frame;
+const any = prepare | running;
 
 /// What a struct's bare integers are. Every one has to be said.
 const FieldRule = struct {
@@ -105,28 +110,36 @@ const handles = [_]Handle{
 
 // -- The rows -----------------------------------------------------------------------------------
 
-/// Binding 3's calls. The policy and the input reads are `update`'s: only there does the host know
-/// which mod is asking, and only there is there a tick to have an input.
+/// Binding 3's calls. The policy and the input reads belong to a package that is running: only then
+/// does the host know which mod is asking, and only then is there a tick or a frame to have an input.
 const rows = [_]Row{
     // The policy, and the program this is (ADR-0105, ADR-0108).
-    .{ .entry = "mod_granted", .when = update, .params = &.{ .self, .{ .in = .{ .one_of = grants } }, .{ .out = .flag } } },
-    .{ .entry = "mod_limits", .when = update, .params = &.{ .self, .{ .out = .auto } } },
-    .{ .entry = "mod_hold_acquire", .when = update, .params = &.{ .self, .{ .in = .{ .one_of = grants } } } },
-    .{ .entry = "mod_hold_release", .when = update, .params = &.{ .self, .{ .in = .{ .one_of = grants } } } },
+    .{ .entry = "mod_granted", .when = running, .params = &.{ .self, .{ .in = .{ .one_of = grants } }, .{ .out = .flag } } },
+    .{ .entry = "mod_limits", .when = running, .params = &.{ .self, .{ .out = .auto } } },
+    .{ .entry = "mod_hold_acquire", .when = running, .params = &.{ .self, .{ .in = .{ .one_of = grants } } } },
+    .{ .entry = "mod_hold_release", .when = running, .params = &.{ .self, .{ .in = .{ .one_of = grants } } } },
     .{ .entry = "host_info", .params = &.{.{ .out = .auto }} },
 
     // Input, as the tick sees it (ADR-0090).
-    .{ .entry = "input_keyboard", .when = update, .params = &.{.{ .out = .auto }} },
-    .{ .entry = "input_key_from_name", .when = update, .params = &.{ .{ .in = .auto }, .{ .out = .{ .one_of = keys } } } },
-    .{ .entry = "input_key_name", .when = update, .params = &.{ .{ .in = .{ .one_of = keys } }, .{ .out = .auto } } },
-    .{ .entry = "input_key_label", .when = update, .params = &.{ .{ .in = .{ .one_of = keys } }, .{ .out = .auto } } },
-    .{ .entry = "input_mouse", .when = update, .params = &.{.{ .out = .auto }} },
-    .{ .entry = "input_gamepad_slots", .when = update, .params = &.{.{ .out = .auto }} },
-    .{ .entry = "input_gamepad", .when = update, .params = &.{ .{ .in = .auto }, .{ .out = .auto } } },
-    .{ .entry = "input_action", .when = update, .params = &.{ .{ .in = .auto }, .{ .out = .auto } } },
-    .{ .entry = "input_action_binding_count", .when = update, .params = &.{ .{ .in = .auto }, .{ .out = .auto } } },
-    .{ .entry = "input_action_binding", .when = update, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .out = .auto } } },
-    .{ .entry = "input_context_enabled", .when = update, .params = &.{ .{ .in = .auto }, .{ .out = .flag } } },
+    .{ .entry = "input_keyboard", .when = running, .params = &.{.{ .out = .auto }} },
+    .{ .entry = "input_key_from_name", .when = running, .params = &.{ .{ .in = .auto }, .{ .out = .{ .one_of = keys } } } },
+    .{ .entry = "input_key_name", .when = running, .params = &.{ .{ .in = .{ .one_of = keys } }, .{ .out = .auto } } },
+    .{ .entry = "input_key_label", .when = running, .params = &.{ .{ .in = .{ .one_of = keys } }, .{ .out = .auto } } },
+    .{ .entry = "input_mouse", .when = running, .params = &.{.{ .out = .auto }} },
+    .{ .entry = "input_gamepad_slots", .when = running, .params = &.{.{ .out = .auto }} },
+    .{ .entry = "input_gamepad", .when = running, .params = &.{ .{ .in = .auto }, .{ .out = .auto } } },
+    .{ .entry = "input_action", .when = running, .params = &.{ .{ .in = .auto }, .{ .out = .auto } } },
+    .{ .entry = "input_action_binding_count", .when = running, .params = &.{ .{ .in = .auto }, .{ .out = .auto } } },
+    .{ .entry = "input_action_binding", .when = running, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .out = .auto } } },
+    .{ .entry = "input_context_enabled", .when = running, .params = &.{ .{ .in = .auto }, .{ .out = .flag } } },
+
+    // A panel, in the frame (ADR-0107). A widget is named by a string, or by its own text.
+    .{ .entry = "ui_push_id", .when = frame, .params = &.{.{ .in = .auto }} },
+    .{ .entry = "ui_pop_id", .when = frame, .params = &.{} },
+    .{ .entry = "ui_begin_panel", .when = frame, .params = &.{ .{ .in = .auto }, .{ .in = .auto } } },
+    .{ .entry = "ui_end_panel", .when = frame, .params = &.{} },
+    .{ .entry = "ui_label", .when = frame, .params = &.{.{ .in = .auto }} },
+    .{ .entry = "ui_button", .when = frame, .params = &.{ .widget, .{ .in = .auto }, .{ .out = .flag } } },
 };
 
 /// What `foundry` gains in binding 3.
@@ -269,26 +282,25 @@ pub const coming = [_]Coming{
         "music_stinger",          "music_set_gain",        "music_current",
     } },
     .{ .step = 9, .entries = &.{
-        "package_count",          "package_next",              "package_find",          "package_id",               "package_name",
-        "package_version",        "package_order",             "asset_acquire",         "asset_release",            "render_texture_of_asset",
-        "render_destroy_texture", "render_draw_sprite",        "render_draw_text",      "render_camera_get",        "render_world_to_screen",
-        "render_screen_to_world", "render_stats",              "ui_push_id",            "ui_pop_id",                "ui_begin_panel",
-        "ui_end_panel",           "ui_begin_row",              "ui_end_row",            "ui_begin_scroll",          "ui_end_scroll",
-        "ui_label",               "ui_button",                 "ui_checkbox",           "ui_slider",                "ui_slider_int",
-        "ui_separator",           "ui_spacer",                 "ui_collapsing_header",  "ui_text_field",            "ui_plot",
-        "ui_style_get",           "ui_wants_keyboard",         "ui_wants_pointer",      "ui_theme_resolve",         "ui_theme_push",
-        "ui_theme_pop",           "ui_begin_disabled",         "ui_end_disabled",       "ui_region_remaining",      "ui_tabs",
-        "ui_selectable",          "ui_reorder_list",           "ui_reorder_button",     "ui_icon",                  "ui_image",
-        "save_package_report",    "save_package_report_entry", "render_draw_face_text", "render_measure_face_text", "string_format",
-        "locale_current",         "locale_next",               "locale_choose",         "ui_screen_open",           "ui_screen_close",
-        "ui_screen_begin",        "ui_screen_text",            "ui_screen_value",       "ui_screen_checked",        "ui_screen_choice",
-        "ui_screen_field",        "ui_screen_visible",         "ui_screen_enabled",     "ui_screen_count",          "ui_screen_focus",
-        "ui_screen_run",          "ui_screen_clicked",         "ui_screen_changed",     "ui_screen_item",           "ui_screen_field_text",
-        "ui_screen_report",       "ui_text_ex",                "ui_text_area",          "ui_dropdown",              "ui_radio_group",
-        "ui_stepper",             "ui_progress",               "ui_icon_button",        "ui_popup_open",            "ui_popup_close",
-        "ui_popup_begin",         "ui_modal_begin",            "ui_popup_end",          "ui_tooltip",               "ui_focus_set",
-        "ui_focus_get",           "ui_animate",                "input_context_set",     "input_binding_set",        "input_binding_clear",
-        "input_rumble",           "audio_output_count",        "audio_output_name",     "audio_output_choose",
+        "package_count",             "package_next",          "package_find",             "package_id",           "package_name",
+        "package_version",           "package_order",         "asset_acquire",            "asset_release",        "render_texture_of_asset",
+        "render_destroy_texture",    "render_draw_sprite",    "render_draw_text",         "render_camera_get",    "render_world_to_screen",
+        "render_screen_to_world",    "render_stats",          "ui_begin_row",             "ui_end_row",           "ui_begin_scroll",
+        "ui_end_scroll",             "ui_checkbox",           "ui_slider",                "ui_slider_int",        "ui_separator",
+        "ui_spacer",                 "ui_collapsing_header",  "ui_text_field",            "ui_plot",              "ui_style_get",
+        "ui_wants_keyboard",         "ui_wants_pointer",      "ui_theme_resolve",         "ui_theme_push",        "ui_theme_pop",
+        "ui_begin_disabled",         "ui_end_disabled",       "ui_region_remaining",      "ui_tabs",              "ui_selectable",
+        "ui_reorder_list",           "ui_reorder_button",     "ui_icon",                  "ui_image",             "save_package_report",
+        "save_package_report_entry", "render_draw_face_text", "render_measure_face_text", "string_format",        "locale_current",
+        "locale_next",               "locale_choose",         "ui_screen_open",           "ui_screen_close",      "ui_screen_begin",
+        "ui_screen_text",            "ui_screen_value",       "ui_screen_checked",        "ui_screen_choice",     "ui_screen_field",
+        "ui_screen_visible",         "ui_screen_enabled",     "ui_screen_count",          "ui_screen_focus",      "ui_screen_run",
+        "ui_screen_clicked",         "ui_screen_changed",     "ui_screen_item",           "ui_screen_field_text", "ui_screen_report",
+        "ui_text_ex",                "ui_text_area",          "ui_dropdown",              "ui_radio_group",       "ui_stepper",
+        "ui_progress",               "ui_icon_button",        "ui_popup_open",            "ui_popup_close",       "ui_popup_begin",
+        "ui_modal_begin",            "ui_popup_end",          "ui_tooltip",               "ui_focus_set",         "ui_focus_get",
+        "ui_animate",                "input_context_set",     "input_binding_set",        "input_binding_clear",  "input_rumble",
+        "audio_output_count",        "audio_output_name",     "audio_output_choose",
     } },
     .{ .step = 10, .entries = &.{
         "net_grant_next",       "net_session_create", "net_session_close",        "net_session_info",
@@ -353,11 +365,15 @@ pub fn misfit(comptime row: Row) ?[]const u8 {
     if (@typeInfo(F).@"fn".return_type.? != c.FoundryResult) return "the entry does not return a FoundryResult";
     if (params.len != row.params.len) return "the entry takes another number of parameters";
     if (row.when == 0 or row.when & ~any != 0) return "the row does not say when it may be called";
-    for (params, row.params) |param, said| {
+    for (params, row.params, 0..) |param, said, i| {
         const P = param.type.?;
         const pointer: ?std.builtin.Type.Pointer = if (@typeInfo(P) == .pointer) @typeInfo(P).pointer else null;
         switch (said) {
             .self => if (P != c.FoundryMod) return "'self' is not a FoundryMod",
+            .widget => {
+                if (P != c.FoundryUiId) return "'widget' is not a FoundryUiId";
+                if (i + 1 >= params.len or params[i + 1].type.? != c.FoundryStr) return "no text follows the widget it names";
+            },
             .in => |rule| {
                 if (P == c.FoundryMod) return "a FoundryMod never comes from Lua";
                 if (pointer) |to| if (!to.is_const) return "an in value is a pointer the entry writes through";
@@ -388,6 +404,7 @@ fn unread(comptime T: type, comptime rule: Rule, comptime out: bool) ?[]const u8
         .@"struct" => |info| {
             if (rule != .auto) return "a struct needs no rule";
             if (T == c.FoundryStr or T == c.FoundryContentId or T == c.FoundrySchemaId) return null;
+            if (T == c.FoundryUiId) return if (out) "a widget's name does not come back" else null;
             if (handleOf(T) != null) return null;
             if (T == c.FoundryMod or T == c.FoundryCursor) return "that handle needs a row kind of its own";
             if (info.fields.len == 1 and std.mem.eql(u8, info.fields[0].name, "bits")) return "calls.zig does not name that handle";
@@ -472,10 +489,12 @@ fn Layout(comptime row: Row) type {
                         .self => c.SCRIPT_ROLE_SELF,
                         .in => c.SCRIPT_ROLE_IN,
                         .out => c.SCRIPT_ROLE_OUT,
+                        .widget => c.SCRIPT_ROLE_WIDGET,
                     },
                     .type = switch (said) {
                         .self => std.mem.zeroes(c.ScriptType),
                         .in, .out => |rule| typeOf(Value, rule),
+                        .widget => typeOf(Value, .auto),
                     },
                     .offset = offset,
                 };
@@ -541,6 +560,9 @@ fn typeOf(comptime T: type, comptime rule: Rule) c.ScriptType {
         } else if (T == c.FoundrySchemaId) {
             out.kind = c.SCRIPT_KIND_SCHEMA;
             out.what = "a schema id";
+        } else if (T == c.FoundryUiId) {
+            out.kind = c.SCRIPT_KIND_WIDGET;
+            out.what = "a string";
         } else if (handleOf(T)) |handle| {
             out.kind = c.SCRIPT_KIND_HANDLE;
             out.tag = handle.tag;

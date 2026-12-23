@@ -151,6 +151,17 @@ static void read_name(lua_State *state, const ScriptCall *call, int index,
 static void read_struct(lua_State *state, FoundryScript *script, const ScriptCall *call, int index,
                         const ScriptStruct *type, uint8_t *into, const Path *path);
 
+/* A widget is known by a name, and the host keeps each mod's names apart. FNV-1a, never zero, which
+ * the ABI refuses. */
+static uint64_t widget_id(FoundryStr name) {
+    uint64_t hash = UINT64_C(14695981039346656037);
+    uint64_t i;
+    for (i = 0; i < name.len; ++i) {
+        hash = (hash ^ name.ptr[i]) * UINT64_C(1099511628211);
+    }
+    return hash == 0 ? 1u : hash;
+}
+
 /* `index` is absolute. What a FoundryStr points at is kept alive by the arguments, which stay on
  * the stack until the call has returned. */
 static void read_value(lua_State *state, FoundryScript *script, const ScriptCall *call, int index,
@@ -184,6 +195,15 @@ static void read_value(lua_State *state, FoundryScript *script, const ScriptCall
                                         call->name, &hash)) {
                 refuse_kind(state, call, path, type->what);
             }
+            memcpy(into, &hash, sizeof(hash));
+            break;
+        }
+        case SCRIPT_KIND_WIDGET: {
+            uint64_t hash;
+            if (lua_type(state, index) != LUA_TSTRING) {
+                refuse_kind(state, call, path, type->what);
+            }
+            hash = widget_id(foundry_script_check_text(state, script, index, call->name));
             memcpy(into, &hash, sizeof(hash));
             break;
         }
@@ -234,6 +254,7 @@ static void read_field(lua_State *state, FoundryScript *script, const ScriptCall
         read_value(state, script, call, index, &field->type, into + field->offset, path);
         return;
     }
+    (void)foundry_script_unwrap(state, index);
     if (lua_type(state, index) != LUA_TTABLE) {
         refuse_kind(state, call, path, "a table");
     }
@@ -255,6 +276,7 @@ static void read_field(lua_State *state, FoundryScript *script, const ScriptCall
 static void read_struct(lua_State *state, FoundryScript *script, const ScriptCall *call, int index,
                         const ScriptStruct *type, uint8_t *into, const Path *path) {
     uint32_t i;
+    (void)foundry_script_unwrap(state, index);
     if (lua_type(state, index) != LUA_TTABLE) {
         refuse_kind(state, call, path, "a table");
     }
@@ -394,6 +416,10 @@ static void push_out(lua_State *state, FoundryScript *script, const ScriptCall *
         case SCRIPT_KIND_STRUCT:
             push_struct(state, script, call, type->fields, from);
             break;
+        case SCRIPT_KIND_WIDGET:
+            /* `calls.zig` builds no row that answers one: a name does not come back from it. */
+            lua_pushnil(state);
+            break;
     }
 }
 
@@ -429,10 +455,21 @@ static void check_time(lua_State *state, const FoundryScript *script, const Scri
     if ((call->when >> script->phase) & 1u) {
         return;
     }
-    if (call->when == 1u << FOUNDRY_SCRIPT_PHASE_UPDATE) {
-        luaL_error(state, "contract: %s: may be called only in update", call->name);
+    {
+        /* In the order a script meets them; `update` and `frame` are what an author knows them by. */
+        static const char *const places[] = {"while it loads", "update", "frame"};
+        char where[64];
+        size_t used = 0;
+        uint32_t i;
+        where[0] = '\0';
+        for (i = 0; i < 3u; ++i) {
+            if ((call->when >> i) & 1u) {
+                used += (size_t)snprintf(where + used, sizeof(where) - used, "%s%s",
+                                         used == 0 ? "" : " or ", places[i]);
+            }
+        }
+        luaL_error(state, "contract: %s: may be called only in %s", call->name, where);
     }
-    luaL_error(state, "contract: %s: may not be called here", call->name);
 }
 
 /* `nil, name` for what a correct script meets; raises for a mistake or a failure. */
@@ -473,6 +510,14 @@ static int described_call(lua_State *state) {
         uint8_t *into = storage.bytes + param->offset;
         if (param->role == SCRIPT_ROLE_SELF) {
             memcpy(into, &script->self, sizeof(script->self));
+        } else if (param->role == SCRIPT_ROLE_WIDGET) {
+            /* The text that follows names the widget too, so it is read here and not used up. */
+            Path path = {NULL, NULL, 0};
+            path.index = (uint32_t)taken + 1u;
+            if (taken >= given) {
+                refuse_kind(state, call, &path, param->type.what);
+            }
+            read_value(state, script, call, taken + 1, &param->type, into, &path);
         } else if (param->role == SCRIPT_ROLE_IN) {
             Path path = {NULL, NULL, 0};
             taken += 1;

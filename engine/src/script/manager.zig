@@ -75,6 +75,7 @@ pub const Phase = enum {
     load,
     init,
     update,
+    frame,
     migrate,
     teardown,
 
@@ -83,6 +84,7 @@ pub const Phase = enum {
             .load => "load",
             .init => "init",
             .update => "update",
+            .frame => "frame",
             .migrate => "migrate",
             .teardown => "teardown",
         };
@@ -114,6 +116,8 @@ pub const Slot = struct {
     /// The api table, the allocator and the budget, copied so a tick — or the snapshot a
     /// fault has to take before the VM goes — needs nothing but the slot.
     api: *const c.FoundryApi_v2 = undefined,
+    /// The same table as v10, which only binding 3 needs and an older host does not have.
+    api10: ?*const c.FoundryApi_v10 = null,
     gpa: Allocator = undefined,
     budget: *root.Budget = undefined,
 
@@ -134,6 +138,10 @@ pub const Slot = struct {
     /// text is compiled once, not once a frame; retrying it is a host action (§12).
     attempted_revision: u64 = 0,
     registered: bool = false,
+    /// Whether the host calls this package once a frame. Asked for on the first tick that has a
+    /// `frame` to call, and then kept: a reload changes what is called and not who calls it.
+    frames: enum { unasked, called, never } = .unasked,
+    last_tick: u64 = 0,
     /// How many times this package's code has been replaced under the same registration.
     reloads: u32 = 0,
 
@@ -462,19 +470,51 @@ pub const Slot = struct {
     /// One fixed step, as the world's schedule reaches it.
     fn tick(self: *Slot, step: c.FoundryStep) void {
         if (self.status != .ready) return;
-        self.runtime.update(step) catch |err| {
-            const category = self.runtime.category();
-            self.status = .faulted;
-            self.diagnose(.update, step.tick, category, self.detailFor(err));
-            // Kept before the VM goes, because afterwards there is nothing left to ask.
-            // §12 says a faulted package may be replaced on a new revision, and the only
-            // honest thing to hand the replacement is the state the fault left behind:
-            // `init` would run over a world this package has already changed.
-            _ = self.retainState(.update, .stranded);
-            // The VM goes; the ledger, the registration and the identity stay. A faulted
-            // script's entities are still its own, and still in the world (§12).
-            self.closeRuntime();
+        self.last_tick = step.tick;
+        self.joinFrames();
+        self.runtime.update(step) catch |err| self.fault(.update, err);
+    }
+
+    /// One frame, as the host reaches it between this package's ticks. An error here stops the
+    /// package as one in `update` does.
+    fn frame(self: *Slot, given: c.FoundryFrame) void {
+        if (self.status != .ready or !self.runtime.hasFrame()) return;
+        self.runtime.frame(given) catch |err| self.fault(.frame, err);
+    }
+
+    fn fault(self: *Slot, phase: Phase, err: root.Error) void {
+        const category = self.runtime.category();
+        self.status = .faulted;
+        self.diagnose(phase, self.last_tick, category, self.detailFor(err));
+        // Kept before the VM goes, because afterwards there is nothing left to ask.
+        // §12 says a faulted package may be replaced on a new revision, and the only
+        // honest thing to hand the replacement is the state the fault left behind:
+        // `init` would run over a world this package has already changed.
+        _ = self.retainState(phase, .stranded);
+        // The VM goes; the ledger, the registration and the identity stay. A faulted
+        // script's entities are still its own, and still in the world (§12).
+        self.closeRuntime();
+    }
+
+    /// Asks the host for a turn in its frame, from inside this package's own system, where the
+    /// host knows who is asking (`lua-3d.md` §5, §7). A host that calls no frames is not an error:
+    /// the package runs, and is told once.
+    fn joinFrames(self: *Slot) void {
+        if (self.frames != .unasked or !self.runtime.hasFrame()) return;
+        const register = (if (self.api10) |api| api.frame_callback_register else null);
+        const desc: c.FoundryFrameCallbackDesc = .{
+            .size = @sizeOf(c.FoundryFrameCallbackDesc),
+            .reserved = 0,
+            .ctx = self,
+            .run = &frameTurn,
         };
+        const result = if (register) |ask| ask(.{ .bits = self.descriptor.self }, &desc) else c.FOUNDRY_ERR_UNAVAILABLE;
+        self.frames = if (result == c.FOUNDRY_OK) .called else .never;
+        if (result == c.FOUNDRY_OK) return;
+        var buf: [max_name + 96]u8 = undefined;
+        self.write(c.FOUNDRY_LOG_WARN, std.fmt.bufPrint(&buf, "{s}: this host calls no frame for it ({s}), so its frame never runs", .{
+            self.name(), self.resultName(result),
+        }) catch "this host calls no frame for this script, so its frame never runs");
     }
 
     fn detailFor(self: *Slot, err: root.Error) []const u8 {
@@ -542,6 +582,14 @@ fn systemUpdate(ctx: ?*anyopaque, step: [*c]const c.FoundryStep) callconv(.c) vo
     slot.tick(step.*);
 }
 
+/// What the host calls once a frame, for as long as the program runs. Like the system, it holds the
+/// slot, so the host calls no frame after `Manager.deinit`.
+fn frameTurn(ctx: ?*anyopaque, given: [*c]const c.FoundryFrame) callconv(.c) void {
+    const slot: *Slot = @ptrCast(@alignCast(ctx orelse return));
+    if (given == null) return;
+    slot.frame(given.*);
+}
+
 pub const Manager = struct {
     gpa: Allocator,
     get_api: c.FoundryGetApi,
@@ -586,7 +634,8 @@ pub const Manager = struct {
 
     /// Teardown, in the order §10 requires: stop ticking, then close VMs and release source
     /// references **while the ABI is still bound**, because releasing an asset is a call.
-    /// The host unbinds the ABI and destroys the world after this returns.
+    /// The host unbinds the ABI and destroys the world after this returns, and
+    /// calls no step and no frame in between: both hold a pointer to a slot.
     pub fn deinit(self: *Manager) void {
         // Idempotent: a host that tears scripts down at a named point in its shutdown and
         // also defers a teardown is doing the right thing twice, not making a mistake.
@@ -611,6 +660,10 @@ pub const Manager = struct {
         reserved.* = .{};
         reserved.descriptor = descriptor;
         reserved.api = self.api;
+        if (descriptor.binding >= 3) {
+            // Checked when the VM is made, which refuses a package whose host has no v10.
+            reserved.api10 = @ptrCast(@alignCast((self.get_api.?)(c.FOUNDRY_API_VERSION_10)));
+        }
         reserved.gpa = self.gpa;
         reserved.budget = self.budget;
         const length = @min(descriptor.package_name.len, max_name);

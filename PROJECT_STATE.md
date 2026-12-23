@@ -1,7 +1,16 @@
 # Foundry Project State
 
 **Last updated:** 2026-12-24
-**Current handoff: Step 1 of M49, 3D in Lua, is complete ([`lua-3d.md`](docs/design/lua-3d.md), ADR-0110 to ADR-0113, accepted 2026-12-24). Stop before Step 2, the frame side: a script's `frame`, its read-only view of the state, and messages.** Everything up to tag `m48` is pushed; M49's design and Step 1 are not. The PC holds no Foundry checkout, and nothing waits for hardware.
+**Current handoff: Step 2 of M49, 3D in Lua, is complete ([`lua-3d.md`](docs/design/lua-3d.md), ADR-0110 to ADR-0113, accepted 2026-12-24). The owner asked on 2026-12-24 for Steps 2 to 13 in a row, stopping before Step 14, the PC. Next is Step 3: `setup`, the ledger of what a script makes, and cleaning up.** Everything up to tag `m48` is pushed; M49 is not. The PC holds no Foundry checkout, and nothing waits for hardware.
+
+**M49 Step 2, the frame side (2026-12-24):**
+- **A script may have a `frame`,** called once a rendered frame, which can draw a panel and cannot change the game. The file is evaluated twice, so the two sides share no local and no global.
+- **It reads `state` and `own` through read-only views,** and speaks to the simulation only by `foundry.send(name, value)`, which the next tick finds in `step.messages`.
+- **The exit holds:** one recorded click lights one lamp, and the state after every tick and the saved world hash the same at 30, 60 and 180 frames a second.
+- **Library tables are read-only in binding 3,** for both sides.
+- **Six UI calls came forward from Step 9,** since the exit needs a button. 246 calls are left to bind.
+- **Eighteen guards** were broken and all are caught.
+- **Bar (Mac):** `zig build test` 3,763/3,773 (10 skips), null 3,745/3,755 (10), and `-Drhi=metal` 3,778/3,799 (21). These also pass: `zig fmt`, all four `check` variants, the four samples' thirty-frame runs, `fdt-check`, and `abi-v10-test` on Metal.
 
 **M49 Step 1, described calls and binding 3's skeleton (2026-12-24):**
 - **A script can ask for `binding 3`,** which needs `FoundryApi_v10`. It adds sixteen calls to binding 2's: the package's own grants, limits and holds, what program it is in, and input as the tick sees it.

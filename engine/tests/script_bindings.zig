@@ -785,4 +785,5 @@ test "missing and escaping source keep old code until a confined revision recove
 test {
     _ = @import("script_saves.zig");
     _ = @import("script_described.zig");
+    _ = @import("script_frame.zig");
 }
