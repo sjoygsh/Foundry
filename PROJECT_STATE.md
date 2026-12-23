@@ -1,7 +1,14 @@
 # Foundry Project State
 
 **Last updated:** 2026-12-24
-**Current handoff: Step 6 of M49, 3D in Lua, is complete ([`lua-3d.md`](docs/design/lua-3d.md), ADR-0110 to ADR-0113, accepted 2026-12-24). The owner asked on 2026-12-24 for Steps 2 to 13 in a row, stopping before Step 14, the PC. Next is Step 7: bodies and finding a way.** Everything up to tag `m48` is pushed; M49 is not. The PC holds no Foundry checkout, and nothing waits for hardware.
+**Current handoff: Step 7 of M49, 3D in Lua, is complete ([`lua-3d.md`](docs/design/lua-3d.md), ADR-0110 to ADR-0113, accepted 2026-12-24). The owner asked on 2026-12-24 for Steps 2 to 13 in a row, stopping before Step 14, the PC. Next is Step 8: animation and sound.** Everything up to tag `m48` is pushed; M49 is not. The PC holds no Foundry checkout, and nothing waits for hardware.
+
+**M49 Step 7, bodies and finding a way (2026-12-24):**
+- **A script has 2D and 3D bodies, characters, queries, navigation meshes and crowds.** 151 calls are left to bind.
+- **The exit holds:** its people cross a mesh built from its own recipe, the same every time, and its platform carries the game's own character.
+- **A 2D body is checked against the script's own ledger,** since the ABI keeps no owner for one.
+- **Eleven guards** were broken and all are caught.
+- **Bar (Mac):** `zig build test` 3,815/3,825 (10 skips), null 3,797/3,807 (10), and `-Drhi=metal` 3,830/3,851 (21). These also pass: `zig fmt`, all four `check` variants, the four samples' thirty-frame runs, `fdt-check`, and `abi-v10-test` on Metal.
 
 **M49 Step 6, things to see (2026-12-24):**
 - **A script can make meshes, textures and materials,** run particle emitters, set the sky, the tone and the exposure, and hold the camera and the pointer.

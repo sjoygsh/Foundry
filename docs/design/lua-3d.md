@@ -668,3 +668,29 @@ aligned, changes nothing today, because Lua places every string on an 8-byte bou
 
 **Bar (Mac):** `zig build test` 3,810/3,820 (10 skips), null 3,792/3,802 (10), and `-Drhi=metal` 3,825/3,846 (21).
 These also pass: `zig fmt`, all four `check` variants, the four samples' thirty-frame runs, `fdt-check`, and `abi-v10-test` on Metal.
+
+## Resolution — Step 7: bodies and finding a way (2026-12-24)
+
+Binding 3 has 2D and 3D collision and navigation: 46 more rows, with 151 calls left to bind.
+
+**What the step settled:**
+- **A question with no answer is `nil`.** `physics3d_raycast_ex` that meets nothing answers `nil`, and not a flag beside an empty hit.
+- **A list and what goes with it are two answers.** `physics3d_body_move` answers whom it crushed, and then where it came to. `nav_path` answers the
+  corners, and then the path.
+- **What a script leaves out begins as the header's own** `foundry_body3d()`, `foundry_nav_crowd()` and `foundry_nav_agent()` have it. A test
+  holds each to the header. A filter left out meets every layer.
+- **A 2D body is checked against the script's own ledger,** since the ABI keeps no owner for one (§3). Moving or destroying another's is a
+  `contract` error.
+- **`nav_mesh_build` with `after_ticks` 0 is a mesh to look at.** Only `frame` may build one, and it is ended in a frame. One to walk on is the
+  tick's, both ways. The host already refuses the rest.
+- **They end in this order:** crowds with their agents, meshes, characters, bodies.
+
+**The exit holds:**
+- Two of a script's people change ends of a yard on a mesh built from the package's own recipe, each with a body of its own. The whole run twice gives
+  one hash.
+- A script's platform carries the game's own character, turn and all, and reports it crushed against a wall.
+
+**Eleven guards** were broken and all are caught.
+
+**Bar (Mac):** `zig build test` 3,815/3,825 (10 skips), null 3,797/3,807 (10), and `-Drhi=metal` 3,830/3,851 (21).
+These also pass: `zig fmt`, all four `check` variants, the four samples' thirty-frame runs, `fdt-check`, and `abi-v10-test` on Metal.

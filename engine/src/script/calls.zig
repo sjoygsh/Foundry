@@ -22,7 +22,7 @@ const Api = c.FoundryApi_v10;
 pub const Rule = union(enum) {
     /// Whatever the type says. A bare `u8` or `i32` needs one of the others.
     auto,
-    /// A handle, an id or one of either, or nil for none.
+    /// A handle, an id or one of either, or nil for none; or a struct in `initials`, or nil for that.
     maybe,
     number,
     flag,
@@ -38,6 +38,8 @@ pub const Rule = union(enum) {
     flat: [:0]const u8,
     /// A field that points at up to `limit` values, likewise.
     items: struct { count: [:0]const u8, limit: u32 },
+    /// A `FoundryResult`, by its label.
+    result,
 };
 
 pub const Param = union(enum) {
@@ -56,6 +58,10 @@ pub const Param = union(enum) {
     list: Items,
     capacity,
     found,
+    /// An out struct whose field of this name is how many the list before it has.
+    counted: [:0]const u8,
+    /// Whether there is an answer at all, after it.
+    whether,
     /// A place in a walk, which Lua gives back to go on: from nil at first; always, for a walk
     /// another call begins; and only answered, by the call that begins one.
     cursor: Walk,
@@ -81,6 +87,10 @@ pub const Row = struct {
     /// The parameter, from 1, whose entity this package has to have spawned.
     owned: u8 = 0,
     spawns: bool = false,
+    /// The parameter, from 1, that has to be in the ledger, because the ABI keeps no owner for it.
+    mine: u8 = 0,
+    /// The parameter, from 1, that is 0 for a mesh to look at.
+    looks: u8 = 0,
 };
 pub const Mark = struct { param: u8, kind: u8 };
 
@@ -109,6 +119,9 @@ pub const modifiers = namesOf("FOUNDRY_MODIFIER_", &.{}, true);
 const mouse_buttons = namesOf("FOUNDRY_MOUSE_", &.{}, false);
 pub const pad_buttons = namesOf("FOUNDRY_PAD_", &.{ "FOUNDRY_PAD_AXIS_", "FOUNDRY_PAD_KIND_", "FOUNDRY_PAD_LABEL_" }, false);
 const pad_axes = namesOf("FOUNDRY_PAD_AXIS_", &.{}, false);
+
+const nav_ways = namesOf("FOUNDRY_NAV_", &.{ "FOUNDRY_NAV_AGENT_", "FOUNDRY_NAV_MAX_" }, false);
+const nav_states = namesOf("FOUNDRY_NAV_AGENT_", &.{}, false);
 
 const field_rules = [_]FieldRule{
     .{ .type = c.FoundryHostInfo, .field = "os", .rule = .{ .one_of = namesOf("FOUNDRY_OS_", &.{}, false) } },
@@ -152,6 +165,48 @@ const field_rules = [_]FieldRule{
     .{ .type = c.FoundryRuntimeTextureDesc, .field = "pixels", .rule = .{ .flat = "pixel_bytes" } },
     .{ .type = c.FoundryRuntimeMaterialDesc, .field = "flags", .rule = .{ .bits = namesOf("FOUNDRY_MATERIAL_", &.{}, true) } },
     .{ .type = c.FoundryRuntimeMaterialDesc, .field = "alpha_mode", .rule = .{ .one_of = namesOf("FOUNDRY_ALPHA_", &.{}, false) } },
+    // Two dimensions, and three.
+    .{ .type = c.FoundryPhysicsShape, .field = "kind", .rule = .{ .one_of = literal(&.{ "box", "circle" }) } },
+    .{ .type = c.FoundryPhysicsBodyDesc, .field = "kind", .rule = .{ .one_of = literal(&.{ "static", "movable", "trigger" }) } },
+    .{ .type = c.FoundryPhysicsHit, .field = "body", .rule = .maybe },
+    .{ .type = c.FoundryPhysicsHit, .field = "grid", .rule = .maybe },
+    .{ .type = c.FoundryPhysicsQueryHit, .field = "body", .rule = .maybe },
+    .{ .type = c.FoundryPhysicsQueryHit, .field = "grid", .rule = .maybe },
+    .{ .type = c.FoundryPhysicsMoveResult, .field = "started_inside", .rule = .flag },
+    .{ .type = c.FoundryShape3D, .field = "kind", .rule = .{ .one_of = namesOf("FOUNDRY_SHAPE_", &.{}, false) } },
+    .{ .type = c.FoundryFilter3D, .field = "ignore", .rule = .maybe },
+    .{ .type = c.FoundryBody3DDescEx, .field = "kind", .rule = .{ .one_of = literal(&.{ "static", "kinematic" }) } },
+    .{ .type = c.FoundryBody3DDescEx, .field = "surface", .rule = .maybe },
+    .{ .type = c.FoundryBody3DDescEx, .field = "content", .rule = .maybe },
+    .{ .type = c.FoundryBody3DDescEx, .field = "positions", .rule = .{ .flat = "position_count" } },
+    .{ .type = c.FoundryBody3DDescEx, .field = "indices", .rule = .{ .flat = "index_count" } },
+    .{ .type = c.FoundryCharacterMove, .field = "ground_body", .rule = .maybe },
+    .{ .type = c.FoundryCharacterMove, .field = "grounded", .rule = .flag },
+    .{ .type = c.FoundryCharacterMove, .field = "ceiling", .rule = .flag },
+    .{ .type = c.FoundryCharacterMove, .field = "snapped", .rule = .flag },
+    .{ .type = c.FoundryCharacterMove, .field = "depenetrated", .rule = .flag },
+    .{ .type = c.FoundryCharacterMove, .field = "stuck", .rule = .flag },
+    .{ .type = c.FoundryCharacterMoveEx, .field = "ground_surface", .rule = .maybe },
+    .{ .type = c.FoundryCharacterMoveEx, .field = "pushed_body", .rule = .maybe },
+    .{ .type = c.FoundryHit3DEx, .field = "started_inside", .rule = .flag },
+    .{ .type = c.FoundryHit3DEx, .field = "one_sided", .rule = .flag },
+    .{ .type = c.FoundryHit3DEx, .field = "surface", .rule = .maybe },
+    .{ .type = c.FoundryContact3D, .field = "one_sided", .rule = .flag },
+    .{ .type = c.FoundryContact3D, .field = "surface", .rule = .maybe },
+    .{ .type = c.FoundryPhysics3DReport, .field = "queries", .keys = literal(&.{ "rays", "casts", "sweeps", "overlaps", "contacts", "character_moves" }) },
+
+    // Navigation.
+    .{ .type = c.FoundryNavMeshState, .field = "state", .rule = .{ .one_of = namesOf("FOUNDRY_WORK_", &.{}, false) } },
+    .{ .type = c.FoundryNavMeshState, .field = "result", .rule = .result },
+    .{ .type = c.FoundryNavLocation, .field = "area", .rule = .maybe },
+    .{ .type = c.FoundryNavFilter, .field = "areas", .rule = .{ .items = .{ .count = "area_count", .limit = c.FOUNDRY_NAV_MAX_AREAS } } },
+    .{ .type = c.FoundryNavFilter, .field = "excluded_links", .rule = .{ .bits = nav_ways } },
+    .{ .type = c.FoundryNavCorner, .field = "by", .rule = .{ .one_of = nav_ways } },
+    .{ .type = c.FoundryNavPath, .field = "complete", .rule = .flag },
+    .{ .type = c.FoundryNavWish, .field = "state", .rule = .{ .one_of = nav_states } },
+    .{ .type = c.FoundryNavWish, .field = "on_link", .rule = .flag },
+    .{ .type = c.FoundryNavWish, .field = "complete", .rule = .flag },
+    .{ .type = c.FoundryNavCrowdReport, .field = "agents_in", .keys = nav_states },
     .{ .type = c.FoundryBinding, .field = "axis", .rule = .{ .one_of = namesOf("FOUNDRY_AXIS_", &.{}, false) } },
     .{ .type = c.FoundryBinding, .field = "overridden", .rule = .flag },
 };
@@ -170,6 +225,13 @@ const handles = [_]Handle{
     .{ .type = c.FoundryRuntimeTexture, .tag = c.TAG_RUNTIME_TEXTURE, .what = "a runtime texture", .made = c.SCRIPT_MADE_TEXTURE },
     .{ .type = c.FoundryRuntimeMaterial, .tag = c.TAG_RUNTIME_MATERIAL, .what = "a runtime material", .made = c.SCRIPT_MADE_MATERIAL },
     .{ .type = c.FoundryParticleEmitter, .tag = c.TAG_EMITTER, .what = "a particle emitter", .made = c.SCRIPT_MADE_EMITTER },
+    .{ .type = c.FoundryBody, .tag = c.TAG_BODY_2D, .what = "a 2D body", .made = c.SCRIPT_MADE_BODY_2D },
+    .{ .type = c.FoundryGrid, .tag = c.TAG_GRID_2D, .what = "a grid" },
+    .{ .type = c.FoundryBody3D, .tag = c.TAG_BODY, .what = "a body", .made = c.SCRIPT_MADE_BODY },
+    .{ .type = c.FoundryCharacter, .tag = c.TAG_CHARACTER, .what = "a character", .made = c.SCRIPT_MADE_CHARACTER },
+    .{ .type = c.FoundryNavMesh, .tag = c.TAG_NAV_MESH, .what = "a navigation mesh", .made = c.SCRIPT_MADE_NAV_MESH },
+    .{ .type = c.FoundryNavCrowd, .tag = c.TAG_NAV_CROWD, .what = "a crowd", .made = c.SCRIPT_MADE_NAV_CROWD },
+    .{ .type = c.FoundryNavAgent, .tag = c.TAG_NAV_AGENT, .what = "an agent" },
 };
 
 const no_turn: c.FoundryQuat = .{ .x = 0, .y = 0, .z = 0, .w = 1 };
@@ -184,7 +246,37 @@ const initials = [_]Initial{
         const kept = light;
         break :blk kept;
     } },
-    // `foundry_runtime_material()`'s, which a test holds it to.
+    .{ .type = c.FoundryPhysicsBodyDesc, .value = &std.mem.zeroInit(c.FoundryPhysicsBodyDesc, .{ .layer = 1, .mask = std.math.maxInt(u32) }) },
+    .{ .type = c.FoundryPose3D, .value = &c.FoundryPose3D{ .position = std.mem.zeroes(c.FoundryVec3), .rotation = no_turn } },
+    .{ .type = c.FoundryShape3D, .value = &std.mem.zeroes(c.FoundryShape3D) },
+    .{ .type = c.FoundryFilter3D, .value = &std.mem.zeroInit(c.FoundryFilter3D, .{ .mask = std.math.maxInt(u32) }) },
+    .{ .type = c.FoundryNavFilter, .value = &std.mem.zeroes(c.FoundryNavFilter) },
+    // These four are the header's own `foundry_*()`, which a test holds them to.
+    .{ .type = c.FoundryBody3DDescEx, .value = &std.mem.zeroInit(c.FoundryBody3DDescEx, .{
+        .size = @sizeOf(c.FoundryBody3DDescEx),
+        .pose = .{ .position = std.mem.zeroes(c.FoundryVec3), .rotation = no_turn },
+        .scale = .{ .x = 1, .y = 1, .z = 1 },
+        .layer = 1,
+        .mask = std.math.maxInt(u32),
+    }) },
+    .{ .type = c.FoundryNavCrowdDesc, .value = &c.FoundryNavCrowdDesc{
+        .size = @sizeOf(c.FoundryNavCrowdDesc),
+        .max_agents = 16,
+        .max_searches_per_step = 8,
+        .max_nodes = 4096,
+        .blocked_ticks = 60,
+        .horizon = 1.5,
+    } },
+    .{ .type = c.FoundryNavAgentDesc, .value = &std.mem.zeroInit(c.FoundryNavAgentDesc, .{
+        .size = @sizeOf(c.FoundryNavAgentDesc),
+        .radius = 0.3,
+        .height = 1.8,
+        .speed = 1.4,
+        .acceleration = 8,
+        .arrival_radius = 0.25,
+        .replan_ticks = 15,
+        .target_extent = .{ .x = 0.5, .y = 2, .z = 0.5 },
+    }) },
     .{ .type = c.FoundryRuntimeMaterialDesc, .value = &blk: {
         var material = std.mem.zeroes(c.FoundryRuntimeMaterialDesc);
         material.size = @sizeOf(c.FoundryRuntimeMaterialDesc);
@@ -287,6 +379,58 @@ const rows = [_]Row{
     .{ .entry = "particles_stop", .when = changing, .params = &.{.{ .in = .auto }} },
     .{ .entry = "particles_clear", .when = changing, .params = &.{.{ .in = .auto }} },
     .{ .entry = "particles_count", .when = running, .params = &.{ .{ .in = .auto }, .{ .out = .auto } } },
+
+    // Two-dimensional bodies. The ABI keeps no owner for one, so the ledger does.
+    .{ .entry = "physics_create_body", .when = changing, .params = &.{ .{ .in = .auto }, .{ .out = .auto } } },
+    .{ .entry = "physics_destroy_body", .when = changing, .mine = 1, .ends = ending(c.FoundryBody), .params = &.{.{ .in = .auto }} },
+    .{ .entry = "physics_move_body", .when = changing, .mine = 1, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .list = .{ .limit = 16 } }, .capacity, .{ .counted = "hit_count" } } },
+    .{ .entry = "physics_query_point", .when = running, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .list = .{ .limit = 64 } }, .capacity, .found, .{ .out = .auto } } },
+    .{ .entry = "physics_query_aabb", .when = running, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .in = .auto }, .{ .list = .{ .limit = 64 } }, .capacity, .found, .{ .out = .auto } } },
+    .{ .entry = "physics_query_ray", .when = running, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .in = .auto }, .{ .list = .{ .limit = 64 } }, .capacity, .found, .{ .out = .auto } } },
+    .{ .entry = "physics_body_contacts", .when = running, .params = &.{ .{ .in = .auto }, .{ .list = .{ .limit = 64 } }, .capacity, .found, .{ .out = .auto } } },
+
+    // Bodies and characters, moved in a tick and asked about anywhere (ADR-0075, ADR-0076).
+    .{ .entry = "physics3d_body_create_ex", .when = changing, .params = &.{ .self, .{ .in = .auto }, .{ .out = .auto } } },
+    .{ .entry = "physics3d_body_get_ex", .when = running, .params = &.{ .{ .in = .auto }, .{ .out = .auto } } },
+    .{ .entry = "physics3d_body_set_pose", .when = changing, .params = &.{ .{ .in = .auto }, .{ .in = .auto } } },
+    .{ .entry = "physics3d_body_set_filter", .when = changing, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .in = .auto } } },
+    .{ .entry = "physics3d_body_set_scale", .when = changing, .params = &.{ .{ .in = .auto }, .{ .in = .auto } } },
+    .{ .entry = "physics3d_body_set_push", .when = changing, .params = &.{ .{ .in = .auto }, .{ .in = .auto } } },
+    .{ .entry = "physics3d_body_move", .when = changing, .borrows = true, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .list = .{ .limit = 16 } }, .capacity, .{ .counted = "crushed" } } },
+    .{ .entry = "physics3d_body_destroy", .when = changing, .ends = ending(c.FoundryBody3D), .params = &.{.{ .in = .auto }} },
+    .{ .entry = "physics3d_character_create_ex", .when = changing, .params = &.{ .self, .{ .in = .auto }, .{ .in = .auto }, .{ .in = .auto }, .{ .out = .auto } } },
+    .{ .entry = "physics3d_character_move_ex", .when = changing, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .out = .auto } } },
+    .{ .entry = "physics3d_character_set_feet", .when = changing, .params = &.{ .{ .in = .auto }, .{ .in = .auto } } },
+    .{ .entry = "physics3d_character_feet", .when = running, .params = &.{ .{ .in = .auto }, .{ .out = .auto } } },
+    .{ .entry = "physics3d_character_body", .when = running, .borrows = true, .params = &.{ .{ .in = .auto }, .{ .out = .auto } } },
+    .{ .entry = "physics3d_character_destroy", .when = changing, .ends = ending(c.FoundryCharacter), .params = &.{.{ .in = .auto }} },
+    .{ .entry = "physics3d_raycast_ex", .when = running, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .in = .auto }, .{ .in = .maybe }, .{ .out = .auto }, .whether } },
+    .{ .entry = "physics3d_shape_cast_ex", .when = running, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .in = .auto }, .{ .in = .maybe }, .{ .out = .auto }, .whether } },
+    .{ .entry = "physics3d_shape_sweep", .when = running, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .in = .auto }, .{ .in = .maybe }, .{ .out = .auto }, .whether } },
+    .{ .entry = "physics3d_overlap", .when = running, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .in = .maybe }, .{ .list = .{ .limit = 64 } }, .capacity, .found, .{ .out = .auto } } },
+    .{ .entry = "physics3d_contacts", .when = running, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .in = .maybe }, .{ .list = .{ .limit = 64 } }, .capacity, .found, .{ .out = .auto } } },
+    .{ .entry = "physics3d_world_up", .when = running, .params = &.{.{ .out = .auto }} },
+    .{ .entry = "physics3d_report", .when = frame, .params = &.{.{ .out = .auto }} },
+
+    // Navigation (ADR-0069, ADR-0070). A mesh to look at is the frame's; one to walk on, the tick's.
+    .{ .entry = "nav_mesh_build", .when = running, .looks = 5, .params = &.{ .self, .{ .in = .auto }, .{ .items = .{ .limit = c.FOUNDRY_NAV_MAX_BOXES } }, .count, .{ .in = .auto }, .{ .out = .auto } } },
+    .{ .entry = "nav_mesh_state", .when = running, .params = &.{ .{ .in = .auto }, .{ .out = .auto } } },
+    .{ .entry = "nav_locate", .when = running, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .in = .auto }, .{ .out = .auto } } },
+    .{ .entry = "nav_path", .when = running, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .list = .{ .limit = 256 } }, .capacity, .{ .counted = "count" } } },
+    .{ .entry = "nav_mesh_destroy", .when = running, .ends = ending(c.FoundryNavMesh), .params = &.{.{ .in = .auto }} },
+    .{ .entry = "nav_crowd_create", .when = changing, .params = &.{ .self, .{ .in = .auto }, .{ .in = .maybe }, .{ .out = .auto } } },
+    .{ .entry = "nav_crowd_destroy", .when = changing, .ends = ending(c.FoundryNavCrowd), .params = &.{.{ .in = .auto }} },
+    .{ .entry = "nav_crowd_set_mesh", .when = changing, .params = &.{ .{ .in = .auto }, .{ .in = .auto } } },
+    .{ .entry = "nav_crowd_add", .when = changing, .params = &.{ .{ .in = .auto }, .{ .in = .maybe }, .{ .in = .auto }, .{ .out = .auto } } },
+    .{ .entry = "nav_crowd_remove", .when = changing, .params = &.{ .{ .in = .auto }, .{ .in = .auto } } },
+    .{ .entry = "nav_crowd_set_target", .when = changing, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .in = .auto } } },
+    .{ .entry = "nav_crowd_clear_target", .when = changing, .params = &.{ .{ .in = .auto }, .{ .in = .auto } } },
+    .{ .entry = "nav_crowd_set_speed", .when = changing, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .in = .auto } } },
+    .{ .entry = "nav_crowd_set_area_cost", .when = changing, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .in = .maybe }, .{ .in = .auto } } },
+    .{ .entry = "nav_crowd_step", .when = changing, .params = &.{ .{ .in = .auto }, .{ .in = .auto } } },
+    .{ .entry = "nav_crowd_wish", .when = running, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .out = .auto } } },
+    .{ .entry = "nav_crowd_place", .when = changing, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .in = .auto } } },
+    .{ .entry = "nav_crowd_report", .when = running, .params = &.{ .{ .in = .auto }, .{ .out = .auto } } },
 
     // What a hold is for: the camera, the pointer and the look (ADR-0105).
     .{ .entry = "render3d_camera_get", .when = running, .params = &.{.{ .out = .auto }} },
@@ -408,20 +552,6 @@ pub const withheld = [_]Withheld{
 };
 
 pub const coming = [_]Coming{
-    .{ .step = 7, .entries = &.{
-        "physics_create_body",           "physics_destroy_body",        "physics_move_body",         "physics_query_point",
-        "physics_query_aabb",            "physics_query_ray",           "physics_body_contacts",     "physics3d_overlap",
-        "physics3d_body_destroy",        "physics3d_body_set_pose",     "physics3d_body_set_filter", "physics3d_character_destroy",
-        "physics3d_character_set_feet",  "physics3d_character_feet",    "physics3d_character_body",  "physics3d_body_create_ex",
-        "physics3d_body_get_ex",         "physics3d_body_set_scale",    "physics3d_body_set_push",   "physics3d_body_move",
-        "physics3d_character_create_ex", "physics3d_character_move_ex", "physics3d_raycast_ex",      "physics3d_shape_cast_ex",
-        "physics3d_shape_sweep",         "physics3d_contacts",          "physics3d_world_up",        "physics3d_report",
-        "nav_mesh_build",                "nav_mesh_state",              "nav_locate",                "nav_path",
-        "nav_mesh_destroy",              "nav_crowd_create",            "nav_crowd_destroy",         "nav_crowd_set_mesh",
-        "nav_crowd_add",                 "nav_crowd_remove",            "nav_crowd_set_target",      "nav_crowd_clear_target",
-        "nav_crowd_set_speed",           "nav_crowd_set_area_cost",     "nav_crowd_step",            "nav_crowd_wish",
-        "nav_crowd_place",               "nav_crowd_report",
-    } },
     .{ .step = 8, .entries = &.{
         "audio_stop",             "audio_set_gain",        "audio_set_pan",            "audio_set_pitch",           "animator_add",
         "animator_play",          "animator_set_speed",    "animator_seek",            "animator_state",            "animator_param_get",
@@ -556,8 +686,15 @@ pub fn misfit(comptime row: Row) ?[]const u8 {
                 if (to.is_const) return "a list is a pointer the entry only reads";
                 if (unread(to.child, of.rule, true)) |why| return why;
                 if (i + 1 >= params.len or row.params[i + 1] != .capacity) return "no capacity follows the list";
-                if (!followed(row.params[i + 2 ..], .capacity, .found)) return "nothing says how many the list has";
+                if (!followed(row.params[i + 2 ..], .capacity, .found) and !followed(row.params[i + 2 ..], .capacity, .counted)) return "nothing says how many the list has";
             },
+            .counted => |field| {
+                const to = pointer orelse return "an out value is not a pointer";
+                if (to.is_const) return "an out value is a pointer the entry only reads";
+                if (@typeInfo(to.child) != .@"struct" or !@hasField(to.child, field) or @FieldType(to.child, field) != u32) return "what says how many the list has is not there";
+                if (unread(to.child, .auto, true)) |why| return why;
+            },
+            .whether => if (pointer == null or pointer.?.is_const or pointer.?.child != u8 or i == 0 or row.params[i - 1] != .out) return "'whether' is a FoundryBool after an answer",
             .count, .capacity => if (P != u32 and P != u64) return "a count is an unsigned integer",
             .found => if (pointer == null or pointer.?.is_const or (pointer.?.child != u32 and pointer.?.child != u64)) return "a count found is a pointer to an unsigned integer",
             .cursor, .resumes, .begins => if (pointer == null or pointer.?.is_const or pointer.?.child != c.FoundryCursor) return "a cursor is a pointer to a FoundryCursor",
@@ -587,7 +724,12 @@ fn mismarked(comptime row: Row, comptime params: []const std.builtin.Type.Fn.Par
     };
     if (row.takes != null and row.ends != null) return "a call both makes and ends";
     if (row.owned != 0 and (row.owned > params.len or params[row.owned - 1].type.? != c.FoundryEntity)) return "'owned' is not an entity";
-    if (row.ends == null and params.len > 0) if (handleOf(params[0].type.?)) |handle| {
+    if (row.mine != 0 and (row.mine > params.len or (handleOf(params[row.mine - 1].type.?) orelse Handle{ .type = u8, .tag = 0, .what = "" }).made == 0)) return "the ledger does not keep 'mine'";
+    if (row.looks != 0 and (row.looks > params.len or params[row.looks - 1].type.? != u32)) return "'looks' is not a number of ticks";
+    // A call that ends something names it last: `nav_crowd_remove` takes the crowd, and ends an agent.
+    var last: ?Handle = null;
+    for (params) |param| last = handleOf(param.type.?) orelse last;
+    if (row.ends == null) if (last) |handle| {
         for ([_][]const u8{ "_destroy", "_close", "_release", "_remove" }) |tail| {
             if (handle.made != 0 and std.mem.endsWith(u8, row.entry, tail)) return "the row does not say what it ends";
         }
@@ -598,8 +740,8 @@ fn mismarked(comptime row: Row, comptime params: []const std.builtin.Type.Fn.Par
 /// Why a value of this type cannot cross under this rule, or null when it can.
 fn unread(comptime T: type, comptime rule: Rule, comptime out: bool) ?[]const u8 {
     if (rule == .maybe) {
-        if (T == c.FoundryContentId or handleOf(T) != null or (eitherOf(T) != null and !out)) return null;
-        return "only a handle, an id or one of either may be nil";
+        if (T == c.FoundryContentId or handleOf(T) != null or (eitherOf(T) != null and !out) or (initialOf(T) != null and !out)) return null;
+        return "only a handle, an id, one of either or a struct with a beginning may be nil";
     }
     switch (@typeInfo(T)) {
         .int => |int| switch (rule) {
@@ -611,6 +753,7 @@ fn unread(comptime T: type, comptime rule: Rule, comptime out: bool) ?[]const u8
             .bits => if (int.signedness != .unsigned) return "bits are unsigned",
             .set => return "a set is an array of 64-bit words",
             .flat, .items => return "one number is not many",
+            .result => if (T != c.FoundryResult or !out) return "that is not a FoundryResult",
             .maybe => unreachable,
         },
         .float => if (rule != .auto) return "a float needs no rule",
@@ -627,7 +770,6 @@ fn unread(comptime T: type, comptime rule: Rule, comptime out: bool) ?[]const u8
                 if (isHidden(T, field.name, i)) continue;
                 const said = fieldRule(T, field.name);
                 if (said.rule == .flat or said.rule == .items) {
-                    if (out) return "many values behind a pointer are only given";
                     const to = if (@typeInfo(field.type) == .pointer) @typeInfo(field.type).pointer else return "many values are behind a pointer";
                     // The translated header has no `const` on a pointer to a constant array.
                     if (!to.is_const and @typeInfo(to.child) != .array) return "many values are behind a pointer the entry writes through";
@@ -669,7 +811,7 @@ fn eitherOf(comptime T: type) ?Either {
     return null;
 }
 
-fn initialOf(comptime T: type) ?*const anyopaque {
+pub fn initialOf(comptime T: type) ?*const anyopaque {
     for (initials) |initial| if (initial.type == T) return initial.value;
     return null;
 }
@@ -731,6 +873,8 @@ pub fn build(comptime from: []const Row) [from.len]c.ScriptCall {
             .ends = if (row.ends) |mark| mark.param else 0,
             .marks = if (row.takes) |mark| mark.kind else if (row.ends) |mark| mark.kind else 0,
             .owned = row.owned,
+            .mine = row.mine,
+            .looks = row.looks,
             .spawns = @intFromBool(row.spawns),
             .thunk = &Params.thunk,
         };
@@ -763,13 +907,16 @@ fn Layout(comptime row: Row) type {
                         .list => c.SCRIPT_ROLE_LIST,
                         .capacity => c.SCRIPT_ROLE_CAPACITY,
                         .found => c.SCRIPT_ROLE_FOUND,
+                        .counted => c.SCRIPT_ROLE_OUT,
+                        .whether => c.SCRIPT_ROLE_WHETHER,
                         .cursor, .resumes, .begins => c.SCRIPT_ROLE_CURSOR,
                         .zero => c.SCRIPT_ROLE_ZERO,
                     },
                     .type = switch (said) {
                         .self, .zero, .cursor, .resumes, .begins => std.mem.zeroes(c.ScriptType),
                         .in, .out => |rule| typeOf(Value, rule),
-                        .widget, .count, .capacity, .found => typeOf(Value, .auto),
+                        .widget, .count, .capacity, .found, .counted => typeOf(Value, .auto),
+                        .whether => typeOf(Value, .flag),
                         .items, .list => |of| typeOf(@typeInfo(Value).pointer.child, of.rule),
                         .flat => typeOf(numberOf(Pointed(Value)).?, .number),
                     },
@@ -782,6 +929,10 @@ fn Layout(comptime row: Row) type {
                     },
                     .stride = switch (said) {
                         .items, .list, .flat => @sizeOf(Pointed(Value)),
+                        else => 0,
+                    },
+                    .counted = switch (said) {
+                        .counted => |field| @offsetOf(Value, field) + 1,
                         else => 0,
                     },
                     .walk = switch (said) {
@@ -852,6 +1003,7 @@ fn typeOf(comptime T: type, comptime rule: Rule) c.ScriptType {
                     out.what = "a table of names, each true";
                     out.names = names;
                 },
+                .result => out.kind = c.SCRIPT_KIND_RESULT,
                 .set, .maybe, .flat, .items => unreachable,
             }
         },
@@ -923,6 +1075,7 @@ fn structOf(comptime T: type) *const c.ScriptStruct {
                     described.type.stride = @sizeOf(Of);
                     described.type.limit = if (said.rule == .items) said.rule.items.limit else 0;
                     described.count_offset = @offsetOf(T, count);
+                    described.count_name = count.ptr;
                     described.count_width = @sizeOf(@FieldType(T, count));
                 } else if (@typeInfo(field.type) == .array) {
                     const array = @typeInfo(field.type).array;

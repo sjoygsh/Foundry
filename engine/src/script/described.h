@@ -33,6 +33,13 @@ typedef enum ScriptTag {
     TAG_RUNTIME_MATERIAL,
     TAG_RUNTIME_TEXTURE,
     TAG_EMITTER,
+    TAG_BODY_2D,
+    TAG_GRID_2D,
+    TAG_BODY,
+    TAG_CHARACTER,
+    TAG_NAV_MESH,
+    TAG_NAV_CROWD,
+    TAG_NAV_AGENT,
 } ScriptTag;
 
 /* What a script makes and the slot must end for it (ADR-0112), by kind. `made.zig` says how each is
@@ -43,6 +50,14 @@ typedef enum ScriptMadeKind {
     SCRIPT_MADE_INSTANCE,
     SCRIPT_MADE_LIGHT,
     SCRIPT_MADE_EMITTER,
+    /* Its agents go with it. */
+    SCRIPT_MADE_NAV_CROWD,
+    SCRIPT_MADE_NAV_MESH,
+    /* A mesh built to look at, which only a frame may build or end. */
+    SCRIPT_MADE_NAV_VIEW,
+    SCRIPT_MADE_CHARACTER,
+    SCRIPT_MADE_BODY,
+    SCRIPT_MADE_BODY_2D,
     SCRIPT_MADE_MATERIAL,
     SCRIPT_MADE_TEXTURE,
     SCRIPT_MADE_MESH,
@@ -83,6 +98,8 @@ typedef enum ScriptKind {
     SCRIPT_KIND_FLAT,
     /* The address of up to `limit` values, each an `of`, given as a table. Likewise. */
     SCRIPT_KIND_ITEMS,
+    /* A FoundryResult, by its label: "ok", "limit". Out only. */
+    SCRIPT_KIND_RESULT,
 } ScriptKind;
 
 typedef struct ScriptName {
@@ -105,7 +122,7 @@ struct ScriptType {
     /* A handle's ScriptTag, and whether it dies with the invocation. */
     uint8_t tag;
     uint8_t scoped;
-    /* A handle or an id that may be nil, for none. */
+    /* A handle or an id that may be nil, for none; or a struct that may be, for its initial. */
     uint8_t maybe;
     /* A handle's ScriptMadeKind, when the call that answers it makes the thing. */
     uint8_t made;
@@ -131,6 +148,8 @@ typedef struct ScriptField {
      * must have as many as each other. */
     uint32_t count_offset;
     uint32_t count_width;
+    /* What the header calls it, which is all an answer has of an array the caller gave. */
+    const char *count_name;
 } ScriptField;
 
 struct ScriptStruct {
@@ -166,6 +185,8 @@ typedef enum ScriptRole {
     SCRIPT_ROLE_CAPACITY,
     /* How many of the LIST before it were written. Not an answer of its own. */
     SCRIPT_ROLE_FOUND,
+    /* A FoundryBool: whether there is an answer at all. When not, the call answers nil. */
+    SCRIPT_ROLE_WHETHER,
     /* A FoundryCursor: nil or absent begins a walk, unless `limit` is nonzero, and the next one is
      * the last answer. `walk` tells one walk's from another's. */
     SCRIPT_ROLE_CURSOR,
@@ -181,6 +202,8 @@ typedef struct ScriptParam {
     uint32_t limit;
     uint32_t stride;
     uint32_t walk;
+    /* For an OUT struct that says how many the LIST before it has: where in it, from 1. */
+    uint32_t counted;
 } ScriptParam;
 
 /* Makes the call from its storage. An entry the table leaves NULL is FOUNDRY_ERR_UNAVAILABLE. */
@@ -198,6 +221,10 @@ typedef struct ScriptCall {
     uint8_t marks;
     /* The parameter, from 1, whose entity this package has to have spawned. */
     uint8_t owned;
+    /* The parameter, from 1, whose handle has to be in the ledger: the ABI keeps no owner for it. */
+    uint8_t mine;
+    /* The parameter, from 1, that is 0 for a mesh to look at. */
+    uint8_t looks;
     /* It counts as a spawn. */
     uint8_t spawns;
     uint32_t param_count;

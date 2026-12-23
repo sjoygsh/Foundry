@@ -356,12 +356,20 @@ static uint64_t widget_id(FoundryStr name) {
     return hash == 0 ? 1u : hash;
 }
 
+/* What a `maybe` that is not there is: how its struct begins, or zero, as the storage is. */
+static void read_absent(const ScriptType *type, uint8_t *into) {
+    if (type->kind == SCRIPT_KIND_STRUCT && type->fields->initial != NULL) {
+        memcpy(into, type->fields->initial, type->fields->size);
+    }
+}
+
 /* `index` is absolute. What a FoundryStr points at is kept alive by the arguments, which stay on
  * the stack until the call has returned. */
 static void read_value(lua_State *state, FoundryScript *script, const ScriptCall *call, int index,
                        const ScriptType *type, uint8_t *into, const Path *path) {
     if (type->maybe && lua_type(state, index) == LUA_TNIL) {
-        return; /* Zero, as the storage is. */
+        read_absent(type, into);
+        return;
     }
     switch (type->kind) {
         case SCRIPT_KIND_INTEGER:
@@ -438,6 +446,7 @@ static void read_value(lua_State *state, FoundryScript *script, const ScriptCall
         case SCRIPT_KIND_NAME_SET:
         case SCRIPT_KIND_FLAT:
         case SCRIPT_KIND_ITEMS:
+        case SCRIPT_KIND_RESULT:
             /* `calls.zig` builds no row that reads one: the last two are `read_field`'s. */
             refuse(state, call, path, "cannot be given");
             break;
@@ -664,6 +673,12 @@ static void push_out(lua_State *state, FoundryScript *script, const ScriptCall *
                 lua_rawseti(state, -2, (lua_Integer)i + 1);
             }
             break;
+        case SCRIPT_KIND_RESULT: {
+            int32_t result;
+            memcpy(&result, from, sizeof(result));
+            lua_pushstring(state, foundry_script_result_label(result));
+            break;
+        }
         case SCRIPT_KIND_WIDGET:
         case SCRIPT_KIND_FLAT:
         case SCRIPT_KIND_ITEMS:
@@ -681,6 +696,12 @@ static void push_struct(lua_State *state, FoundryScript *script, const ScriptCal
     for (i = 0; i < type->field_count; ++i) {
         const ScriptField *field = &type->fields[i];
         const uint8_t *at = from + field->offset;
+        if (field->count_name != NULL) {
+            /* The array is the caller's own, and only how long it was comes back. */
+            foundry_script_push_u64(state, load_integer(from + field->count_offset, field->count_width));
+            lua_setfield(state, -2, field->count_name);
+            continue;
+        }
         if (field->count == 0) {
             push_out(state, script, call, &field->type, at);
         } else {
@@ -897,6 +918,7 @@ static void read_arguments(lua_State *state, FoundryScript *script, const Script
                 reading->taken += 1;
                 if (reading->taken > reading->given) {
                     if (param->type.maybe) {
+                        read_absent(&param->type, into);
                         break;
                     }
                     refuse_kind(state, call, &path, param->type.what);
@@ -951,6 +973,7 @@ static void read_arguments(lua_State *state, FoundryScript *script, const Script
                 }
                 break;
             case SCRIPT_ROLE_FOUND:
+            case SCRIPT_ROLE_WHETHER:
             case SCRIPT_ROLE_ZERO:
                 break;
         }
@@ -979,6 +1002,14 @@ static uint64_t marked(const ScriptCall *call, const Storage *storage, uint8_t p
     return load_integer(storage->bytes + which->offset, which->type.width);
 }
 
+/* A mesh to look at and one to walk on are one kind of handle and end in different places. */
+static void made_end(FoundryScriptMade *made, uint32_t kind, uint64_t bits) {
+    made_forget(made, kind, bits);
+    if (kind == SCRIPT_MADE_NAV_MESH) {
+        made_forget(made, SCRIPT_MADE_NAV_VIEW, bits);
+    }
+}
+
 /* A thing that ended by itself is found gone by the first call that names it. With two handles in
  * a call there is no telling which one is stale, and both are kept. */
 static void forget_stale(FoundryScript *script, const ScriptCall *call, const Storage *storage) {
@@ -993,7 +1024,7 @@ static void forget_stale(FoundryScript *script, const ScriptCall *call, const St
         }
     }
     if (count == 1u && kind != 0) {
-        made_forget(script->made, kind, bits);
+        made_end(script->made, kind, bits);
     }
 }
 
@@ -1004,6 +1035,11 @@ static uint32_t found_after(const ScriptCall *call, const Storage *storage, uint
         if (call->params[i].role == SCRIPT_ROLE_FOUND) {
             uint64_t found = load_integer(storage->bytes + call->params[i].offset,
                                           call->params[i].type.width);
+            return found < capacity ? (uint32_t)found : capacity;
+        }
+        if (call->params[i].counted != 0) {
+            uint64_t found = load_integer(
+                storage->bytes + call->params[i].offset + call->params[i].counted - 1u, 4u);
             return found < capacity ? (uint32_t)found : capacity;
         }
     }
@@ -1021,7 +1057,11 @@ static void record_made(FoundryScript *script, const ScriptCall *call, const Sto
             continue;
         }
         if (param->role == SCRIPT_ROLE_OUT) {
-            made_add(script->made, param->type.made, load_integer(at, 8u));
+            uint32_t kind = param->type.made;
+            if (call->looks != 0 && marked(call, storage, call->looks) == 0) {
+                kind = SCRIPT_MADE_NAV_VIEW;
+            }
+            made_add(script->made, kind, load_integer(at, 8u));
         } else if (param->role == SCRIPT_ROLE_LIST) {
             const uint8_t *memory;
             uint32_t found = found_after(call, storage, i, reading->capacity);
@@ -1042,6 +1082,13 @@ static int push_answers(lua_State *state, FoundryScript *script, const ScriptCal
     uint32_t i, item;
     int pushed = 0;
     luaL_checkstack(state, (int)call->param_count + 2, "a described call");
+    for (i = 0; i < call->param_count; ++i) {
+        if (call->params[i].role == SCRIPT_ROLE_WHETHER &&
+            storage->bytes[call->params[i].offset] == 0) {
+            lua_pushnil(state);
+            return 1;
+        }
+    }
     for (i = 0; i < call->param_count; ++i) {
         const ScriptParam *param = &call->params[i];
         const uint8_t *at = storage->bytes + param->offset;
@@ -1097,6 +1144,17 @@ static int described_call(lua_State *state) {
         entity.bits = marked(call, &storage, call->owned);
         foundry_script_require_owned(state, script, call->name, entity);
     }
+    if (call->mine != 0 &&
+        made_find(script->made, call->params[call->mine - 1u].type.made,
+                  marked(call, &storage, call->mine)) < 0) {
+        return luaL_error(state, "contract: %s: %s this script did not make, or has ended", call->name,
+                          call->params[call->mine - 1u].type.what);
+    }
+    if (call->looks != 0 && marked(call, &storage, call->looks) == 0 &&
+        script->phase != FOUNDRY_SCRIPT_PHASE_FRAME) {
+        return luaL_error(state, "contract: %s: after_ticks 0 is for a mesh to look at, which only frame may build",
+                          call->name);
+    }
     if (call->spawns) {
         foundry_script_count_spawn(state, script, call->name);
     }
@@ -1109,7 +1167,7 @@ static int described_call(lua_State *state) {
     foundry_script_charge(state, script, call->name);
     result = call->thunk(script->api10, storage.bytes);
     if (call->ends != 0 && (result == FOUNDRY_OK || result == FOUNDRY_ERR_INVALID_HANDLE)) {
-        made_forget(script->made, call->marks, marked(call, &storage, call->ends));
+        made_end(script->made, call->marks, marked(call, &storage, call->ends));
     }
     if (result != FOUNDRY_OK) {
         if (result == FOUNDRY_ERR_INVALID_HANDLE) {

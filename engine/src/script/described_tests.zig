@@ -370,6 +370,18 @@ test "an array read first is still there when the last has been read" {
     try testing.expect(finished > 10 and finished < 90);
 }
 
+test "a struct that says less begins as the header's own does" {
+    inline for (.{
+        .{ c.FoundryRuntimeMaterialDesc, c.foundry_runtime_material() },
+        .{ c.FoundryBody3DDescEx, c.foundry_body3d() },
+        .{ c.FoundryNavCrowdDesc, c.foundry_nav_crowd() },
+        .{ c.FoundryNavAgentDesc, c.foundry_nav_agent() },
+    }) |each| {
+        const ours: *const each[0] = @ptrCast(@alignCast((comptime calls.initialOf(each[0])).?));
+        try testing.expectEqualDeep(each[1], ours.*);
+    }
+}
+
 test "a material begins as the header's own does" {
     var bound: Bound = .{};
     try bound.init(.{});
@@ -497,6 +509,12 @@ test "a row that does not fit its entry says why, and is what refuses to build" 
         .{ .row = .{ .entry = "render3d_light_destroy", .ends = .{ .param = 1, .kind = c.SCRIPT_MADE_INSTANCE }, .params = &.{.{ .in = .auto }} }, .why = "as another kind" },
         .{ .row = .{ .entry = "render3d_light_destroy", .ends = .{ .param = 2, .kind = c.SCRIPT_MADE_LIGHT }, .params = &.{.{ .in = .auto }} }, .why = "Lua does not give" },
         .{ .row = .{ .entry = "render3d_light_set_ex", .owned = 1, .params = &.{ .{ .in = .auto }, .{ .in = .auto } } }, .why = "not an entity" },
+        .{ .row = .{ .entry = "render3d_light_set_ex", .params = &.{ .{ .in = .auto }, .flat } }, .why = "does not hold numbers alone" },
+        .{ .row = .{ .entry = "runtime_texture_write", .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .in = .auto }, .{ .in = .auto }, .{ .in = .auto }, .flat, .{ .in = .auto } } }, .why = "no count follows the numbers" },
+        .{ .row = .{ .entry = "nav_path", .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .list = .{ .limit = 8 } }, .capacity, .{ .counted = "corners" } } }, .why = "says how many the list has is not there" },
+        .{ .row = .{ .entry = "nav_mesh_build", .looks = 2, .params = &.{ .self, .{ .in = .auto }, .{ .items = .{ .limit = 8 } }, .count, .{ .in = .auto }, .{ .out = .auto } } }, .why = "not a number of ticks" },
+        .{ .row = .{ .entry = "host_info", .params = &.{.whether} }, .why = "after an answer" },
+        .{ .row = .{ .entry = "host_info", .mine = 1, .params = &.{.{ .out = .auto }} }, .why = "does not keep 'mine'" },
         .{ .row = .{ .entry = "input_gamepad_slots", .params = &.{.{ .out = .maybe }} }, .why = "may be nil" },
         // A struct field nobody has said the meaning of.
         .{ .row = .{ .entry = "ui_text_ex", .params = &.{ .{ .in = .auto }, .{ .in = .auto } } }, .why = "FoundryUiTextOptions.alignment" },
