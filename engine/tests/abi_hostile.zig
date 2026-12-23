@@ -94,6 +94,16 @@ fn quietJob(_: ?*const anyopaque, _: u64, output: ?*anyopaque, size: u64) callco
     return 0;
 }
 
+/// A value field by field, since an `extern` struct's padding is not a value: an optimized build
+/// may leave anything there, and did on Windows (M48 Step 14).
+fn feed(h: *std.hash.Wyhash, value: anytype) void {
+    switch (@typeInfo(@TypeOf(value))) {
+        .@"struct" => |info| inline for (info.fields) |field| feed(h, @field(value, field.name)),
+        .float, .int => h.update(std.mem.asBytes(&value)),
+        else => @compileError("not hashed: " ++ @typeName(@TypeOf(value))),
+    }
+}
+
 /// An honest mod with one of everything, played by the same table from Zig.
 pub const Neighbour = struct {
     w: *Whole,
@@ -173,7 +183,7 @@ pub const Neighbour = struct {
         const w = n.w;
         var h = std.hash.Wyhash.init(0);
         const entity = (abi.Entity{ .bits = n.has.figure }).unwrap(scene.Entity);
-        h.update(w.world.getComponent(entity, w.world.animation.?.animator).?);
+        feed(&h, std.mem.bytesToValue(scene.animation.Animator, w.world.getComponent(entity, w.world.animation.?.animator).?));
         h.update(std.mem.asBytes(&w.particles.stateHash((abi.effects_types.Emitter{ .bits = n.has.emitter }).unwrap(render.ParticleEmitterHandle)).?));
         const body = w.collision.body((d3.Body3D{ .bits = n.has.body }).unwrap(physics.BodyHandle)).?;
         h.update(std.mem.asBytes(&body.pose.position));

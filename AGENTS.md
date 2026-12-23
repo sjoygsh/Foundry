@@ -693,6 +693,14 @@ Run them when `anim`, `scene.animation`, `asset.Rigs`, a machine or either sampl
     a relocated read-only install, each with and without validation. The last one loads the
     Mac's save and must re-save it as the same bytes.
 
+- **M48's `tinker`.** Run it when `FoundryApi_v10`, a mod's policy, the frame callback or what
+  sandbox3d lends its mods changes. `zig build sandbox3d-tinker-test` is the part without a window.
+  - `scripts/m48/windows.ps1` runs it on the PC. `install` stages a relocated read-only install.
+    `desktop`, through `m48-launch.ps1`, runs the nine cases of `public-api-v10.md` §14.3 from it, each
+    with and without validation, reads the A750's budgets, and re-saves the Mac's save as the same
+    bytes. With `-Baseline`, it compares the sample with no mods against another commit's install.
+    `suites` runs the native suites, and the tests that load real DLLs at ReleaseSafe.
+
 On the Windows target, `scripts/m31/windows.ps1` runs M30's and M31's, with M31's court runs,
 `scripts/m32/windows.ps1` runs M32's, with both samples' navigation runs,
 `scripts/m33/windows.ps1` runs M33's, with the crowd, `marsh` and the warden's endings, and

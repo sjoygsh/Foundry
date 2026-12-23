@@ -1,6 +1,6 @@
 # Design: M48 — Public API v10: what M27–M47 built, by grant and within limits
 
-**Status:** Accepted 2026-12-22 as written (§17). Steps 1 to 13 are done, but the owner has not yet seen Step 13's `tinker`; Step 14 is next.
+**Status:** Accepted 2026-12-22 as written (§17). Steps 1 to 14 are done; Step 15, the close, is next.
 **Date:** 2026-12-22
 **Baseline:** `d8a6078`, tag `m47` (not pushed). M0–M47 are complete.
 **Decisions:**
@@ -1190,7 +1190,7 @@ does not load. `tally`'s big text lay on the sandbox's own status lines. `policy
 and every "Which hosts" paragraph and verification record is up to date. `swap`'s rebinding has now run, with the grant
 and without.
 
-**Not done:** nobody has listened to it, no pad was there to rumble, and the owner has not seen it. The last is this step's exit.
+**The owner played it, heard it and accepted it** the same day, which was the rest of this step's exit. No pad was there to rumble.
 
 **Determinism** (§14.2): 1,800 ticks hash the same across a rerun, with background work finished oldest first, newest first,
 only when waited for, and on two threads. A save loads into a fresh run and re-saves byte for byte. The orbiter's
@@ -1213,5 +1213,45 @@ found the unreadable panel and a camera that stood among the crates.
 
 **Guards:** seven were broken, and all are caught, two only after a test was made stricter: a tick's result seen as soon as
 it was ready, which the replay had not hashed, and a load that left the agent behind.
+
+**Bar:** in `PROJECT_STATE.md`.
+
+## Resolution — Step 14: Windows/Vulkan (2026-12-23)
+
+**The engine needed no change.** `tinker` runs on the Arc A750 as it does on the M5, its library built by `zig cc` as a DLL. One
+test was wrong and is fixed.
+
+**A save is the same bytes on both machines, both ways** (10,839 bytes, the same commit's sandbox3d with every grant):
+- the Mac's (`e4b55e90…`) re-saves on the PC as the same bytes, with validation and without;
+- the PC's (`c6f98b4e…`) re-saves on the Mac as the same bytes.
+
+**Tick hashes equal a second run's.** `tinker`'s 1,800 ticks hash to 3033859931625467587 in two separate processes, each under
+all four orders its background work may end in. With all three mods, the tour's four hashes are the same in two processes.
+
+**The test that was wrong.** `abi_hostile`'s honest mod must hash the same beside a hostile one as alone. On Windows at
+ReleaseSafe it sometimes did not (two of five runs of one binary). The test hashed the animator component as raw bytes, and an
+`extern` struct's padding is not a value. A copy that compared both ways found four padding bytes different in some runs and no
+real value in any: figure, particles, body, character and crowd were identical in all 13. It now hashes field by field, as
+`scene.animation`'s own tests do. Step 12's bar ran in Debug on the Mac, where it never showed.
+
+**Runs** (ReleaseSafe, a relocated read-only install, windowed, from a scheduled task), each with and without synchronization
+validation, all eighteen passing, their validation logs empty of errors, warnings and hazards, and the install unchanged after:
+no mods; every grant with every button pressed; no grant, every button refused; limits below its needs; beside the orbiter and
+`plinth`; saved; restarted and loaded; the Mac's save; and the level tour with all three mods.
+
+| What | Worst p95 without validation, A750 | Budget |
+| --- | --- | --- |
+| `tinker`'s system | 0.183 ms | 0.60 ms |
+| `tinker`'s frame callback | 0.216 ms | 0.50 ms |
+| `Host.prepareFrame` and `submit` with one figure | 0.081 ms | 0.30 ms |
+
+**With no mods the sample is no slower** than M47's: the medians of eight runs each, taking turns to go first, average 1.66 ms
+against 1.69 ms. A first try of three runs each, M47's always first, had read 0.13 ms the other way. That was the PC's own variation,
+and is why the script now runs eight and alternates.
+
+**`scripts/m48/`** is M47's shape. `install`, `desktop` and `suites` are separate, so the windowed runs need not wait for the suites.
+`-Baseline` compares with another commit's install.
+
+**Not covered:** no pad was there to rumble.
 
 **Bar:** in `PROJECT_STATE.md`.

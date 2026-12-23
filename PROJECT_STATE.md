@@ -1,7 +1,17 @@
 # Foundry Project State
 
 **Last updated:** 2026-12-23
-**Current handoff: M48 Step 13 of 15 is built and verified ([`public-api-v10.md`](docs/design/public-api-v10.md), accepted 2026-12-22 with ADR-0105 to ADR-0109), and waits for the owner to look at `tinker`, which is part of its exit. Then stop before Step 14**, the same runs on Windows/Vulkan, which needs the PC. M47 is complete (tag `m47`). M46 and everything before it are pushed; M47's nine commits, its tag, M48's design, its first thirteen steps and one fix to M33 are not. The PC holds no Foundry checkout. The owner dropped M45's headphone unplug check on 2026-12-22, so nothing waits for hardware.
+**Current handoff: M48 Step 14 of 15 is built and verified ([`public-api-v10.md`](docs/design/public-api-v10.md), accepted 2026-12-22 with ADR-0105 to ADR-0109). Stop before Step 15**, the close: v10 frozen, each named document given its dated note, the ADRs into `CLAUDE.md` §4.1, and the tag. M47 is complete (tag `m47`). M46 and everything before it are pushed; M47's nine commits, its tag, M48's design, its first fourteen steps and one fix to M33 are not. The PC holds no Foundry checkout. The owner dropped M45's headphone unplug check on 2026-12-22, so nothing waits for hardware.
+
+**M48 Step 14, `tinker` on Windows/Vulkan (2026-12-23):**
+- **The engine needed no change.** `tinker` ran all nine of its cases on the Arc A750 in a window, each with and without validation, and every validation log is clean.
+- **A save is the same bytes on both machines,** the Mac's re-saved on the PC and the PC's on the Mac.
+- **Tick hashes equal a second run's:** `tinker`'s 1,800 ticks in two processes, and the tour's four hashes with all three mods.
+- **Within budget on the A750:** its system 0.183 ms (0.60), its frame callback 0.216 ms (0.50), figures and instances 0.081 ms (0.30), each the worst p95 without validation. With no mods the sample is no slower than M47's.
+- **One of Step 12's tests was wrong and is fixed.** It hashed a component's padding, so at ReleaseSafe on Windows it sometimes said that a hostile mod had changed an honest one's simulation. A copy that compared both ways found only padding different.
+- **`scripts/m48/`** runs all of it on the PC.
+- **Bar (Windows):** `zig build test vulkan-test -Drhi=vulkan` under validation 4,005/4,035 (thirty skips), null 3,703/3,722 (nineteen), and at ReleaseSafe sandbox3d's, the ABI's and the integration tests with the real DLLs 640/645 (five).
+- **Bar (Mac):** `zig build test` 3,730/3,740 (ten skips), null 3,712/3,722, and `-Drhi=metal` 3,745/3,766 (21 skips). Step 13's counts are higher because its runs also named `sandbox3d-tinker-test`, which counts those ten tests twice. These also pass: `zig fmt`, all four `check` variants, and the four samples' thirty-frame runs.
 
 **M48 Step 13, `tinker` in sandbox3d on Metal (2026-12-23):**
 - **sandbox3d lends mods everything it has** (rigs, sound, music, a UI of their own, a turn in the frame, the camera and the look) and grants nothing unless `FOUNDRY_SANDBOX3D_GRANTS` says so. `FOUNDRY_SANDBOX3D_LIMITS` lowers a limit.
@@ -11,7 +21,7 @@
 - **Within budget on the M5:** its system 0.192 ms (0.30), its frame callback 0.199 ms (0.25), figures and instances 0.102 ms (0.15), each the worst p95 of seven runs. With no mods the sample is no slower.
 - **A fault from M3 is fixed:** a refused content package location crashed `Engine.init` where it should have answered an error.
 - **The guides are up to date** with what the sandbox lends, and `swap`'s rebinding has run. `sound.md` now says to copy its sounds beside the library.
-- **Not done yet:** the owner's look. Nobody has listened to it, and no pad was there to rumble.
+- **The owner played it, heard it and accepted it** the same day. No pad was there to rumble.
 - **Seven guards** were broken and all are caught, two only after a test was made stricter.
 - **Bar (Mac):** `zig build test` 3,740/3,750 (ten skips), null 3,722/3,732, and `-Drhi=metal` 3,766/3,787 (21 skips). These also pass: `zig fmt`, all four `check` variants, the four samples' thirty-frame runs, `fdt-check`, `abi-v10-test` on Metal, the guides' 151 checks, the level and tilted tours without mods and the tilted one with three, and the `room` and `court` releases staged.
 
