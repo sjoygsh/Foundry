@@ -1,7 +1,7 @@
 # Foundry Project State
 
 **Last updated:** 2026-12-24
-**Current handoff: Step 13 of M49, 3D in Lua, is built and passes its checks, and waits for the owner to see `gardener` in a window ([`lua-3d.md`](docs/design/lua-3d.md), ADR-0110 to ADR-0113, accepted 2026-12-24). Then comes Step 14, Windows/Vulkan on the PC, which waits for the owner's word.** Everything up to tag `m48` is pushed; M49 is not. The PC holds no Foundry checkout.
+**Current handoff: Step 13 of M49, 3D in Lua, is complete, and the owner has seen `gardener` ([`lua-3d.md`](docs/design/lua-3d.md), ADR-0110 to ADR-0113, accepted 2026-12-24). Next is Step 14, Windows/Vulkan on the PC. Stop before it: it waits for the owner's word.** Everything up to tag `m48` is pushed; M49 is not. The PC holds no Foundry checkout.
 
 **M49 Step 13, `gardener` on Metal (2026-12-24):**
 - **`sandbox3d` runs scripts,** up to eight, in its native mods' host, with the same grants, limits and saves. A build without Lua says so and runs on.

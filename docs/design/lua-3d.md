@@ -932,7 +932,8 @@ grants, low limits, beside `tinker`, `orbiter` and `plinth`, saved, restarted an
 
 The first moves with the Mac's clock: from nearby, four earlier runs of the same code gave 0.32 to 0.50 ms. It holds every system in the world, so it is an upper bound.
 
-**Left of the exit:** the owner's look at it.
+**The owner saw it on 2026-12-24,** pressed every button and called the gardener over, and found it good. They asked about the lamp's two shadows: the hard one is the
+sun's and stays, and the soft one is the lamp's own light, which the button switches. **The exit holds.**
 
 `zig build test` 3,893/3,903 (10 skips), null 3,875/3,885 (10), and `-Drhi=metal` 3,908/3,929 (21).
 These also pass: `zig fmt`, all four `check` variants, the four samples' thirty-frame runs, `fdt-check`, and `abi-v10-test` on Metal.
