@@ -148,19 +148,19 @@ typedef struct FoundryScriptFiles {
 #define FOUNDRY_SCRIPT_JOB_HEAP (4u * 1024u * 1024u)
 #define FOUNDRY_SCRIPT_JOB_INSTRUCTIONS 10000000u
 
-/* A heap in one block of memory (`job_heap.c`). `resize` is a FoundryScriptAllocator whose userdata is
+/* A heap in one block of memory (`heap.c`): every VM's. `resize` is a FoundryScriptAllocator whose userdata is
  * the heap; the block is aligned to 16 bytes, and so is all that comes from it. */
-#define FOUNDRY_SCRIPT_JOB_HEAP_LISTS 256u
-#define FOUNDRY_SCRIPT_JOB_HEAP_MOST (4u * 1024u * 1024u)
-typedef struct FoundryScriptJobHeap {
+#define FOUNDRY_SCRIPT_HEAP_LISTS 384u
+#define FOUNDRY_SCRIPT_HEAP_MOST (512u * 1024u * 1024u)
+typedef struct FoundryScriptHeap {
     uint8_t *memory;
     uint32_t units;
-    uint32_t filled[FOUNDRY_SCRIPT_JOB_HEAP_LISTS / 32u];
-    uint32_t lists[FOUNDRY_SCRIPT_JOB_HEAP_LISTS];
-} FoundryScriptJobHeap;
+    uint32_t filled[FOUNDRY_SCRIPT_HEAP_LISTS / 32u];
+    uint32_t lists[FOUNDRY_SCRIPT_HEAP_LISTS];
+} FoundryScriptHeap;
 /* 0, with a heap that has nothing to give, for a block too small or too large to be one. */
-int foundry_script_job_heap_init(FoundryScriptJobHeap *heap, void *memory, size_t size);
-void *foundry_script_job_heap_resize(void *userdata, void *pointer, size_t old_size, size_t new_size);
+int foundry_script_heap_init(FoundryScriptHeap *heap, void *memory, size_t size);
+void *foundry_script_heap_resize(void *userdata, void *pointer, size_t old_size, size_t new_size);
 
 /* What a job writes at the front of its output, before its bytes: the answer's, or why there is none. */
 typedef struct FoundryScriptJobAnswer {
@@ -284,7 +284,8 @@ typedef struct FoundryScriptMigration {
     uint32_t reserved;
 } FoundryScriptMigration;
 
-/* The allocator and userdata remain caller-owned until destroy returns. */
+/* The allocator and userdata remain caller-owned until destroy returns. The VM asks it for memory once: a
+ * block twice its heap limit, whose pages it touches only as it needs them. */
 FoundryScriptStatus foundry_script_create(FoundryScript **out,
                                           const FoundryScriptConfig *config);
 FoundryScriptStatus foundry_script_execute(FoundryScript *script,

@@ -39,8 +39,7 @@ static void answer_with(uint8_t *output, uint64_t size, int failed, const char *
 FoundryResult foundry_script_job_run(const void *input, uint64_t input_size, void *output,
                                      uint64_t output_size) {
     FoundryScriptConfig config;
-    FoundryScriptJobHeap heap;
-    const FoundryScriptJobHeap *outer;
+    FoundryScriptHeap heap;
     FoundryScript *script = NULL;
     FoundryScriptStatus status;
     JobInput given;
@@ -57,7 +56,7 @@ FoundryResult foundry_script_job_run(const void *input, uint64_t input_size, voi
     text = name + given.name_length + 1u;
 
     memset(&config, 0, sizeof(config));
-    config.allocator = foundry_script_job_heap_resize;
+    config.allocator = foundry_script_heap_resize;
     config.allocator_userdata = &heap;
     config.heap_limit = (size_t)output_size;
     config.instruction_limit = FOUNDRY_SCRIPT_JOB_INSTRUCTIONS;
@@ -68,15 +67,12 @@ FoundryResult foundry_script_job_run(const void *input, uint64_t input_size, voi
     config.job = 1u;
 
     status = FOUNDRY_SCRIPT_MEMORY_LIMIT;
-    /* Put back after, not cleared: a job may run on a thread that has a script of its own under way. */
-    outer = foundry_script_job_heap_run(&heap);
-    if (foundry_script_job_heap_init(&heap, (uint8_t *)output + sizeof(FoundryScriptJobAnswer),
+    if (foundry_script_heap_init(&heap, (uint8_t *)output + sizeof(FoundryScriptJobAnswer),
                                      (size_t)output_size - sizeof(FoundryScriptJobAnswer)) &&
         foundry_script_create(&script, &config) == FOUNDRY_SCRIPT_OK) {
         status = foundry_script_run_bytes(script, text, (size_t)given.text_length, name,
                                           text + given.text_length, (size_t)given.bytes_length);
     }
-    (void)foundry_script_job_heap_run(outer);
     /* The VM is never closed: it owns nothing outside its heap, and goes with it. */
     if (status == FOUNDRY_SCRIPT_OK) {
         answer_with((uint8_t *)output, output_size, 0, script->job_answer, script->job_answer_length);

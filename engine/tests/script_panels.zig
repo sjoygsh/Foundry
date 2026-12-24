@@ -240,6 +240,48 @@ test "widgets give back what they were given, changed or not" {
     try faultedWith(&s, "argument 2 is longer than the bytes it may have");
 }
 
+// The host closes what a mod leaves open, and the third frame in a row is its last, for good: no edit
+// would bring its frames back. So the script stops at the first, and says which.
+test "a frame that leaves something open is told what, and an edit brings its frames back" {
+    const cases = [_]struct { open: []const u8, wants: ?[]const u8 }{
+        .{ .open = "foundry.ui_push_id('a')", .wants = "ui_pop_id" },
+        .{ .open = "foundry.ui_begin_panel('p', wide)", .wants = "ui_end_panel" },
+        .{ .open = "foundry.ui_begin_panel('p', wide) foundry.ui_begin_row('r', 16) foundry.ui_end_panel()", .wants = "ui_end_panel" },
+        .{ .open = "foundry.ui_begin_row('r', 16)", .wants = "ui_end_row" },
+        .{ .open = "foundry.ui_begin_scroll('s', wide, 400)", .wants = "ui_end_scroll" },
+        .{ .open = "foundry.ui_popup_open('pop') foundry.ui_popup_begin('pop', wide, { x = 90, y = 40 }, 'below')", .wants = "ui_popup_end" },
+        .{ .open = "foundry.ui_popup_open('modal') foundry.ui_modal_begin('modal', { x = 90, y = 40 })", .wants = "ui_popup_end" },
+        .{ .open = "foundry.ui_begin_disabled() foundry.ui_begin_disabled() foundry.ui_end_disabled()", .wants = "ui_end_disabled" },
+        .{ .open = "foundry.ui_screen_begin(foundry.ui_screen_open('demo:layouts.panel'))", .wants = "ui_screen_run" },
+        // Nothing is open here: a popup nobody opened, a call that was refused, and a screen that is gone.
+        .{ .open = "assert(not foundry.ui_popup_begin('shut', wide, { x = 90, y = 40 }, 'below'))", .wants = null },
+        .{ .open = "assert(foundry.ui_end_panel() == nil) foundry.ui_begin_disabled() foundry.ui_end_disabled()", .wants = null },
+        .{ .open = "local at = foundry.ui_screen_open('demo:layouts.panel') foundry.ui_screen_begin(at) foundry.ui_screen_close(at)", .wants = null },
+    };
+    const rest = "return { state_version = 1, init = function() return {} end, update = function() end, frame = function(state, frame, own, view) local wide = { x = 0, y = 0, w = 600, h = 460 } ";
+    var s: Scripted = undefined;
+    try s.init(rest ++ "end }", whole.generous);
+    defer s.deinit();
+    inline for (cases) |case| {
+        errdefer std.debug.print("{s}: {t}, {s}\n", .{ case.open, s.slot.status, std.mem.sliceTo(&s.slot.message_buf, 0) });
+        try s.edit(rest ++ case.open ++ " end }");
+        for (0..4) |_| try s.w.frame();
+        if (case.wants) |wants| {
+            try testing.expectEqual(script.Status.faulted, s.slot.status);
+            const said = std.mem.sliceTo(&s.slot.message_buf, 0);
+            try testing.expect(std.mem.indexOf(u8, said, "frame returned with something open") != null);
+            try testing.expect(std.mem.indexOf(u8, said, "foundry." ++ wants) != null);
+        } else {
+            try testing.expectEqual(script.Status.ready, s.slot.status);
+            try testing.expectEqual(@as(u32, 0), s.slot.made.count);
+        }
+    }
+    // And its frames are still called.
+    try s.edit(rest ++ "error('reached') end }");
+    for (0..2) |_| try s.w.frame();
+    try testing.expect(std.mem.indexOf(u8, std.mem.sliceTo(&s.slot.message_buf, 0), "reached") != null);
+}
+
 test "a layer is as wide as it is, and no wider" {
     inline for (.{ "-32768", "32767", "32768", "-32769" }, .{ true, true, false, false }) |layer, fits| {
         var s: Scripted = undefined;

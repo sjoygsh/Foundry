@@ -835,7 +835,8 @@ static void made_forget(FoundryScriptMade *made, uint32_t kind, uint64_t bits) {
     if (at < 0) {
         return;
     }
-    if (made->things[at].extra > 0) {
+    /* An asset's references after its first; a screen's says it was begun, which goes with it. */
+    if (kind == SCRIPT_MADE_ASSET && made->things[at].extra > 0) {
         made->things[at].extra -= 1u;
         return;
     }
@@ -1305,6 +1306,13 @@ static void note_after(FoundryScript *script, const ScriptCall *call, const Stor
         }
         return;
     }
+    if (call->notes == SCRIPT_NOTE_BEGUN || call->notes == SCRIPT_NOTE_RUN) {
+        int32_t at = (int32_t)made_find(script->made, SCRIPT_MADE_SCREEN, marked(call, storage, 1));
+        if (at >= 0) {
+            script->made->things[at].extra = call->notes == SCRIPT_NOTE_BEGUN;
+        }
+        return;
+    }
     bits = marked(call, storage, 2);
     if (call->notes == SCRIPT_NOTE_RUMBLE) {
         float low, high;
@@ -1449,6 +1457,39 @@ static FoundryResult check_peer(lua_State *state, FoundryScript *script, const S
     return result;
 }
 
+/* A popup that is not showing was not opened, and its answer says so. */
+static void count_scope(FoundryScript *script, const ScriptCall *call, const Storage *storage) {
+    uint32_t i;
+    if (call->closes != 0 && script->open[call->closes] != 0) {
+        script->open[call->closes] -= 1u;
+    }
+    for (i = 0; call->opens != 0 && i < call->param_count; ++i) {
+        const ScriptParam *param = &call->params[i];
+        if (param->role == SCRIPT_ROLE_OUT && load_integer(storage->bytes + param->offset, param->type.width) == 0) {
+            return;
+        }
+    }
+    script->open[call->opens] += call->opens != 0;
+}
+
+const char *foundry_script_left_open(const FoundryScript *script) {
+    static const char *const ends[SCRIPT_SCOPE_COUNT] = {
+        NULL, "ui_pop_id", "ui_end_panel", "ui_end_row", "ui_end_scroll", "ui_popup_end", "ui_end_disabled",
+    };
+    uint32_t i;
+    for (i = 1; i < SCRIPT_SCOPE_COUNT; ++i) {
+        if (script->open[i] != 0) {
+            return ends[i];
+        }
+    }
+    for (i = 0; script->made != NULL && i < script->made->count; ++i) {
+        if (script->made->things[i].kind == SCRIPT_MADE_SCREEN && script->made->things[i].extra != 0) {
+            return "ui_screen_run";
+        }
+    }
+    return NULL;
+}
+
 static int described_call(lua_State *state) {
     const ScriptCall *call = (const ScriptCall *)lua_touserdata(state, lua_upvalueindex(1));
     FoundryScript *script = foundry_script_enter(state, call->name);
@@ -1534,6 +1575,7 @@ static int described_call(lua_State *state) {
     }
     record_made(script, call, &storage, &reading);
     note_after(script, call, &storage, was_on);
+    count_scope(script, call, &storage);
     return push_answers(state, script, call, &storage, &reading);
 }
 

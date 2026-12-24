@@ -13,6 +13,8 @@ its reasons are [`design/networking.md`](../design/networking.md),
 [ADR-0044](../adr/0044-authoritative-network-sessions.md) and
 [ADR-0045](../adr/0045-bounded-direct-connect-transport.md).
 
+§9 has the consumer again in Lua, as of M49.
+
 ## 1. Who owns what
 
 A networked program has two halves. Keep them apart: it is how the security holds.
@@ -741,7 +743,153 @@ measured runs of 20 Hz state and a command every half second:
 - Real key presses crossed the two networks, from the Mac on the hotspot to the Windows PC on
   home broadband, with no lag the player could see.
 
-## 9. Step 8 verification record
+## 9. The same consumer in Lua
+
+A script can serve and join too. The 2D sandbox gives its session to a script when it is started with `--script`:
+
+```sh
+FOUNDRY_SANDBOX_PACKAGES=relay:content ./bin/sandbox --serve 127.0.0.1:7777 --credentials server.cred --script relay:content
+FOUNDRY_SANDBOX_PACKAGES=relay:content ./bin/sandbox --join  127.0.0.1:7777 --credentials player.cred --script relay:content
+```
+
+`relay/lua/mod.fdt`:
+
+```fdt
+foundry:mod relay:content {
+    name     "Relay"
+    version  1
+    license  "MIT"
+    summary  "One line said, admitted, and heard by everybody."
+    requires [ { id foundry:core } ]
+    abi      { min 10 max 10 }
+    script   { entry relay:scripts.main  binding 3 }
+}
+```
+
+`relay/lua/scripts/main.lua`:
+
+```lua
+local function log(text) foundry.log_write("info", "relay: " .. text) end
+
+-- Words a peer sent. They are only bytes until this says otherwise.
+local function plain(text)
+    if #text == 0 or #text > 64 then return false end
+    for i = 1, #text do
+        local byte = string.byte(text, i)
+        if byte < 32 or byte > 126 then return false end
+    end
+    return true
+end
+
+local function open(own)
+    local grant = foundry.net_grant_next()
+    local session = grant and foundry.net_session_create(grant.id)
+    if not session then return end -- none for us, or in use: the next tick asks again
+    -- Both ends register the same two.
+    assert(foundry.net_channel_register(session, {
+        id = "relay:say", revision = 1, max_payload_bytes = 64, direction = "client_to_server", delivery = "reliable",
+    }))
+    assert(foundry.net_channel_register(session, {
+        id = "relay:heard", revision = 1, max_payload_bytes = 256, direction = "server_to_client", delivery = "latest_state",
+    }))
+    if grant.role == "server" then
+        assert(foundry.net_session_listen(session))
+        own.heard, own.greeted = string.pack("<I4I4s1", 0, 0, "nothing yet"), {}
+    else
+        own.peer = assert(foundry.net_session_connect(session))
+    end
+    own.session, own.role = session, grant.role
+end
+
+local function serve(own, tick)
+    for i = 0, assert(foundry.net_batch_admit(own.session, tick)) - 1 do
+        local command, text = foundry.net_batch_command(own.session, i), foundry.net_batch_copy(own.session, i)
+        if plain(text) then
+            own.heard = string.pack("<I4I4s1", command.participant, command.number, text)
+            log("admitted \"" .. text .. "\" from participant " .. command.participant)
+        end
+    end
+    -- Every event first, so that nobody is greeted who has already left.
+    local event = foundry.net_event_next()
+    while event do
+        if event.kind == "ended" then
+            own.greeted[event.participant] = nil
+            log("participant " .. event.participant .. " left (" .. event.ending.kind .. ")")
+        end
+        event = foundry.net_event_next()
+    end
+    local peer, at = foundry.net_peer_next(own.session)
+    while peer do
+        local info = foundry.net_peer_info(peer)
+        if info and info.state == "active" then
+            foundry.net_state_publish(peer, tick, own.heard)
+        elseif info and info.state == "synchronizing" and not own.greeted[info.participant] then
+            own.greeted[info.participant] = foundry.net_baseline_send(peer, tick, own.heard)
+        end
+        peer, at = foundry.net_peer_next(own.session, at)
+    end
+end
+
+local function join(own)
+    local event = foundry.net_event_next()
+    while event do
+        if event.kind == "activated" then
+            own.participant = event.participant
+            own.said = foundry.net_command_send(own.peer, "relay:say", "hello from Lua, participant " .. event.participant)
+        elseif event.kind == "ended" then
+            log("the connection ended (" .. event.ending.kind .. ")")
+            own.over = true
+        end
+        event = foundry.net_event_next()
+    end
+    if own.over then return end
+    local bytes, what = foundry.net_delivery_take(own.peer)
+    while bytes do
+        if what.kind == "baseline" then foundry.net_baseline_acknowledge(own.peer, what.sequence, what.tick) end
+        -- The server is only another peer: `who` is nil when these bytes are too short.
+        local who, number, text = string.unpack("<I4I4s1", bytes)
+        if who and own.said and who == own.participant and number == own.said and plain(text) then
+            log("heard \"" .. text .. "\"; leaving")
+            foundry.net_peer_disconnect(own.peer, "closed")
+            return
+        end
+        bytes, what = foundry.net_delivery_take(own.peer)
+    end
+end
+
+return {
+    state_version = 1,
+    init = function() return {} end,
+    update = function(state, step, own)
+        if not own.session then open(own) end
+        if own.role == "server" then serve(own, step.tick) end
+        if own.role == "client" and not own.over then join(own) end
+    end,
+}
+```
+
+**Check everything that arrives.** Two things make this matter more for a script:
+
+* **A package's `.lua` files are not compared between peers.** The packages are, and a compiled package names its scripts
+  without holding their text. So a peer whose content matches may still be running a script it has changed. Assume it is.
+* **An error stops the script, and closes its session for everybody in it.** So a bad payload must be dropped and never
+  asserted on. `string.unpack` answers `nil, "short"` for bytes that end too soon, and `nil, "refused"` or
+  `"stale_handle"` is an ordinary answer from a peer that is leaving.
+
+The rest is the C's:
+
+* **Every `net_` call belongs to `update`.** Input reaches the server as commands, and never by changing `state` on a client.
+* **A host gives its session to one consumer, and it has one event queue.** Two mods that both hold sessions would take each
+  other's events.
+* **A session is never saved.** It ends when the script stops, reloads or loads a save, and the next tick opens another. A
+  server that reloads drops its players.
+* A payload may be up to 64 KiB less the 40 bytes of the wire's own header. More than the channel said is the script's
+  mistake, and stops it.
+
+`samples/sandbox/testdata/mods/courier` is a longer one. It numbers its commands, counts what it refuses, and is tested
+against peers that lie.
+
+## 10. Step 8 verification record
 
 Run on 2026-09-23:
 
@@ -768,3 +916,7 @@ Run on 2026-09-23:
   networks. The results are the joins, refusals, measured runs and capture above.
   Addresses, keys and certificates are not recorded here. All were disposable, and the
   credentials were deleted from the server when the proof ended.
+
+**In Lua (§9), 2026-12-24.** `scripts/m49/guides.py` ran `relay` as a server and a client in the engine's own test host. Then two
+separate 2D sandbox processes with no window ran it over loopback on macOS, with the commands in §9 and disposable
+credentials. The line was admitted, came back and was recognised, the client left, and both exited 0. It has not run between two machines.

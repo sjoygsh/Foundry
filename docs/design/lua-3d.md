@@ -844,3 +844,45 @@ last, a row that ends a request without saying so, does not build.
 
 **Bar (Mac):** `zig build test` 3,870/3,880 (10 skips), null 3,852/3,862 (10), and `-Drhi=metal` 3,885/3,906 (21).
 These also pass: `zig fmt`, all four `check` variants, the four samples' thirty-frame runs, `fdt-check`, and `abi-v10-test` on Metal.
+
+## Resolution — Step 12: hostile scripts and the guides (2026-12-24)
+
+**A script that leaves something open in its frame now stops, and is told what.** The sweep found this. A host closes what a mod leaves open and, after
+three such frames in a row, never calls its frame again. For a script, that lasted beyond the edit that mended it, with one warning. Now each row says
+what it opens or closes, a row whose name says so and does not is refused by the build, and a frame that returns with a panel, row, scroll, popup, pushed ID,
+disabled part or unrun screen is a `contract` fault that names the missing call.
+
+**A frame had no `table` library,** though an update did. It has it now.
+
+**Every VM's memory now repeats (I9),** which settles what Step 11 left. `job_heap.c` is `heap.c`, and a script's main VM has a heap of its own too, so where
+the system puts its memory decides neither when it collects nor when it meets its limit. Three consequences:
+- **The heap is twice the script's limit,** 16 MiB at the default, since pieces have heads and gaps. The limit still counts what Lua asked for. Pages are
+  used only when touched. Windows counts all of it against what it has promised, but uses no memory for the rest.
+- **A script's limit can be at most 256 MiB,** and more is refused when the VM is made.
+- **A VM inside another's call counts from its own heap,** and the outer one's is put back after. A pool with no threads runs a job so.
+
+**The sweep** (`engine/tests/script_hostile.zig`, `zig build script-hostile-test`) writes its scripts from `calls.zig`'s table, so a new call is attacked
+without anybody adding it. An honest script runs beside them all.
+- **Every call of the table, in every phase it has and every one it has not:** 1,842 scripts. 242 of the 264 calls are first shown to work with right values, or the test
+  fails. The other 22 need a session, which that host has no network for, and `script_net.zig` has their hostile peers.
+- **The 47 calls written by hand,** given anything. The test counts the library's functions, so one in neither list fails it.
+- **Thirty-two scripts that do on purpose what they should not,** one or more for each group: another's entity, body and job, every limit filled, every
+  hold taken, loops and memory without end on either side and in jobs, floods of messages, the player's controls and language.
+- **After each,** the host runs on and nothing of the attacker's is left. At the end the neighbour's state is, by its hash, what it is after as many ticks alone.
+
+Allocation failure at each point of the reader, the views, the imports and the jobs was already tested, in the steps that made them.
+
+**A state that holds one table twice, or itself, cannot be carried over an edit,** as `scripting.md` §11 has it. The old code runs on, and the guide says so.
+
+**The guides.** `script-mods.md` is rewritten for binding 3. `3d`, `figures`, `sound`, `interface`, `input`, `policy` and `networking` each have a Lua form.
+`scripts/m49/guides.py` runs every Lua example in a real VM against the real table (`zig build script-guides`):
+- **A package runs twice,** granted everything and then nothing, and is reloaded, saved and loaded. One that uses the network runs as a server and a client.
+- **A fragment says in a comment where it belongs,** and one that does not fails. Every `foundry.<name>` on a page has to exist.
+- **`step.tick` starts again at each launch, and `state` does not.** The first example compared them and waited hours after a load. The guide warns of it.
+
+**Thirty-one guards** were broken: thirteen of the engine's and eighteen of the guides'. All are caught, three of them after a new test or a stricter one.
+
+**The exit holds:** every Lua example in the guides runs, and no hostile script stops the host or its neighbour.
+
+**Bar (Mac):** `zig build test` 3,878/3,888 (10 skips), null 3,860/3,870 (10), and `-Drhi=metal` 3,893/3,914 (21).
+These also pass: `zig fmt`, all four `check` variants, the four samples' thirty-frame runs, `fdt-check`, and `abi-v10-test` on Metal.

@@ -248,6 +248,91 @@ Both are everybody's. Each needs its grant and its hold ([`policy.md`](policy.md
 
 The buses are the game's. A sound on a bus the game's mix does not have is heard on the root, and counted.
 
+## The same in Lua
+
+Read [`script-mods.md`](script-mods.md) first. The content does not change:
+
+```sh
+cp -R package lua
+```
+
+`lua/mod.fdt`:
+
+```fdt
+foundry:mod chime:content {
+    name     "Chime"
+    version  1
+    license  "MIT"
+    summary  "A hum that goes around, a click on the beat, and a tune if it may."
+    requires [ { id foundry:core } ]
+    abi      { min 10 max 10 }
+    script   { entry chime:scripts.main  binding 3 }
+    wants    [ "music" ]
+}
+```
+
+`lua/scripts/main.lua`:
+
+```lua
+local beats_per_second = 2
+local function say(text) foundry.log_write("info", "chime: " .. text) end
+
+-- Three metres out, once around every eight seconds.
+local function around(tick)
+    local angle = tick % 480 * 2 * math.pi / 480
+    return { x = 3 * math.cos(angle), y = 1, z = 3 * math.sin(angle) }
+end
+
+return {
+    state_version = 1,
+    init = function() return { tune_ticks = 600 } end,
+
+    setup = function(state, own)
+        -- Placed in the world, silent, then up over a second.
+        local hum, why = foundry.audio_play_ex({
+            sound = "chime:sounds.hum", looping = true, spatial = true, position = around(0), envelope = 0,
+        })
+        if not hum then say("no sound here: " .. why) return end
+        foundry.audio_voice_fade(hum, { what = "envelope", to = 1, frames = 48000 })
+        own.hum = hum
+        if state.tune_ticks > 0 and foundry.mod_hold_acquire("music") then
+            own.music = true
+            foundry.music_play("chime:music.tune")
+            say("the music is mine for a while")
+        end
+    end,
+
+    update = function(state, step, own)
+        if own.hum then foundry.audio_voice_set_position(own.hum, around(step.tick)) end
+        if own.music then
+            state.tune_ticks = state.tune_ticks - 1
+            if state.tune_ticks == 0 then
+                foundry.mod_hold_release("music")
+                own.music = nil
+                say("the music is the game's again")
+            end
+        end
+    end,
+
+    -- The audio clock belongs to the frame. A tenth of a second of clicks is always asked for.
+    frame = function(state, frame, own, view)
+        local clock = foundry.audio_clock()
+        if not clock then return end
+        local ahead, beat = clock.rate // 10, clock.rate // beats_per_second
+        if not view.next or view.next < clock.frame then view.next = clock.frame + ahead end
+        while view.next < clock.frame + ahead + beat do
+            if not foundry.audio_play_ex({ sound = "chime:sounds.click", start_at = view.next, gain = 0.5 }) then return end
+            view.next = view.next + beat
+        end
+    end,
+}
+```
+
+* A voice that has ended answers `nil, "stale_handle"`. That is ordinary, and does not stop the script.
+* `state.tune_ticks` is saved, and the hold and the voice are not. So a game loaded half way through the tune plays the
+  other half.
+* When the script stops, its voices stop, its hold ends and whatever it did to the mix goes back.
+
 ## Verification record
 
 On 2026-12-23 `scripts/m48/guides.py` wrote this page's files out, compiled the package with the installed `fpack`, and
@@ -257,3 +342,7 @@ The macOS library then ran for 700 ticks in the engine's own test host, on the n
 three sound files. It held the music for 600 ticks with its own playlist playing, let go, and left nothing behind when it
 was stopped. In the 3D sandbox, in a window on macOS/Metal with everything granted, it had the music for its ten seconds
 and gave it back. Nobody has listened for the hum's place or the beat yet.
+
+On 2026-12-24 `scripts/m49/guides.py` compiled the Lua `chime` and ran it in the engine's own test host, granted everything and then
+nothing, reloaded, saved and loaded each time. With the grant it
+held the music. Nobody has listened to it. No sample runs it yet ([`script-mods.md`](script-mods.md)).

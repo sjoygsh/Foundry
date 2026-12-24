@@ -2,7 +2,7 @@
 
 **Status:** Tier 1 (content mods) works as of M3, 2026-09-05. Tier 3's C ABI and native
 library lifecycle work as of M7, 2026-09-09. Tier 2 (script mods) works as of M8,
-2026-09-12. **All three tiers are built**, and 3D is moddable as of M25 ([`3d.md`](3d.md)). This directory documents what a mod author can
+2026-09-12, and reaches what native mods do as of M49, 2026-12-24. **All three tiers are built**, and 3D is moddable as of M25 ([`3d.md`](3d.md)). This directory documents what a mod author can
 actually do today, and says plainly what is not built.
 
 Modding is a fundamental feature of Foundry rather than something added later
@@ -20,7 +20,7 @@ they grant.
 | Tier | What it is | Status |
 | --- | --- | --- |
 | **1 — Content mods** | Data only: items, entities, rules, text, assets. No code, no compiler, no sandbox. | **Works.** See [`content-mods.md`](content-mods.md). |
-| **2 — Script mods** | Sandboxed, hot-reloadable code against the public API; script faults are contained. | **Works.** One restricted Lua 5.5.1 VM per package, bounded memory, instructions and engine calls, a 40-call binding over `FoundryApi_v2`, and code you can replace while the game runs — the state and the entities carry across. See [`script-mods.md`](script-mods.md). |
+| **2 — Script mods** | Sandboxed, hot-reloadable code against the public API; script faults are contained. | **Works.** One restricted Lua 5.5.1 VM per package, bounded memory, instructions and engine calls, and code you can replace while the game runs — the state and the entities carry across. As of M49, `binding 3` reaches nearly all of `FoundryApi_v10`: 3D, bodies, figures, sound, panels, input, networking and background work, under the same grants and limits as a native mod. Bindings 1 and 2 still run. See [`script-mods.md`](script-mods.md). |
 | **3 — Native mods** | Dynamic libraries through the C ABI. Full speed, full power, no sandbox. | **ABI and loader work.** `foundry.h` is installed to `<prefix>/include/` and compiles as C99 and C++. `FoundryApi_v1` has 135 calls: content, records, packages, schemas, assets, world, rendering, UI, audio and collision. `FoundryApi_v3` (M14) adds reading and, with the host's grant, changing the player's mod selection and profiles, plus content themes and the game widget set, for 164 calls. `FoundryApi_v4` (M15) adds authoring — reading, editing, saving, compiling and previewing a content package — for 211, and Foundry's own editor is built on those and no others. `FoundryApi_v5` (M16) adds sessions over the host's network service — grants, channels, peers, the baseline, commands admitted by tick and complete state — for 233. `FoundryApi_v6` (M25) adds 3D — retained instances and lights the host draws, the camera read, the transform hierarchy, and 3D collision queries, bodies and characters — for 261. `FoundryApi_v8` (M45) adds input, read-only and as the tick sees it — keys, the mouse, gamepads and actions — for 275 ([`input.md`](input.md)). `FoundryApi_v9` (M47) adds saves — a component saved by its field layout, its converters, a package's own storage and the package report — for 293 ([`design/saves.md`](../design/saves.md)). `FoundryApi_v10` (M48) adds 152, for 445: what the host lets a mod do ([`policy.md`](policy.md)), geometry, particles and lights ([`3d.md`](3d.md) §7), navigation and animation ([`figures.md`](figures.md)), sound and music ([`sound.md`](sound.md)), panels and words ([`interface.md`](interface.md)), and changing the controls ([`input.md`](input.md) §5). A native-capable host loads the library after content. See [`native-mods.md`](native-mods.md), [`3d.md`](3d.md), [`networking.md`](networking.md), [`authoring.md`](authoring.md) and [`design/public-abi.md`](../design/public-abi.md). |
 
 Tier 1 is first on purpose. It is where most mod value actually lives, and its requirements
@@ -72,14 +72,9 @@ Being honest about this is more useful than a feature list.
   implemented, and a mod using one is told so rather than having it quietly ignored —
   because a mod that appears to load and does not work is the worst outcome available.
   Overriding a whole record works today.
-* **Script state does not survive the process, and a script's binding is deliberately small.**
-  State crosses a reload; it is not a save format. Binding 1 reads content and the world and
-  spawns or removes what the package owns — no component writes, input, rendering, UI, audio or
-  collision, because a capability becomes public before it becomes script-callable. One file
-  per package, no imports, and no enabling or disabling a package without a restart.
-  [`script-mods.md` §12](script-mods.md) is the full list. *Since M47 (2026-12-22), binding 2
-  saves a script's state with the world and reads and writes record components declared in
-  content; see [`design/saves.md`](../design/saves.md) §6.*
+* **Only the 2D sandbox runs scripts today,** and it lends them content, the world and a network session. The 3D sandbox is
+  next, in M49. A script has no shaders of its own, no files and no clock, and packages are not enabled or disabled without a
+  restart. [`script-mods.md` §16](script-mods.md) has the list.
 * **Instances of a component type a mod registers are not saved or built from content — yet.**
   The engine reads a component through the type's own serializer rather than by casting its bytes,
   which is what lets it show a type it was never compiled against. A native type registered
@@ -98,13 +93,13 @@ Being honest about this is more useful than a feature list.
 ## Where to go next
 
 * [`content-mods.md`](content-mods.md) — write one, compile it, load it.
-* [`script-mods.md`](script-mods.md) — write one Lua file, run it on the world's tick, and
-  edit it while the game is running.
+* [`script-mods.md`](script-mods.md) — write a mod in Lua, run it on the world's tick, and edit it while the game is running.
+  Read it before the Lua part of any of the guides below.
 * [`native-mods.md`](native-mods.md) — build a C99 library against `foundry.h`, register a
   component and system, and load it through a native-capable host.
-* [`policy.md`](policy.md) — what a native mod may do: grants, limits, holds and jobs. Read it
-  before any of the next five.
-* [`3d.md`](3d.md) — 3D objects, lights and bodies, from content and from C.
+* [`policy.md`](policy.md) — what a mod may do: grants, limits, holds and jobs. Read it before any of
+  the next five. Each of them, and networking, has its examples in C and in Lua.
+* [`3d.md`](3d.md) — 3D objects, lights and bodies, from content, from C and from Lua.
 * [`figures.md`](figures.md) — somebody who finds a way, walks it, and is animated.
 * [`interface.md`](interface.md) — a mod's own panels, in the player's language.
 * [`sound.md`](sound.md) — sounds on an exact frame, sounds in the world, and the music.

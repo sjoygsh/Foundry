@@ -175,6 +175,7 @@ test "a frame cannot write to what the simulation reads, by any way" {
         .{ "view.t = state.at view.t.x = 1", "'x': state is read-only" },
         .{ "state.act()", "state holds a function, which a frame may not have" },
         .{ "math.pi = 3", "'pi': a library is read-only" },
+        .{ "table.concat = nil", "'concat': a library is read-only" },
         .{ "foundry.send = nil", "'send': a library is read-only" },
         .{ "foundry.world_spawn('t:thing')", "foundry.world_spawn: only an update may change the world" },
         .{ "foundry.component_set(1, 2, 3, 4)", "foundry.component_set: only an update may change the world" },
@@ -194,6 +195,18 @@ test "a frame cannot write to what the simulation reads, by any way" {
         };
         try testing.expectEqual(script.Category.contract, bound.runtime.category());
     }
+}
+
+test "a frame has every library an update has" {
+    var bound: Bound = .{};
+    const libraries = "say(type(math.sin), type(string.pack), type(table.concat), type(foundry.log_write), table.concat(state.words, ' '))";
+    try bound.start(say ++ module("{ words = { 'one', 'bed' } }", libraries, libraries));
+    defer bound.deinit();
+    const all = "function;function;function;function;one bed;";
+    try bound.tick();
+    try bound.heard(all);
+    try bound.frame();
+    try bound.heard(all);
 }
 
 test "an update cannot change a library either, for itself or for a frame" {

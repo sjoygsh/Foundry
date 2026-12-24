@@ -1,7 +1,7 @@
 # What a mod may do: grants, limits, holds and jobs
 
-**Status:** works as of M48 Step 13, through `FoundryApi_v10`. This page is for native mods. It covers the
-rules every other v10 call follows: what a host has to allow, how much of anything a mod may own,
+**Status:** works as of M48 Step 13, through `FoundryApi_v10`. The rules are the same for native and script mods. The page is
+written in C, with the same in Lua near its end. It covers the rules every other v10 call follows: what a host has to allow, how much of anything a mod may own,
 what only one mod can have at a time, and how to do slow work without holding up the game.
 
 Read [`native-mods.md`](native-mods.md) first. The header is the contract; the design is
@@ -303,6 +303,119 @@ Ask `get_api` which calls exist, and never work it out from a version number.
 Paths, the player's name, device names and the list of languages the system prefers are not published. The
 names of audio outputs need a grant, since they often hold a person's name.
 
+## The same in Lua
+
+Read [`script-mods.md`](script-mods.md) first. **The five rules hold for scripts, and a host does not ask which kind of mod
+is calling.** `size` is filled in for you.
+
+```sh
+cp -R package lua
+```
+
+`lua/mod.fdt`:
+
+```fdt
+foundry:mod scout:content {
+    name     "Scout"
+    version  1
+    license  "MIT"
+    summary  "Says what it was allowed, and looks around the room if it may."
+    requires [ { id sandbox3d:content } ]
+    abi      { min 10 max 10 }
+    script   { entry scout:scripts.main  binding 3 }
+    wants    [ "camera" ]
+}
+```
+
+A job is a module of its own, `lua/scripts/sum.lua`:
+
+```lua
+-- Runs on another thread, in a VM of its own: bytes in, bytes out, and no `foundry` at all.
+return function(bytes)
+    local total = 0
+    for i = 1, string.unpack("<I4", bytes) do total = total + i end
+    return string.pack("<I8", total)
+end
+```
+
+`lua/scripts/main.lua`:
+
+```lua
+local turn_ticks = 360
+local grants = {
+    "camera", "pointer", "look", "music", "mix", "shadows", "input_contexts", "bindings", "rumble", "audio_outputs", "language",
+}
+local function say(text) foundry.log_write("info", "scout: " .. text) end
+
+local function report()
+    local host = foundry.host_info()
+    if host then say("Foundry " .. host.foundry_major .. "." .. host.foundry_minor .. ", renderer " .. host.renderer) end
+    local granted = {}
+    for _, grant in ipairs(grants) do
+        if foundry.mod_granted(grant) then granted[#granted + 1] = grant end
+    end
+    say(#granted > 0 and "may use " .. table.concat(granted, ", ") or "was granted nothing, as a host does by default")
+    local jobs = foundry.mod_limits().jobs
+    say(jobs.used .. " of " .. jobs.limit .. " jobs")
+end
+
+return {
+    state_version = 1,
+    init = function() return { turned = 0 } end,
+
+    setup = function(state, own)
+        if not state.sum then
+            -- For the simulation: seen on the 30th tick from now, on every machine.
+            own.job = foundry.job_start("scout:scripts.sum", string.pack("<I4", 1000000), 30)
+        end
+        report()
+        own.camera = state.turned < turn_ticks and foundry.mod_hold_acquire("camera")
+    end,
+
+    update = function(state, step, own)
+        if own.job then
+            local status, answer = foundry.job_poll(own.job)
+            if status ~= "pending" then
+                if status == "succeeded" then
+                    state.sum = string.unpack("<I8", answer)
+                    say("the sum is " .. state.sum)
+                else
+                    say("no sum: " .. answer)
+                end
+                foundry.job_release(own.job)
+                own.job = nil
+            end
+        end
+
+        if not own.camera then return end
+        local angle = state.turned * 2 * math.pi / turn_ticks
+        local ok = foundry.render3d_camera_set({
+            position = { x = 0, y = 1.6, z = 0 }, rotation = { x = 0, y = math.sin(angle / 2), z = 0, w = math.cos(angle / 2) },
+            fov_y = 1, near = 0.05, far = 100, width = 0, height = 0,
+        })
+        state.turned = state.turned + 1
+        if not ok or state.turned == turn_ticks then
+            foundry.mod_hold_release("camera")
+            own.camera = nil
+            say(ok and "once around, and the camera is the game's again" or "the camera was taken back")
+        end
+    end,
+}
+```
+
+**Jobs in Lua** follow the same rules, with these of their own:
+
+* **16 MiB is room for three.** A Lua job counts its bytes, its text and the 4 MiB its VM may use, so the default limit on
+  a mod's jobs is reached by the fourth, though four are allowed.
+* **One let go before its tick keeps its place until that tick.** Otherwise the limit would depend on when a thread
+  finished.
+* **Frame jobs share the limit, and how many are running depends on the frame rate.** If you start jobs on both sides,
+  leave room for the ticks'.
+* **`after_ticks` 0 is for the frame side.** A tick that polls such a job is refused.
+* **Starting one is not free.** The bytes are copied on the main thread. On an M5, 95 of 100 ticks that started one took at
+  most 43 µs with a few bytes, 154 µs with 64 KiB and 1.7 ms with 1 MiB. Start a large one at a quiet moment.
+* **What is in flight is not saved.** The example starts its job again in `setup` when `state.sum` is not there yet.
+
 ## Verification record
 
 On 2026-12-23 `scripts/m48/guides.py` wrote this page's files out, compiled the package with the installed `fpack`, and
@@ -314,3 +427,7 @@ for one turn and gave it back.
 
 `samples/sandbox3d/testdata/mods/tinker` is the larger example: one mod that uses all eleven grants, says which calls
 were refused, and goes without whatever is over its limits.
+
+On 2026-12-24 `scripts/m49/guides.py` compiled the Lua `scout` and ran it in the engine's own test host, granted everything and then
+nothing, reloaded, saved and loaded each time. Its sum was
+500000500000 both times, and with the grant it turned the camera once around and gave it back. No sample runs it yet ([`script-mods.md`](script-mods.md)).

@@ -71,6 +71,9 @@ struct FoundryScript {
     lua_State *state;
     FoundryScriptAllocator allocator;
     void *allocator_userdata;
+    /* Where Lua's own memory is: a job's output, or a block of this script's. */
+    FoundryScriptHeap *heap;
+    size_t block_size;
     FoundryScriptBudget *budget;
     size_t heap_limit;
     size_t heap_used;
@@ -169,6 +172,8 @@ struct FoundryScript {
     FoundryRecord pending_record;
     uint32_t pending_version;
     void *pending_out;
+    /* What this frame has opened and not closed, by ScriptScope. */
+    uint32_t open[SCRIPT_SCOPE_COUNT];
     /* The VM whose jobs' modules a replacement is to have as well. */
     const FoundryScript *carried;
     /* A job's input, and what its function returned, which the registry keeps alive. */
@@ -251,14 +256,18 @@ void foundry_script_use_side(lua_State *state, FoundryScript *script);
 
 /* -- Background work (jobs.c) ----------------------------------------------------------- */
 
-/* The heap this thread's VM counts its pointers from, or NULL for as they are. Answers the one before. */
-const FoundryScriptJobHeap *foundry_script_job_heap_run(const FoundryScriptJobHeap *heap);
+/* The heap this thread's VM counts its pointers from. Answers the one before, which is put back and not
+ * cleared: one script's call may run a job, or another script, on the same thread. */
+const FoundryScriptHeap *foundry_script_heap_run(const FoundryScriptHeap *heap);
 /* Adds `job_start`, `job_poll` and `job_release` to the module table on top of the stack. */
 void foundry_script_install_jobs(lua_State *state);
 /* In a job's VM: runs the text, and gives the function it returns the bytes. */
 FoundryScriptStatus foundry_script_run_bytes(FoundryScript *script, const char *source,
                                              size_t source_length, const char *chunk_name,
                                              const char *input, size_t input_length);
+
+/* The call that would close what the frame just run has left open, or NULL. */
+const char *foundry_script_left_open(const FoundryScript *script);
 
 /* What a script made, for a wrapper that is not a row (ADR-0112). Whether there is room for one more. */
 int foundry_script_made_room(FoundryScript *script);

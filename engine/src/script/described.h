@@ -280,7 +280,23 @@ typedef enum ScriptNote {
     SCRIPT_NOTE_RUMBLE,
     /* (request, status) */
     SCRIPT_NOTE_ARRIVED,
+    /* (screen), and the two together are its turn in a frame */
+    SCRIPT_NOTE_BEGUN,
+    SCRIPT_NOTE_RUN,
 } ScriptNote;
+
+/* What a frame may leave open by mistake, and the host would close for it and, the third time in a row, never
+ * call it again. A screen that was begun is in the ledger with its screen. */
+typedef enum ScriptScope {
+    SCRIPT_SCOPE_NONE = 0,
+    SCRIPT_SCOPE_ID,
+    SCRIPT_SCOPE_PANEL,
+    SCRIPT_SCOPE_ROW,
+    SCRIPT_SCOPE_SCROLL,
+    SCRIPT_SCOPE_POPUP,
+    SCRIPT_SCOPE_DISABLED,
+    SCRIPT_SCOPE_COUNT,
+} ScriptScope;
 
 typedef struct ScriptCall {
     /* "foundry.host_info": what a message calls it, and after the dot what Lua does. */
@@ -306,6 +322,9 @@ typedef struct ScriptCall {
     uint8_t tells;
     /* A ScriptNote. */
     uint8_t notes;
+    /* A ScriptScope this call opens, where its answer is not false, and one that it closes. */
+    uint8_t opens;
+    uint8_t closes;
     /* It counts as a spawn. */
     uint8_t spawns;
     uint32_t param_count;

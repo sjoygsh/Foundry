@@ -1,5 +1,5 @@
-/* The heap of a job's VM (docs/design/lua-3d.md §10): one block of memory, given once, that `malloc`
- * and the host never hear of.
+/* The heap of a VM (docs/design/lua-3d.md §10): one block of memory, given once, that `malloc` and the
+ * host never hear of. Where its pieces lie in it is the same every time.
  *
  * Free pieces are kept in lists by size, sixteen to each doubling, so finding one and giving one back
  * take the same few steps however broken up the block is: a script can make it as bad as it likes, and
@@ -8,29 +8,25 @@
 
 #include "bridge_private.h"
 
-#include <limits.h>
 #include <string.h>
 
 /* Everything is counted in units of this, and starts on one. */
 #define UNIT 16u
 #define NONE UINT32_MAX
 
-/* The heap of the job this thread is running, if it is running one: no other code sees it. */
-static __thread const FoundryScriptJobHeap *running = NULL;
+/* The heap of the VM this thread is running, if it is running one: no other code sees it. */
+static __thread const FoundryScriptHeap *running = NULL;
 
-const FoundryScriptJobHeap *foundry_script_job_heap_run(const FoundryScriptJobHeap *heap) {
-    const FoundryScriptJobHeap *before = running;
+const FoundryScriptHeap *foundry_script_heap_run(const FoundryScriptHeap *heap) {
+    const FoundryScriptHeap *before = running;
     running = heap;
     return before;
 }
 
-/* What Lua hashes a pointer by (`lua_pointers.h`). In a job it is how far into the heap, and nothing for
- * what is not in it: some other number would be the system's choice. */
+/* What Lua hashes a pointer by (`lua_pointers.h`): how far into the heap, and nothing for what is not in
+ * it, where some other number would be the system's choice. Every way into a VM names its heap first. */
 unsigned int foundry_script_pointer_number(const void *pointer) {
     size_t at;
-    if (running == NULL) {
-        return (unsigned int)((uintptr_t)pointer & UINT_MAX);
-    }
     at = (size_t)((uintptr_t)pointer - (uintptr_t)running->memory);
     return at < (size_t)running->units * UNIT ? (unsigned int)at : 0u;
 }
@@ -50,7 +46,7 @@ typedef struct Piece {
 #define HEAD 8u
 
 /* A piece begins 8 bytes short of a unit, so that what it holds begins on one. */
-static Piece *piece_at(const FoundryScriptJobHeap *heap, uint32_t at) {
+static Piece *piece_at(const FoundryScriptHeap *heap, uint32_t at) {
     return (Piece *)(void *)(heap->memory + (size_t)at * UNIT + HEAD);
 }
 
@@ -62,7 +58,7 @@ static int is_free(const Piece *piece) {
     return (piece->size_and_free & 1u) != 0;
 }
 
-static void set_size(FoundryScriptJobHeap *heap, uint32_t at, uint32_t size, int unused) {
+static void set_size(FoundryScriptHeap *heap, uint32_t at, uint32_t size, int unused) {
     piece_at(heap, at)->size_and_free = size << 1 | (unused ? 1u : 0u);
     piece_at(heap, at + size)->before = size;
 }
@@ -94,7 +90,7 @@ static uint32_t list_for(uint32_t size) {
     return (size & ((1u << step) - 1u)) == 0 ? list : list + 1u;
 }
 
-static void put_in(FoundryScriptJobHeap *heap, uint32_t at) {
+static void put_in(FoundryScriptHeap *heap, uint32_t at) {
     Piece *piece = piece_at(heap, at);
     uint32_t list = list_of(size_of(piece));
     piece->next = heap->lists[list];
@@ -106,7 +102,7 @@ static void put_in(FoundryScriptJobHeap *heap, uint32_t at) {
     heap->filled[list / 32u] |= 1u << (list % 32u);
 }
 
-static void take_out(FoundryScriptJobHeap *heap, uint32_t at) {
+static void take_out(FoundryScriptHeap *heap, uint32_t at) {
     Piece *piece = piece_at(heap, at);
     uint32_t list = list_of(size_of(piece));
     if (piece->next != NONE) {
@@ -122,17 +118,17 @@ static void take_out(FoundryScriptJobHeap *heap, uint32_t at) {
     }
 }
 
-int foundry_script_job_heap_init(FoundryScriptJobHeap *heap, void *memory, size_t size) {
+int foundry_script_heap_init(FoundryScriptHeap *heap, void *memory, size_t size) {
     size_t units = size / UNIT;
     uint32_t i;
     memset(heap->filled, 0, sizeof(heap->filled));
-    for (i = 0; i < FOUNDRY_SCRIPT_JOB_HEAP_LISTS; ++i) {
+    for (i = 0; i < FOUNDRY_SCRIPT_HEAP_LISTS; ++i) {
         heap->lists[i] = NONE;
     }
     heap->memory = (uint8_t *)memory;
     /* The last unit is a piece of no size, which is in use for good, and what the first one's odd
      * start leaves over. */
-    if (units < 3u || units > FOUNDRY_SCRIPT_JOB_HEAP_MOST / UNIT) {
+    if (units < 3u || units > FOUNDRY_SCRIPT_HEAP_MOST / UNIT) {
         heap->units = 0;
         return 0;
     }
@@ -150,7 +146,7 @@ static uint32_t units_for(size_t bytes) {
 }
 
 /* Cuts a piece that is in no list to `size`, and gives the rest back. */
-static void cut(FoundryScriptJobHeap *heap, uint32_t at, uint32_t size) {
+static void cut(FoundryScriptHeap *heap, uint32_t at, uint32_t size) {
     uint32_t whole = size_of(piece_at(heap, at)), rest = whole - size, after = at + whole;
     set_size(heap, at, size, 0);
     if (rest == 0) {
@@ -164,7 +160,7 @@ static void cut(FoundryScriptJobHeap *heap, uint32_t at, uint32_t size) {
     put_in(heap, at + size);
 }
 
-static void *take(FoundryScriptJobHeap *heap, size_t bytes) {
+static void *take(FoundryScriptHeap *heap, size_t bytes) {
     uint32_t size, list, word, at;
     if (heap->units == 0 || bytes > (size_t)heap->units * UNIT) {
         return NULL;
@@ -178,7 +174,7 @@ static void *take(FoundryScriptJobHeap *heap, size_t bytes) {
         return heap->memory + ((size_t)at + 1u) * UNIT;
     }
     list = list_for(size);
-    for (word = list / 32u; word < FOUNDRY_SCRIPT_JOB_HEAP_LISTS / 32u; ++word) {
+    for (word = list / 32u; word < FOUNDRY_SCRIPT_HEAP_LISTS / 32u; ++word) {
         uint32_t some = heap->filled[word];
         if (word == list / 32u) {
             some &= ~(uint32_t)0 << (list % 32u);
@@ -199,11 +195,11 @@ static void *take(FoundryScriptJobHeap *heap, size_t bytes) {
     return NULL;
 }
 
-static uint32_t piece_of(const FoundryScriptJobHeap *heap, const void *pointer) {
+static uint32_t piece_of(const FoundryScriptHeap *heap, const void *pointer) {
     return (uint32_t)((size_t)((const uint8_t *)pointer - heap->memory) / UNIT) - 1u;
 }
 
-static void give_back(FoundryScriptJobHeap *heap, void *pointer) {
+static void give_back(FoundryScriptHeap *heap, void *pointer) {
     uint32_t at = piece_of(heap, pointer);
     uint32_t size = size_of(piece_at(heap, at)), before = piece_at(heap, at)->before;
     if (before != 0 && is_free(piece_at(heap, at - before))) {
@@ -220,8 +216,8 @@ static void give_back(FoundryScriptJobHeap *heap, void *pointer) {
     put_in(heap, at);
 }
 
-void *foundry_script_job_heap_resize(void *userdata, void *pointer, size_t old_size, size_t new_size) {
-    FoundryScriptJobHeap *heap = (FoundryScriptJobHeap *)userdata;
+void *foundry_script_heap_resize(void *userdata, void *pointer, size_t old_size, size_t new_size) {
+    FoundryScriptHeap *heap = (FoundryScriptHeap *)userdata;
     uint32_t at, have, want, after;
     void *moved;
     if (new_size == 0) {

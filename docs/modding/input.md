@@ -2,8 +2,8 @@
 
 **Status:** works as of M45 Step 7. A content mod can declare an action and add it to a game's
 context. A native mod can then read that action, the keyboard, the mouse and gamepads through the
-eleven read-only calls `FoundryApi_v8` adds (275 in all). Script mods have no input calls yet
-(M49). **As of M48, `FoundryApi_v10` adds what changes something** (§5): switching contexts,
+eleven read-only calls `FoundryApi_v8` adds (275 in all). A script reads and changes the same as of
+M49 (§6). **As of M48, `FoundryApi_v10` adds what changes something** (§5): switching contexts,
 writing bindings, rumble, the pointer and the audio outputs. All but a context of your own need
 a grant from the host ([`policy.md`](policy.md)).
 
@@ -454,9 +454,138 @@ FOUNDRY_EXPORT FoundryResult foundry_mod_init(FoundryGetApi get_api, FoundryMod 
 * **Losing the window lets the pointer go, and not your hold.** Read `captured` in `input_mouse` and ask again.
 * **An output's name is often a person's.** Show it to the player, and write it nowhere.
 
+## 6. The same two mods in Lua
+
+Read [`script-mods.md`](script-mods.md) first. The content does not change:
+
+```sh
+cp -R package lua
+cp -R swap/package swap/lua
+```
+
+`lua/mod.fdt`:
+
+```fdt
+foundry:mod pulse:content {
+    name     "Pulse"
+    version  1
+    license  "MIT"
+    summary  "An action of its own, read from Lua."
+    requires [ { id sandbox3d:content } ]
+    abi      { min 10 max 10 }
+    script   { entry pulse:scripts.main  binding 3 }
+}
+```
+
+`lua/scripts/main.lua`:
+
+```lua
+local action = "pulse:action.pulse"
+local function say(text) foundry.log_write("info", "pulse: " .. text) end
+
+return {
+    state_version = 1,
+    init = function() return { presses = 0, held = 0 } end,
+
+    -- Where the player has the action, in words they can read on their own keyboard.
+    setup = function()
+        for i = 0, (foundry.input_action_binding_count(action) or 0) - 1 do
+            local source = foundry.input_action_binding(action, i).source
+            if string.sub(source, 1, 4) == "key." then
+                say("binding " .. i .. " is the key labelled '" .. foundry.input_key_label(string.sub(source, 5)) .. "'")
+            else
+                say("binding " .. i .. " is " .. source)
+            end
+        end
+    end,
+
+    update = function(state, step)
+        local pulse = foundry.input_action(action)
+        if not pulse then return end
+        if pulse.pressed then
+            state.presses, state.held = state.presses + 1, 0
+            say("pressed on tick " .. step.tick .. " (press " .. state.presses .. ")")
+        end
+        if pulse.held then state.held = state.held + 1 end
+        if pulse.released then
+            local shift = foundry.input_keyboard().modifiers.shift
+            say("released after " .. state.held .. " ticks held" .. (shift and ", shift down" or ""))
+        end
+    end,
+}
+```
+
+`swap/lua/mod.fdt`:
+
+```fdt
+foundry:mod swap:content {
+    name     "Swap"
+    version  1
+    license  "MIT"
+    summary  "Switches its own context on, and asks for a key."
+    requires [ { id sandbox3d:content } ]
+    abi      { min 10 max 10 }
+    script   { entry swap:scripts.main  binding 3 }
+    wants    [ "bindings" "rumble" ]
+}
+```
+
+`swap/lua/scripts/main.lua`:
+
+```lua
+local function say(text) foundry.log_write("info", "swap: " .. text) end
+
+-- The game's jump on K, whatever it was on. The player's own file changes, so never do this unasked.
+local function rebind()
+    local change, why, clash = foundry.input_binding_set("sandbox3d:action.jump", { { source = "key.k" } })
+    if change then
+        say(change.saved == "this_run" and "jump is on K for this run" or "jump is on K, and stays there")
+    elseif why == "already_exists" then
+        say("K belongs to " .. foundry.id_to_string(clash.conflict))
+    else
+        say("may not change the player's keys: " .. why)
+    end
+end
+
+return {
+    state_version = 1,
+    init = function() return { asked = 0 } end,
+
+    setup = function()
+        assert(foundry.input_context_set("swap:context.extra", true)) -- its own, so no grant is needed
+        local ok, why = foundry.input_context_set("sandbox3d:context.play", true)
+        if not ok then say("the game's context is not its to switch: " .. why) end
+    end,
+
+    -- A tick reads the press. A binding may be written only in a frame, which sees the count move.
+    update = function(state)
+        local ask = foundry.input_action("swap:action.ask")
+        if ask and ask.pressed then
+            state.asked = state.asked + 1
+            foundry.input_rumble(0, 0.3, 0.6, 120) -- no pad and no grant are ordinary answers
+        end
+    end,
+
+    frame = function(state, frame, own, view)
+        if view.answered and state.asked > view.answered then rebind() end
+        view.answered = state.asked
+    end,
+}
+```
+
+* **States are names.** `foundry.input_keyboard()` answers `held`, `pressed` and `released` as tables, so
+  `keys.held.left_shift` is `true` or `nil`. A gamepad's buttons are the same.
+* **What the player chose stays, and what a script switched goes back.** A rebinding and an audio output are the
+  player's. A context, a rumble, the pointer and the camera go back when the script stops.
+* `input_action_binding` counts from 0, as the C call does.
+
 ## Verification record
 
 `pulse` ran as §3 shows when this page was written. On 2026-12-23 `scripts/m48/guides.py` compiled `swap.c` as C99 and
 as C++17 for three targets, and its package with the installed `fpack`. It ran headless in the 3D sandbox, with
 its action pressed by the scripted pad as §3's was. With nothing granted, the sandbox's context and the player's keys
 were refused it. With `FOUNDRY_SANDBOX3D_GRANTS=swap:content=all`, the sandbox's jump went to K for that run. `engine/tests/abi_controls.zig` runs the same calls from C, with the grant and without.
+
+On 2026-12-24 `scripts/m49/guides.py` compiled the Lua `pulse` and `swap` and ran them in the engine's own test host, granted everything and then
+nothing, reloaded, saved and loaded each time. `pulse`
+counted its presses. `swap` moved the jump to K with the grant, and was refused without it. No sample runs them yet ([`script-mods.md`](script-mods.md)).

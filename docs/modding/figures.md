@@ -279,6 +279,117 @@ in your package's own storage ([`design/saves.md`](../design/saves.md) §7): a s
 entity again. Then call `render3d_instance_follow` with it. Meshes and crowds are never saved, so build them again. This
 example keeps nothing, and is for a game that is not loaded.
 
+## The same in Lua
+
+Read [`script-mods.md`](script-mods.md) first. The content does not change:
+
+```sh
+cp -R package lua
+```
+
+`lua/mod.fdt`:
+
+```fdt
+foundry:mod stroller:content {
+    name     "Stroller"
+    version  1
+    license  "MIT"
+    summary  "Somebody who walks from one corner of the room to another."
+    requires [ { id sandbox3d:content } ]
+    abi      { min 10 max 10 }
+    script   { entry stroller:scripts.main  binding 3 }
+}
+```
+
+`lua/scripts/main.lua`:
+
+```lua
+local corners = { { x = -2.3, y = 0, z = 2.2 }, { x = 2.3, y = 0, z = 2.2 } }
+local function say(text) foundry.log_write("info", "stroller: " .. text) end
+
+-- An entity with an animator. A save keeps both, so this happens once and never again.
+local function somebody()
+    local figure = foundry.world_create_entity()
+    foundry.world_transform_set(figure, { translation = corners[1] })
+    local ok, why = foundry.animator_add(figure, "sandbox3d:walker.set", "stroller:machine")
+    if ok then return figure end
+    say("no animation here (" .. why .. "); walking unseen")
+    foundry.world_destroy_entity(figure)
+end
+
+-- On the mesh, from wherever the figure stands.
+local function set_out(state, own)
+    local built = foundry.nav_mesh_state(own.ground)
+    if built.state == "pending" then return end
+    if built.state == "failed" then
+        say("found no way to walk: " .. built.result)
+        own.ground = nil
+        return
+    end
+    local at = state.figure and foundry.world_transform_get(state.figure).translation or corners[1]
+    own.crowd = assert(foundry.nav_crowd_create(own.ground, { max_agents = 1 }))
+    own.walker = assert(foundry.nav_crowd_add(own.crowd, { speed = 1 }, at))
+    foundry.nav_crowd_set_target(own.crowd, own.walker, corners[state.toward])
+end
+
+-- Bends the legs to the floor under them: the script looks, and the host bends.
+local function plant_feet(drawn)
+    local grounds = {}
+    for i, probe in ipairs(foundry.render3d_instance_foot_probes(drawn) or {}) do
+        local hit = foundry.physics3d_raycast_ex(probe.origin, probe.direction, probe.distance, { mask = 1 })
+        grounds[i] = hit and { hit = true, point = hit.point, normal = hit.surface_normal } or {}
+    end
+    if #grounds > 0 then foundry.render3d_instance_feet(drawn, grounds, false) end
+end
+
+return {
+    state_version = 1,
+    init = function() return { toward = 2, laps = 0, footfalls = 0 } end,
+
+    setup = function(state, own)
+        own.ground = foundry.nav_mesh_build("sandbox3d:nav.walker", {}, 60)
+        if not state.figure then state.figure = somebody() end
+        if state.figure then
+            own.drawn = assert(foundry.render3d_instance_create_ex("sandbox3d:models.walker", {}))
+            foundry.render3d_instance_follow(own.drawn, state.figure)
+        end
+    end,
+
+    update = function(state, step, own)
+        if not own.crowd then
+            if own.ground then set_out(state, own) end
+            return
+        end
+        foundry.nav_crowd_step(own.crowd, step.delta_ns / 1000000000)
+        local wish = foundry.nav_crowd_wish(own.crowd, own.walker)
+        if wish.state == "arrived" then
+            state.laps, state.toward = state.laps + 1, 3 - state.toward
+            foundry.nav_crowd_set_target(own.crowd, own.walker, corners[state.toward])
+            say("crossing " .. state.laps .. ", " .. state.footfalls .. " footfalls")
+        end
+        if not state.figure then return end
+
+        local v = wish.velocity
+        local speed = math.sqrt(v.x * v.x + v.z * v.z)
+        local place = foundry.world_transform_get(state.figure)
+        place.translation = wish.position
+        if speed > 0.05 then
+            local yaw = math.atan(-v.x, -v.z)
+            place.rotation = { x = 0, y = math.sin(yaw / 2), z = 0, w = math.cos(yaw / 2) }
+        end
+        foundry.world_transform_set(state.figure, place)
+        foundry.animator_param_set(state.figure, "speed", speed)
+        state.footfalls = state.footfalls + #foundry.animator_events(state.figure)
+        plant_feet(own.drawn)
+    end,
+}
+```
+
+**What is saved and what is not** is the thing to see here. The figure is an entity with a component, so it is in
+`state` and in the save. The mesh, the crowd and the picture are not, so `setup` makes them again, and the walk goes on
+from where the figure stands. Ask before adding an animator to an entity that may have been loaded:
+`foundry.animator_state(figure, 0)` is `nil` when there is none.
+
 ## Verification record
 
 On 2026-12-23 `scripts/m48/guides.py` wrote this page's files out, compiled the package with the installed `fpack`, and
@@ -286,3 +397,6 @@ compiled `stroller.c` against the installed header as C99 and as C++17 for macOS
 
 The macOS library then ran in the 3D sandbox, in a window on macOS/Metal: the figure crossed the room twice in 700
 frames, with 17 footfalls. On a host that lent no rigs it said so, and walked its agent unseen.
+
+On 2026-12-24 `scripts/m49/guides.py` compiled the Lua `stroller` and ran it in the engine's own test host, granted everything and then
+nothing, reloaded, saved and loaded each time. It crossed the room and counted 8 footfalls. No sample runs it yet ([`script-mods.md`](script-mods.md)).

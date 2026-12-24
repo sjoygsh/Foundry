@@ -176,8 +176,8 @@ test "the heap keeps every piece apart, whole and in its block, and gets all of 
     // What is on either side is not the heap's.
     @memset(block, 0xa5);
     const inside = block[16 .. block.len - 16];
-    var heap: c.FoundryScriptJobHeap = undefined;
-    try testing.expectEqual(@as(c_int, 1), c.foundry_script_job_heap_init(&heap, inside.ptr, inside.len));
+    var heap: c.FoundryScriptHeap = undefined;
+    try testing.expectEqual(@as(c_int, 1), c.foundry_script_heap_init(&heap, inside.ptr, inside.len));
 
     const Piece = struct { at: [*]u8, len: usize, mark: u8 };
     var pieces: std.ArrayList(Piece) = .empty;
@@ -195,10 +195,10 @@ test "the heap keeps every piece apart, whole and in its block, and gets all of 
             try testing.expect(std.mem.allEqual(u8, old.at[0..old.len], old.mark));
             if (random.boolean()) {
                 _ = pieces.swapRemove(i);
-                try testing.expect(c.foundry_script_job_heap_resize(&heap, old.at, old.len, 0) == null);
+                try testing.expect(c.foundry_script_heap_resize(&heap, old.at, old.len, 0) == null);
                 continue;
             }
-            const moved: [*]u8 = @ptrCast(c.foundry_script_job_heap_resize(&heap, old.at, old.len, len) orelse {
+            const moved: [*]u8 = @ptrCast(c.foundry_script_heap_resize(&heap, old.at, old.len, len) orelse {
                 // Only growing may fail, and then nothing has changed.
                 try testing.expect(len > old.len);
                 try testing.expect(std.mem.allEqual(u8, old.at[0..old.len], old.mark));
@@ -209,7 +209,7 @@ test "the heap keeps every piece apart, whole and in its block, and gets all of 
             @memset(moved[0..len], mark);
             pieces.items[i] = .{ .at = moved, .len = len, .mark = mark };
         } else {
-            const at: [*]u8 = @ptrCast(c.foundry_script_job_heap_resize(&heap, null, 0, len) orelse {
+            const at: [*]u8 = @ptrCast(c.foundry_script_heap_resize(&heap, null, 0, len) orelse {
                 refused += 1;
                 continue;
             });
@@ -222,34 +222,34 @@ test "the heap keeps every piece apart, whole and in its block, and gets all of 
     try testing.expect(refused > 100);
     for (pieces.items) |old| {
         try testing.expect(std.mem.allEqual(u8, old.at[0..old.len], old.mark));
-        _ = c.foundry_script_job_heap_resize(&heap, old.at, old.len, 0);
+        _ = c.foundry_script_heap_resize(&heap, old.at, old.len, 0);
     }
     // One piece again.
-    const all = c.foundry_script_job_heap_resize(&heap, null, 0, (64 << 10) - 24);
+    const all = c.foundry_script_heap_resize(&heap, null, 0, (64 << 10) - 24);
     try testing.expect(all != null);
-    try testing.expect(c.foundry_script_job_heap_resize(&heap, null, 0, 1) == null);
+    try testing.expect(c.foundry_script_heap_resize(&heap, null, 0, 1) == null);
     try testing.expect(std.mem.allEqual(u8, block[0..16], 0xa5) and std.mem.allEqual(u8, block[block.len - 16 ..], 0xa5));
 
     // More than any block, and a size that would come round to a small one.
-    for ([_]usize{ 1 << 20, 1 << 40, std.math.maxInt(usize) - 4 }) |much| try testing.expect(c.foundry_script_job_heap_resize(&heap, null, 0, much) == null);
-    _ = c.foundry_script_job_heap_resize(&heap, all, (64 << 10) - 24, 0);
-    const small = c.foundry_script_job_heap_resize(&heap, null, 0, 16);
+    for ([_]usize{ 1 << 20, 1 << 40, std.math.maxInt(usize) - 4 }) |much| try testing.expect(c.foundry_script_heap_resize(&heap, null, 0, much) == null);
+    _ = c.foundry_script_heap_resize(&heap, all, (64 << 10) - 24, 0);
+    const small = c.foundry_script_heap_resize(&heap, null, 0, 16);
     try testing.expect(small != null);
     for ([_]usize{ 1 << 20, 1 << 40, std.math.maxInt(usize) - 4 }) |much| {
-        try testing.expect(c.foundry_script_job_heap_resize(&heap, null, 0, much) == null);
-        try testing.expect(c.foundry_script_job_heap_resize(&heap, small, 16, much) == null);
+        try testing.expect(c.foundry_script_heap_resize(&heap, null, 0, much) == null);
+        try testing.expect(c.foundry_script_heap_resize(&heap, small, 16, much) == null);
     }
 
-    try testing.expectEqual(@as(c_int, 0), c.foundry_script_job_heap_init(&heap, inside.ptr, 40));
-    try testing.expect(c.foundry_script_job_heap_resize(&heap, null, 0, 1) == null);
-    try testing.expectEqual(@as(c_int, 0), c.foundry_script_job_heap_init(&heap, inside.ptr, c.FOUNDRY_SCRIPT_JOB_HEAP_MOST + 16));
+    try testing.expectEqual(@as(c_int, 0), c.foundry_script_heap_init(&heap, inside.ptr, 40));
+    try testing.expect(c.foundry_script_heap_resize(&heap, null, 0, 1) == null);
+    try testing.expectEqual(@as(c_int, 0), c.foundry_script_heap_init(&heap, inside.ptr, c.FOUNDRY_SCRIPT_HEAP_MOST + 16));
 }
 
 test "a piece that cannot grow leaves the free one after it to others" {
     var block: [1024]u8 align(16) = undefined;
-    var heap: c.FoundryScriptJobHeap = undefined;
-    try testing.expectEqual(@as(c_int, 1), c.foundry_script_job_heap_init(&heap, &block, block.len));
-    const resize = c.foundry_script_job_heap_resize;
+    var heap: c.FoundryScriptHeap = undefined;
+    try testing.expectEqual(@as(c_int, 1), c.foundry_script_heap_init(&heap, &block, block.len));
+    const resize = c.foundry_script_heap_resize;
     const first = resize(&heap, null, 0, 40).?;
     const gap = resize(&heap, null, 0, 40).?;
     try testing.expect(resize(&heap, null, 0, 40) != null);
@@ -555,6 +555,24 @@ test "each refusal of a job's calls" {
     Pool.reset();
 }
 
+// A pool with no threads runs a job where it is started, inside the tick of the VM that asked for it.
+test "a job that runs within its starter's tick leaves the starter's keys where they were" {
+    Pool.reset();
+    defer Pool.reset();
+    Host.module("demo:scripts.double", double);
+    var package: Package = undefined;
+    try package.start(
+        \\local at, keys = {}, {}
+        \\for i = 1, 300 do keys[i] = {} at[keys[i]] = i end
+        \\assert(foundry.job_start("demo:scripts.double", "", 1))
+        \\for i = 1, 300 do assert(at[keys[i]] == i) end
+    );
+    defer package.deinit();
+    package.tick();
+    try package.ready();
+    try testing.expectEqual(@as(usize, 1), Pool.started);
+}
+
 test "a limit and a refusal are answers, and no memory is not" {
     Pool.reset();
     defer Pool.reset();
@@ -831,13 +849,12 @@ test "memory refused at every allocation of a job's calls leaves nothing behind"
         Pool.reset();
         Pool.ready = true;
         Host.module("demo:scripts.double", double);
-        var failing: std.testing.FailingAllocator = .init(gpa, .{});
         var package: Package = undefined;
-        try package.startWith(failing.allocator(), comptime Package.body(polling ++ "\nif step.tick == 1 then foundry.job_release(own.job) end"));
+        try package.startWith(gpa, comptime Package.body(polling ++ "\nif step.tick == 1 then foundry.job_release(own.job) end"));
         // Only from here: making the VM is other tests' to refuse, and has thousands of places to.
-        failing.fail_index = failing.alloc_index + fail;
+        package.slot.runtime.failAfterAllocations(fail);
         for (0..2) |_| package.tick();
-        done = !failing.has_induced_failure;
+        done = package.slot.status == .ready;
         if (done) {
             try package.ready();
             try testing.expectEqualStrings("succeeded abab", Host.lastLog());

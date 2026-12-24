@@ -774,6 +774,9 @@ test "a row that does not fit its entry says why, and is what refuses to build" 
         .{ .row = .{ .entry = "ui_text_field", .params = &.{ .{ .in = .rest }, .{ .edited = 8 }, .capacity, .length, .{ .out = .flag } } }, .why = "a struct needs no rule" },
         .{ .row = .{ .entry = "host_info", .tells = 2, .params = &.{.{ .out = .auto }} }, .why = "'tells' is not an answer" },
         .{ .row = .{ .entry = "host_info", .notes = c.SCRIPT_NOTE_RUMBLE, .params = &.{.{ .out = .auto }} }, .why = "another call's" },
+        .{ .row = .{ .entry = "ui_begin_row", .params = &.{ .{ .in = .auto }, .{ .in = .auto } } }, .why = "'opens' does not go" },
+        .{ .row = .{ .entry = "ui_end_row", .params = &.{} }, .why = "'closes' does not go" },
+        .{ .row = .{ .entry = "host_info", .opens = c.SCRIPT_SCOPE_ROW, .params = &.{.{ .out = .auto }} }, .why = "'opens' does not go" },
         // A struct field nobody has said the meaning of.
         .{ .row = .{ .entry = "mods_installed_next", .params = &.{ .{ .cursor = .query }, .{ .out = .auto } } }, .why = "must be called a number, a flag" },
         // Shapes that have no kind yet: a cursor, bytes, and a handle nobody has named.

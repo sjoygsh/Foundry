@@ -111,6 +111,52 @@ pub const words = [_][]const u8{
     "going",
 };
 
+/// Content a call of this name can use. The rest of the package is what it cannot.
+pub fn fitting(call: []const u8) []const []const u8 {
+    for (contents) |row| if (std.mem.startsWith(u8, call, row[0])) return row[1];
+    return &ids;
+}
+
+pub fn fittingWords(call: []const u8) []const []const u8 {
+    for (sayings) |row| if (std.mem.startsWith(u8, call, row[0])) return row[1];
+    return &words;
+}
+
+/// By the start of a call's name; the first that matches. An empty one is no ID at all.
+const Row = struct { []const u8, []const []const u8 };
+const contents = [_]Row{
+    .{ "nav_mesh_build", &.{"demo:nav.yard"} },
+    .{ "nav_crowd_set_area_cost", &.{"demo:a.mud"} },
+    .{ "animator_add", &.{ "demo:set", "demo:machine", "" } },
+    .{ "render3d_instance_create_ex", &.{ "demo:hero", "demo:models.pair", "demo:models.lamp" } },
+    .{ "render3d_instance", &.{ "demo:materials.crate", "" } },
+    .{ "runtime_material", &.{ "foundry:shading.lit", "" } },
+    .{ "particles", &.{"demo:fx.sparks"} },
+    .{ "frame_environment", &.{ "demo:environments.dusk", "" } },
+    .{ "frame_tone", &.{ "demo:tones.auto", "" } },
+    .{ "physics3d", &.{ "", "demo:c.yard" } },
+    .{ "audio_bus", &.{ "demo:bus.world", "demo:bus.music" } },
+    .{ "audio_effect", &.{ "demo:bus.world", "demo:fx.open" } },
+    .{ "audio", &.{ "demo:sound.hum", "demo:sound.sting" } },
+    .{ "music_stinger", &.{"demo:music.caught"} },
+    .{ "music", &.{ "demo:music.calm", "demo:music.chase" } },
+    .{ "render_", &.{"demo:fonts.body"} },
+    .{ "string_format", &.{"demo:words"} },
+    .{ "ui_screen_open", &.{"demo:layouts.panel"} },
+    .{ "input_context", &.{ "demo:context.menu", "demo:context.play" } },
+    .{ "input_binding", &.{ "demo:action.jump", "demo:action.use" } },
+    .{ "asset", &.{ "demo:textures.crate", "demo:sound.hum" } },
+};
+const sayings = [_]Row{
+    .{ "animator_param", &.{"speed"} },
+    .{ "animator_play", &.{ "walk", "idle" } },
+    .{ "render3d_instance_aim", &.{ "look", "head" } },
+    .{ "string_format", &.{ "more", "lamps", "n" } },
+    .{ "locale_choose", &.{ "en", "ka" } },
+    .{ "ui_screen", &.{ "title", "more", "bright", "loud", "hue", "who", "done", "rows", "row" } },
+    .{ "input_binding", &.{ "key.w", "key.space", "pad.south" } },
+};
+
 pub const Whole = struct {
     stack: *models.Stack,
     path: []u8,

@@ -123,6 +123,9 @@ pub const Row = struct {
     tells: u8 = 0,
     /// A `ScriptNote`: what stays when no handle says so.
     notes: u8 = c.SCRIPT_NOTE_NONE,
+    /// A `ScriptScope` it opens, and one it closes, which have to come out even in a frame.
+    opens: u8 = c.SCRIPT_SCOPE_NONE,
+    closes: u8 = c.SCRIPT_SCOPE_NONE,
 };
 pub const Mark = struct { param: u8, kind: u8 };
 
@@ -637,10 +640,10 @@ const rows = [_]Row{
     .{ .entry = "render_screen_to_world", .when = frame, .params = &.{ .{ .in = .auto }, .{ .out = .auto } } },
 
     // Widgets. One that says something is known by it, and any other by a name given first.
-    .{ .entry = "ui_begin_row", .when = frame, .params = &.{ .{ .in = .auto }, .{ .in = .auto } } },
-    .{ .entry = "ui_end_row", .when = frame, .params = &.{} },
-    .{ .entry = "ui_begin_scroll", .when = frame, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .in = .auto } } },
-    .{ .entry = "ui_end_scroll", .when = frame, .params = &.{} },
+    .{ .entry = "ui_begin_row", .when = frame, .opens = c.SCRIPT_SCOPE_ROW, .params = &.{ .{ .in = .auto }, .{ .in = .auto } } },
+    .{ .entry = "ui_end_row", .when = frame, .closes = c.SCRIPT_SCOPE_ROW, .params = &.{} },
+    .{ .entry = "ui_begin_scroll", .when = frame, .opens = c.SCRIPT_SCOPE_SCROLL, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .in = .auto } } },
+    .{ .entry = "ui_end_scroll", .when = frame, .closes = c.SCRIPT_SCOPE_SCROLL, .params = &.{} },
     .{ .entry = "ui_checkbox", .when = frame, .params = &.{ .widget, .{ .in = .auto }, .{ .changed = .flag }, .{ .out = .flag } } },
     .{ .entry = "ui_slider", .when = frame, .params = &.{ .widget, .{ .in = .auto }, .{ .changed = .auto }, .{ .in = .auto }, .{ .in = .auto }, .{ .out = .flag } } },
     .{ .entry = "ui_slider_int", .when = frame, .params = &.{ .widget, .{ .in = .auto }, .{ .changed = .number }, .{ .in = .number }, .{ .in = .number }, .{ .out = .flag } } },
@@ -664,15 +667,15 @@ const rows = [_]Row{
     .{ .entry = "ui_icon_button", .when = frame, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .in = .auto }, .{ .out = .flag } } },
     .{ .entry = "ui_popup_open", .when = frame, .params = &.{.{ .in = .auto }} },
     .{ .entry = "ui_popup_close", .when = frame, .params = &.{.{ .in = .auto }} },
-    .{ .entry = "ui_popup_begin", .when = frame, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .in = .auto }, .{ .in = .{ .one_of = namesOf("FOUNDRY_UI_POPUP_", &.{}, false) } }, .{ .out = .flag } } },
-    .{ .entry = "ui_modal_begin", .when = frame, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .out = .flag } } },
-    .{ .entry = "ui_popup_end", .when = frame, .params = &.{} },
+    .{ .entry = "ui_popup_begin", .when = frame, .opens = c.SCRIPT_SCOPE_POPUP, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .in = .auto }, .{ .in = .{ .one_of = namesOf("FOUNDRY_UI_POPUP_", &.{}, false) } }, .{ .out = .flag } } },
+    .{ .entry = "ui_modal_begin", .when = frame, .opens = c.SCRIPT_SCOPE_POPUP, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .out = .flag } } },
+    .{ .entry = "ui_popup_end", .when = frame, .closes = c.SCRIPT_SCOPE_POPUP, .params = &.{} },
     .{ .entry = "ui_tooltip", .when = frame, .params = &.{.{ .in = .auto }} },
     .{ .entry = "ui_focus_set", .when = frame, .params = &.{.{ .in = .auto }} },
     .{ .entry = "ui_focus_get", .when = frame, .params = &.{ .{ .in = .auto }, .{ .out = .flag } } },
     .{ .entry = "ui_animate", .when = frame, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .in = .auto }, .{ .in = .auto }, .{ .in = .{ .one_of = namesOf("FOUNDRY_UI_EASE_", &.{}, false) } }, .{ .out = .auto } } },
-    .{ .entry = "ui_begin_disabled", .when = frame, .params = &.{} },
-    .{ .entry = "ui_end_disabled", .when = frame, .params = &.{} },
+    .{ .entry = "ui_begin_disabled", .when = frame, .opens = c.SCRIPT_SCOPE_DISABLED, .params = &.{} },
+    .{ .entry = "ui_end_disabled", .when = frame, .closes = c.SCRIPT_SCOPE_DISABLED, .params = &.{} },
     .{ .entry = "ui_region_remaining", .when = frame, .params = &.{.{ .out = .auto }} },
     .{ .entry = "ui_style_get", .when = frame, .params = &.{.{ .out = .auto }} },
     .{ .entry = "ui_wants_keyboard", .when = frame, .params = &.{.{ .out = .flag }} },
@@ -681,7 +684,7 @@ const rows = [_]Row{
     // Screens of a `foundry:ui_layout` (ADR-0096). A `nil` item is every item, or none.
     .{ .entry = "ui_screen_open", .when = frame, .params = &.{ .self, .{ .in = .auto }, .{ .out = .auto } } },
     .{ .entry = "ui_screen_close", .when = frame, .ends = ending(c.FoundryUiScreen), .params = &.{.{ .in = .auto }} },
-    .{ .entry = "ui_screen_begin", .when = frame, .params = &.{.{ .in = .auto }} },
+    .{ .entry = "ui_screen_begin", .when = frame, .notes = c.SCRIPT_NOTE_BEGUN, .params = &.{.{ .in = .auto }} },
     .{ .entry = "ui_screen_text", .when = frame, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .in = .rest }, .{ .in = .auto } } },
     .{ .entry = "ui_screen_value", .when = frame, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .in = .rest }, .{ .in = .auto } } },
     .{ .entry = "ui_screen_checked", .when = frame, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .in = .rest }, .{ .in = .flag } } },
@@ -691,7 +694,7 @@ const rows = [_]Row{
     .{ .entry = "ui_screen_enabled", .when = frame, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .in = .flag } } },
     .{ .entry = "ui_screen_count", .when = frame, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .in = .auto } } },
     .{ .entry = "ui_screen_focus", .when = frame, .params = &.{ .{ .in = .auto }, .{ .in = .auto } } },
-    .{ .entry = "ui_screen_run", .when = frame, .params = &.{.{ .in = .auto }} },
+    .{ .entry = "ui_screen_run", .when = frame, .notes = c.SCRIPT_NOTE_RUN, .params = &.{.{ .in = .auto }} },
     .{ .entry = "ui_screen_clicked", .when = frame, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .out = .flag } } },
     .{ .entry = "ui_screen_changed", .when = frame, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .out = .auto } } },
     .{ .entry = "ui_screen_item", .when = frame, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .out = .auto } } },
@@ -760,10 +763,10 @@ const rows = [_]Row{
     .{ .entry = "frame_exposure", .when = frame, .params = &.{.{ .out = .auto }} },
 
     // A panel, in the frame (ADR-0107). A widget is named by a string, or by its own text.
-    .{ .entry = "ui_push_id", .when = frame, .params = &.{.{ .in = .auto }} },
-    .{ .entry = "ui_pop_id", .when = frame, .params = &.{} },
-    .{ .entry = "ui_begin_panel", .when = frame, .params = &.{ .{ .in = .auto }, .{ .in = .auto } } },
-    .{ .entry = "ui_end_panel", .when = frame, .params = &.{} },
+    .{ .entry = "ui_push_id", .when = frame, .opens = c.SCRIPT_SCOPE_ID, .params = &.{.{ .in = .auto }} },
+    .{ .entry = "ui_pop_id", .when = frame, .closes = c.SCRIPT_SCOPE_ID, .params = &.{} },
+    .{ .entry = "ui_begin_panel", .when = frame, .opens = c.SCRIPT_SCOPE_PANEL, .params = &.{ .{ .in = .auto }, .{ .in = .auto } } },
+    .{ .entry = "ui_end_panel", .when = frame, .closes = c.SCRIPT_SCOPE_PANEL, .params = &.{} },
     .{ .entry = "ui_label", .when = frame, .params = &.{.{ .in = .auto }} },
     .{ .entry = "ui_button", .when = frame, .params = &.{ .widget, .{ .in = .auto }, .{ .out = .flag } } },
 };
@@ -914,6 +917,11 @@ fn EntryFn(comptime entry: []const u8) ?type {
     return @typeInfo(@typeInfo(T).optional.child).pointer.child;
 }
 
+fn startsAny(name: []const u8, starts: []const []const u8) bool {
+    for (starts) |start| if (std.mem.startsWith(u8, name, start)) return true;
+    return false;
+}
+
 /// Why a row does not fit its entry, or null when it does.
 pub fn misfit(comptime row: Row) ?[]const u8 {
     if (!@hasField(Api, row.entry)) return "the table has no such entry";
@@ -1040,8 +1048,12 @@ fn mismarked(comptime row: Row, comptime params: []const std.builtin.Type.Fn.Par
     if (row.notes != c.SCRIPT_NOTE_NONE and !std.mem.eql(u8, row.entry, switch (row.notes) {
         c.SCRIPT_NOTE_CONTEXT => "input_context_set",
         c.SCRIPT_NOTE_RUMBLE => "input_rumble",
+        c.SCRIPT_NOTE_BEGUN => "ui_screen_begin",
+        c.SCRIPT_NOTE_RUN => "ui_screen_run",
         else => "asset_acquire_poll",
     })) return "that note is another call's";
+    if ((row.opens != 0) != startsAny(row.entry, &.{ "ui_begin_", "ui_push_", "ui_popup_begin", "ui_modal_begin" })) return "'opens' does not go with its name";
+    if ((row.closes != 0) != startsAny(row.entry, &.{ "ui_end_", "ui_pop_", "ui_popup_end" })) return "'closes' does not go with its name";
     if (row.looks != 0 and (row.looks > params.len or params[row.looks - 1].type.? != u32)) return "'looks' is not a number of ticks";
     // A call that ends something names it last: `nav_crowd_remove` takes the crowd, and ends an agent.
     var last: ?Handle = null;
@@ -1211,6 +1223,8 @@ pub fn build(comptime from: []const Row) [from.len]c.ScriptCall {
             .looks = row.looks,
             .tells = row.tells,
             .notes = row.notes,
+            .opens = row.opens,
+            .closes = row.closes,
             .spawns = @intFromBool(row.spawns),
             .thunk = &Params.thunk,
         };

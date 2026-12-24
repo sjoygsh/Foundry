@@ -248,7 +248,7 @@ static void *quota_allocator(void *userdata, void *pointer, size_t old_size,
     size_t accounted_old_size = pointer == NULL ? 0 : old_size;
 
     if (new_size == 0) {
-        script->allocator(script->allocator_userdata, pointer, old_size, 0);
+        foundry_script_heap_resize(script->heap, pointer, old_size, 0);
         script->heap_used = accounted_old_size >= script->heap_used ? 0 : script->heap_used - accounted_old_size;
         if (budget != NULL) {
             budget->used = accounted_old_size >= budget->used ? 0 : budget->used - accounted_old_size;
@@ -275,8 +275,7 @@ static void *quota_allocator(void *userdata, void *pointer, size_t old_size,
         }
     }
 
-    void *next = script->allocator(script->allocator_userdata, pointer,
-                                   old_size, new_size);
+    void *next = foundry_script_heap_resize(script->heap, pointer, old_size, new_size);
     if (next == NULL) {
         return NULL;
     }
@@ -821,7 +820,7 @@ static int bootstrap_function(lua_State *state) {
     if (script->binding >= 3u && script->job == 0) {
         /* The frame side's globals, made now, before a script can have changed the first ones. The
          * libraries are the same views: nothing can write to them from either side. */
-        static const char *const shared[] = {"math", "string", "foundry"};
+        static const char *const shared[] = {"math", "string", "table", "foundry"};
         size_t i;
         lua_newtable(state);
         luaL_setfuncs(state, base_library, 0);
@@ -962,8 +961,8 @@ static FoundryScriptStatus finish_invocation(FoundryScript *script,
     return status;
 }
 
-static FoundryScriptStatus invoke(FoundryScript *script, lua_CFunction inner,
-                                  FoundryScriptPhase phase) {
+static FoundryScriptStatus invoke_here(FoundryScript *script, lua_CFunction inner,
+                                       FoundryScriptPhase phase) {
     begin_invocation(script, phase);
     script->pending = inner;
     if (!lua_checkstack(script->state, LUA_MINSTACK)) {
@@ -987,6 +986,14 @@ static FoundryScriptStatus invoke(FoundryScript *script, lua_CFunction inner,
     return finish_invocation(script, status_from_failure(script->failure));
 }
 
+static FoundryScriptStatus invoke(FoundryScript *script, lua_CFunction inner,
+                                  FoundryScriptPhase phase) {
+    const FoundryScriptHeap *outer = foundry_script_heap_run(script->heap);
+    FoundryScriptStatus status = invoke_here(script, inner, phase);
+    (void)foundry_script_heap_run(outer);
+    return status;
+}
+
 FoundryScriptStatus foundry_script_invoke(FoundryScript *script, lua_CFunction inner,
                                           FoundryScriptPhase phase) {
     return invoke(script, inner, phase);
@@ -995,6 +1002,56 @@ FoundryScriptStatus foundry_script_invoke(FoundryScript *script, lua_CFunction i
 static uint32_t limit_or_default(uint32_t value, uint32_t fallback) {
     uint32_t chosen = value == 0 ? fallback : value;
     return chosen > (uint32_t)INT_MAX ? (uint32_t)INT_MAX : chosen;
+}
+
+/* A piece of this heap is up to twice what was asked for, and the limit counts what was asked for. */
+static int own_heap(FoundryScript *script, size_t limit) {
+    size_t head = (sizeof(FoundryScriptHeap) + 15u) & ~(size_t)15u;
+    size_t room = (2u * limit + 1024u) & ~(size_t)15u;
+    uint8_t *block;
+    if (room > FOUNDRY_SCRIPT_HEAP_MOST) {
+        room = FOUNDRY_SCRIPT_HEAP_MOST;
+    }
+    block = (uint8_t *)script->allocator(script->allocator_userdata, NULL, 0, head + room);
+    if (block == NULL) {
+        return 0;
+    }
+    script->heap = (FoundryScriptHeap *)(void *)block;
+    script->block_size = head + room;
+    return foundry_script_heap_init(script->heap, block + head, room);
+}
+
+/* Gives back all a script has, once its VM is closed. A job's heap is not its own to give. */
+static void release(FoundryScript *script) {
+    if (script->block_size != 0) {
+        script->allocator(script->allocator_userdata, script->heap, script->block_size, 0);
+    }
+    script->allocator(script->allocator_userdata, script, sizeof(*script), 0);
+}
+
+static void close_state(FoundryScript *script) {
+    const FoundryScriptHeap *outer = foundry_script_heap_run(script->heap);
+    lua_close(script->state);
+    script->state = NULL;
+    (void)foundry_script_heap_run(outer);
+}
+
+/* The VM and its first environment, or 0 with nothing of either left. */
+static int start(FoundryScript *script) {
+    script->state = lua_newstate(quota_allocator, script, 0);
+    if (script->state == NULL) {
+        return 0;
+    }
+    memcpy(lua_getextraspace(script->state), &script, sizeof(script));
+    lua_sethook(script->state, script_hook, LUA_MASKCOUNT, script->hook_period);
+    if (lua_checkstack(script->state, LUA_MINSTACK)) {
+        lua_pushcfunction(script->state, bootstrap_function);
+        if (lua_pcall(script->state, 0, 0, 0) == LUA_OK) {
+            return 1;
+        }
+    }
+    close_state(script);
+    return 0;
 }
 
 FoundryScriptStatus foundry_script_create(FoundryScript **out,
@@ -1007,6 +1064,7 @@ FoundryScriptStatus foundry_script_create(FoundryScript **out,
         config->instruction_limit == 0 || config->hook_period == 0 ||
         config->hook_period > config->instruction_limit ||
         config->hook_period > (uint32_t)INT_MAX || config->allocator == NULL ||
+        config->heap_limit > FOUNDRY_SCRIPT_HEAP_MOST / 2u ||
         (config->prepare_instruction_limit != 0 &&
          config->hook_period > config->prepare_instruction_limit) ||
         (config->frame_instruction_limit != 0 &&
@@ -1055,6 +1113,12 @@ FoundryScriptStatus foundry_script_create(FoundryScript **out,
     memset(script, 0, sizeof(*script));
     script->allocator = config->allocator;
     script->allocator_userdata = config->allocator_userdata;
+    if (config->job != 0) {
+        script->heap = (FoundryScriptHeap *)config->allocator_userdata;
+    } else if (!own_heap(script, config->heap_limit)) {
+        release(script);
+        return FOUNDRY_SCRIPT_BOOTSTRAP_ERROR;
+    }
     script->budget = config->budget;
     script->heap_limit = config->heap_limit;
     script->fail_after_allocations = config->fail_after_allocations;
@@ -1090,31 +1154,13 @@ FoundryScriptStatus foundry_script_create(FoundryScript **out,
     script->log_limit = limit_or_default(config->log_limit, FOUNDRY_SCRIPT_DEFAULT_LOGS);
     diagnostic_literal(script, "");
 
-    script->state = lua_newstate(quota_allocator, script, 0);
-    if (script->state == NULL) {
-        diagnostic_literal(script, "bootstrap: memory limit exceeded");
-        script->allocator(script->allocator_userdata, script, sizeof(*script), 0);
+    const FoundryScriptHeap *outer = foundry_script_heap_run(script->heap);
+    int status = start(script);
+    (void)foundry_script_heap_run(outer);
+    if (!status) {
+        release(script);
         return FOUNDRY_SCRIPT_BOOTSTRAP_ERROR;
     }
-    memcpy(lua_getextraspace(script->state), &script, sizeof(script));
-    lua_sethook(script->state, script_hook, LUA_MASKCOUNT, script->hook_period);
-
-    if (!lua_checkstack(script->state, LUA_MINSTACK)) {
-        diagnostic_literal(script, "bootstrap: stack limit exceeded");
-        lua_close(script->state);
-        script->allocator(script->allocator_userdata, script, sizeof(*script), 0);
-        return FOUNDRY_SCRIPT_BOOTSTRAP_ERROR;
-    }
-    lua_pushcfunction(script->state, bootstrap_function);
-    int status = lua_pcall(script->state, 0, 0, 0);
-    if (status != LUA_OK) {
-        diagnostic_literal(script, status == LUA_ERRMEM ?
-            "bootstrap: memory limit exceeded" : "bootstrap: failed");
-        lua_close(script->state);
-        script->allocator(script->allocator_userdata, script, sizeof(*script), 0);
-        return FOUNDRY_SCRIPT_BOOTSTRAP_ERROR;
-    }
-
     *out = script;
     return FOUNDRY_SCRIPT_OK;
 }
@@ -1587,6 +1633,9 @@ static int frame_runner(lua_State *state) {
         }
         diagnostic_from_stack(script, state, "frame");
         lua_settop(state, 0);
+    } else if (foundry_script_left_open(script) != NULL) {
+        diagnostic_contract(script, "contract: frame returned with something open: it wants a foundry.%s",
+                            foundry_script_left_open(script));
     }
     return 0;
 }
@@ -1661,6 +1710,7 @@ FoundryScriptStatus foundry_script_frame(FoundryScript *script, const FoundryFra
         return FOUNDRY_SCRIPT_INVALID_ARGUMENT;
     }
     script->frame = *frame;
+    memset(script->open, 0, sizeof(script->open));
     return invoke(script, frame_runner, FOUNDRY_SCRIPT_PHASE_FRAME);
 }
 
@@ -2427,8 +2477,7 @@ FoundryScriptStatus foundry_script_teardown(FoundryScript *script) {
         diagnostic_literal(script, "teardown: injected failure");
         return FOUNDRY_SCRIPT_TEARDOWN_ERROR;
     }
-    lua_close(script->state);
-    script->state = NULL;
+    close_state(script);
     return FOUNDRY_SCRIPT_OK;
 }
 
@@ -2437,9 +2486,9 @@ void foundry_script_destroy(FoundryScript *script) {
         return;
     }
     if (script->state != NULL) {
-        lua_close(script->state);
+        close_state(script);
     }
-    script->allocator(script->allocator_userdata, script, sizeof(*script), 0);
+    release(script);
 }
 
 void foundry_script_fail_next_allocation(FoundryScript *script) {

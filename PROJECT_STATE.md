@@ -1,7 +1,16 @@
 # Foundry Project State
 
 **Last updated:** 2026-12-24
-**Current handoff: Step 11 of M49, 3D in Lua, is complete ([`lua-3d.md`](docs/design/lua-3d.md), ADR-0110 to ADR-0113, accepted 2026-12-24). The owner asked on 2026-12-24 for Steps 2 to 13 in a row, stopping before Step 14, the PC. Next is Step 12: hostile scripts and the guides.** Everything up to tag `m48` is pushed; M49 is not. The PC holds no Foundry checkout, and nothing waits for hardware.
+**Current handoff: Step 12 of M49, 3D in Lua, is complete ([`lua-3d.md`](docs/design/lua-3d.md), ADR-0110 to ADR-0113, accepted 2026-12-24). The owner asked on 2026-12-24 for Steps 2 to 13 in a row, stopping before Step 14, the PC. Next is Step 13: `gardener`, a mod for `sandbox3d` written in Lua, on Metal.** Everything up to tag `m48` is pushed; M49 is not. The PC holds no Foundry checkout, and nothing waits for hardware.
+
+**M49 Step 12, hostile scripts and the guides (2026-12-24):**
+- **The exit holds:** every Lua example in the guides runs in a real VM, and no hostile script stops the host or changes the script beside it.
+- **The sweep found a fault, now fixed:** a script that left a panel open for three frames lost its `frame` for good, even after its author mended it. It now stops at the first and is told which call is missing.
+- **A frame had no `table` library.** It has now.
+- **Every script's memory repeats exactly now, not only a job's,** so where memory lies decides nothing. Each script's heap reserves twice its limit.
+- **`script-mods.md` is rewritten,** and seven more guides have a Lua form. `scripts/m49/guides.py` runs them all.
+- **Thirty-one guards** were broken, and all are caught.
+- **Bar (Mac):** `zig build test` 3,878/3,888 (10 skips), null 3,860/3,870 (10), and `-Drhi=metal` 3,893/3,914 (21). These also pass: `zig fmt`, all four `check` variants, the four samples' thirty-frame runs, `fdt-check`, and `abi-v10-test` on Metal.
 
 **M49 Step 11, background work (2026-12-24):**
 - **A script runs a job written in Lua on the pool,** bytes in and bytes out, in a VM of its own whose heap is part of the job's output. It also asks for assets ahead. Every call of v10 is now bound or has its reason.

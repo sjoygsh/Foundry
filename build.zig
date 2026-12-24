@@ -536,7 +536,7 @@ pub fn build(b: *std.Build) void {
         inline for (.{ "lua_ltable.c", "lua_lstring.c" }) |name| {
             mod.addCSourceFile(.{ .file = b.path("engine/src/script/" ++ name), .flags = &.{ "-std=c99", "-fno-fast-math" } });
         }
-        inline for (.{ "bridge.c", "binding.c", "described.c", "views.c", "modules.c", "language.c", "jobs.c", "job_heap.c" }) |name| {
+        inline for (.{ "bridge.c", "binding.c", "described.c", "views.c", "modules.c", "language.c", "jobs.c", "heap.c" }) |name| {
             mod.addCSourceFile(.{
                 .file = b.path("engine/src/script/" ++ name),
                 .flags = &.{ "-std=c99", "-pedantic", "-Wall", "-Wextra", "-Werror", "-fno-fast-math" },
@@ -1790,7 +1790,7 @@ pub fn build(b: *std.Build) void {
     // The same model tests already belong to integration-test and its check binary.
 
     // Given the pipeline's options once they exist, below.
-    var script_engine_module: ?*std.Build.Module = null;
+    var script_hosts: [3]?*std.Build.Module = @splat(null);
     if (script_mod) |mod| {
         const script_tests = b.addTest(.{ .root_module = mod });
         check_step.dependOn(&script_tests.step);
@@ -1836,20 +1836,41 @@ pub fn build(b: *std.Build) void {
         check_step.dependOn(&script_integration_tests.step);
         // The same over a host that lends everything it can (`lua-3d.md` §13). The fixture's own
         // tests belong to the ordinary suite, so only the scripts' run here.
-        const script_engine = b.createModule(.{ .root_source_file = b.path("engine/tests/script_engine.zig"), .target = target, .optimize = optimize });
-        for ([_][]const u8{ "core", "data", "platform", "physics2d", "physics3d", "particles", "nav", "anim", "ui", "rhi", "asset", "mod", "render2d", "render3d", "scene", "audio", "app", "author", "debug", "abi", "input", "locale", "net" }) |name| {
-            script_engine.addImport(name, modules.get(name).?);
+        // Two binaries, so that the hostile ones run beside the others and not after them.
+        const engine_tests = [_]struct { []const u8, []const u8, []const u8 }{
+            .{ "script-engine-test", "engine/tests/script_engine.zig", "Run scripts against a host that lends every subsystem" },
+            .{ "script-hostile-test", "engine/tests/script_hostile.zig", "Run hostile scripts beside an honest one" },
+        };
+        for (engine_tests, script_hosts[0..2]) |suite, *kept| {
+            const script_engine = b.createModule(.{ .root_source_file = b.path(suite[1]), .target = target, .optimize = optimize });
+            for ([_][]const u8{ "core", "data", "platform", "physics2d", "physics3d", "particles", "nav", "anim", "ui", "rhi", "asset", "mod", "render2d", "render3d", "scene", "audio", "app", "author", "debug", "abi", "input", "locale", "net" }) |name| {
+                script_engine.addImport(name, modules.get(name).?);
+            }
+            script_engine.addImport("script", mod);
+            // Certificates made for a run, for scripts that serve and join (`lua-3d.md` §12).
+            script_engine.addImport("identities", identities_mod);
+            script_engine.addAnonymousImport("courier.lua", .{ .root_source_file = b.path("samples/sandbox/testdata/mods/courier/scripts/courier.lua") });
+            const script_engine_tests = b.addTest(.{ .name = suite[0], .root_module = script_engine, .filters = &.{"script_"} });
+            kept.* = script_engine;
+            check_step.dependOn(&script_engine_tests.step);
+            const run_script_engine_tests = b.addRunArtifact(script_engine_tests);
+            test_step.dependOn(&run_script_engine_tests.step);
+            b.step(suite[0], suite[2]).dependOn(&run_script_engine_tests.step);
         }
-        script_engine.addImport("script", mod);
-        // Certificates made for a run, for scripts that serve and join (`lua-3d.md` §12).
-        script_engine.addImport("identities", identities_mod);
-        script_engine.addAnonymousImport("courier.lua", .{ .root_source_file = b.path("samples/sandbox/testdata/mods/courier/scripts/courier.lua") });
-        const script_engine_tests = b.addTest(.{ .name = "script-engine-test", .root_module = script_engine, .filters = &.{"script_"} });
-        script_engine_module = script_engine;
-        check_step.dependOn(&script_engine_tests.step);
-        const run_script_engine_tests = b.addRunArtifact(script_engine_tests);
-        test_step.dependOn(&run_script_engine_tests.step);
-        b.step("script-engine-test", "Run scripts against a host that lends every subsystem").dependOn(&run_script_engine_tests.step);
+        // The Lua in `docs/modding`, which `scripts/m49/guides.py` writes out as packages (§15).
+        const script_guides = b.createModule(.{ .root_source_file = b.path("engine/tests/script_guides.zig"), .target = target, .optimize = optimize });
+        for ([_][]const u8{ "core", "data", "platform", "physics3d", "anim", "ui", "rhi", "asset", "mod", "render2d", "render3d", "scene", "audio", "app", "author", "abi", "input", "net" }) |name| {
+            script_guides.addImport(name, modules.get(name).?);
+        }
+        script_guides.addImport("script", mod);
+        script_guides.addImport("identities", identities_mod);
+        script_hosts[2] = script_guides;
+        const script_guides_tests = b.addTest(.{ .name = "script-guides", .root_module = script_guides, .filters = &.{"script_guides"} });
+        check_step.dependOn(&script_guides_tests.step);
+        const run_script_guides = b.addRunArtifact(script_guides_tests);
+        run_script_guides.has_side_effects = true;
+        if (b.args) |args| if (args.len != 0) run_script_guides.setEnvironmentVariable("FOUNDRY_GUIDES", args[0]);
+        b.step("script-guides", "Run a folder of the guides' Lua examples (scripts/m49/guides.py)").dependOn(&run_script_guides.step);
         const run_script_integration_tests = b.addRunArtifact(script_integration_tests);
         test_step.dependOn(&run_script_integration_tests.step);
         b.step("script-integration-test", "Run scripting tests against the real ABI and world").dependOn(&run_script_integration_tests.step);
@@ -1984,7 +2005,7 @@ pub fn build(b: *std.Build) void {
         integration_mod.addImport(name, modules.get(name).?);
     }
     integration_mod.addImport("mod_pipeline_options", pipeline_options.createModule());
-    if (script_engine_module) |script_engine| script_engine.addImport("mod_pipeline_options", pipeline_options.createModule());
+    for (script_hosts) |found| if (found) |host| host.addImport("mod_pipeline_options", pipeline_options.createModule());
 
     const integration_tests = b.addTest(.{ .root_module = integration_mod });
     check_step.dependOn(&integration_tests.step);

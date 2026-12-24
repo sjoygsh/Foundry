@@ -270,6 +270,88 @@ chosen and what there is. `locale_choose` needs `FOUNDRY_GRANT_LANGUAGE`.
 keeps the text sharp while its scale changes. `render_measure_face_text` says how big it will be. A letter your font
 lacks is drawn from the chosen language's fonts.
 
+## The same in Lua
+
+Read [`script-mods.md`](script-mods.md) first. The content does not change:
+
+```sh
+cp -R package lua
+```
+
+`lua/mod.fdt`:
+
+```fdt
+foundry:mod tally:content {
+    name     "Tally"
+    version  1
+    license  "MIT"
+    summary  "A panel that counts lamps, in two languages."
+    requires [ { id foundry:core } ]
+    abi      { min 10 max 10 }
+    script   { entry tally:scripts.main  binding 3 }
+}
+```
+
+`lua/scripts/main.lua`:
+
+```lua
+return {
+    state_version = 1,
+    init = function() return { lamps = 1 } end,
+
+    -- The rules live here. The frame only says what was pressed.
+    update = function(state, step)
+        for _, message in ipairs(step.messages) do
+            if message.name == "light" then state.lamps = state.lamps + 1 end
+        end
+    end,
+
+    -- `state` can be read here and not written. `view` is the frame's own.
+    frame = function(state, frame, own, view)
+        local count = foundry.string_format("tally:words", "count", { lamps = state.lamps })
+        if not count then return end
+        if not view.panel then
+            view.panel, view.glow, view.hidden = foundry.ui_screen_open("tally:layouts.panel"), 0.5, false
+            if not view.panel then return end
+        end
+
+        local panel = view.panel
+        foundry.ui_screen_begin(panel)
+        foundry.ui_screen_text(panel, "count", nil, count)
+        foundry.ui_screen_visible(panel, "count", not view.hidden)
+        foundry.ui_screen_value(panel, "glow", nil, view.glow)
+        foundry.ui_screen_checked(panel, "hide", nil, view.hidden)
+        foundry.ui_screen_run(panel)
+        if foundry.ui_screen_clicked(panel, "light") then foundry.send("light") end
+        local glow, hide = foundry.ui_screen_changed(panel, "glow"), foundry.ui_screen_changed(panel, "hide")
+        if glow.changed then view.glow = glow.value end
+        if hide.changed then view.hidden = hide.checked end
+
+        -- Text with no panel around it, in the top left corner.
+        foundry.render_draw_face_text({ font = "tally:fonts.body", pixel_size = 24 }, count,
+            { position = { x = 24, y = 24 }, tint = { r = 1, g = 1, b = 0.6, a = 0.4 + 0.6 * view.glow } })
+    end,
+}
+```
+
+**`foundry.send` is what `asked` is in the C.** The next tick finds it in `step.messages`, whatever the frame rate.
+There is no other way from a frame to the game's rules, so a script cannot get this wrong.
+
+A panel can also be described directly. A widget gives back what it now holds:
+
+<!-- lua: frame -->
+```lua
+foundry.ui_begin_panel("lamps", { x = 24, y = 80, w = 240, h = 120 })
+view.on = foundry.ui_checkbox("Lamps on", view.on or false)
+view.reach = foundry.ui_slider("Reach", view.reach or 2, 0, 10)
+view.name = foundry.ui_text_field("name", view.name or "", 32)
+if foundry.ui_button("Light one") then foundry.send("light", { reach = view.reach }) end
+foundry.ui_end_panel()
+```
+
+`nil` stands for `FOUNDRY_UI_EVERY_ITEM`. The language the player chose with `foundry.locale_choose` stays chosen when
+the script stops: it is the player's, and not the script's to put back.
+
 ## Verification record
 
 On 2026-12-23 `scripts/m48/guides.py` wrote this page's files out, compiled the package with the installed `fpack`, and
@@ -279,3 +361,7 @@ The macOS library then ran in the engine's own test host, with this layout, thes
 "1 lamp is lit". After its button was pressed it drew "2 lamps are lit", and after the language was changed to Polish it
 drew "Świecą 2 lampy". The 3D sandbox drew the same on Metal, checked in pictures of its own frames: the panel, "2 lamps
 are lit" once its button had been pressed, and "Świeci 1 lampa" when started in Polish.
+
+On 2026-12-24 `scripts/m49/guides.py` compiled the Lua `tally` and ran it in the engine's own test host, granted everything and then
+nothing, reloaded, saved and loaded each time. Its button was
+pressed and the message reached a tick. No sample runs it yet ([`script-mods.md`](script-mods.md)).

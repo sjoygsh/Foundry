@@ -9,7 +9,9 @@ declarations its "<!-- given: ... -->" comment names above it. C is checked as C
 targets, and each package with a manifest is compiled by the installed fpack. `--host` also builds
 each mod's library for this machine into its install directory, laid out for a host to load.
 
-Not checked: Lua, and `.fdt` blocks that name no file, which show part of a record.
+`.lua` files are written out too, as deep in their file as in their page, so that a line of one is a line
+of the other. They are run by `scripts/m49/guides.py`. Not checked: `.fdt` blocks that name no file, which
+show part of a record.
 """
 import argparse, concurrent.futures, pathlib, re, shutil, subprocess, sys
 
@@ -18,10 +20,12 @@ TARGETS = ("aarch64-macos", "x86_64-windows-gnu", "x86_64-linux-gnu")
 LANGUAGES = (("cc", "-std=c99", "c"), ("c++", "-std=c++17", "c++"))
 STRICT = ["-pedantic", "-Wall", "-Wextra", "-Werror"]
 FRAGMENT = "#include <string.h>\n#include <foundry.h>\n%s\nvoid example(void);\nvoid example(void)\n{\n%s\n}\n"
-BLOCK = re.compile(r"((?:[^\n]*\n){2})```(c|fdt)\n(.*?)\n```", re.S)
-NAMED = re.compile(r"`([\w./]+\.(?:c|fdt))`:\s*$")
+BLOCK = re.compile(r"((?:[^\n]*\n){2})```(c|fdt|lua)\n(.*?)\n```", re.S)
+NAMED = re.compile(r"`([\w./]+\.(?:c|fdt|lua))`:\s*$")
 GIVEN = re.compile(r"<!-- given: (.*?) -->\s*$")
 COPY = re.compile(r"^cp /absolute/path/to/Foundry/(\S+)\s+(package/\S+)$", re.M)
+# A guide's second form of a mod: the same content, with files of its own over it.
+AGAIN = re.compile(r"^cp -R ((?:\w+/)?package) ((?:\w+/)?lua)$", re.M)
 
 
 def run(command):
@@ -34,9 +38,10 @@ def extract(guide, out):
     text, sources, packages = guide.read_text(encoding="utf-8"), [], {}
     # In a guide with two mods, the second's files are named from its own directory.
     first = out / guide.stem / "first"
-    for n, (lead, kind, body) in enumerate(BLOCK.findall(text)):
+    for n, block in enumerate(BLOCK.finditer(text)):
+        lead, kind, body = block.groups()
         named = NAMED.search(lead)
-        if named is None and kind == "fdt":
+        if named is None and kind != "c":
             continue
         if named is None:
             whole = "#include" in body
@@ -48,10 +53,11 @@ def extract(guide, out):
             rel = pathlib.PurePosixPath(named.group(1))
             own = len(rel.parts) > 1 and rel.parts[0] not in ("package", "scripts")
             path = (out / guide.stem if own else first) / rel
-            if not own and kind == "fdt" and rel.parts[0] != "package":
+            if not own and kind != "c" and rel.parts[0] != "package":
                 path = first / "package" / rel
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(body + "\n", encoding="utf-8")
+        above = "\n" * text.count("\n", 0, block.start(3)) if kind == "lua" else ""
+        path.write_text(above + body + "\n", encoding="utf-8")
         if kind == "c":
             sources.append((path, named is None and not whole))
         elif path.name == "mod.fdt":
@@ -60,21 +66,41 @@ def extract(guide, out):
         target = first / target
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / source, target)
+    for source, target in AGAIN.findall(text):
+        source = first / source if source == "package" else out / guide.stem / source
+        for path in [p for p in source.rglob("*") if p.is_file()]:
+            to = out / guide.stem / target / path.relative_to(source)
+            to.parent.mkdir(parents=True, exist_ok=True)
+            if not to.exists():
+                shutil.copyfile(path, to)
     return sources, packages
 
 
-def main():
+def installed(package):
+    """Where a package is compiled to, beside it."""
+    return package.parent / ("install" if package.name == "package" else f"install-{package.name}")
+
+
+def arguments(extra=()):
     args = argparse.ArgumentParser()
     args.add_argument("--prefix", type=pathlib.Path, required=True)
     args.add_argument("--out", type=pathlib.Path, required=True)
-    args.add_argument("--host", action="store_true")
     args.add_argument("--zig", default="zig")
+    for flag in ("--host", *extra):
+        args.add_argument(flag, action="store_true")
     args = args.parse_args()
     if args.out.exists() and any(args.out.iterdir()):
         sys.exit(f"{args.out} is not empty")
+    return args
+
+
+def check(args):
+    """Writes every guide out and compiles it: each guide's packages by name, and how many checks failed."""
+    every = {}
     include, jobs, counts = f"-I{args.prefix / 'include'}", [], [0, 0, 0]
     for guide in sorted((ROOT / "docs/modding").glob("*.md")):
         sources, packages = extract(guide, args.out)
+        every[guide] = packages
         for path, fragment in sources:
             counts[fragment] += 1
             unused = ["-Wno-unused"] if fragment else []
@@ -85,7 +111,7 @@ def main():
                                   include, "-c", path, "-o", path.with_suffix(f".{language}.{target}.o")]))
         for package, name in packages.items():
             counts[2] += 1
-            install = package.parent / "install"
+            install = installed(package)
             (install / name).mkdir(parents=True)
             # Sounds are named by the package and ship as they are: fpack copies none.
             if (package / "sounds").is_dir():
@@ -107,7 +133,11 @@ def main():
                 failed += 1
                 print(f"FAILED {what}\n{output}")
     print(f"guides: {counts[0]} C files, {counts[1]} C fragments, {counts[2]} packages; {len(jobs)} checks, {failed} failed")
-    sys.exit(failed != 0)
+    return every, failed
+
+
+def main():
+    sys.exit(check(arguments())[1] != 0)
 
 
 if __name__ == "__main__":

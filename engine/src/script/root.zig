@@ -31,18 +31,19 @@ fn allocator(ctx: ?*anyopaque, pointer: ?*anyopaque, old_size: usize, new_size: 
     const owner: *Allocator = @ptrCast(@alignCast(ctx orelse return null));
     if (new_size == 0) {
         if (pointer) |value| {
-            const old = @as([*]align(max_alignment) u8, @ptrCast(@alignCast(value)))[0..old_size];
-            owner.free(old);
+            const old = @as([*]u8, @ptrCast(value))[0..old_size];
+            owner.rawFree(old, .fromByteUnits(max_alignment), @returnAddress());
         }
         return null;
     }
-    const next = owner.alignedAlloc(u8, .fromByteUnits(max_alignment), new_size) catch return null;
+    // A safe build's `alloc` writes over every byte, and a VM's heap is mostly pages it never touches.
+    const next = owner.rawAlloc(new_size, .fromByteUnits(max_alignment), @returnAddress()) orelse return null;
     if (pointer) |value| {
-        const old = @as([*]align(max_alignment) const u8, @ptrCast(@alignCast(value)))[0..old_size];
+        const old = @as([*]u8, @ptrCast(value))[0..old_size];
         std.mem.copyForwards(u8, next[0..@min(old_size, new_size)], old[0..@min(old_size, new_size)]);
-        owner.free(old);
+        owner.rawFree(old, .fromByteUnits(max_alignment), @returnAddress());
     }
-    return next.ptr;
+    return next;
 }
 
 /// What one script package owns, and therefore all it may destroy. Caller-owned and stable
@@ -668,6 +669,51 @@ test "heap quota rejects a finite allocation and recovers" {
     const source = "local values = {}; for i = 1, 20000 do values[i] = i end return 1";
     try std.testing.expectError(error.MemoryLimit, runtime.execute(source));
     try std.testing.expectEqual(@as(i64, 2), try runtime.execute("return 2"));
+}
+
+test "where a script's memory lies decides nothing, though its keys are objects" {
+    // Keys with no order but their addresses, coming and going: Lua hashes them, and so decides when to
+    // make the table again and how long.
+    const churn =
+        \\local t, ring, all = {}, {}, { string.len, string.sub, math.floor, math.abs }
+        \\for i = 1, 12000 do
+        \\    local k = i % 50 == 0 and all[i // 50 % 4 + 1] or {}
+        \\    t[k] = i
+        \\    local at = i % 700 + 1
+        \\    if ring[at] then t[ring[at]] = nil end
+        \\    ring[at] = k
+        \\end
+        \\return 1
+    ;
+    const memory = try std.testing.allocator.alloc(u8, 3 << 20);
+    defer std.testing.allocator.free(memory);
+    var first: ?Metrics = null;
+    for (0..4) |i| {
+        var block: std.heap.FixedBufferAllocator = .init(memory[i * 7 * 16 ..]);
+        var runtime: Runtime = .{};
+        try runtime.init(block.allocator(), .{ .heap_limit = 1 << 20, .instruction_limit = 10_000_000 });
+        defer runtime.deinit();
+        _ = try runtime.execute(churn);
+        const measured = runtime.metrics();
+        if (first) |same| {
+            try std.testing.expectEqual(same.heap_peak, measured.heap_peak);
+            try std.testing.expectEqual(same.heap_used, measured.heap_used);
+        } else first = measured;
+    }
+}
+
+test "a script's limit is what it asked for, whatever its pieces take" {
+    // The smallest tables there are, of which each piece's head and rounding are nearly half again.
+    const source = "local last for i = 1, 1000000 do last = { last } end return 1";
+    var runtime: Runtime = .{};
+    try runtime.init(std.testing.allocator, .{ .heap_limit = 1 << 20, .instruction_limit = 100_000_000 });
+    defer runtime.deinit();
+    try std.testing.expectError(error.MemoryLimit, runtime.execute(source));
+    try std.testing.expect(runtime.metrics().heap_peak > (1 << 20) * 19 / 20);
+
+    // And more than a heap can be is refused before anything is made.
+    var none: Runtime = .{};
+    try std.testing.expectError(error.InvalidArgument, none.init(std.testing.allocator, .{ .heap_limit = c.FOUNDRY_SCRIPT_HEAP_MOST / 2 + 1 }));
 }
 
 test "one shared budget bounds every VM a host runs" {
