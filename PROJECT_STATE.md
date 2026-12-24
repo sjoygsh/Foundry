@@ -1,7 +1,16 @@
 # Foundry Project State
 
 **Last updated:** 2026-12-24
-**Current handoff: Step 8 of M49, 3D in Lua, is complete ([`lua-3d.md`](docs/design/lua-3d.md), ADR-0110 to ADR-0113, accepted 2026-12-24). The owner asked on 2026-12-24 for Steps 2 to 13 in a row, stopping before Step 14, the PC. Next is Step 9: panels, words, input and what is loaded.** Everything up to tag `m48` is pushed; M49 is not. The PC holds no Foundry checkout, and nothing waits for hardware.
+**Current handoff: Step 9 of M49, 3D in Lua, is complete ([`lua-3d.md`](docs/design/lua-3d.md), ADR-0110 to ADR-0113, accepted 2026-12-24). The owner asked on 2026-12-24 for Steps 2 to 13 in a row, stopping before Step 14, the PC. Next is Step 10: networking.** Everything up to tag `m48` is pushed; M49 is not. The PC holds no Foundry checkout, and nothing waits for hardware.
+
+**M49 Step 9, panels, words and input's writes (2026-12-24):**
+- **A script draws in 2D, runs widgets and content layouts,** formats words in the player's language, reads what is loaded, and rebinds an action. 25 calls are left to bind: 22 of networking and three asset requests.
+- **The exit holds:** a script's layout runs in two languages, and a rebinding is saved only with the grant.
+- **What a script switched goes back when it stops:** contexts, rumble, screens and references. What the player chose stays.
+- **Three theme calls are withheld,** since a pushed style would outlive its script. The account is now 265 calls for binding 3 and 100 withheld.
+- **A string above 16 KiB cannot cross,** and a row that promises more does not build.
+- **Twenty-seven guards** were broken, and a test catches each. They found that 16-bit integers were passed as eight bytes, now fixed.
+- **Bar (Mac):** `zig build test` 3,832/3,842 (10 skips), null 3,814/3,824 (10), and `-Drhi=metal` 3,847/3,868 (21). These also pass: `zig fmt`, all four `check` variants, the four samples' thirty-frame runs, `fdt-check`, and `abi-v10-test` on Metal.
 
 **M49 Step 8, animation and sound (2026-12-24):**
 - **A script animates figures, corrects their feet and aim, and plays sounds and music.** 118 calls are left to bind.

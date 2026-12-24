@@ -131,7 +131,7 @@ test "a script's platform carries the player, turn and all, and crushes one agai
         \\        if step.tick ~= 19 then return end
         \\        local function under(x, filter) return foundry.physics3d_raycast_ex({ x = x, y = 8, z = 0 }, { x = 0, y = -1, z = 0 }, 20, filter) end
         \\        local hit = under(p.x, { mask = 1 })
-        \\        assert(hit.surface == foundry.id_from_string("demo:surface.steel") and hit.body == own.steel and hit.triangle == 4294967295)
+        \\        assert(hit.surface == foundry.id_from_string("demo:surface.steel") and hit.body == own.steel and hit.triangle == nil)
         \\        assert(under(-10).surface == foundry.id_from_string("demo:surface.stone") and math.abs(under(-10).point.y - 2) < 0.001)
         \\        assert(under(-15).triangle == 0 and under(10, { ignore = own.steel }).surface == nil)
         \\        assert(under(40) == nil)

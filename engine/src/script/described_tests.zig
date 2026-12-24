@@ -38,6 +38,9 @@ const test_rows = [_]calls.Row{
     .{ .entry = "input_gamepad", .params = &.{ .{ .in = .auto }, .{ .out = .auto } } },
     .{ .entry = "mod_hold_acquire", .when = update, .params = &.{ .self, .{ .in = .{ .one_of = calls.grants } } } },
     .{ .entry = "input_key_label", .params = &.{ .{ .in = .{ .one_of = calls.keys } }, .{ .out = .auto } } },
+    .{ .entry = "string_format", .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .args, .count, .{ .words = c.FOUNDRY_SCRIPT_MAX_STRING }, .capacity, .length } },
+    .{ .entry = "ui_text_field", .params = &.{ .{ .in = .auto }, .{ .edited = 4096 }, .capacity, .length, .{ .out = .flag } } },
+    .{ .entry = "input_binding_set", .tells = 5, .params = &.{ .self, .{ .in = .auto }, .{ .items = .{ .limit = 8 } }, .count, .{ .out = .auto } } },
 };
 const test_table: []const c.ScriptCall = &struct {
     const built = calls.build(&test_rows);
@@ -65,6 +68,11 @@ const Fake = struct {
     var texture: c.FoundryRuntimeTextureDesc = undefined;
     var material: c.FoundryRuntimeMaterialDesc = undefined;
     var submesh: c.FoundrySubmesh = undefined;
+    var words: usize = 0;
+    var asked: u32 = 0;
+    var args: [16]c.FoundryStringArg = undefined;
+    var arg_count: u32 = 0;
+    var binding: c.FoundryBinding = undefined;
     /// Meshes whose first vertex was not where the test put it.
     var spoiled: u32 = 0;
 
@@ -98,6 +106,13 @@ const Fake = struct {
         v10.input_keyboard = &keyboard;
         v10.input_gamepad = &gamepad;
         v10.mod_hold_acquire = &hold;
+        v10.string_format = &stringFormat;
+        v10.ui_text_field = &textField;
+        v10.input_binding_set = &bindingSet;
+        words = 0;
+        asked = 0;
+        args = undefined;
+        arg_count = 0;
         answer = c.FOUNDRY_OK;
         made = 0;
         self_bits = 0;
@@ -176,6 +191,35 @@ const Fake = struct {
     fn outputs(_: c.FoundryMod, count: [*c]u32, chosen: [*c]u32) callconv(.c) c.FoundryResult {
         count.* = 3;
         chosen.* = 1;
+        return answer;
+    }
+
+    /// A message of `words` letters, whatever its key.
+    fn stringFormat(_: c.FoundryContentId, _: c.FoundryStr, given: [*c]const c.FoundryStringArg, count: u32, buffer: [*c]u8, capacity: u64, length: [*c]u64) callconv(.c) c.FoundryResult {
+        asked += 1;
+        made += 1;
+        arg_count = count;
+        if (count != 0) @memcpy(args[0..count], given[0..count]);
+        length.* = words;
+        if (words > capacity) return c.FOUNDRY_ERR_LIMIT;
+        @memset(buffer[0..words], 'w');
+        return answer;
+    }
+
+    /// Someone types one letter.
+    fn textField(_: c.FoundryUiId, buffer: [*c]u8, capacity: u64, length: [*c]u64, changed: [*c]c.FoundryBool) callconv(.c) c.FoundryResult {
+        made += 1;
+        if (length.* == capacity) return answer;
+        buffer[length.*] = '!';
+        length.* += 1;
+        changed.* = 1;
+        return answer;
+    }
+
+    fn bindingSet(_: c.FoundryMod, _: c.FoundryContentId, given: [*c]const c.FoundryBinding, count: u32, out: [*c]c.FoundryBindingChange) callconv(.c) c.FoundryResult {
+        made += 1;
+        binding = given[count - 1];
+        out.*.conflict.hash = 78;
         return answer;
     }
 
@@ -287,6 +331,14 @@ const Bound = struct {
 
     fn ok(self: *Bound, source: []const u8) !void {
         const got = self.runtime.run(source, .update) catch |err| {
+            std.debug.print("{s}\n", .{self.runtime.diagnostic()});
+            return err;
+        };
+        try testing.expectEqual(@as(i64, 1), got);
+    }
+
+    fn framed(self: *Bound, source: []const u8) !void {
+        const got = self.runtime.run(source, .frame) catch |err| {
             std.debug.print("{s}\n", .{self.runtime.diagnostic()});
             return err;
         };
@@ -476,10 +528,10 @@ test "every entry of the table has a row or a reason, in the numbers the design 
     var withheld: usize = 0;
     for (calls.withheld) |group| withheld += group.entries.len;
     try testing.expectEqual(@as(usize, 47), calls.earlier.len);
-    try testing.expectEqual(@as(usize, 268), calls.table.len + calls.written.len + coming);
+    try testing.expectEqual(@as(usize, 265), calls.table.len + calls.written.len + coming);
     try testing.expectEqual(@as(usize, 11), calls.superseded.len);
     try testing.expectEqual(@as(usize, 22), calls.trusted.len);
-    try testing.expectEqual(@as(usize, 97), withheld);
+    try testing.expectEqual(@as(usize, 100), withheld);
 
     // The check `calls.zig` compiles by sees a gap: without one list, its first entry is missing.
     comptime {
@@ -520,8 +572,16 @@ test "a row that does not fit its entry says why, and is what refuses to build" 
         .{ .row = .{ .entry = "audio_voice_set_occlusion", .params = &.{ .{ .in = .or_null }, .{ .in = .auto } } }, .why = "only a pointer may be null" },
         .{ .row = .{ .entry = "audio_play_ex", .params = &.{ .self, .{ .in = .auto }, .{ .out = .or_null } } }, .why = "may be left out" },
         .{ .row = .{ .entry = "input_gamepad_slots", .params = &.{.{ .out = .maybe }} }, .why = "may be nil" },
+        .{ .row = .{ .entry = "ui_checkbox", .params = &.{ .widget, .{ .in = .auto }, .{ .in = .flag }, .{ .out = .flag } } }, .why = "writes through" },
+        .{ .row = .{ .entry = "ui_label", .params = &.{.{ .changed = .auto }} }, .why = "a changed value is not a pointer" },
+        .{ .row = .{ .entry = "ui_text_field", .params = &.{ .{ .in = .auto }, .{ .edited = 8 }, .capacity, .found, .{ .out = .flag } } }, .why = "no capacity and length" },
+        .{ .row = .{ .entry = "ui_text_field", .params = &.{ .{ .in = .auto }, .{ .edited = 16385 }, .capacity, .length, .{ .out = .flag } } }, .why = "longer than a script's string" },
+        .{ .row = .{ .entry = "ui_plot", .params = &.{ .args, .count, .{ .in = .auto } } }, .why = "not FoundryStringArgs" },
+        .{ .row = .{ .entry = "ui_text_field", .params = &.{ .{ .in = .rest }, .{ .edited = 8 }, .capacity, .length, .{ .out = .flag } } }, .why = "a struct needs no rule" },
+        .{ .row = .{ .entry = "host_info", .tells = 2, .params = &.{.{ .out = .auto }} }, .why = "'tells' is not an answer" },
+        .{ .row = .{ .entry = "host_info", .notes = c.SCRIPT_NOTE_RUMBLE, .params = &.{.{ .out = .auto }} }, .why = "another call's" },
         // A struct field nobody has said the meaning of.
-        .{ .row = .{ .entry = "ui_text_ex", .params = &.{ .{ .in = .auto }, .{ .in = .auto } } }, .why = "FoundryUiTextOptions.alignment" },
+        .{ .row = .{ .entry = "mods_installed_next", .params = &.{ .{ .cursor = .query }, .{ .out = .auto } } }, .why = "must be called a number, a flag" },
         // Shapes that have no kind yet: a cursor, bytes, and a handle nobody has named.
         .{ .row = .{ .entry = "locale_next", .params = &.{ .{ .out = .auto }, .{ .out = .auto } } }, .why = "row kind of its own" },
         .{ .row = .{ .entry = "net_state_publish", .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .in = .auto }, .{ .in = .auto } } }, .why = "does not name that handle" },
@@ -780,6 +840,98 @@ test "memory refused at any point inside a described call is contained" {
     }
     try testing.expect(refusals > 8 and after < 512);
     try bound.ok(source);
+}
+
+test "words are given room to be as long as they are, up to a bound" {
+    var bound: Bound = .{};
+    try bound.init(.{});
+    defer bound.deinit();
+    for ([_]struct { usize, u32 }{ .{ 0, 1 }, .{ 512, 1 }, .{ 513, 2 }, .{ 16384, 2 } }) |case| {
+        Fake.words = case[0];
+        Fake.asked = 0;
+        var source: [160]u8 = undefined;
+        try bound.framed(try std.fmt.bufPrint(&source, "local text = foundry.string_format('demo:words', 'k') return #text == {d} and text < 'x' and 1 or 0", .{case[0]}));
+        try testing.expectEqual(case[1], Fake.asked);
+    }
+    Fake.words = 16385;
+    Fake.asked = 0;
+    try bound.framed("local none, why = foundry.string_format('demo:words', 'k') return none == nil and why == 'limit' and 1 or 0");
+    try testing.expectEqual(@as(u32, 1), Fake.asked);
+}
+
+test "a message's arguments are what Lua says they are" {
+    var bound: Bound = .{};
+    try bound.init(.{});
+    defer bound.deinit();
+    try bound.framed("foundry.string_format('demo:words', 'k', nil) return 1");
+    try testing.expectEqual(@as(u32, 0), Fake.arg_count);
+    try bound.framed("foundry.string_format('demo:words', 'k', { n = 3, part = 0.5, who = 'Ada' }) return 1");
+    try testing.expectEqual(@as(u32, 3), Fake.arg_count);
+    var kinds: u32 = 0;
+    for (Fake.args[0..3]) |arg| switch (arg.kind) {
+        c.FOUNDRY_ARG_INT => {
+            kinds |= 1;
+            try testing.expectEqual(@as(i64, 3), arg.integer);
+        },
+        c.FOUNDRY_ARG_FLOAT => {
+            kinds |= 2;
+            try testing.expectEqual(@as(f64, 0.5), arg.number);
+        },
+        c.FOUNDRY_ARG_STRING => {
+            kinds |= 4;
+            try testing.expectEqual(@as(u64, 3), arg.text.len);
+        },
+        else => return error.TestUnexpectedResult,
+    };
+    try testing.expectEqual(@as(u32, 7), kinds);
+    try bound.framed("local many = {} for i = 1, 16 do many['a' .. i] = i end foundry.string_format('demo:words', 'k', many) return 1");
+    try testing.expectEqual(@as(u32, 16), Fake.arg_count);
+    try bound.refused("local many = {} for i = 1, 17 do many['a' .. i] = i end foundry.string_format('demo:words', 'k', many)", .frame, .invalid_argument, "has more arguments than a message may");
+    try bound.refused("foundry.string_format('demo:words', 'k', { 1 })", .frame, .invalid_argument, "has a key that is not a name");
+    try bound.refused("foundry.string_format('demo:words', 'k', { n = true })", .frame, .invalid_argument, "argument 3.n must be a number or a string");
+    try bound.refused("foundry.string_format('demo:words', 'k', 4)", .frame, .invalid_argument, "argument 3 must be a table of names, or nil");
+}
+
+test "a text to edit is given with its room, and comes back as it was left" {
+    var bound: Bound = .{};
+    try bound.init(.{});
+    defer bound.deinit();
+    try bound.framed("local text, edited = foundry.ui_text_field('who', 'Ada', 4) return text == 'Ada!' and edited and 1 or 0");
+    try bound.framed("local text, edited = foundry.ui_text_field('who', 'Ada', 3) return text == 'Ada' and not edited and 1 or 0");
+    try bound.framed("local text = foundry.ui_text_field('who', '', 4096) return text == '!' and 1 or 0");
+    try bound.refused("foundry.ui_text_field('who', 'Ada', 2)", .frame, .invalid_argument, "argument 2 is longer than the bytes it may have");
+    try bound.refused("foundry.ui_text_field('who', '', 0)", .frame, .invalid_argument, "argument 3 must be from 1 to 4096 bytes");
+    try bound.refused("foundry.ui_text_field('who', '', 4097)", .frame, .invalid_argument, "argument 3 must be from 1 to 4096 bytes");
+    try bound.refused("foundry.ui_text_field('who', 'Ada')", .frame, .invalid_argument, "argument 3 must be an integer");
+    try bound.refused("foundry.ui_text_field('who', 5, 8)", .frame, .invalid_argument, "argument 2 must be a string");
+}
+
+test "what was in the way is told with already_exists, and with nothing else" {
+    var bound: Bound = .{};
+    try bound.init(.{});
+    defer bound.deinit();
+    Fake.answer = c.FOUNDRY_ERR_ALREADY_EXISTS;
+    try bound.framed("local none, why, change = foundry.input_binding_set('demo:a', { { source = 'key.k' } }) return none == nil and why == 'already_exists' and change.conflict ~= nil and 1 or 0");
+    try testing.expectEqual([3]f32{ 1, 0.5, 0.15 }, .{ Fake.binding.scale, Fake.binding.threshold, Fake.binding.deadzone });
+    Fake.answer = c.FOUNDRY_ERR_REFUSED;
+    try bound.framed("return select('#', foundry.input_binding_set('demo:a', { { source = 'key.k' } })) == 2 and 1 or 0");
+}
+
+test "what is drawn, and the player's own language, no tick may read" {
+    var seen: usize = 0;
+    for (calls.table) |*call| {
+        const name = std.mem.span(call.name)["foundry.".len..];
+        const of_a_frame = for ([_][]const u8{ "ui_", "string_", "locale_", "audio_output_", "render_draw_", "render_measure_", "render_camera_", "render_world_", "render_screen_" }) |start| {
+            if (std.mem.startsWith(u8, name, start)) break true;
+        } else false;
+        if (!of_a_frame) continue;
+        seen += 1;
+        testing.expectEqual(@as(u32, 1) << c.FOUNDRY_SCRIPT_PHASE_FRAME, call.when) catch |err| {
+            std.debug.print("{s}\n", .{name});
+            return err;
+        };
+    }
+    try testing.expect(seen > 70);
 }
 
 test "names come from the header, whole and in its numbers" {

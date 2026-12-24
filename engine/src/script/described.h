@@ -41,6 +41,9 @@ typedef enum ScriptTag {
     TAG_NAV_CROWD,
     TAG_NAV_AGENT,
     TAG_VOICE,
+    TAG_ASSET,
+    TAG_TEXTURE,
+    TAG_SCREEN,
 } ScriptTag;
 
 /* What a script makes and the slot must end for it (ADR-0112), by kind. `made.zig` says how each is
@@ -64,6 +67,16 @@ typedef enum ScriptMadeKind {
     SCRIPT_MADE_MATERIAL,
     SCRIPT_MADE_TEXTURE,
     SCRIPT_MADE_MESH,
+    /* Which only a frame may open or close. */
+    SCRIPT_MADE_SCREEN,
+    SCRIPT_MADE_SPRITE_TEXTURE,
+    /* References, and `extra` is how many beside the first. */
+    SCRIPT_MADE_ASSET,
+    /* An input context this script switched on, or off, by its id: its end is the other. */
+    SCRIPT_MADE_CONTEXT_ON,
+    SCRIPT_MADE_CONTEXT_OFF,
+    /* A pad's motors, by its slot. */
+    SCRIPT_MADE_RUMBLE,
     /* `bits` is the grant. */
     SCRIPT_MADE_HOLD,
 } ScriptMadeKind;
@@ -127,6 +140,8 @@ struct ScriptType {
     uint8_t scoped;
     /* A handle or an id that may be nil, for none; or a struct that may be, for its initial. */
     uint8_t maybe;
+    /* An integer whose largest value means none, and is nil. */
+    uint8_t rest;
     /* It ends by itself, so a stale one is an answer and not a mistake. */
     uint8_t fleeting;
     /* A handle's ScriptMadeKind, when the call that answers it makes the thing. */
@@ -177,6 +192,8 @@ typedef enum ScriptRole {
     SCRIPT_ROLE_SELF = 0,
     SCRIPT_ROLE_IN,
     SCRIPT_ROLE_OUT,
+    /* A value the entry reads and writes back: given, and answered. */
+    SCRIPT_ROLE_CHANGED,
     /* A FoundryUiId taken from the text that follows it, which is the next argument. */
     SCRIPT_ROLE_WIDGET,
     /* An array the entry reads: a table of up to `limit`. The storage holds its address. */
@@ -192,6 +209,15 @@ typedef enum ScriptRole {
     SCRIPT_ROLE_FOUND,
     /* A FoundryBool: whether there is an answer at all. When not, the call answers nil. */
     SCRIPT_ROLE_WHETHER,
+    /* A buffer for up to `limit` bytes the entry writes, answered as a string. */
+    SCRIPT_ROLE_WORDS,
+    /* A buffer with a string in it that the entry may edit, and the next argument is how many bytes it
+     * may grow to, at most `limit`. Answered as a string. */
+    SCRIPT_ROLE_EDITED,
+    /* How long the WORDS or EDITED before it are. Not an answer of its own. */
+    SCRIPT_ROLE_LENGTH,
+    /* A message's arguments: a table of names, each an integer, a number or a string, or nil for none. */
+    SCRIPT_ROLE_ARGS,
     /* A FoundryCursor: nil or absent begins a walk, unless `limit` is nonzero, and the next one is
      * the last answer. `walk` tells one walk's from another's. */
     SCRIPT_ROLE_CURSOR,
@@ -216,6 +242,15 @@ typedef struct ScriptParam {
 /* Makes the call from its storage. An entry the table leaves NULL is FOUNDRY_ERR_UNAVAILABLE. */
 typedef FoundryResult (*ScriptThunk)(const FoundryApi_v10 *api, uint8_t *storage);
 
+/* What a call without a handle leaves behind, which the ledger has to know. */
+typedef enum ScriptNote {
+    SCRIPT_NOTE_NONE = 0,
+    /* (self, context, on) */
+    SCRIPT_NOTE_CONTEXT,
+    /* (self, slot, low, high, milliseconds) */
+    SCRIPT_NOTE_RUMBLE,
+} ScriptNote;
+
 typedef struct ScriptCall {
     /* "foundry.host_info": what a message calls it, and after the dot what Lua does. */
     const char *name;
@@ -232,6 +267,10 @@ typedef struct ScriptCall {
     uint8_t mine;
     /* The parameter, from 1, that is 0 for a mesh to look at. */
     uint8_t looks;
+    /* The parameter, from 1, whose OUT says what was in the way of FOUNDRY_ERR_ALREADY_EXISTS. */
+    uint8_t tells;
+    /* A ScriptNote. */
+    uint8_t notes;
     /* It counts as a spawn. */
     uint8_t spawns;
     uint32_t param_count;

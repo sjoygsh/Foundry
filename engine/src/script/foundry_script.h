@@ -143,6 +143,8 @@ typedef struct FoundryScriptFiles {
 
 /* -- What the language gains (lua-3d.md §9) --------------------------------------------- */
 
+/* The longest string a binding copies in or out (scripting.md §8). */
+#define FOUNDRY_SCRIPT_MAX_STRING (16u * 1024u)
 /* The longest string `string.pack` or `table.concat` makes. */
 #define FOUNDRY_SCRIPT_MAX_PACKED (1024u * 1024u)
 #define FOUNDRY_SCRIPT_MAX_UNPACKED 256

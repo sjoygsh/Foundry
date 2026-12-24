@@ -34,6 +34,13 @@ const rules = [_]Rule{
     .{ .kind = c.SCRIPT_MADE_MATERIAL, .where = .either, .end = handle("runtime_material_destroy") },
     .{ .kind = c.SCRIPT_MADE_TEXTURE, .where = .either, .end = handle("runtime_texture_destroy") },
     .{ .kind = c.SCRIPT_MADE_MESH, .where = .either, .end = handle("runtime_mesh_destroy") },
+    .{ .kind = c.SCRIPT_MADE_SCREEN, .where = .frame, .end = handle("ui_screen_close") },
+    .{ .kind = c.SCRIPT_MADE_SPRITE_TEXTURE, .where = .either, .end = handle("render_destroy_texture") },
+    .{ .kind = c.SCRIPT_MADE_ASSET, .where = .either, .end = &releaseAsset },
+    // What went on goes off first, since only so many may be on.
+    .{ .kind = c.SCRIPT_MADE_CONTEXT_ON, .where = .either, .end = switched(0) },
+    .{ .kind = c.SCRIPT_MADE_CONTEXT_OFF, .where = .either, .end = switched(1) },
+    .{ .kind = c.SCRIPT_MADE_RUMBLE, .where = .either, .end = &still },
     .{ .kind = c.SCRIPT_MADE_HOLD, .where = .either, .end = &releaseHold },
 };
 
@@ -56,6 +63,27 @@ fn handle(comptime entry: []const u8) *const fn (*const Api, c.FoundryMod, c.Fou
             return call(.{ .bits = thing.bits });
         }
     }.end;
+}
+
+/// Once for each time it was acquired.
+fn releaseAsset(api: *const Api, _: c.FoundryMod, thing: c.FoundryScriptThing) c.FoundryResult {
+    const call = api.asset_release orelse return c.FOUNDRY_ERR_UNAVAILABLE;
+    for (0..thing.extra) |_| _ = call(.{ .bits = thing.bits });
+    return call(.{ .bits = thing.bits });
+}
+
+fn switched(comptime back: u8) *const fn (*const Api, c.FoundryMod, c.FoundryScriptThing) c.FoundryResult {
+    return &struct {
+        fn end(api: *const Api, self: c.FoundryMod, thing: c.FoundryScriptThing) c.FoundryResult {
+            const call = api.input_context_set orelse return c.FOUNDRY_ERR_UNAVAILABLE;
+            return call(self, .{ .hash = thing.bits }, back);
+        }
+    }.end;
+}
+
+fn still(api: *const Api, self: c.FoundryMod, thing: c.FoundryScriptThing) c.FoundryResult {
+    const call = api.input_rumble orelse return c.FOUNDRY_ERR_UNAVAILABLE;
+    return call(self, @intCast(thing.bits), 0, 0, 0);
 }
 
 fn releaseHold(api: *const Api, self: c.FoundryMod, thing: c.FoundryScriptThing) c.FoundryResult {

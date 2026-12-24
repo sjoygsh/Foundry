@@ -26,6 +26,8 @@ pub const Rule = union(enum) {
     maybe,
     /// A struct behind a pointer, or nil for no pointer.
     or_null,
+    /// An integer whose largest value means none, or every one, and is nil.
+    rest,
     number,
     flag,
     /// A `u32` that is one.
@@ -49,6 +51,15 @@ pub const Param = union(enum) {
     self,
     in: Rule,
     out: Rule,
+    /// A value the entry reads and writes back.
+    changed: Rule,
+    /// A buffer of at most this many bytes the entry writes; the same with a string in it to edit; and
+    /// after how much each holds, how long it is.
+    words: u32,
+    edited: u32,
+    length,
+    /// A message's arguments, and then how many.
+    args,
     /// A widget's id, taken from the text that is the next parameter.
     widget,
     /// An array the entry reads, of at most this many, and then how many it has.
@@ -75,7 +86,7 @@ pub const Param = union(enum) {
 
 pub const Items = struct { limit: u32, rule: Rule = .auto };
 /// Which walk a cursor is part of.
-pub const Walk = enum(u32) { query = 100 };
+pub const Walk = enum(u32) { query = 100, packages, languages };
 
 pub const Row = struct {
     entry: [:0]const u8,
@@ -93,6 +104,10 @@ pub const Row = struct {
     mine: u8 = 0,
     /// The parameter, from 1, that is 0 for a mesh to look at.
     looks: u8 = 0,
+    /// The parameter, from 1, whose answer says what was in the way of `already_exists`.
+    tells: u8 = 0,
+    /// A `ScriptNote`: what stays when no handle says so.
+    notes: u8 = c.SCRIPT_NOTE_NONE,
 };
 pub const Mark = struct { param: u8, kind: u8 };
 
@@ -121,6 +136,12 @@ pub const modifiers = namesOf("FOUNDRY_MODIFIER_", &.{}, true);
 const mouse_buttons = namesOf("FOUNDRY_MOUSE_", &.{}, false);
 pub const pad_buttons = namesOf("FOUNDRY_PAD_", &.{ "FOUNDRY_PAD_AXIS_", "FOUNDRY_PAD_KIND_", "FOUNDRY_PAD_LABEL_" }, false);
 const pad_axes = namesOf("FOUNDRY_PAD_AXIS_", &.{}, false);
+
+const blends = literal(&.{ "alpha", "additive", "none" });
+const alignments = namesOf("FOUNDRY_ALIGN_", &.{}, false);
+const axes = namesOf("FOUNDRY_UI_AXIS_", &.{}, false);
+const directions = literal(&.{ "up", "down", "top", "bottom" });
+const package_lists = namesOf("FOUNDRY_PACKAGES_", &.{}, false);
 
 const nav_ways = namesOf("FOUNDRY_NAV_", &.{ "FOUNDRY_NAV_AGENT_", "FOUNDRY_NAV_MAX_" }, false);
 const nav_states = namesOf("FOUNDRY_NAV_AGENT_", &.{}, false);
@@ -183,6 +204,7 @@ const field_rules = [_]FieldRule{
     .{ .type = c.FoundryBody3DDescEx, .field = "positions", .rule = .{ .flat = "position_count" } },
     .{ .type = c.FoundryBody3DDescEx, .field = "indices", .rule = .{ .flat = "index_count" } },
     .{ .type = c.FoundryCharacterMove, .field = "ground_body", .rule = .maybe },
+    .{ .type = c.FoundryCharacterMove, .field = "ground_triangle", .rule = .rest },
     .{ .type = c.FoundryCharacterMove, .field = "grounded", .rule = .flag },
     .{ .type = c.FoundryCharacterMove, .field = "ceiling", .rule = .flag },
     .{ .type = c.FoundryCharacterMove, .field = "snapped", .rule = .flag },
@@ -190,9 +212,12 @@ const field_rules = [_]FieldRule{
     .{ .type = c.FoundryCharacterMove, .field = "stuck", .rule = .flag },
     .{ .type = c.FoundryCharacterMoveEx, .field = "ground_surface", .rule = .maybe },
     .{ .type = c.FoundryCharacterMoveEx, .field = "pushed_body", .rule = .maybe },
+    .{ .type = c.FoundryHit3DEx, .field = "triangle", .rule = .rest },
     .{ .type = c.FoundryHit3DEx, .field = "started_inside", .rule = .flag },
     .{ .type = c.FoundryHit3DEx, .field = "one_sided", .rule = .flag },
     .{ .type = c.FoundryHit3DEx, .field = "surface", .rule = .maybe },
+    .{ .type = c.FoundryOverlap3D, .field = "triangle", .rule = .rest },
+    .{ .type = c.FoundryContact3D, .field = "triangle", .rule = .rest },
     .{ .type = c.FoundryContact3D, .field = "one_sided", .rule = .flag },
     .{ .type = c.FoundryContact3D, .field = "surface", .rule = .maybe },
     .{ .type = c.FoundryPhysics3DReport, .field = "queries", .keys = literal(&.{ "rays", "casts", "sweeps", "overlaps", "contacts", "character_moves" }) },
@@ -209,6 +234,28 @@ const field_rules = [_]FieldRule{
     .{ .type = c.FoundryNavWish, .field = "on_link", .rule = .flag },
     .{ .type = c.FoundryNavWish, .field = "complete", .rule = .flag },
     .{ .type = c.FoundryNavCrowdReport, .field = "agents_in", .keys = nav_states },
+    // Drawing, panels and words.
+    .{ .type = c.FoundryRenderSprite, .field = "blend", .rule = .{ .one_of = blends } },
+    .{ .type = c.FoundryRenderSprite, .field = "flip_x", .rule = .flag },
+    .{ .type = c.FoundryRenderSprite, .field = "flip_y", .rule = .flag },
+    .{ .type = c.FoundryRenderTextOptions, .field = "blend", .rule = .{ .one_of = blends } },
+    .{ .type = c.FoundryTextStyle, .field = "alignment", .rule = .{ .one_of = alignments } },
+    .{ .type = c.FoundryTextStyle, .field = "distance", .rule = .flag },
+    .{ .type = c.FoundryUiPlotOptions, .field = "has_min", .rule = .flag },
+    .{ .type = c.FoundryUiPlotOptions, .field = "has_max", .rule = .flag },
+    .{ .type = c.FoundryUiReorderMove, .field = "moved", .rule = .flag },
+    .{ .type = c.FoundryUiTextOptions, .field = "alignment", .rule = .{ .one_of = alignments } },
+    .{ .type = c.FoundryUiTextOptions, .field = "has_color", .rule = .flag },
+    .{ .type = c.FoundryUiTextOptions, .field = "distance", .rule = .flag },
+    .{ .type = c.FoundryUiChange, .field = "changed", .rule = .flag },
+    .{ .type = c.FoundryUiChange, .field = "checked", .rule = .flag },
+    .{ .type = c.FoundryPackageReport, .field = "known", .rule = .flag },
+    .{ .type = c.FoundryPackageReport, .field = "reordered", .rule = .flag },
+    .{ .type = c.FoundryPackageEntry, .field = "native", .rule = .flag },
+    .{ .type = c.FoundryLocale, .field = "chosen", .rule = .flag },
+    .{ .type = c.FoundryBindingChange, .field = "saved", .rule = .{ .one_of = namesOf("FOUNDRY_BINDINGS_", &.{}, false) } },
+    .{ .type = c.FoundryBindingChange, .field = "conflict", .rule = .maybe },
+
     // Figures.
     .{ .type = c.FoundryAnimatorPlay, .field = "phase", .rule = .{ .one_of = namesOf("FOUNDRY_ANIMATOR_", &.{"FOUNDRY_ANIMATOR_MAX_"}, false) } },
     .{ .type = c.FoundryAnimatorState, .field = "machine", .rule = .maybe },
@@ -251,6 +298,9 @@ const handles = [_]Handle{
     .{ .type = c.FoundryNavMesh, .tag = c.TAG_NAV_MESH, .what = "a navigation mesh", .made = c.SCRIPT_MADE_NAV_MESH },
     .{ .type = c.FoundryNavCrowd, .tag = c.TAG_NAV_CROWD, .what = "a crowd", .made = c.SCRIPT_MADE_NAV_CROWD },
     .{ .type = c.FoundryNavAgent, .tag = c.TAG_NAV_AGENT, .what = "an agent" },
+    .{ .type = c.FoundryAsset, .tag = c.TAG_ASSET, .what = "an asset", .made = c.SCRIPT_MADE_ASSET },
+    .{ .type = c.FoundryTexture, .tag = c.TAG_TEXTURE, .what = "a texture", .made = c.SCRIPT_MADE_SPRITE_TEXTURE },
+    .{ .type = c.FoundryUiScreen, .tag = c.TAG_SCREEN, .what = "a screen", .made = c.SCRIPT_MADE_SCREEN },
     .{ .type = c.FoundryVoice, .tag = c.TAG_VOICE, .what = "a voice", .made = c.SCRIPT_MADE_VOICE, .fleeting = true },
 };
 
@@ -288,6 +338,18 @@ const initials = [_]Initial{
         .blocked_ticks = 60,
         .horizon = 1.5,
     } },
+    .{ .type = c.FoundryRenderSprite, .value = &std.mem.zeroInit(c.FoundryRenderSprite, .{
+        .uv = .{ .x = 0, .y = 0, .w = 1, .h = 1 },
+        .tint = .{ .r = 1, .g = 1, .b = 1, .a = 1 },
+    }) },
+    .{ .type = c.FoundryRenderTextOptions, .value = &std.mem.zeroInit(c.FoundryRenderTextOptions, .{ .scale = 1, .tint = .{ .r = 1, .g = 1, .b = 1, .a = 1 } }) },
+    .{ .type = c.FoundryUiPlotOptions, .value = &std.mem.zeroInit(c.FoundryUiPlotOptions, .{ .height = 40 }) },
+    .{ .type = c.FoundryUiTextOptions, .value = &std.mem.zeroInit(c.FoundryUiTextOptions, .{
+        .size = @sizeOf(c.FoundryUiTextOptions),
+        .scale = 1,
+        .color = .{ .r = 1, .g = 1, .b = 1, .a = 1 },
+    }) },
+    .{ .type = c.FoundryBinding, .value = &std.mem.zeroInit(c.FoundryBinding, .{ .scale = 1, .threshold = 0.5, .deadzone = 0.15 }) },
     .{ .type = c.FoundryAnimatorPlay, .value = &std.mem.zeroInit(c.FoundryAnimatorPlay, .{ .size = @sizeOf(c.FoundryAnimatorPlay), .speed = 1 }) },
     .{ .type = c.FoundryPlayDesc, .value = &std.mem.zeroInit(c.FoundryPlayDesc, .{
         .size = @sizeOf(c.FoundryPlayDesc),
@@ -499,6 +561,109 @@ const rows = [_]Row{
     .{ .entry = "music_set_gain", .when = running, .params = &.{ .self, .{ .in = .auto }, .{ .in = .auto } } },
     .{ .entry = "music_current", .when = frame, .params = &.{ .self, .{ .out = .maybe } } },
 
+    // Drawing in 2D, in a frame (ADR-0107). A texture is an asset's, kept by a reference of its own.
+    .{ .entry = "asset_acquire", .when = running, .params = &.{ .{ .in = .auto }, .{ .out = .auto } } },
+    .{ .entry = "asset_release", .when = running, .mine = 1, .ends = ending(c.FoundryAsset), .params = &.{.{ .in = .auto }} },
+    .{ .entry = "render_texture_of_asset", .when = running, .params = &.{ .{ .in = .auto }, .{ .out = .auto } } },
+    .{ .entry = "render_destroy_texture", .when = running, .mine = 1, .ends = ending(c.FoundryTexture), .params = &.{.{ .in = .auto }} },
+    .{ .entry = "render_draw_sprite", .when = frame, .params = &.{.{ .in = .auto }} },
+    .{ .entry = "render_draw_text", .when = frame, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .in = .maybe } } },
+    .{ .entry = "render_draw_face_text", .when = frame, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .in = .maybe } } },
+    .{ .entry = "render_measure_face_text", .when = frame, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .in = .maybe }, .{ .out = .auto } } },
+    .{ .entry = "render_camera_get", .when = frame, .params = &.{.{ .out = .auto }} },
+    .{ .entry = "render_stats", .when = frame, .params = &.{.{ .out = .auto }} },
+    .{ .entry = "render_world_to_screen", .when = frame, .params = &.{ .{ .in = .auto }, .{ .out = .auto } } },
+    .{ .entry = "render_screen_to_world", .when = frame, .params = &.{ .{ .in = .auto }, .{ .out = .auto } } },
+
+    // Widgets. One that says something is known by it, and any other by a name given first.
+    .{ .entry = "ui_begin_row", .when = frame, .params = &.{ .{ .in = .auto }, .{ .in = .auto } } },
+    .{ .entry = "ui_end_row", .when = frame, .params = &.{} },
+    .{ .entry = "ui_begin_scroll", .when = frame, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .in = .auto } } },
+    .{ .entry = "ui_end_scroll", .when = frame, .params = &.{} },
+    .{ .entry = "ui_checkbox", .when = frame, .params = &.{ .widget, .{ .in = .auto }, .{ .changed = .flag }, .{ .out = .flag } } },
+    .{ .entry = "ui_slider", .when = frame, .params = &.{ .widget, .{ .in = .auto }, .{ .changed = .auto }, .{ .in = .auto }, .{ .in = .auto }, .{ .out = .flag } } },
+    .{ .entry = "ui_slider_int", .when = frame, .params = &.{ .widget, .{ .in = .auto }, .{ .changed = .number }, .{ .in = .number }, .{ .in = .number }, .{ .out = .flag } } },
+    .{ .entry = "ui_collapsing_header", .when = frame, .params = &.{ .widget, .{ .in = .auto }, .{ .changed = .flag } } },
+    .{ .entry = "ui_selectable", .when = frame, .params = &.{ .widget, .{ .in = .auto }, .{ .in = .flag }, .{ .out = .flag } } },
+    .{ .entry = "ui_separator", .when = frame, .params = &.{} },
+    .{ .entry = "ui_spacer", .when = frame, .params = &.{.{ .in = .auto }} },
+    .{ .entry = "ui_text_field", .when = frame, .params = &.{ .{ .in = .auto }, .{ .edited = 4096 }, .capacity, .length, .{ .out = .flag } } },
+    .{ .entry = "ui_text_area", .when = frame, .params = &.{ .{ .in = .auto }, .{ .edited = c.FOUNDRY_SCRIPT_MAX_STRING }, .capacity, .length, .{ .in = .auto }, .{ .out = .flag } } },
+    .{ .entry = "ui_text_ex", .when = frame, .params = &.{ .{ .in = .auto }, .{ .in = .maybe } } },
+    .{ .entry = "ui_plot", .when = frame, .params = &.{ .flat, .count, .{ .in = .maybe } } },
+    .{ .entry = "ui_tabs", .when = frame, .params = &.{ .{ .in = .auto }, .{ .items = .{ .limit = 256 } }, .count, .{ .changed = .auto } } },
+    .{ .entry = "ui_dropdown", .when = frame, .params = &.{ .{ .in = .auto }, .{ .items = .{ .limit = 256 } }, .count, .{ .changed = .auto }, .{ .out = .flag } } },
+    .{ .entry = "ui_radio_group", .when = frame, .params = &.{ .{ .in = .auto }, .{ .items = .{ .limit = 256 } }, .count, .{ .in = .{ .one_of = axes } }, .{ .changed = .auto }, .{ .out = .flag } } },
+    .{ .entry = "ui_stepper", .when = frame, .params = &.{ .{ .in = .auto }, .{ .items = .{ .limit = 256 } }, .count, .{ .changed = .auto }, .{ .out = .flag } } },
+    .{ .entry = "ui_reorder_list", .when = frame, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .in = .auto }, .{ .out = .auto } } },
+    .{ .entry = "ui_reorder_button", .when = frame, .params = &.{ .widget, .{ .in = .auto }, .{ .in = .auto }, .{ .in = .auto }, .{ .in = .{ .one_of = directions } }, .{ .out = .auto } } },
+    .{ .entry = "ui_progress", .when = frame, .params = &.{.{ .in = .auto }} },
+    .{ .entry = "ui_icon", .when = frame, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .in = .auto }, .{ .out = .flag } } },
+    .{ .entry = "ui_image", .when = frame, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .in = .auto } } },
+    .{ .entry = "ui_icon_button", .when = frame, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .in = .auto }, .{ .out = .flag } } },
+    .{ .entry = "ui_popup_open", .when = frame, .params = &.{.{ .in = .auto }} },
+    .{ .entry = "ui_popup_close", .when = frame, .params = &.{.{ .in = .auto }} },
+    .{ .entry = "ui_popup_begin", .when = frame, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .in = .auto }, .{ .in = .{ .one_of = namesOf("FOUNDRY_UI_POPUP_", &.{}, false) } }, .{ .out = .flag } } },
+    .{ .entry = "ui_modal_begin", .when = frame, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .out = .flag } } },
+    .{ .entry = "ui_popup_end", .when = frame, .params = &.{} },
+    .{ .entry = "ui_tooltip", .when = frame, .params = &.{.{ .in = .auto }} },
+    .{ .entry = "ui_focus_set", .when = frame, .params = &.{.{ .in = .auto }} },
+    .{ .entry = "ui_focus_get", .when = frame, .params = &.{ .{ .in = .auto }, .{ .out = .flag } } },
+    .{ .entry = "ui_animate", .when = frame, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .in = .auto }, .{ .in = .auto }, .{ .in = .{ .one_of = namesOf("FOUNDRY_UI_EASE_", &.{}, false) } }, .{ .out = .auto } } },
+    .{ .entry = "ui_begin_disabled", .when = frame, .params = &.{} },
+    .{ .entry = "ui_end_disabled", .when = frame, .params = &.{} },
+    .{ .entry = "ui_region_remaining", .when = frame, .params = &.{.{ .out = .auto }} },
+    .{ .entry = "ui_style_get", .when = frame, .params = &.{.{ .out = .auto }} },
+    .{ .entry = "ui_wants_keyboard", .when = frame, .params = &.{.{ .out = .flag }} },
+    .{ .entry = "ui_wants_pointer", .when = frame, .params = &.{.{ .out = .flag }} },
+
+    // Screens of a `foundry:ui_layout` (ADR-0096). A `nil` item is every item, or none.
+    .{ .entry = "ui_screen_open", .when = frame, .params = &.{ .self, .{ .in = .auto }, .{ .out = .auto } } },
+    .{ .entry = "ui_screen_close", .when = frame, .ends = ending(c.FoundryUiScreen), .params = &.{.{ .in = .auto }} },
+    .{ .entry = "ui_screen_begin", .when = frame, .params = &.{.{ .in = .auto }} },
+    .{ .entry = "ui_screen_text", .when = frame, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .in = .rest }, .{ .in = .auto } } },
+    .{ .entry = "ui_screen_value", .when = frame, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .in = .rest }, .{ .in = .auto } } },
+    .{ .entry = "ui_screen_checked", .when = frame, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .in = .rest }, .{ .in = .flag } } },
+    .{ .entry = "ui_screen_choice", .when = frame, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .in = .rest }, .{ .items = .{ .limit = 256 } }, .count, .{ .in = .auto } } },
+    .{ .entry = "ui_screen_field", .when = frame, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .in = .rest }, .{ .in = .auto }, .{ .in = .auto } } },
+    .{ .entry = "ui_screen_visible", .when = frame, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .in = .flag } } },
+    .{ .entry = "ui_screen_enabled", .when = frame, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .in = .flag } } },
+    .{ .entry = "ui_screen_count", .when = frame, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .in = .auto } } },
+    .{ .entry = "ui_screen_focus", .when = frame, .params = &.{ .{ .in = .auto }, .{ .in = .auto } } },
+    .{ .entry = "ui_screen_run", .when = frame, .params = &.{.{ .in = .auto }} },
+    .{ .entry = "ui_screen_clicked", .when = frame, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .out = .flag } } },
+    .{ .entry = "ui_screen_changed", .when = frame, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .out = .auto } } },
+    .{ .entry = "ui_screen_item", .when = frame, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .out = .auto } } },
+    .{ .entry = "ui_screen_field_text", .when = frame, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .in = .rest }, .{ .words = c.FOUNDRY_SCRIPT_MAX_STRING }, .capacity, .length } },
+    .{ .entry = "ui_screen_report", .when = frame, .params = &.{ .{ .in = .auto }, .{ .out = .auto } } },
+
+    // Words, in the player's language (ADR-0099), which no tick may read.
+    .{ .entry = "string_format", .when = frame, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .args, .count, .{ .words = c.FOUNDRY_SCRIPT_MAX_STRING }, .capacity, .length } },
+    .{ .entry = "locale_current", .when = frame, .params = &.{.{ .out = .auto }} },
+    .{ .entry = "locale_next", .when = frame, .params = &.{ .{ .cursor = .languages }, .{ .out = .auto } } },
+    .{ .entry = "locale_choose", .when = frame, .params = &.{ .self, .{ .in = .auto } } },
+
+    // What is loaded, and what a save was written under.
+    .{ .entry = "package_count", .when = any, .params = &.{.{ .out = .auto }} },
+    .{ .entry = "package_next", .when = any, .params = &.{ .{ .cursor = .packages }, .{ .out = .auto } } },
+    .{ .entry = "package_find", .when = any, .params = &.{ .{ .in = .auto }, .{ .out = .auto } } },
+    .{ .entry = "package_id", .when = any, .params = &.{ .{ .in = .auto }, .{ .out = .auto } } },
+    .{ .entry = "package_name", .when = any, .params = &.{ .{ .in = .auto }, .{ .out = .auto } } },
+    .{ .entry = "package_version", .when = any, .params = &.{ .{ .in = .auto }, .{ .out = .auto } } },
+    .{ .entry = "package_order", .when = any, .params = &.{ .{ .in = .auto }, .{ .out = .auto } } },
+    .{ .entry = "save_package_report", .when = running, .params = &.{.{ .out = .auto }} },
+    .{ .entry = "save_package_report_entry", .when = running, .params = &.{ .{ .in = .{ .one_of = package_lists } }, .{ .in = .auto }, .{ .out = .auto } } },
+
+    // Input's writes, and the outputs (ADR-0105, ADR-0108). A binding is the player's own, and an output
+    // one they chose, so a script that stops leaves both. A context and a rumble it puts back.
+    .{ .entry = "input_context_set", .when = running, .notes = c.SCRIPT_NOTE_CONTEXT, .params = &.{ .self, .{ .in = .auto }, .{ .in = .flag } } },
+    .{ .entry = "input_rumble", .when = running, .notes = c.SCRIPT_NOTE_RUMBLE, .params = &.{ .self, .{ .in = .auto }, .{ .in = .auto }, .{ .in = .auto }, .{ .in = .auto } } },
+    .{ .entry = "input_binding_set", .when = frame, .tells = 5, .params = &.{ .self, .{ .in = .auto }, .{ .items = .{ .limit = 8 } }, .count, .{ .out = .auto } } },
+    .{ .entry = "input_binding_clear", .when = frame, .params = &.{ .self, .{ .in = .auto }, .{ .out = .auto } } },
+    .{ .entry = "audio_output_count", .when = frame, .params = &.{ .self, .{ .out = .auto }, .{ .out = .rest } } },
+    .{ .entry = "audio_output_name", .when = frame, .params = &.{ .self, .{ .in = .auto }, .{ .out = .auto } } },
+    .{ .entry = "audio_output_choose", .when = frame, .params = &.{ .self, .{ .in = .rest } } },
+
     // What a hold is for: the camera, the pointer and the look (ADR-0105).
     .{ .entry = "render3d_camera_get", .when = running, .params = &.{.{ .out = .auto }} },
     .{ .entry = "render3d_camera_set", .when = running, .params = &.{ .self, .{ .in = .auto } } },
@@ -610,6 +775,9 @@ pub const withheld = [_]Withheld{
         "world_register_component", "world_register_saved_component", "world_component_bytes",
         "mod_storage_register",     "mod_storage_bytes",
     } },
+    .{ .why = "A pushed style stays for every frame after, the game's own too, with nobody to pop it when a script stops.", .entries = &.{
+        "ui_theme_resolve", "ui_theme_push", "ui_theme_pop",
+    } },
     .{ .why = "Clocks. `step` and `frame` carry the time a script may know (I9).", .entries = &.{
         "frame_index", "frame_delta_ns", "elapsed_ns", "tick_delta_ns",
     } },
@@ -619,27 +787,6 @@ pub const withheld = [_]Withheld{
 };
 
 pub const coming = [_]Coming{
-    .{ .step = 9, .entries = &.{
-        "package_count",             "package_next",          "package_find",             "package_id",           "package_name",
-        "package_version",           "package_order",         "asset_acquire",            "asset_release",        "render_texture_of_asset",
-        "render_destroy_texture",    "render_draw_sprite",    "render_draw_text",         "render_camera_get",    "render_world_to_screen",
-        "render_screen_to_world",    "render_stats",          "ui_begin_row",             "ui_end_row",           "ui_begin_scroll",
-        "ui_end_scroll",             "ui_checkbox",           "ui_slider",                "ui_slider_int",        "ui_separator",
-        "ui_spacer",                 "ui_collapsing_header",  "ui_text_field",            "ui_plot",              "ui_style_get",
-        "ui_wants_keyboard",         "ui_wants_pointer",      "ui_theme_resolve",         "ui_theme_push",        "ui_theme_pop",
-        "ui_begin_disabled",         "ui_end_disabled",       "ui_region_remaining",      "ui_tabs",              "ui_selectable",
-        "ui_reorder_list",           "ui_reorder_button",     "ui_icon",                  "ui_image",             "save_package_report",
-        "save_package_report_entry", "render_draw_face_text", "render_measure_face_text", "string_format",        "locale_current",
-        "locale_next",               "locale_choose",         "ui_screen_open",           "ui_screen_close",      "ui_screen_begin",
-        "ui_screen_text",            "ui_screen_value",       "ui_screen_checked",        "ui_screen_choice",     "ui_screen_field",
-        "ui_screen_visible",         "ui_screen_enabled",     "ui_screen_count",          "ui_screen_focus",      "ui_screen_run",
-        "ui_screen_clicked",         "ui_screen_changed",     "ui_screen_item",           "ui_screen_field_text", "ui_screen_report",
-        "ui_text_ex",                "ui_text_area",          "ui_dropdown",              "ui_radio_group",       "ui_stepper",
-        "ui_progress",               "ui_icon_button",        "ui_popup_open",            "ui_popup_close",       "ui_popup_begin",
-        "ui_modal_begin",            "ui_popup_end",          "ui_tooltip",               "ui_focus_set",         "ui_focus_get",
-        "ui_animate",                "input_context_set",     "input_binding_set",        "input_binding_clear",  "input_rumble",
-        "audio_output_count",        "audio_output_name",     "audio_output_choose",
-    } },
     .{ .step = 10, .entries = &.{
         "net_grant_next",       "net_session_create", "net_session_close",        "net_session_info",
         "net_channel_register", "net_channel_next",   "net_session_listen",       "net_session_connect",
@@ -728,6 +875,23 @@ pub fn misfit(comptime row: Row) ?[]const u8 {
                 if (to.is_const) return "an out value is a pointer the entry only reads";
                 if (unread(to.child, rule, true)) |why| return why;
             },
+            .changed => |rule| {
+                const to = pointer orelse return "a changed value is not a pointer";
+                if (to.is_const) return "a changed value is a pointer the entry only reads";
+                if (@typeInfo(to.child) != .int and @typeInfo(to.child) != .float) return "a changed value is one number or flag";
+                if (unread(to.child, rule, false)) |why| return why;
+            },
+            .words, .edited => |most| {
+                if (most > c.FOUNDRY_SCRIPT_MAX_STRING) return "words are longer than a script's string may be";
+                if (pointer == null or pointer.?.is_const or pointer.?.child != u8) return "words are not a buffer of bytes";
+                if (i + 2 >= params.len or row.params[i + 1] != .capacity or row.params[i + 2] != .length) return "no capacity and length follow the words";
+                if (params[i + 1].type.? != u64) return "a capacity of words is a u64";
+            },
+            .length => if (pointer == null or pointer.?.is_const or pointer.?.child != u64) return "a length is a pointer to a u64",
+            .args => {
+                if (pointer == null or !pointer.?.is_const or pointer.?.child != c.FoundryStringArg) return "arguments are not FoundryStringArgs";
+                if (i + 1 >= params.len or row.params[i + 1] != .count) return "no count follows the arguments";
+            },
             .items => |of| {
                 const to = pointer orelse return "items are not a pointer";
                 if (!to.is_const) return "items are a pointer the entry writes through";
@@ -784,6 +948,8 @@ fn mismarked(comptime row: Row, comptime params: []const std.builtin.Type.Fn.Par
     if (row.takes != null and row.ends != null) return "a call both makes and ends";
     if (row.owned != 0 and (row.owned > params.len or params[row.owned - 1].type.? != c.FoundryEntity)) return "'owned' is not an entity";
     if (row.mine != 0 and (row.mine > params.len or (handleOf(params[row.mine - 1].type.?) orelse Handle{ .type = u8, .tag = 0, .what = "" }).made == 0)) return "the ledger does not keep 'mine'";
+    if (row.tells != 0 and (row.tells > params.len or row.params[row.tells - 1] != .out)) return "'tells' is not an answer";
+    if (row.notes != c.SCRIPT_NOTE_NONE and !std.mem.eql(u8, row.entry, if (row.notes == c.SCRIPT_NOTE_CONTEXT) "input_context_set" else "input_rumble")) return "that note is another call's";
     if (row.looks != 0 and (row.looks > params.len or params[row.looks - 1].type.? != u32)) return "'looks' is not a number of ticks";
     // A call that ends something names it last: `nav_crowd_remove` takes the crowd, and ends an agent.
     var last: ?Handle = null;
@@ -811,6 +977,7 @@ fn unread(comptime T: type, comptime rule: Rule, comptime out: bool) ?[]const u8
             .auto => if (int.bits == 8 or (int.bits == 32 and int.signedness == .signed))
                 return "a bare u8 or i32 must be called a number, a flag or one of some names",
             .number, .one_of => {},
+            .rest => if (T != u32) return "what stands for none is a u32",
             .flag => if (T != u8) return "a flag is a FoundryBool",
             .wide_flag => if (T != u32) return "a wide flag is a u32",
             .bits => if (int.signedness != .unsigned) return "bits are unsigned",
@@ -905,7 +1072,7 @@ fn isHidden(comptime T: type, comptime name: []const u8, comptime index: usize) 
         };
         if (std.mem.eql(u8, count, name)) return true;
     }
-    return (index == 0 and std.mem.eql(u8, name, "size")) or std.mem.startsWith(u8, name, "reserved");
+    return (index == 0 and std.mem.eql(u8, name, "size")) or std.mem.startsWith(u8, name, "reserved") or std.mem.startsWith(u8, name, "_padding");
 }
 
 fn fieldRule(comptime T: type, comptime name: []const u8) FieldRule {
@@ -938,6 +1105,8 @@ pub fn build(comptime from: []const Row) [from.len]c.ScriptCall {
             .owned = row.owned,
             .mine = row.mine,
             .looks = row.looks,
+            .tells = row.tells,
+            .notes = row.notes,
             .spawns = @intFromBool(row.spawns),
             .thunk = &Params.thunk,
         };
@@ -965,6 +1134,11 @@ fn Layout(comptime row: Row) type {
                         .self => c.SCRIPT_ROLE_SELF,
                         .in => c.SCRIPT_ROLE_IN,
                         .out => c.SCRIPT_ROLE_OUT,
+                        .changed => c.SCRIPT_ROLE_CHANGED,
+                        .words => c.SCRIPT_ROLE_WORDS,
+                        .edited => c.SCRIPT_ROLE_EDITED,
+                        .length => c.SCRIPT_ROLE_LENGTH,
+                        .args => c.SCRIPT_ROLE_ARGS,
                         .widget => c.SCRIPT_ROLE_WIDGET,
                         .items => c.SCRIPT_ROLE_ITEMS,
                         .flat => c.SCRIPT_ROLE_FLAT,
@@ -978,9 +1152,9 @@ fn Layout(comptime row: Row) type {
                         .zero => c.SCRIPT_ROLE_ZERO,
                     },
                     .type = switch (said) {
-                        .self, .zero, .cursor, .resumes, .begins => std.mem.zeroes(c.ScriptType),
-                        .in, .out => |rule| typeOf(Value, rule),
-                        .widget, .count, .capacity, .found, .counted => typeOf(Value, .auto),
+                        .self, .zero, .cursor, .resumes, .begins, .words, .edited, .args => std.mem.zeroes(c.ScriptType),
+                        .in, .out, .changed => |rule| typeOf(Value, rule),
+                        .widget, .count, .capacity, .found, .counted, .length => typeOf(Value, .auto),
                         .whether => typeOf(Value, .flag),
                         .items, .list => |of| typeOf(@typeInfo(Value).pointer.child, of.rule),
                         .flat => typeOf(numberOf(Pointed(Value)).?, .number),
@@ -988,6 +1162,8 @@ fn Layout(comptime row: Row) type {
                     .offset = offset,
                     .limit = switch (said) {
                         .items, .list => |of| of.limit,
+                        .words, .edited => |most| most,
+                        .args => 16,
                         .resumes => 1,
                         .begins => 2,
                         else => 0,
@@ -1018,7 +1194,7 @@ fn Layout(comptime row: Row) type {
             inline for (@typeInfo(F).@"fn".params, params, row.params, 0..) |param, slot, said, i| {
                 const at: *Held(param.type.?, said) = @ptrCast(@alignCast(storage + slot.offset));
                 args[i] = switch (said) {
-                    .zero, .items, .flat, .list => at.*,
+                    .zero, .items, .flat, .list, .words, .edited, .args => at.*,
                     else => if (@typeInfo(param.type.?) == .pointer) blk: {
                         if (slot.present != 0 and storage[slot.present - 1] == 0) break :blk null;
                         break :blk at;
@@ -1033,7 +1209,10 @@ fn Layout(comptime row: Row) type {
 /// What storage holds for a parameter: the value, or what a pointer points at. An array lies apart,
 /// and its address is held.
 fn Held(comptime P: type, comptime said: Param) type {
-    if (said == .items or said == .flat or said == .list or said == .zero) return P;
+    switch (said) {
+        .items, .flat, .list, .zero, .words, .edited, .args => return P,
+        else => {},
+    }
     return if (@typeInfo(P) == .pointer) @typeInfo(P).pointer.child else P;
 }
 
@@ -1049,12 +1228,13 @@ fn Pointed(comptime P: type) type {
 fn typeOf(comptime T: type, comptime rule: Rule) c.ScriptType {
     var out = std.mem.zeroes(c.ScriptType);
     out.width = @sizeOf(T);
-    out.maybe = @intFromBool(rule == .maybe or rule == .or_null);
+    out.maybe = @intFromBool(rule == .maybe or rule == .or_null or rule == .rest);
+    out.rest = @intFromBool(rule == .rest);
     switch (@typeInfo(T)) {
         .int => |int| {
             out.is_signed = @intFromBool(int.signedness == .signed);
             switch (rule) {
-                .auto, .number => {
+                .auto, .number, .rest => {
                     out.kind = c.SCRIPT_KIND_INTEGER;
                     out.what = "an integer";
                 },

@@ -11,8 +11,6 @@
 
 #define FOUNDRY_SCRIPT_DIAGNOSTIC_CAPACITY 4096u
 #define FOUNDRY_SCRIPT_MAX_SOURCE (256u * 1024u)
-/* The longest string a binding copies in or out (scripting.md §8). */
-#define FOUNDRY_SCRIPT_MAX_STRING (16u * 1024u)
 #define FOUNDRY_SCRIPT_TEMPLATE_CACHE 8u
 
 /* Every value the bridge hands a script: immutable (except an RNG's state), tagged, and

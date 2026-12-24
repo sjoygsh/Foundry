@@ -720,3 +720,41 @@ caught. One of the eight first failed only to compile, and was broken again anot
 
 **Bar (Mac):** `zig build test` 3,821/3,831 (10 skips), null 3,803/3,813 (10), and `-Drhi=metal` 3,836/3,857 (21).
 These also pass: `zig fmt`, all four `check` variants, the four samples' thirty-frame runs, `fdt-check`, and `abi-v10-test` on Metal.
+
+## Resolution — Step 9: drawing, panels, words and input's writes (2026-12-24)
+
+Binding 3 has 2D drawing, the widgets, screens laid out in content, words and languages, what is loaded, what a save lacked, input's
+writes and the audio outputs: 90 more rows. 25 calls are left to bind, networking's 22 and the three asset requests.
+
+**What the step settled:**
+- **A value a widget may change is given and answered back,** as §11 says, and whether it changed follows it: `on, changed = foundry.ui_checkbox("Lamp", on)`.
+- **A text to edit is given with its room in bytes,** `foundry.ui_text_field("name", text, 32)`. A text already longer than its room stops the script.
+- **Words are asked for in 512 bytes, and once more when they are longer.** No string crosses above 16 KiB, which every binding holds to. Longer
+  words are `nil, "limit"`, and a row that promises more does not build. The draft promised 64 KiB, and a test found it.
+- **A message has at most 16 arguments,** each an integer, a number or a string, as Lua has it.
+- **An integer whose largest value means "none" is `nil`:** a screen node's item, the chosen audio output, and now a hit's, an overlap's, a contact's
+  and a character's ground triangle. Step 7 had left the triangle a number.
+- **A rebinding that is in another's way answers three values:** `nil, "already_exists"`, and what it conflicts with.
+- **The ledger learned what has no handle.** A context a script switched, and a pad it set rumbling, go back when it stops. A context that was already
+  as asked is not the script's to undo.
+- **An asset is acquired as often as it is asked for,** and the ledger counts, so that each reference is given back once.
+- **What the player chose stays.** A rebinding, the language and the audio output are theirs, and a script that stops leaves them.
+
+**A correction to §3's account: 265 calls for binding 3 and 100 withheld,** not 268 and 97. `ui_theme_resolve`, `ui_theme_push` and `ui_theme_pop` are
+withheld. A pushed style stays for every later frame, the game's own too, and nobody would pop it when a script stops. A script's screen is dressed by
+its layout and the game's theme.
+
+**The exit holds:**
+- A script's layout runs in English and in Georgian, and a language chosen by the script changes its words.
+- A rebinding is written to the player's file with the `bindings` grant. Without it the answer is `refused`, and there is no file.
+
+**What breaking the guards found:** a 16-bit integer was written and read as eight bytes, so a layer wrote over the fields beside it, and a signed
+16-bit value past its range was let through. Step 8's calls had no 16-bit field, and nothing here had tested one. Every width now has its own read and
+write, and one range check serves them all. A layer of -32768 or 32767 is taken, and one past either is refused.
+
+**Twenty-seven guards** were broken, and a test now catches each. Some first slipped through or failed only to compile. They needed new tests: a
+layer at the ends of its range, a pad the script stilled, a context the game already had on, and a check that every drawing and language row is the
+frame's alone.
+
+**Bar (Mac):** `zig build test` 3,832/3,842 (10 skips), null 3,814/3,824 (10), and `-Drhi=metal` 3,847/3,868 (21).
+These also pass: `zig fmt`, all four `check` variants, the four samples' thirty-frame runs, `fdt-check`, and `abi-v10-test` on Metal.

@@ -117,6 +117,7 @@ pub const Whole = struct {
     env: [3]platform.os.EnvVar,
     engine: *Engine,
     renderer: render2d.Renderer,
+    camera: render2d.Camera2D = .{ .viewport = viewport },
     context: ui.Context,
     rigs: asset.Rigs,
     world: scene.World,
@@ -229,6 +230,7 @@ pub const Whole = struct {
             .engine = engine,
             .world = &w.world,
             .renderer = &w.renderer,
+            .camera = &w.camera,
             .render3d_content = &stack.content,
             .render3d_instances = &w.set,
             .render3d_particles = &w.particles,
@@ -292,7 +294,7 @@ pub const Whole = struct {
 
     pub fn draw(w: *Whole) !void {
         w.context.begin(.{}, viewport);
-        try w.renderer.begin(.{ .camera = .{ .viewport = viewport } });
+        try w.renderer.begin(.{ .camera = w.camera });
         w.host.frame(.{ .extent = .{ .x = viewport.w, .y = viewport.h }, .delta = tick_seconds, .alpha = 0.5 });
         w.context.end();
         w.drawn_2d = w.renderer.batcher.items.items.len;
@@ -346,7 +348,7 @@ test "abi_hostile: a host with everything lent runs, and gives everything back" 
     defer w.deinit();
     for (0..3) |_| try w.frame();
     // Nothing of this host's is missing: only these groups are not lent to a mod here.
-    inline for (.{ "engine", "world", "renderer", "render3d_content", "render3d_instances", "render3d_particles", "collision3d", "ui_context", "input", "mixer", "music", "tasks", "rigs", "animator_events", "info" }) |name| {
+    inline for (.{ "engine", "world", "renderer", "camera", "render3d_content", "render3d_instances", "render3d_particles", "collision3d", "ui_context", "input", "mixer", "music", "tasks", "rigs", "animator_events", "info" }) |name| {
         try std.testing.expect(@field(w.host, name) != null);
     }
 }
