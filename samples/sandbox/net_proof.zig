@@ -13,6 +13,19 @@
 //! 6. A reconnects: a fresh participant and a fresh marker number, never the old ones;
 //! 7. the server stops once three participants have come and gone.
 //!
+//! Then the same sandbox with `--script courier:content`, whose session is a Lua mod's
+//! (`lua-3d.md` §12):
+//!
+//! 1. a sandbox with no such script running refuses to start;
+//! 2. a server's copy of the mod listens, and an edited one joins and forges;
+//! 3. an honest courier plays its whole round beside it, and the forger then sends more than
+//!    the channel carries, which stops its own script and nothing else;
+//! 4. one edited to promise larger parcels, and one with the markers, are refused;
+//! 5. a second honest courier starts from nothing, and the server stops;
+//! 6. an edited server lies to an honest courier, which believes none of it and finishes.
+//!
+//! The edits are a player's: the mod's own `.lua` replaced in a copy of the installation.
+//!
 //! The identities are disposable, generated for this run by the same test-only fixture the
 //! session proofs use, and written to a fresh directory under the system's temporary one
 //! only because separate processes must read them; the directory is deleted at the end.
@@ -186,6 +199,9 @@ const Child = struct {
     running: bool,
 };
 
+/// The packages a courier's sandbox loads, which are what an edited copy has to have.
+const courier_packages = [_][]const u8{ "core", "sandbox", "courier" };
+
 const Proof = struct {
     gpa: std.mem.Allocator,
     io: std.Io,
@@ -193,7 +209,7 @@ const Proof = struct {
     dir: []const u8,
     sandbox: []const u8,
     parent: *std.process.Environ.Map,
-    children: [8]Child = undefined,
+    children: [16]Child = undefined,
     count: usize = 0,
     port: u16 = 0,
     found: [128]u8 = undefined,
@@ -235,6 +251,135 @@ const Proof = struct {
         try self.finish("server");
 
         try self.judge();
+        try self.couriers();
+    }
+
+    fn couriers(self: *Proof) !void {
+        const honest = self.sandbox;
+        const edited = try self.copyInstallation();
+        defer self.gpa.free(edited);
+        const enabled = [2][]const u8{ "FOUNDRY_SANDBOX_PACKAGES", "courier:content" };
+
+        // Installed, and not enabled: nobody to give the session to.
+        _ = try self.start("unscripted", &.{ "--serve", "127.0.0.1:0", "--credentials", "server.cred", "--script", "courier:content" }, &.{});
+        const refused = try self.find("unscripted").?.process.wait(self.io);
+        self.find("unscripted").?.running = false;
+        check("a session for a script that is not running does not start", switch (refused) {
+            .exited => |code| code != 0,
+            else => false,
+        });
+
+        _ = try self.start("post", &.{ "--serve", "127.0.0.1:0", "--credentials", "server.cred", "--script", "courier:content" }, &.{
+            enabled, .{ "FOUNDRY_SANDBOX_NET_UNTIL_DEPARTED", "3" },
+        });
+        var endpoint_buffer: [32]u8 = undefined;
+        const endpoint = try std.fmt.bufPrint(&endpoint_buffer, "127.0.0.1:{s}", .{try self.waitFor("post", "[courier:content] serving on 127.0.0.1:")});
+
+        try self.edit(edited, @embedFile("testdata/courier/forger.lua"));
+        self.sandbox = edited;
+        defer self.sandbox = honest;
+        _ = try self.start("forger", &.{ "--join", endpoint, "--credentials", "b.cred", "--script", "courier:content" }, &.{enabled});
+        _ = try self.waitFor("forger", "every forgery sent");
+        self.sandbox = honest;
+        _ = try self.start("first", &.{ "--join", endpoint, "--credentials", "a.cred", "--script", "courier:content" }, &.{enabled});
+        try self.finish("first");
+        try self.finish("forger");
+
+        try self.edit(edited, @embedFile("testdata/courier/greedy.lua"));
+        self.sandbox = edited;
+        _ = try self.start("greedy", &.{ "--join", endpoint, "--credentials", "b.cred", "--script", "courier:content" }, &.{enabled});
+        try self.finish("greedy");
+        self.sandbox = honest;
+        _ = try self.start("marker", &.{ "--join", endpoint, "--credentials", "c.cred" }, &.{enabled});
+        try self.finish("marker");
+        _ = try self.start("second", &.{ "--join", endpoint, "--credentials", "a.cred", "--script", "courier:content" }, &.{enabled});
+        try self.finish("second");
+        try self.finish("post");
+
+        try self.edit(edited, @embedFile("testdata/courier/liar.lua"));
+        self.sandbox = edited;
+        _ = try self.start("liar", &.{ "--serve", "127.0.0.1:0", "--credentials", "server.cred", "--script", "courier:content" }, &.{
+            enabled, .{ "FOUNDRY_SANDBOX_NET_UNTIL_DEPARTED", "1" },
+        });
+        const lying = try std.fmt.bufPrint(&endpoint_buffer, "127.0.0.1:{s}", .{try self.waitFor("liar", "[courier:content] serving on 127.0.0.1:")});
+        self.sandbox = honest;
+        _ = try self.start("lied-to", &.{ "--join", lying, "--credentials", "d.cred", "--script", "courier:content" }, &.{enabled});
+        try self.finish("lied-to");
+        try self.finish("liar");
+        try self.judgeCouriers();
+    }
+
+    fn judgeCouriers(self: *Proof) !void {
+        const names = [_][]const u8{ "post", "forger", "first", "greedy", "marker", "second", "liar", "lied-to", "unscripted" };
+        var logs: [names.len][]u8 = undefined;
+        var held: usize = 0;
+        defer for (logs[0..held]) |text| self.gpa.free(text);
+        for (names) |name| {
+            logs[held] = try self.log(name);
+            held += 1;
+        }
+        const post, const forger, const first, const greedy, const marker, const second, const liar, const lied_to, const unscripted = logs;
+
+        check("a script that is not running is named", has(unscripted, "'courier:content' has no script running here"));
+        // The first joined second: participants count from the forger.
+        const round = "6 parcels, weight 21, 0 refused";
+        check("the authority took an honest round in order, beside the forger", has(post, "participant 2 left (peer_disconnected: application): " ++ round));
+        check("the honest courier saw every parcel taken", has(first, "every parcel taken (6), 0 totals refused; leaving"));
+        check("eight forgeries moved nothing", has(post, "participant 1 left (peer_disconnected: closed): 0 parcels, weight 0, 8 refused"));
+        check("a payload past the channel stops the script that sent it", has(forger, "invalid_argument") and has(forger, "the session's script has stopped"));
+        check("the authority's script never stopped", !has(post, "the session's script has stopped") and !has(first, "the session's script has stopped") and !has(second, "the session's script has stopped"));
+        check("larger parcels are refused by their channel", has(greedy, "greedy: ended refused_by_peer channel") and has(post, "a connection ended before it was a courier (refused: channel)"));
+        check("the markers are not a courier's peer", has(marker, "refused by the server: compatibility") and !has(marker, "markers: active"));
+        check("a later courier starts from nothing", has(post, "participant 3 left (peer_disconnected: application): " ++ round) and has(second, "active as participant 3"));
+        check("the authority admitted three and refused two", has(post, "network closed: 3 admitted, 2 refused, 0 denied") and has(post, "3 participant(s) came and went; the server stops"));
+        check("the liar told every lie", has(liar, "every lie told"));
+        // The baseline it was given, and the six after it.
+        check("an honest courier believed none of them, and finished", has(lied_to, "every parcel taken (6), 7 totals refused; leaving"));
+        for (logs[0 .. names.len - 1]) |text| {
+            check("every courier process exited cleanly", has(text, "clean exit after"));
+            check("no courier process logged a credential path or key", !has(text, self.dir) and !has(text, "PRIVATE KEY"));
+        }
+    }
+
+    /// The sandbox and what a courier loads, copied where a player may edit them. Returns the
+    /// copy's executable.
+    fn copyInstallation(self: *Proof) ![]u8 {
+        const io = self.io;
+        const bin = std.fs.path.dirname(self.sandbox) orelse return error.NoInstallation;
+        const prefix = std.fs.path.dirname(bin) orelse return error.NoInstallation;
+        var from = try std.Io.Dir.openDirAbsolute(io, prefix, .{});
+        defer from.close(io);
+        var home = try std.Io.Dir.openDirAbsolute(io, self.dir, .{});
+        defer home.close(io);
+        var to = try home.createDirPathOpen(io, "edited", .{});
+        defer to.close(io);
+        const name = std.fs.path.basename(self.sandbox);
+        var path: [512]u8 = undefined;
+        const program = try std.fmt.bufPrint(&path, "bin/{s}", .{name});
+        try from.copyFile(program, to, program, io, .{ .make_path = true });
+        for (courier_packages) |stem| {
+            var file_buffer: [64]u8 = undefined;
+            const file = try std.fmt.bufPrint(&file_buffer, "content/{s}.fpk", .{stem});
+            try from.copyFile(file, to, file, io, .{ .make_path = true });
+            var tree = try from.openDir(io, file[0 .. file.len - ".fpk".len], .{ .iterate = true });
+            defer tree.close(io);
+            var walker = try tree.walk(self.gpa);
+            defer walker.deinit();
+            while (try walker.next(io)) |entry| {
+                if (entry.kind != .file) continue;
+                const target = try std.fmt.bufPrint(&path, "content/{s}/{s}", .{ stem, entry.path });
+                try tree.copyFile(entry.path, to, target, io, .{ .make_path = true });
+            }
+        }
+        return std.fs.path.join(self.gpa, &.{ self.dir, "edited", "bin", name });
+    }
+
+    /// Puts `source` where the copy's courier was, as anyone with a text editor could.
+    fn edit(self: *Proof, copy: []const u8, source: []const u8) !void {
+        const prefix = std.fs.path.dirname(std.fs.path.dirname(copy).?).?;
+        const path = try std.fs.path.join(self.gpa, &.{ prefix, "content", "courier", "scripts", "courier.lua" });
+        defer self.gpa.free(path);
+        try self.os.writeFile(path, source);
     }
 
     /// Reads the logs once every process has ended, and checks what the path promised.
@@ -489,7 +634,7 @@ const Proof = struct {
         std.debug.print("---- {s} ----\n", .{name});
         var lines = std.mem.splitScalar(u8, text, '\n');
         while (lines.next()) |line| {
-            if (has(line, "markers:") or has(line, "network") or has(line, "plan:") or has(line, "error") or has(line, "clean exit")) {
+            if (has(line, "markers:") or has(line, "[courier:content]") or has(line, "network") or has(line, "plan:") or has(line, "error") or has(line, "clean exit")) {
                 std.debug.print("{s}\n", .{line});
             }
         }

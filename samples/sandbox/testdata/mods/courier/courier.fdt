@@ -1,0 +1,14 @@
+# What a round is. Both ends read it, and only the authority's reading counts.
+@schema round {
+    # How many parcels a courier carries before it leaves, and the ticks between two of them.
+    parcels  i64
+    interval i64
+    # The heaviest parcel the authority takes.
+    heaviest i64
+}
+
+round courier:round.main {
+    parcels  6
+    interval 5
+    heaviest 9
+}

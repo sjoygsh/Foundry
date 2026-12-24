@@ -184,7 +184,8 @@ connects the sandbox: `samples/sandbox/connected.zig` is the host (launch modes,
 credential file, the service, pumping, pacing), and `samples/sandbox/markers/` is the consumer,
 granted only the header like the editor's client. `zig build markers-boundary` is in `test`.
 `zig build sandbox-net-proof -Dplatform=null -Drhi=null` runs separate headless processes over
-loopback. It is not in `test`: run it when networking, the sandbox or its content changes.
+loopback, first the markers and then M49's Lua `courier` (`--script`). It is not in `test`: run
+it when networking, the sandbox or its content changes.
 `-- --provision <dir>` writes disposable test credentials for a windowed run by hand. Step 7 adds
 `zig build sandbox-net-matrix` (in `test`): the consumer against hostile, broken and slow peers,
 and a byte-exact replay of a session's admitted inputs. `zig build sandbox-net-proof

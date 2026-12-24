@@ -366,7 +366,7 @@ static uint64_t widget_id(FoundryStr name) {
 /* What a `maybe` that is not there is: how its struct begins, or zero, as the storage is. */
 static void read_absent(const ScriptType *type, uint8_t *into) {
     if (type->rest) {
-        memset(into, 0xFF, type->width);
+        write_integer(into, type->none, type->width);
     }
     if (type->kind == SCRIPT_KIND_STRUCT && type->fields->initial != NULL) {
         memcpy(into, type->fields->initial, type->fields->size);
@@ -592,7 +592,7 @@ static void push_out(lua_State *state, FoundryScript *script, const ScriptCall *
     switch (type->kind) {
         case SCRIPT_KIND_INTEGER: {
             uint64_t value = load_integer(from, type->width);
-            if (type->rest && value == UINT64_MAX >> (64u - type->width * 8u)) {
+            if (type->rest && value == type->none) {
                 lua_pushnil(state);
             } else if (!type->is_signed) {
                 foundry_script_push_u64(state, value);
@@ -696,6 +696,22 @@ static void push_out(lua_State *state, FoundryScript *script, const ScriptCall *
     }
 }
 
+/* What a field is in this struct, or NULL when it says nothing here. */
+static const ScriptType *type_here(const ScriptField *field, const uint8_t *from) {
+    uint64_t value;
+    uint32_t i;
+    if (field->cases == NULL) {
+        return &field->type;
+    }
+    value = load_integer(from + field->by_offset, field->by_width);
+    for (i = 0; i < field->case_count; ++i) {
+        if (field->cases[i].value == value) {
+            return &field->cases[i].type;
+        }
+    }
+    return NULL;
+}
+
 static void push_struct(lua_State *state, FoundryScript *script, const ScriptCall *call,
                         const ScriptStruct *type, const uint8_t *from) {
     uint32_t i, item;
@@ -704,6 +720,10 @@ static void push_struct(lua_State *state, FoundryScript *script, const ScriptCal
     for (i = 0; i < type->field_count; ++i) {
         const ScriptField *field = &type->fields[i];
         const uint8_t *at = from + field->offset;
+        const ScriptType *what = type_here(field, from);
+        if (what == NULL) {
+            continue;
+        }
         if (field->count_name != NULL) {
             /* The array is the caller's own, and only how long it was comes back. */
             foundry_script_push_u64(state, load_integer(from + field->count_offset, field->count_width));
@@ -711,7 +731,7 @@ static void push_struct(lua_State *state, FoundryScript *script, const ScriptCal
             continue;
         }
         if (field->count == 0) {
-            push_out(state, script, call, &field->type, at);
+            push_out(state, script, call, what, at);
         } else {
             lua_createtable(state, field->keys == NULL ? (int)field->count : 0,
                             field->keys == NULL ? 0 : (int)field->count);
@@ -888,6 +908,25 @@ static uint32_t read_many(lua_State *state, FoundryScript *script, const ScriptC
     }
     *out = memory;
     return (uint32_t)count;
+}
+
+/* Bytes for the network, read where they are, as `read_flat` reads a string. */
+static void read_payload(lua_State *state, const ScriptCall *call, const ScriptParam *param,
+                         uint8_t *into, Reading *reading, const Path *path) {
+    size_t length = 0;
+    const char *bytes;
+    if (reading->taken > reading->given || lua_type(state, reading->taken) != LUA_TSTRING) {
+        refuse_kind(state, call, path, "a string of bytes");
+    }
+    bytes = lua_tolstring(state, reading->taken, &length);
+    if (length > param->limit) {
+        char problem[64];
+        (void)snprintf(problem, sizeof(problem), "is longer than %u bytes", (unsigned)param->limit);
+        refuse(state, call, path, problem);
+    }
+    foundry_script_charge_work(state, length / FOUNDRY_SCRIPT_BYTES_PER_INSTRUCTION);
+    memcpy(into, &bytes, sizeof(bytes));
+    reading->items = (uint32_t)length;
 }
 
 /* A string to be edited, in memory with room to grow, and how much. */
@@ -1083,7 +1122,12 @@ static void read_arguments(lua_State *state, FoundryScript *script, const Script
                 memcpy(into, &memory, sizeof(memory));
                 break;
             }
-            case SCRIPT_ROLE_WORDS: {
+            case SCRIPT_ROLE_PAYLOAD:
+                reading->taken += 1;
+                read_payload(state, call, param, into, reading, &path);
+                break;
+            case SCRIPT_ROLE_WORDS:
+            case SCRIPT_ROLE_BYTES: {
                 uint8_t *memory;
                 reading->capacity = 512u;
                 memory = scratch(state, script, reading->capacity, 1u);
@@ -1280,7 +1324,7 @@ static FoundryResult make_call(lua_State *state, FoundryScript *script, const Sc
         const ScriptParam *param = &call->params[i];
         uint8_t *memory;
         uint64_t length;
-        if (param->role != SCRIPT_ROLE_WORDS) {
+        if (param->role != SCRIPT_ROLE_WORDS && param->role != SCRIPT_ROLE_BYTES) {
             continue;
         }
         length = load_integer(storage->bytes + param[2].offset, 8u);
@@ -1315,14 +1359,19 @@ static int push_answers(lua_State *state, FoundryScript *script, const ScriptCal
         if (param->role == SCRIPT_ROLE_OUT || param->role == SCRIPT_ROLE_CHANGED) {
             push_out(state, script, call, &param->type, at);
             pushed += 1;
-        } else if (param->role == SCRIPT_ROLE_WORDS || param->role == SCRIPT_ROLE_EDITED) {
+        } else if (param->role == SCRIPT_ROLE_WORDS || param->role == SCRIPT_ROLE_EDITED ||
+                   param->role == SCRIPT_ROLE_BYTES) {
             FoundryStr words;
             memcpy(&words.ptr, at, sizeof(words.ptr));
             words.len = load_integer(storage->bytes + param[2].offset, 8u);
             if (words.len > reading->capacity) {
                 words.len = reading->capacity;
             }
-            foundry_script_push_text(state, script, words, call->name);
+            if (param->role == SCRIPT_ROLE_BYTES) {
+                lua_pushlstring(state, (const char *)words.ptr, (size_t)words.len);
+            } else {
+                foundry_script_push_text(state, script, words, call->name);
+            }
             pushed += 1;
         } else if (param->role == SCRIPT_ROLE_LIST) {
             const uint8_t *memory;
@@ -1351,6 +1400,36 @@ static int push_answers(lua_State *state, FoundryScript *script, const ScriptCal
         return 1;
     }
     return pushed;
+}
+
+static int holds_any(const FoundryScriptMade *made, uint32_t kind) {
+    uint32_t i;
+    for (i = 0; i < made->count; ++i) {
+        if (made->things[i].kind == kind) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* The ABI keeps no owner for a session, so whose a peer is, its session says. Whatever is not OK is the
+ * call's answer: a peer that has gone has no session to ask about. */
+static FoundryResult check_peer(lua_State *state, FoundryScript *script, const ScriptCall *call,
+                                const Storage *storage) {
+    FoundryNetPeer peer;
+    FoundryNetPeerInfo info;
+    FoundryResult result;
+    if (script->api10->net_peer_info == NULL) {
+        return FOUNDRY_ERR_UNAVAILABLE;
+    }
+    memset(&info, 0, sizeof(info));
+    peer.bits = marked(call, storage, call->peer);
+    result = script->api10->net_peer_info(peer, &info);
+    if (result == FOUNDRY_OK &&
+        made_find(script->made, SCRIPT_MADE_NET_SESSION, info.session.bits) < 0) {
+        luaL_error(state, "contract: %s: a peer of a session this script did not make", call->name);
+    }
+    return result;
 }
 
 static int described_call(lua_State *state) {
@@ -1382,6 +1461,15 @@ static int described_call(lua_State *state) {
         }
         return luaL_error(state, "contract: %s: %s this script did not make, or has ended", call->name,
                           call->params[call->mine - 1u].type.what);
+    }
+    if (call->peer != 0) {
+        result = check_peer(state, script, call, &storage);
+        if (result != FOUNDRY_OK) {
+            return answer_failure(state, script, call, result);
+        }
+    }
+    if (call->holding != 0 && !holds_any(script->made, call->holding)) {
+        return answer_failure(state, script, call, FOUNDRY_END);
     }
     if (call->looks != 0 && marked(call, &storage, call->looks) == 0 &&
         script->phase != FOUNDRY_SCRIPT_PHASE_FRAME) {

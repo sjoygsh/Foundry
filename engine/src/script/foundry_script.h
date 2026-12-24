@@ -145,6 +145,8 @@ typedef struct FoundryScriptFiles {
 
 /* The longest string a binding copies in or out (scripting.md §8). */
 #define FOUNDRY_SCRIPT_MAX_STRING (16u * 1024u)
+/* The longest network payload, which is bytes and not words: the wire's own frame (lua-3d.md §12). */
+#define FOUNDRY_SCRIPT_MAX_PAYLOAD (64u * 1024u)
 /* The longest string `string.pack` or `table.concat` makes. */
 #define FOUNDRY_SCRIPT_MAX_PACKED (1024u * 1024u)
 #define FOUNDRY_SCRIPT_MAX_UNPACKED 256

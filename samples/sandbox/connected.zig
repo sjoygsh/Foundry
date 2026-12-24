@@ -16,6 +16,11 @@
 //! sandbox --join  <a.b.c.d:port> --credentials <file>       a client of one
 //! ```
 //!
+//! `--script <package>` gives the session to that package's script in place of the markers
+//! (`lua-3d.md` §12). A host's table has one event queue, so a session has one consumer: with
+//! a script the markers are never started. The package has to be loaded and its script
+//! running, and the peers of a script's session are other sandboxes given the same one.
+//!
 //! Endpoints are numeric, as `platform.transport.Endpoint` is: no name is resolved. There is
 //! no mode without credentials and no switch that turns verification off, because the
 //! transport has neither (ADR-0045).
@@ -65,6 +70,7 @@ const platform = @import("platform");
 const render2d = @import("render2d");
 const ui = @import("ui");
 const markers = @import("markers");
+const scripting = @import("scripting");
 const mod = @import("mod");
 
 const transport = platform.transport;
@@ -73,12 +79,13 @@ const Endpoint = transport.Endpoint;
 const log = core.log.scoped(.network);
 
 pub const usage =
-    \\usage: sandbox [--serve <a.b.c.d:port> | --join <a.b.c.d:port>] --credentials <file>
+    \\usage: sandbox [--serve <a.b.c.d:port> | --join <a.b.c.d:port>] --credentials <file> [--script <package>]
     \\
     \\  (no arguments)          offline: the sandbox as it always was
     \\  --serve <endpoint>      be the authoritative server for shared markers, listening here
     \\  --join <endpoint>       join the server at this endpoint
     \\  --credentials <file>    the operator's credential file for that role (required)
+    \\  --script <package>      give the session to this package's script, in place of the markers
     \\  --help                  this text
     \\
 ;
@@ -89,11 +96,13 @@ pub const Launch = struct {
     mode: Mode = .offline,
     endpoint: Endpoint = .{ .address = .{ 0, 0, 0, 0 }, .port = 0 },
     credentials: []const u8 = "",
+    /// The package whose script has the session, by content ID, or none for the markers.
+    script: []const u8 = "",
 };
 
 pub const ArgError = error{ Usage, Help };
 
-/// Reads the sandbox's command line. Nothing but these three flags is accepted, so a typo is
+/// Reads the sandbox's command line. Nothing but these four flags is accepted, so a typo is
 /// an error rather than an offline run that looks like a failed connection.
 pub fn parseArgs(argv: []const []const u8) ArgError!Launch {
     var launch: Launch = .{};
@@ -111,9 +120,14 @@ pub fn parseArgs(argv: []const []const u8) ArgError!Launch {
         } else if (std.mem.eql(u8, arg, "--credentials")) {
             if (launch.credentials.len != 0) return error.Usage;
             launch.credentials = value;
+        } else if (std.mem.eql(u8, arg, "--script")) {
+            if (launch.script.len != 0) return error.Usage;
+            _ = data.contentId(value) catch return error.Usage;
+            launch.script = value;
         } else return error.Usage;
     }
     if ((launch.mode == .offline) != (launch.credentials.len == 0)) return error.Usage;
+    if (launch.script.len != 0 and launch.mode == .offline) return error.Usage;
     return launch;
 }
 
@@ -256,7 +270,9 @@ pub const Connected = struct {
     /// What a borrowed host held before, restored on close.
     saved: Saved = .{},
     context: ui.Context,
-    client: markers.Markers,
+    /// The built-in consumer, or null where a script has the session.
+    client: ?markers.Markers = null,
+    scripted: ?Scripted = null,
     keys: [4]?platform.Key = @splat(null),
 
     plan_storage: [max_plan_steps]PlanStep = undefined,
@@ -270,6 +286,15 @@ pub const Connected = struct {
     headless: bool,
     measure: ?Measure = null,
 
+    /// A script's session, of which this host sees only what the service counts.
+    const Scripted = struct {
+        scripts: *const scripting.Host,
+        package: core.ContentId,
+        role: transport.Role,
+        /// A client's connection was there, so its absence is an end.
+        joined: bool = false,
+    };
+
     const Saved = struct {
         net_service: ?*net.Service = null,
         net_grants: []const core.ContentId = &.{},
@@ -280,7 +305,7 @@ pub const Connected = struct {
 
     pub const OpenError = CredentialError || PlanError || markers.InitError ||
         transport.InitError || transport.CredentialError || net.service.InitError ||
-        std.mem.Allocator.Error || error{ PackageUnreadable, NoContent };
+        std.mem.Allocator.Error || error{ PackageUnreadable, NoContent, ScriptNotRunning };
 
     /// Everything a connected run needs, in the order its failures should be reported: the
     /// operator's file, then the content description, then the transport and the service,
@@ -294,9 +319,19 @@ pub const Connected = struct {
         launch: Launch,
         packages: []const mod.Entry,
         script: Script,
+        scripts: *const scripting.Host,
         headless: bool,
     ) OpenError!*Connected {
         std.debug.assert(launch.mode != .offline);
+        // Refused here, not found out as a session nobody makes.
+        const for_script: ?core.ContentId = if (launch.script.len == 0) null else data.contentId(launch.script) catch unreachable;
+        if (for_script) |package| {
+            if (!scripts.running(package)) {
+                log.err("'{s}' has no script running here, so it cannot have the session", .{launch.script});
+                return error.ScriptNotRunning;
+            }
+            if (script.plan != null or script.measure or script.ballast != 0) log.warn("the plan, the ballast and the measure are the markers'; '{s}' has the session", .{launch.script});
+        }
         const role: transport.Role = if (launch.mode == .serve) .server else .client;
 
         var diagnostic: net.credentials.Diagnostic = .{};
@@ -329,7 +364,7 @@ pub const Connected = struct {
         // The provider holds its own zeroized copy now; this one is wiped at once.
         file.wipeKey(gpa);
 
-        var description = try describeContent(gpa, os, packages);
+        var description = try describeContent(gpa, os, packages, launch.script);
         defer description.deinit(gpa);
         const grant_id = data.contentId(if (role == .server) "sandbox:net.serve" else "sandbox:net.join") catch unreachable;
         const service = net.Service.init(gpa, t, .{
@@ -357,10 +392,10 @@ pub const Connected = struct {
             .host = undefined,
             .borrowed = false,
             .context = .init(gpa, style),
-            .client = undefined,
+            .scripted = if (for_script) |package| .{ .scripts = scripts, .package = package, .role = role } else null,
             .headless = headless,
             .until_departed = script.until_departed,
-            .measure = if (script.measure) .{} else null,
+            .measure = if (script.measure and for_script == null) .{} else null,
         };
         errdefer self.context.deinit();
 
@@ -383,9 +418,14 @@ pub const Connected = struct {
         }
         self.host.net_service = service;
         self.host.net_grants = &self.grants;
+        errdefer self.release();
+        if (self.scripted != null) {
+            log.info("{t} for '{s}': {d} package(s) described, {d} key(s) allowed", .{ role, launch.script, packages.len, file.allowed.len });
+            if (headless) log.info("headless: paced at one fixed step of real time per frame", .{});
+            return self;
+        }
         self.host.renderer = renderer;
         self.host.ui_context = &self.context;
-        errdefer self.release();
 
         if (script.plan) |plan_text| {
             self.plan = parsePlan(plan_text, &self.plan_storage) catch {
@@ -400,7 +440,7 @@ pub const Connected = struct {
             return err;
         };
         for (std.enums.values(markers.Direction), 0..) |direction, i| {
-            const name = self.client.settings.keyName(direction);
+            const name = self.client.?.settings.keyName(direction);
             self.keys[i] = platform.Key.fromName(name) orelse blk: {
                 log.warn("'{s}' is not a key; {t} is unbound", .{ name, direction });
                 break :blk null;
@@ -416,7 +456,7 @@ pub const Connected = struct {
 
     pub fn close(self: *Connected) void {
         if (self.measure) |*m| {
-            const now = self.client.status();
+            const now = self.client.?.status();
             log.info("measure: {d} command(s) acknowledged, p50 {d} ms, p95 {d} ms, max {d} ms; {d} state(s), longest gap {d} ms; ended unexpectedly: {s}", .{
                 m.count,
                 m.percentile(0.50),
@@ -427,7 +467,7 @@ pub const Connected = struct {
                 if (now.phase == .ended and !self.left) "yes" else "no",
             });
         }
-        self.client.deinit();
+        if (self.client) |*client| client.deinit();
         // One last pump, so a close is sent rather than merely decided.
         self.service.pump(self.os.monotonicNanos());
         const stats = self.service.stats();
@@ -463,10 +503,12 @@ pub const Connected = struct {
     /// Top of the frame: the network moves, then the consumer reads what it brought.
     pub fn frame(self: *Connected) void {
         self.service.pump(self.os.monotonicNanos());
-        self.client.frame();
-        if (self.measure) |*m| m.observe(self.client.status(), self.os.monotonicNanos());
+        if (self.scripted) |*scripted| return self.watch(scripted);
+        const client = &self.client.?;
+        client.frame();
+        if (self.measure) |*m| m.observe(client.status(), self.os.monotonicNanos());
 
-        const now = self.client.status();
+        const now = client.status();
         if (now.role == .client and now.phase == .ended and (self.headless or self.plan.len != 0)) {
             if (!self.quit) log.info("the connection is over; a scripted run ends here", .{});
             self.quit = true;
@@ -479,11 +521,35 @@ pub const Connected = struct {
         }
     }
 
+    /// A script's session is the script's to end. This host only knows when a headless run has
+    /// nothing left to wait for.
+    fn watch(self: *Connected, scripted: *Scripted) void {
+        if (self.quit) return;
+        const stats = self.service.stats();
+        const peers = stats.peers + stats.pending;
+        if (self.headless and !scripted.scripts.running(scripted.package)) {
+            log.info("the session's script has stopped; a headless run ends here", .{});
+            self.quit = true;
+        } else if (scripted.role == .client) {
+            if (peers != 0) scripted.joined = true;
+            if (scripted.joined and peers == 0 and self.headless) {
+                log.info("the connection is over; a headless run ends here", .{});
+                self.quit = true;
+            }
+        } else if (self.until_departed) |n| {
+            if (stats.activations >= n and peers == 0) {
+                log.info("{d} participant(s) came and went; the server stops", .{stats.activations});
+                self.quit = true;
+            }
+        }
+    }
+
     /// Once per fixed step: this view's intent, from its keys or its plan.
     pub fn step(self: *Connected, step_input: *const platform.InputSnapshot, keyboard_free: bool) void {
+        const client = &(self.client orelse return);
         const intent = if (self.plan.len != 0) self.planned() else if (keyboard_free) self.keyed(step_input) else markers.Intent{};
-        self.client.step(intent);
-        if (self.measure) |*m| m.sent(self.client.sent, self.os.monotonicNanos());
+        client.step(intent);
+        if (self.measure) |*m| m.sent(client.sent, self.os.monotonicNanos());
     }
 
     /// After the frame's steps: what they queued goes to the network now, not next frame.
@@ -497,6 +563,7 @@ pub const Connected = struct {
 
     /// Inside the renderer's frame: the consumer draws, then its panel is walked.
     pub fn draw(self: *Connected, engine: *app.Engine, renderer: *render2d.Renderer, font: app.UiFont, solid: ?render2d.Region) !void {
+        const client = &(self.client orelse return);
         const info = engine.windowInfo();
         const width: f32 = if (info) |i| @floatFromInt(i.logical_size.width) else 1280;
         const height: f32 = if (info) |i| @floatFromInt(i.logical_size.height) else 720;
@@ -505,7 +572,7 @@ pub const Connected = struct {
             .pointer = engine.input.mouse.position,
             .frame = engine.frame_index,
         };
-        self.client.draw(.{ .x = 0, .y = 0, .w = width, .h = height });
+        client.draw(.{ .x = 0, .y = 0, .w = width, .h = height });
         try app.drawUi(&self.context.list, renderer, font, .screen, .{ .solid = solid });
     }
 
@@ -524,7 +591,7 @@ pub const Connected = struct {
     }
 
     fn planned(self: *Connected) markers.Intent {
-        const now = self.client.status();
+        const now = self.client.?.status();
         if (now.phase != .active or self.plan_index >= self.plan.len) return .{};
         switch (self.plan[self.plan_index]) {
             .hold => |hold| {
@@ -552,7 +619,7 @@ pub const Connected = struct {
             .leave => if (self.settled(now) and !self.left) {
                 log.info("plan: every command acknowledged ({d}); leaving", .{now.sent});
                 self.left = true;
-                self.client.leave();
+                self.client.?.leave();
             },
         }
         return .{};
@@ -561,7 +628,7 @@ pub const Connected = struct {
     /// The previous step's input is over: the stop has been sent, and the server has
     /// applied everything this view sent.
     fn settled(self: *const Connected, now: markers.Status) bool {
-        return self.client.sent_intent.eql(.{}) and !now.pending();
+        return self.client.?.sent_intent.eql(.{}) and !now.pending();
     }
 
     fn advance(self: *Connected) void {
@@ -593,7 +660,7 @@ const Described = struct {
     }
 };
 
-fn describeContent(gpa: std.mem.Allocator, os: *platform.os.Os, packages: []const mod.Entry) error{ OutOfMemory, PackageUnreadable, NoContent }!Described {
+fn describeContent(gpa: std.mem.Allocator, os: *platform.os.Os, packages: []const mod.Entry, script: []const u8) error{ OutOfMemory, PackageUnreadable, NoContent }!Described {
     if (packages.len == 0) return error.NoContent;
     const out = try gpa.alloc(net.compatibility.Package, packages.len);
     errdefer gpa.free(out);
@@ -612,11 +679,22 @@ fn describeContent(gpa: std.mem.Allocator, os: *platform.os.Os, packages: []cons
             .sha256 = digest,
         };
     }
-    // What the catalogue cannot see, attested: this application and this protocol. The
-    // sandbox loads no native code, and its scripts are inside the packages hashed above.
-    var attestation: [32]u8 = undefined;
-    std.crypto.hash.sha2.Sha256.hash("foundry-sandbox shared markers, protocol 1", &attestation, .{});
-    return .{ .packages = out, .attestation = attestation };
+    return .{ .packages = out, .attestation = attested(script) };
+}
+
+/// What the catalogue cannot see, attested: this application, and who has the session. The
+/// sandbox loads no native code. **Its scripts are not covered:** a package's `.fpk` names its
+/// assets and their bytes are files beside it, so an edited script changes no digest here. No
+/// consumer may trust a peer for having matched.
+fn attested(script: []const u8) [32]u8 {
+    var hash = std.crypto.hash.sha2.Sha256.init(.{});
+    if (script.len == 0) {
+        hash.update("foundry-sandbox shared markers, protocol 1");
+    } else {
+        hash.update("foundry-sandbox script session, protocol 1: ");
+        hash.update(script);
+    }
+    return hash.finalResult();
 }
 
 // -- tests --------------------------------------------------------------------------------
@@ -631,6 +709,10 @@ test "the command line has three modes and no insecure one" {
     try testing.expectEqualStrings("a.txt", serve.credentials);
     try testing.expectEqual(Mode.join, (try parseArgs(&.{ "sandbox", "--credentials", "a", "--join", "10.0.0.1:1" })).mode);
 
+    try testing.expectEqualStrings("a:content", (try parseArgs(&.{ "sandbox", "--serve", "127.0.0.1:1", "--credentials", "a", "--script", "a:content" })).script);
+    try testing.expectError(error.Usage, parseArgs(&.{ "sandbox", "--script", "a:content" }));
+    try testing.expectError(error.Usage, parseArgs(&.{ "sandbox", "--serve", "127.0.0.1:1", "--credentials", "a", "--script", "not an id" }));
+    try testing.expectError(error.Usage, parseArgs(&.{ "sandbox", "--serve", "127.0.0.1:1", "--credentials", "a", "--script", "a:b", "--script", "a:c" }));
     try testing.expectError(error.Usage, parseArgs(&.{ "sandbox", "--serve", "127.0.0.1:7777" }));
     try testing.expectError(error.Usage, parseArgs(&.{ "sandbox", "--credentials", "a" }));
     try testing.expectError(error.Usage, parseArgs(&.{ "sandbox", "--serve", "localhost:7777", "--credentials", "a" }));
@@ -638,6 +720,14 @@ test "the command line has three modes and no insecure one" {
     try testing.expectError(error.Usage, parseArgs(&.{ "sandbox", "--insecure", "yes" }));
     try testing.expectError(error.Usage, parseArgs(&.{ "sandbox", "--serve" }));
     try testing.expectError(error.Help, parseArgs(&.{ "sandbox", "--help" }));
+}
+
+test "a session is attested for the consumer that has it" {
+    const markers_have = attested("");
+    const one = attested("one:content");
+    try testing.expect(!std.mem.eql(u8, &markers_have, &one));
+    try testing.expect(!std.mem.eql(u8, &one, &attested("two:content")));
+    try testing.expectEqual(one, attested("one:content"));
 }
 
 test "a plan is directions, waits and a leave" {

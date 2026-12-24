@@ -199,6 +199,17 @@ pub const Host = struct {
         if (self.bound) self.abi_host.package_report = report;
     }
 
+    /// Whether this package's script is running, which is who a session may be given to.
+    pub fn running(self: *const Host, package: core.ContentId) bool {
+        const manager = &(self.manager orelse return false);
+        var index: u32 = 0;
+        while (index < manager.count) : (index += 1) {
+            const slot = manager.slots[index];
+            if (slot.descriptor.package.eql(package)) return slot.status == .ready;
+        }
+        return false;
+    }
+
     fn storagesOf(self: *Host) *scene.Storages {
         return self.abi_host.storages.?;
     }

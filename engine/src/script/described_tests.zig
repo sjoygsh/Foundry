@@ -109,6 +109,29 @@ const Fake = struct {
         v10.string_format = &stringFormat;
         v10.ui_text_field = &textField;
         v10.input_binding_set = &bindingSet;
+        v10.net_grant_next = &Net.grantNext;
+        v10.net_session_create = &Net.create;
+        v10.net_session_close = &Net.close;
+        v10.net_session_info = &Net.sessionInfo;
+        v10.net_channel_register = &Net.register;
+        v10.net_channel_next = &Net.channelNext;
+        v10.net_session_listen = &Net.listen;
+        v10.net_session_connect = &Net.connect;
+        v10.net_peer_next = &Net.peerNext;
+        v10.net_peer_info = &Net.peerInfo;
+        v10.net_peer_disconnect = &Net.disconnect;
+        v10.net_event_next = &Net.eventNext;
+        v10.net_stats = &Net.stats;
+        v10.net_baseline_send = &Net.send;
+        v10.net_baseline_acknowledge = &Net.acknowledge;
+        v10.net_state_publish = &Net.send;
+        v10.net_command_send = &Net.command;
+        v10.net_delivery_next = &Net.deliveryNext;
+        v10.net_delivery_take = &Net.take;
+        v10.net_batch_admit = &Net.admit;
+        v10.net_batch_command = &Net.batchCommand;
+        v10.net_batch_copy = &Net.copy;
+        Net.reset();
         words = 0;
         asked = 0;
         args = undefined;
@@ -308,12 +331,186 @@ const Fake = struct {
     }
 };
 
+/// A network of numbers: session 1 is what a script makes and 9 is somebody else's, and a peer is its
+/// session's number and two more digits. Peer 700 has gone.
+const Net = struct {
+    var event: c.FoundryNetEvent = undefined;
+    var session: c.FoundryNetSessionInfo = undefined;
+    var channel: c.FoundryNetChannelDesc = undefined;
+    var reason: i32 = 0;
+    var tick: u64 = 0;
+    /// The last payload given, and how long the next one answered is.
+    var given: [64 * 1024]u8 = undefined;
+    var given_len: u32 = 0;
+    var length: u64 = 0;
+    var answers: u32 = 0;
+
+    fn reset() void {
+        event = std.mem.zeroes(c.FoundryNetEvent);
+        session = std.mem.zeroes(c.FoundryNetSessionInfo);
+        reason = 0;
+        given_len = 0;
+        length = 0;
+        answers = 0;
+    }
+
+    fn done() c.FoundryResult {
+        Fake.made += 1;
+        return Fake.answer;
+    }
+
+    fn walk(cursor: [*c]c.FoundryCursor) c.FoundryResult {
+        Fake.made += 1;
+        if (cursor.*.bits == 2) return c.FOUNDRY_END;
+        cursor.*.bits += 1;
+        return Fake.answer;
+    }
+
+    fn grantNext(cursor: [*c]c.FoundryCursor, out: [*c]c.FoundryNetGrantInfo) callconv(.c) c.FoundryResult {
+        out.*.id.hash = 77;
+        out.*.role = c.FOUNDRY_NET_CLIENT;
+        out.*.endpoint.address = [4]u8{ 127, 0, 0, 1 };
+        out.*.endpoint.port = 65535;
+        return walk(cursor);
+    }
+
+    fn create(_: c.FoundryContentId, out: [*c]c.FoundryNetSession) callconv(.c) c.FoundryResult {
+        out.*.bits = 1;
+        return done();
+    }
+
+    fn close(which: c.FoundryNetSession) callconv(.c) c.FoundryResult {
+        given_len = @intCast(which.bits);
+        return done();
+    }
+
+    fn sessionInfo(_: c.FoundryNetSession, out: [*c]c.FoundryNetSessionInfo) callconv(.c) c.FoundryResult {
+        out.* = session;
+        return done();
+    }
+
+    fn register(_: c.FoundryNetSession, desc: [*c]const c.FoundryNetChannelDesc) callconv(.c) c.FoundryResult {
+        channel = desc.*;
+        return done();
+    }
+
+    fn channelNext(_: c.FoundryNetSession, cursor: [*c]c.FoundryCursor, out: [*c]c.FoundryNetChannelDesc) callconv(.c) c.FoundryResult {
+        out.* = channel;
+        return walk(cursor);
+    }
+
+    fn listen(_: c.FoundryNetSession) callconv(.c) c.FoundryResult {
+        return done();
+    }
+
+    fn connect(which: c.FoundryNetSession, out: [*c]c.FoundryNetPeer) callconv(.c) c.FoundryResult {
+        out.*.bits = which.bits * 100;
+        return done();
+    }
+
+    fn peerNext(which: c.FoundryNetSession, cursor: [*c]c.FoundryCursor, out: [*c]c.FoundryNetPeer) callconv(.c) c.FoundryResult {
+        out.*.bits = which.bits * 100 + cursor.*.bits;
+        return walk(cursor);
+    }
+
+    /// Not counted: the binding asks it whose a peer is before every other call.
+    fn peerInfo(peer: c.FoundryNetPeer, out: [*c]c.FoundryNetPeerInfo) callconv(.c) c.FoundryResult {
+        if (peer.bits / 100 == 7) return c.FOUNDRY_ERR_INVALID_HANDLE;
+        out.*.session.bits = peer.bits / 100;
+        out.*.state = c.FOUNDRY_NET_PEER_ACTIVE;
+        out.*.participant = 3;
+        out.*.epoch = 8;
+        return c.FOUNDRY_OK;
+    }
+
+    fn disconnect(_: c.FoundryNetPeer, why: i32) callconv(.c) c.FoundryResult {
+        reason = why;
+        return done();
+    }
+
+    fn eventNext(out: [*c]c.FoundryNetEvent) callconv(.c) c.FoundryResult {
+        out.* = event;
+        return done();
+    }
+
+    fn stats(out: [*c]c.FoundryNetStats) callconv(.c) c.FoundryResult {
+        out.*.reserved_events = 5;
+        out.*.bytes_sent = 6;
+        return done();
+    }
+
+    fn keep(bytes: ?*const anyopaque, size: u32) void {
+        given_len = size;
+        if (size != 0) @memcpy(given[0..size], @as([*]const u8, @ptrCast(bytes.?))[0..size]);
+    }
+
+    fn send(_: c.FoundryNetPeer, at: u64, bytes: ?*const anyopaque, size: u32) callconv(.c) c.FoundryResult {
+        tick = at;
+        keep(bytes, size);
+        return done();
+    }
+
+    fn acknowledge(_: c.FoundryNetPeer, sequence: u64, at: u64) callconv(.c) c.FoundryResult {
+        given_len = @intCast(sequence);
+        tick = at;
+        return done();
+    }
+
+    fn command(_: c.FoundryNetPeer, _: c.FoundryContentId, bytes: ?*const anyopaque, size: u32, number: [*c]u64) callconv(.c) c.FoundryResult {
+        keep(bytes, size);
+        number.* = 12;
+        return done();
+    }
+
+    fn deliveryNext(_: c.FoundryNetPeer, out: [*c]c.FoundryNetDelivery) callconv(.c) c.FoundryResult {
+        out.* = .{ .kind = c.FOUNDRY_NET_DELIVERY_STATE, .bytes = @intCast(length), .channel = .{ .hash = 77 }, .tick = 9, .sequence = 2 };
+        return done();
+    }
+
+    fn fill(buffer: [*c]u8, capacity: u64, needed: [*c]u64) c.FoundryResult {
+        answers += 1;
+        needed.* = length;
+        if (length > capacity) return c.FOUNDRY_ERR_LIMIT;
+        @memset(buffer[0..@intCast(length)], 0xE7);
+        return done();
+    }
+
+    fn take(peer: c.FoundryNetPeer, buffer: [*c]u8, capacity: u64, needed: [*c]u64, out: [*c]c.FoundryNetDelivery) callconv(.c) c.FoundryResult {
+        const result = fill(buffer, capacity, needed);
+        if (result == c.FOUNDRY_OK) _ = deliveryNext(peer, out);
+        return result;
+    }
+
+    fn admit(_: c.FoundryNetSession, at: u64, count: [*c]u32) callconv(.c) c.FoundryResult {
+        tick = at;
+        count.* = 2;
+        return done();
+    }
+
+    fn batchCommand(_: c.FoundryNetSession, index: u32, out: [*c]c.FoundryNetCommand) callconv(.c) c.FoundryResult {
+        if (index == 2) return c.FOUNDRY_ERR_NOT_FOUND;
+        out.* = .{ .peer = .{ .bits = 103 }, .participant = 3, .bytes = 4, .number = 6, .channel = .{ .hash = 77 } };
+        return done();
+    }
+
+    fn copy(_: c.FoundryNetSession, _: u32, buffer: [*c]u8, capacity: u64, needed: [*c]u64) callconv(.c) c.FoundryResult {
+        return fill(buffer, capacity, needed);
+    }
+};
+
 const Bound = struct {
     runtime: script.Runtime = .{},
     ledger: script.Ledger = std.mem.zeroes(script.Ledger),
     made: script.Made = std.mem.zeroes(script.Made),
 
     fn init(self: *Bound, config: script.Config) !void {
+        var full = config;
+        full.calls = test_table;
+        try self.published(full);
+    }
+
+    /// The calls this build publishes, over the fake table.
+    fn published(self: *Bound, config: script.Config) !void {
         Fake.reset();
         var full = config;
         full.get_api = &Fake.getApi;
@@ -321,7 +518,6 @@ const Bound = struct {
         full.ledger = &self.ledger;
         full.made = &self.made;
         full.binding = 3;
-        full.calls = test_table;
         try self.runtime.init(testing.allocator, full);
     }
 
@@ -584,7 +780,19 @@ test "a row that does not fit its entry says why, and is what refuses to build" 
         .{ .row = .{ .entry = "mods_installed_next", .params = &.{ .{ .cursor = .query }, .{ .out = .auto } } }, .why = "must be called a number, a flag" },
         // Shapes that have no kind yet: a cursor, bytes, and a handle nobody has named.
         .{ .row = .{ .entry = "locale_next", .params = &.{ .{ .out = .auto }, .{ .out = .auto } } }, .why = "row kind of its own" },
-        .{ .row = .{ .entry = "net_state_publish", .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .in = .auto }, .{ .in = .auto } } }, .why = "does not name that handle" },
+        .{ .row = .{ .entry = "author_preview_activate", .params = &.{.{ .in = .auto }} }, .why = "does not name that handle" },
+        // A session or a peer the row says no owner of, and payloads that are not.
+        .{ .row = .{ .entry = "net_session_info", .params = &.{ .{ .in = .auto }, .{ .out = .auto } } }, .why = "does not say the session is the script's own" },
+        .{ .row = .{ .entry = "net_peer_info", .params = &.{ .{ .in = .auto }, .{ .out = .auto } } }, .why = "does not say whose the peer is" },
+        .{ .row = .{ .entry = "net_event_next", .peer = 1, .params = &.{.{ .out = .auto }} }, .why = "'peer' is not a network peer" },
+        .{ .row = .{ .entry = "net_state_publish", .peer = 1, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .payload = 65537 }, .count } }, .why = "longer than the network carries" },
+        .{ .row = .{ .entry = "net_state_publish", .peer = 1, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .payload = 8 }, .{ .in = .auto } } }, .why = "no count follows the payload" },
+        .{ .row = .{ .entry = "net_channel_register", .mine = 1, .params = &.{ .{ .in = .auto }, .{ .payload = 8 } } }, .why = "not bytes the entry reads" },
+        .{ .row = .{ .entry = "net_batch_copy", .mine = 1, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .bytes = 65537 }, .capacity, .length } }, .why = "longer than the network carries" },
+        .{ .row = .{ .entry = "net_batch_copy", .mine = 1, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .bytes = 8 }, .capacity, .found } }, .why = "no capacity and length" },
+        .{ .row = .{ .entry = "host_info", .params = &.{.{ .bytes = 8 }} }, .why = "not a buffer of bytes" },
+        .{ .row = .{ .entry = "net_batch_admit", .mine = 1, .params = &.{ .{ .in = .auto }, .{ .in = .{ .none = 4 } }, .{ .out = .auto } } }, .why = "is only answered" },
+        .{ .row = .{ .entry = "net_batch_admit", .mine = 1, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .out = .{ .by = .{ .field = "kind", .cases = &.{} } } } } }, .why = "only a field hangs on another" },
     };
     inline for (cases) |case| {
         const why = comptime blk: {
@@ -953,4 +1161,196 @@ test "names come from the header, whole and in its numbers" {
     try testing.expectEqual(@as(u32, 11), calls.grants.count);
     try testing.expectEqual(@as(u32, 21), calls.pad_buttons.count);
     try testing.expectEqual(@as(u32, 6), calls.modifiers.count);
+}
+
+test "a session is the script's own, and a peer is one of its session's" {
+    var bound: Bound = .{};
+    try bound.published(.{});
+    defer bound.deinit();
+    // A script with no session has no events, and takes nobody's.
+    Net.event = .{ .session = .{ .bits = 9 }, .peer = .{ .bits = 900 }, .kind = c.FOUNDRY_NET_EVENT_ADMITTED, .participant = 4, .epoch = 5, .ending = std.mem.zeroes(c.FoundryNetEnding) };
+    const before = Fake.made;
+    try bound.ok("local none, why = foundry.net_event_next() return none == nil and why == 'end' and 1 or 0");
+    try testing.expectEqual(before, Fake.made);
+
+    try bound.ok(
+        \\mine = foundry.net_session_create("demo:serve")
+        \\peer = foundry.net_session_connect(mine)
+        \\local event = foundry.net_event_next()
+        \\theirs, other = event.session, event.peer
+        \\assert(event.kind == "admitted" and event.participant == 4 and event.epoch == 5 and event.ending == nil)
+        \\local info = foundry.net_peer_info(peer)
+        \\assert(info.session == mine and info.state == "active" and info.participant == 3 and info.epoch == 8)
+        \\return 1
+    );
+    try testing.expectEqual(@as(u32, 1), bound.made.count);
+    try testing.expectEqual(@as(u32, c.SCRIPT_MADE_NET_SESSION), bound.made.things[0].kind);
+    for ([_][]const u8{
+        "net_session_close(theirs)",
+        "net_session_info(theirs)",
+        "net_channel_register(theirs, { id = 'demo:a', revision = 1, max_payload_bytes = 8, direction = 'bidirectional', delivery = 'reliable' })",
+        "net_channel_next(theirs)",
+        "net_session_listen(theirs)",
+        "net_session_connect(theirs)",
+        "net_peer_next(theirs)",
+        "net_batch_admit(theirs, 1)",
+        "net_batch_command(theirs, 0)",
+        "net_batch_copy(theirs, 0)",
+    }) |call| {
+        var source: [200]u8 = undefined;
+        try bound.refused(try std.fmt.bufPrint(&source, "foundry.{s} return 1", .{call}), .update, .contract, "a network session this script did not make");
+    }
+    const of_a_peer = [_][2][]const u8{
+        .{ "net_peer_info", "" },
+        .{ "net_peer_disconnect", ", 'policy'" },
+        .{ "net_baseline_send", ", 1, 'b'" },
+        .{ "net_baseline_acknowledge", ", 1, 1" },
+        .{ "net_state_publish", ", 1, 's'" },
+        .{ "net_command_send", ", 'demo:a', 'c'" },
+        .{ "net_delivery_next", "" },
+        .{ "net_delivery_take", "" },
+    };
+    for (of_a_peer) |call| {
+        var source: [200]u8 = undefined;
+        try bound.refused(try std.fmt.bufPrint(&source, "foundry.{s}(other{s}) return 1", .{ call[0], call[1] }), .update, .contract, "a peer of a session this script did not make");
+    }
+    // One that has gone is an answer: it goes by itself, and only asking tells.
+    Net.event.peer.bits = 700;
+    try bound.ok("gone = foundry.net_event_next().peer return 1");
+    for (of_a_peer) |call| {
+        var source: [200]u8 = undefined;
+        const made = Fake.made;
+        try bound.ok(try std.fmt.bufPrint(&source, "local none, why = foundry.{s}(gone{s}) return none == nil and why == 'stale_handle' and 1 or 0", .{ call[0], call[1] }));
+        try testing.expectEqual(made, Fake.made);
+    }
+    // Neither kind of handle passes for the other.
+    try bound.refused("foundry.net_peer_info(mine)", .update, .invalid_argument, "argument 1 must be a network peer");
+    try bound.refused("foundry.net_session_listen(peer)", .update, .invalid_argument, "argument 1 must be a network session");
+
+    try bound.ok("return foundry.net_session_close(mine) and 1");
+    try testing.expectEqual(@as(u32, 0), bound.made.count);
+    try bound.refused("foundry.net_session_close(mine)", .update, .contract, "did not make, or has ended");
+    // And one the slot ends.
+    try bound.ok("mine = foundry.net_session_create('demo:serve') return 1");
+    Net.given_len = 0;
+    script.clearMade(&bound.made, &Fake.v10, .{ .bits = 1 }, .initOne(.either));
+    try testing.expectEqual([2]u32{ 1, 0 }, .{ Net.given_len, bound.made.count });
+}
+
+test "the network is the tick's alone" {
+    var bound: Bound = .{};
+    try bound.published(.{});
+    defer bound.deinit();
+    var count: usize = 0;
+    for (calls.table) |call| {
+        const name = std.mem.span(call.name);
+        if (!std.mem.startsWith(u8, name, "foundry.net_")) continue;
+        count += 1;
+        var source: [80]u8 = undefined;
+        const text = try std.fmt.bufPrint(&source, "{s}()", .{name});
+        for ([_]script.Phase{ .prepare, .setup, .frame }) |phase| try bound.refused(text, phase, .contract, "may be called only in update");
+    }
+    try testing.expectEqual(@as(usize, 22), count);
+}
+
+test "a payload is bytes as long as the wire's, either way, and is paid for" {
+    var bound: Bound = .{};
+    try bound.published(.{});
+    defer bound.deinit();
+    try bound.ok("local s = foundry.net_session_create('demo:serve') peer = foundry.net_session_connect(s) session = s return 1");
+    try bound.ok("return foundry.net_command_send(peer, 'demo:a', 'a\\0\\255') == 12 and 1 or 0");
+    try testing.expectEqualStrings("a\x00\xff", Net.given[0..Net.given_len]);
+    try bound.ok("return foundry.net_state_publish(peer, 41, '') and 1");
+    try testing.expectEqual([2]u64{ 0, 41 }, .{ @as(u64, Net.given_len), Net.tick });
+    try bound.ok("return foundry.net_baseline_send(peer, 7, string.pack('c65536', 'whole')) and 1");
+    try testing.expectEqual([2]u64{ 65536, 7 }, .{ @as(u64, Net.given_len), Net.tick });
+    try testing.expectEqualStrings("whole\x00", Net.given[0..6]);
+    const long = "string.pack('c65537', '')";
+    try bound.refused("foundry.net_baseline_send(peer, 7, " ++ long ++ ")", .update, .invalid_argument, "argument 3 is longer than 65536 bytes");
+    try bound.refused("foundry.net_command_send(peer, 'demo:a', " ++ long ++ ")", .update, .invalid_argument, "argument 3 is longer than 65536 bytes");
+    try bound.refused("foundry.net_state_publish(peer, 7, 5)", .update, .invalid_argument, "argument 3 must be a string of bytes");
+    try bound.refused("foundry.net_state_publish(peer, 7)", .update, .invalid_argument, "argument 3 must be a string of bytes");
+    try bound.refused("foundry.net_state_publish(peer, 7, { 1, 2 })", .update, .invalid_argument, "argument 3 must be a string of bytes");
+    // A word may still be no longer than it was.
+    try testing.expectError(error.NativeWorkLimit, bound.runtime.run("foundry.net_session_create(string.pack('c16385', 'demo:a'))", .update));
+
+    for ([_]struct { u64, u32 }{ .{ 0, 1 }, .{ 512, 1 }, .{ 513, 2 }, .{ 65536, 2 } }) |case| {
+        Net.length = case[0];
+        Net.answers = 0;
+        var source: [240]u8 = undefined;
+        try bound.ok(try std.fmt.bufPrint(&source, "local bytes, what = foundry.net_delivery_take(peer) return #bytes == {d} and what.bytes == {d} and what.kind == 'state' and what.tick == 9 and what.sequence == 2 and (#bytes == 0 or string.byte(bytes, -1) == 231) and 1 or 0", .{ case[0], case[0] }));
+        try testing.expectEqual(case[1], Net.answers);
+        try bound.ok(try std.fmt.bufPrint(&source, "return #foundry.net_batch_copy(session, 0) == {d} and 1 or 0", .{case[0]}));
+    }
+    Net.length = 65537;
+    try bound.ok("local none, why = foundry.net_delivery_take(peer) return none == nil and why == 'limit' and 1 or 0");
+
+    // A hundred whole payloads are more than a tick's instructions, sent or taken. Ten are not.
+    Net.length = 65536;
+    for ([_][]const u8{ "foundry.net_state_publish(peer, 1, whole)", "foundry.net_batch_copy(session, 0)" }) |call| {
+        var source: [200]u8 = undefined;
+        try bound.ok(try std.fmt.bufPrint(&source, "local whole = string.pack('c65536', '') for i = 1, 10 do {s} end return 1", .{call}));
+        try testing.expectError(error.InstructionLimit, bound.runtime.run(try std.fmt.bufPrint(&source, "local whole = string.pack('c65536', '') for i = 1, 100 do {s} end return 1", .{call}), .update));
+    }
+}
+
+test "the network's numbers come as names, and what says nothing is nil" {
+    var bound: Bound = .{};
+    try bound.published(.{});
+    defer bound.deinit();
+    try bound.ok(
+        \\local grant, at = foundry.net_grant_next()
+        \\assert(grant.role == "client" and grant.endpoint.port == 65535 and grant.endpoint.address[1] == 127 and grant.endpoint.address[4] == 1 and grant.endpoint.reserved == nil)
+        \\grant, at = foundry.net_grant_next(at)
+        \\local none, why = foundry.net_grant_next(at)
+        \\assert(none == nil and why == "end")
+        \\s = foundry.net_session_create("demo:serve")
+        \\foundry.net_channel_register(s, { id = "demo:a", revision = 2, max_payload_bytes = 64, direction = "server_to_client", delivery = "latest_state" })
+        \\local channel, next = foundry.net_channel_next(s)
+        \\assert(channel.revision == 2 and channel.max_payload_bytes == 64 and channel.direction == "server_to_client" and channel.delivery == "latest_state")
+        \\local peer, after = foundry.net_peer_next(s)
+        \\peer, after = foundry.net_peer_next(s, after)
+        \\none, why = foundry.net_peer_next(s, after)
+        \\assert(none == nil and why == "end")
+        \\assert(foundry.net_batch_admit(s, 50) == 2)
+        \\local command = foundry.net_batch_command(s, 1)
+        \\assert(command.participant == 3 and command.bytes == 4 and command.number == 6 and command.channel == foundry.id_from_string("demo:a"))
+        \\none, why = foundry.net_batch_command(s, 2)
+        \\assert(none == nil and why == "not_found")
+        \\local stats = foundry.net_stats()
+        \\assert(stats.reserved_events == 5 and stats.reserved == nil and stats.bytes_sent == 6)
+        \\assert(foundry.net_peer_disconnect(peer, "application") and foundry.net_baseline_acknowledge(peer, 4, 60))
+        \\return 1
+    );
+    try testing.expectEqual([4]i64{ c.FOUNDRY_NET_SERVER_TO_CLIENT, c.FOUNDRY_NET_LATEST_STATE, c.FOUNDRY_NET_DISCONNECT_APPLICATION, 60 }, .{ @as(i64, Net.channel.direction), @as(i64, Net.channel.delivery), @as(i64, Net.reason), @as(i64, @intCast(Net.tick)) });
+    try testing.expectError(error.RuntimeFailed, bound.runtime.run("local _, at = foundry.net_grant_next() foundry.net_peer_next(s, at)", .update));
+    try testing.expect(std.mem.indexOf(u8, bound.runtime.diagnostic(), "from a different walk") != null);
+    try bound.refused("foundry.net_channel_register(s, { id = 'demo:a', revision = 1, max_payload_bytes = 8, direction = 'server', delivery = 'reliable' })", .update, .invalid_argument, "it takes client_to_server, server_to_client, bidirectional");
+    try bound.refused("foundry.net_channel_register(s, { id = 'demo:a', revision = 1, max_payload_bytes = 8, direction = 'bidirectional', delivery = 'state' })", .update, .invalid_argument, "it takes reliable, latest_state");
+    try bound.refused("foundry.net_channel_register(s, { id = 'demo:a', revision = 1, direction = 'bidirectional', delivery = 'reliable' })", .update, .invalid_argument, "max_payload_bytes is missing");
+
+    Net.session = .{ .grant = .{ .hash = 77 }, .role = c.FOUNDRY_NET_SERVER, .state = c.FOUNDRY_NET_SESSION_RUNNING, .epoch = 1, .channels = 65535, .pending = 1, .peers = 2, .listening = 1, .reserved = 0, .listen_endpoint = .{ .address = .{ 1, 2, 3, 4 }, .port = 258, .reserved = 0 } };
+    try bound.ok("local i = foundry.net_session_info(s) return i.role == 'server' and i.state == 'running' and i.channels == 65535 and i.pending == 1 and i.peers == 2 and i.listening and i.listen_endpoint.port == 258 and 1 or 0");
+    Net.session.listening = 0;
+    try bound.ok("local i = foundry.net_session_info(s) return not i.listening and i.listen_endpoint == nil and 1 or 0");
+
+    // What an ending's code is a name among depends on its kind.
+    const Case = struct { i32, i32, u32, []const u8 };
+    for ([_]Case{
+        .{ c.FOUNDRY_NET_ENDING_LOCAL, c.FOUNDRY_NET_DISCONNECT_POLICY, 0, "e.kind == 'local' and e.code == 'policy' and e.index == nil" },
+        .{ c.FOUNDRY_NET_ENDING_PEER_DISCONNECTED, c.FOUNDRY_NET_DISCONNECT_CLOSED, 0, "e.kind == 'peer_disconnected' and e.code == 'closed'" },
+        .{ c.FOUNDRY_NET_ENDING_REFUSED, c.FOUNDRY_NET_REFUSAL_CATALOGUE, 0, "e.kind == 'refused' and e.code == 'catalogue' and e.index == 0" },
+        .{ c.FOUNDRY_NET_ENDING_REFUSED_BY_PEER, c.FOUNDRY_NET_REFUSAL_CHANNEL, c.FOUNDRY_NET_NO_INDEX, "e.kind == 'refused_by_peer' and e.code == 'channel' and e.index == nil" },
+        .{ c.FOUNDRY_NET_ENDING_REVOKED, 0, 0, "e.kind == 'revoked' and e.code == nil and e.index == nil" },
+        .{ c.FOUNDRY_NET_ENDING_TIMED_OUT, c.FOUNDRY_NET_DEADLINE_WRITE_STALL, 0, "e.kind == 'timed_out' and e.code == 'write_stall'" },
+        .{ c.FOUNDRY_NET_ENDING_PROTOCOL, c.FOUNDRY_NET_FAULT_SEQUENCE, 0, "e.kind == 'protocol' and e.code == 'sequence'" },
+        .{ c.FOUNDRY_NET_ENDING_TRANSPORT, c.FOUNDRY_NET_FAILURE_RESET, 0, "e.kind == 'transport' and e.code == 'reset'" },
+        .{ c.FOUNDRY_NET_ENDING_TRANSPORT, 99, 0, "e.code == 'unknown'" },
+        .{ 99, 1, 0, "e.kind == 'unknown' and e.code == nil" },
+    }) |case| {
+        Net.event.kind = c.FOUNDRY_NET_EVENT_ENDED;
+        Net.event.ending = .{ .kind = case[0], .code = case[1], .index = case[2], .reserved = 0 };
+        var source: [200]u8 = undefined;
+        try bound.ok(try std.fmt.bufPrint(&source, "local e = foundry.net_event_next().ending return {s} and 1 or 0", .{case[3]}));
+    }
 }

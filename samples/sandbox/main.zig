@@ -670,6 +670,7 @@ fn run(
                 .ballast = if (envValue(env, "FOUNDRY_SANDBOX_NET_BALLAST")) |text| std.fmt.parseInt(u32, text, 10) catch 0 else 0,
                 .measure = envValue(env, "FOUNDRY_SANDBOX_NET_MEASURE") != null,
             },
+            &scripts,
             headless,
         );
     }

@@ -1,0 +1,11 @@
+# M49's networking mod (`lua-3d.md` §12): what the shared markers do in C, done by a script. Run
+# two sandboxes with it enabled and `--script courier:content`.
+foundry:mod courier:content {
+    name     "Courier"
+    version  1
+    license  "Apache-2.0"
+    summary  "Parcels sent across a network session, and admitted in order by an authority, in Lua."
+    requires [ { id sandbox:content } ]
+    abi      { min 10  max 10 }
+    script   { entry courier:scripts.courier  binding 3 }
+}

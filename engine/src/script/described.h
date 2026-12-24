@@ -44,6 +44,8 @@ typedef enum ScriptTag {
     TAG_ASSET,
     TAG_TEXTURE,
     TAG_SCREEN,
+    TAG_NET_SESSION,
+    TAG_NET_PEER,
 } ScriptTag;
 
 /* What a script makes and the slot must end for it (ADR-0112), by kind. `made.zig` says how each is
@@ -77,6 +79,8 @@ typedef enum ScriptMadeKind {
     SCRIPT_MADE_CONTEXT_OFF,
     /* A pad's motors, by its slot. */
     SCRIPT_MADE_RUMBLE,
+    /* Its listener and its peers go with it. */
+    SCRIPT_MADE_NET_SESSION,
     /* `bits` is the grant. */
     SCRIPT_MADE_HOLD,
 } ScriptMadeKind;
@@ -140,8 +144,9 @@ struct ScriptType {
     uint8_t scoped;
     /* A handle or an id that may be nil, for none; or a struct that may be, for its initial. */
     uint8_t maybe;
-    /* An integer whose largest value means none, and is nil. */
+    /* An integer that is nil when it is `none`. When given, that is its largest value. */
     uint8_t rest;
+    uint64_t none;
     /* It ends by itself, so a stale one is an answer and not a mistake. */
     uint8_t fleeting;
     /* A handle's ScriptMadeKind, when the call that answers it makes the thing. */
@@ -154,6 +159,12 @@ struct ScriptType {
     uint32_t stride;
     uint32_t limit;
 };
+
+/* What a field is when the one it hangs on has this value. */
+typedef struct ScriptCase {
+    uint64_t value;
+    ScriptType type;
+} ScriptCase;
 
 typedef struct ScriptField {
     const char *name;
@@ -170,6 +181,12 @@ typedef struct ScriptField {
     uint32_t count_width;
     /* What the header calls it, which is all an answer has of an array the caller gave. */
     const char *count_name;
+    /* For a field that means something only beside another, where that one is, how wide, and what this
+     * one is for each value of it. For any other value it is nil. NULL for a field of its own. Out only. */
+    const ScriptCase *cases;
+    uint32_t case_count;
+    uint32_t by_offset;
+    uint32_t by_width;
 } ScriptField;
 
 struct ScriptStruct {
@@ -211,10 +228,15 @@ typedef enum ScriptRole {
     SCRIPT_ROLE_WHETHER,
     /* A buffer for up to `limit` bytes the entry writes, answered as a string. */
     SCRIPT_ROLE_WORDS,
+    /* A string of up to `limit` bytes the entry reads, which may be empty and which COUNT follows. Not
+     * words, so it may be longer than FOUNDRY_SCRIPT_MAX_STRING. The storage holds its address. */
+    SCRIPT_ROLE_PAYLOAD,
+    /* The same the other way: a buffer as WORDS has. */
+    SCRIPT_ROLE_BYTES,
     /* A buffer with a string in it that the entry may edit, and the next argument is how many bytes it
      * may grow to, at most `limit`. Answered as a string. */
     SCRIPT_ROLE_EDITED,
-    /* How long the WORDS or EDITED before it are. Not an answer of its own. */
+    /* How long the WORDS, BYTES or EDITED before it are. Not an answer of its own. */
     SCRIPT_ROLE_LENGTH,
     /* A message's arguments: a table of names, each an integer, a number or a string, or nil for none. */
     SCRIPT_ROLE_ARGS,
@@ -265,6 +287,10 @@ typedef struct ScriptCall {
     uint8_t owned;
     /* The parameter, from 1, whose handle has to be in the ledger: the ABI keeps no owner for it. */
     uint8_t mine;
+    /* The parameter, from 1, that is a network peer: its session has to be in the ledger. */
+    uint8_t peer;
+    /* A ScriptMadeKind the ledger has to have one of, or the answer is `end` and the host is not asked. */
+    uint8_t holding;
     /* The parameter, from 1, that is 0 for a mesh to look at. */
     uint8_t looks;
     /* The parameter, from 1, whose OUT says what was in the way of FOUNDRY_ERR_ALREADY_EXISTS. */

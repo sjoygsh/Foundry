@@ -28,6 +28,11 @@ pub const Rule = union(enum) {
     or_null,
     /// An integer whose largest value means none, or every one, and is nil.
     rest,
+    /// An answered integer for which this value means none, and is nil.
+    none: u64,
+    /// A field that says something only beside another: how to read it for each value of that one, and
+    /// nil for any other.
+    by: struct { field: [:0]const u8, cases: []const Case },
     number,
     flag,
     /// A `u32` that is one.
@@ -46,6 +51,8 @@ pub const Rule = union(enum) {
     result,
 };
 
+pub const Case = struct { value: u64, rule: Rule = .auto };
+
 pub const Param = union(enum) {
     /// The package's own identity.
     self,
@@ -57,6 +64,10 @@ pub const Param = union(enum) {
     /// after how much each holds, how long it is.
     words: u32,
     edited: u32,
+    /// Bytes for the network, of at most this many: a string the entry reads, and then how many it has;
+    /// and a buffer it writes, as `words` is.
+    payload: u32,
+    bytes: u32,
     length,
     /// A message's arguments, and then how many.
     args,
@@ -86,7 +97,7 @@ pub const Param = union(enum) {
 
 pub const Items = struct { limit: u32, rule: Rule = .auto };
 /// Which walk a cursor is part of.
-pub const Walk = enum(u32) { query = 100, packages, languages };
+pub const Walk = enum(u32) { query = 100, packages, languages, net_grants, net_channels, net_peers };
 
 pub const Row = struct {
     entry: [:0]const u8,
@@ -102,6 +113,10 @@ pub const Row = struct {
     spawns: bool = false,
     /// The parameter, from 1, that has to be in the ledger, because the ABI keeps no owner for it.
     mine: u8 = 0,
+    /// The parameter, from 1, that is a peer, whose session has to be in the ledger.
+    peer: u8 = 0,
+    /// The kind the ledger has to have one of, or the answer is `end`.
+    holding: u8 = 0,
     /// The parameter, from 1, that is 0 for a mesh to look at.
     looks: u8 = 0,
     /// The parameter, from 1, whose answer says what was in the way of `already_exists`.
@@ -145,6 +160,11 @@ const package_lists = namesOf("FOUNDRY_PACKAGES_", &.{}, false);
 
 const nav_ways = namesOf("FOUNDRY_NAV_", &.{ "FOUNDRY_NAV_AGENT_", "FOUNDRY_NAV_MAX_" }, false);
 const nav_states = namesOf("FOUNDRY_NAV_AGENT_", &.{}, false);
+
+const net_roles = constants("FOUNDRY_NET_", &.{ "SERVER", "CLIENT" });
+const net_disconnects = namesOf("FOUNDRY_NET_DISCONNECT_", &.{}, false);
+const net_refusals = namesOf("FOUNDRY_NET_REFUSAL_", &.{}, false);
+const net_payload = c.FOUNDRY_SCRIPT_MAX_PAYLOAD;
 
 const field_rules = [_]FieldRule{
     .{ .type = c.FoundryHostInfo, .field = "os", .rule = .{ .one_of = namesOf("FOUNDRY_OS_", &.{}, false) } },
@@ -275,6 +295,35 @@ const field_rules = [_]FieldRule{
     .{ .type = c.FoundryFadeDesc, .field = "stop", .rule = .flag },
     .{ .type = c.FoundryBinding, .field = "axis", .rule = .{ .one_of = namesOf("FOUNDRY_AXIS_", &.{}, false) } },
     .{ .type = c.FoundryBinding, .field = "overridden", .rule = .flag },
+
+    // The network.
+    .{ .type = c.FoundryNetEndpoint, .field = "address", .rule = .number },
+    .{ .type = c.FoundryNetGrantInfo, .field = "role", .rule = .{ .one_of = net_roles } },
+    .{ .type = c.FoundryNetChannelDesc, .field = "direction", .rule = .{ .one_of = constants("FOUNDRY_NET_", &.{ "CLIENT_TO_SERVER", "SERVER_TO_CLIENT", "BIDIRECTIONAL" }) } },
+    .{ .type = c.FoundryNetChannelDesc, .field = "delivery", .rule = .{ .one_of = constants("FOUNDRY_NET_", &.{ "RELIABLE", "LATEST_STATE" }) } },
+    .{ .type = c.FoundryNetSessionInfo, .field = "role", .rule = .{ .one_of = net_roles } },
+    .{ .type = c.FoundryNetSessionInfo, .field = "state", .rule = .{ .one_of = namesOf("FOUNDRY_NET_SESSION_", &.{}, false) } },
+    .{ .type = c.FoundryNetSessionInfo, .field = "listening", .rule = .flag },
+    .{ .type = c.FoundryNetSessionInfo, .field = "listen_endpoint", .rule = .{ .by = .{ .field = "listening", .cases = &.{.{ .value = 1 }} } } },
+    .{ .type = c.FoundryNetPeerInfo, .field = "state", .rule = .{ .one_of = namesOf("FOUNDRY_NET_PEER_", &.{}, false) } },
+    .{ .type = c.FoundryNetEvent, .field = "kind", .rule = .{ .one_of = namesOf("FOUNDRY_NET_EVENT_", &.{}, false) } },
+    .{ .type = c.FoundryNetEvent, .field = "ending", .rule = .{ .by = .{ .field = "kind", .cases = &.{.{ .value = c.FOUNDRY_NET_EVENT_ENDED }} } } },
+    .{ .type = c.FoundryNetEnding, .field = "kind", .rule = .{ .one_of = namesOf("FOUNDRY_NET_ENDING_", &.{}, false) } },
+    // Whose names a code is among, the header says by the ending's kind.
+    .{ .type = c.FoundryNetEnding, .field = "code", .rule = .{ .by = .{ .field = "kind", .cases = &.{
+        .{ .value = c.FOUNDRY_NET_ENDING_LOCAL, .rule = .{ .one_of = net_disconnects } },
+        .{ .value = c.FOUNDRY_NET_ENDING_PEER_DISCONNECTED, .rule = .{ .one_of = net_disconnects } },
+        .{ .value = c.FOUNDRY_NET_ENDING_REFUSED, .rule = .{ .one_of = net_refusals } },
+        .{ .value = c.FOUNDRY_NET_ENDING_REFUSED_BY_PEER, .rule = .{ .one_of = net_refusals } },
+        .{ .value = c.FOUNDRY_NET_ENDING_TIMED_OUT, .rule = .{ .one_of = namesOf("FOUNDRY_NET_DEADLINE_", &.{}, false) } },
+        .{ .value = c.FOUNDRY_NET_ENDING_PROTOCOL, .rule = .{ .one_of = namesOf("FOUNDRY_NET_FAULT_", &.{}, false) } },
+        .{ .value = c.FOUNDRY_NET_ENDING_TRANSPORT, .rule = .{ .one_of = namesOf("FOUNDRY_NET_FAILURE_", &.{}, false) } },
+    } } } },
+    .{ .type = c.FoundryNetEnding, .field = "index", .rule = .{ .by = .{ .field = "kind", .cases = &.{
+        .{ .value = c.FOUNDRY_NET_ENDING_REFUSED, .rule = .{ .none = c.FOUNDRY_NET_NO_INDEX } },
+        .{ .value = c.FOUNDRY_NET_ENDING_REFUSED_BY_PEER, .rule = .{ .none = c.FOUNDRY_NET_NO_INDEX } },
+    } } } },
+    .{ .type = c.FoundryNetDelivery, .field = "kind", .rule = .{ .one_of = namesOf("FOUNDRY_NET_DELIVERY_", &.{}, false) } },
 };
 
 /// The handles Lua may hold. A handle type that is not here cannot cross. `made` is what the ledger
@@ -302,6 +351,8 @@ const handles = [_]Handle{
     .{ .type = c.FoundryTexture, .tag = c.TAG_TEXTURE, .what = "a texture", .made = c.SCRIPT_MADE_SPRITE_TEXTURE },
     .{ .type = c.FoundryUiScreen, .tag = c.TAG_SCREEN, .what = "a screen", .made = c.SCRIPT_MADE_SCREEN },
     .{ .type = c.FoundryVoice, .tag = c.TAG_VOICE, .what = "a voice", .made = c.SCRIPT_MADE_VOICE, .fleeting = true },
+    .{ .type = c.FoundryNetSession, .tag = c.TAG_NET_SESSION, .what = "a network session", .made = c.SCRIPT_MADE_NET_SESSION },
+    .{ .type = c.FoundryNetPeer, .tag = c.TAG_NET_PEER, .what = "a network peer", .fleeting = true },
 };
 
 const no_turn: c.FoundryQuat = .{ .x = 0, .y = 0, .z = 0, .w = 1 };
@@ -664,6 +715,32 @@ const rows = [_]Row{
     .{ .entry = "audio_output_name", .when = frame, .params = &.{ .self, .{ .in = .auto }, .{ .out = .auto } } },
     .{ .entry = "audio_output_choose", .when = frame, .params = &.{ .self, .{ .in = .rest } } },
 
+    // The network (`networking.md` §8), by a grant the host published. The ABI keeps no owner, so a
+    // session is one of the script's own, and a peer is one of a session's.
+    .{ .entry = "net_grant_next", .when = update, .params = &.{ .{ .cursor = .net_grants }, .{ .out = .auto } } },
+    .{ .entry = "net_session_create", .when = update, .params = &.{ .{ .in = .auto }, .{ .out = .auto } } },
+    .{ .entry = "net_session_close", .when = update, .mine = 1, .ends = ending(c.FoundryNetSession), .params = &.{.{ .in = .auto }} },
+    .{ .entry = "net_session_info", .when = update, .mine = 1, .params = &.{ .{ .in = .auto }, .{ .out = .auto } } },
+    .{ .entry = "net_channel_register", .when = update, .mine = 1, .params = &.{ .{ .in = .auto }, .{ .in = .auto } } },
+    .{ .entry = "net_channel_next", .when = update, .mine = 1, .params = &.{ .{ .in = .auto }, .{ .cursor = .net_channels }, .{ .out = .auto } } },
+    .{ .entry = "net_session_listen", .when = update, .mine = 1, .params = &.{.{ .in = .auto }} },
+    .{ .entry = "net_session_connect", .when = update, .mine = 1, .params = &.{ .{ .in = .auto }, .{ .out = .auto } } },
+    .{ .entry = "net_peer_next", .when = update, .mine = 1, .params = &.{ .{ .in = .auto }, .{ .cursor = .net_peers }, .{ .out = .auto } } },
+    .{ .entry = "net_peer_info", .when = update, .peer = 1, .params = &.{ .{ .in = .auto }, .{ .out = .auto } } },
+    .{ .entry = "net_peer_disconnect", .when = update, .peer = 1, .params = &.{ .{ .in = .auto }, .{ .in = .{ .one_of = net_disconnects } } } },
+    // One queue for the whole host: a script with no session has no event in it, and must not take one.
+    .{ .entry = "net_event_next", .when = update, .holding = c.SCRIPT_MADE_NET_SESSION, .params = &.{.{ .out = .auto }} },
+    .{ .entry = "net_stats", .when = update, .params = &.{.{ .out = .auto }} },
+    .{ .entry = "net_baseline_send", .when = update, .peer = 1, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .payload = net_payload }, .count } },
+    .{ .entry = "net_baseline_acknowledge", .when = update, .peer = 1, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .in = .auto } } },
+    .{ .entry = "net_state_publish", .when = update, .peer = 1, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .payload = net_payload }, .count } },
+    .{ .entry = "net_command_send", .when = update, .peer = 1, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .payload = net_payload }, .count, .{ .out = .auto } } },
+    .{ .entry = "net_delivery_next", .when = update, .peer = 1, .params = &.{ .{ .in = .auto }, .{ .out = .auto } } },
+    .{ .entry = "net_delivery_take", .when = update, .peer = 1, .params = &.{ .{ .in = .auto }, .{ .bytes = net_payload }, .capacity, .length, .{ .out = .auto } } },
+    .{ .entry = "net_batch_admit", .when = update, .mine = 1, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .out = .auto } } },
+    .{ .entry = "net_batch_command", .when = update, .mine = 1, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .out = .auto } } },
+    .{ .entry = "net_batch_copy", .when = update, .mine = 1, .params = &.{ .{ .in = .auto }, .{ .in = .auto }, .{ .bytes = net_payload }, .capacity, .length } },
+
     // What a hold is for: the camera, the pointer and the look (ADR-0105).
     .{ .entry = "render3d_camera_get", .when = running, .params = &.{.{ .out = .auto }} },
     .{ .entry = "render3d_camera_set", .when = running, .params = &.{ .self, .{ .in = .auto } } },
@@ -787,14 +864,6 @@ pub const withheld = [_]Withheld{
 };
 
 pub const coming = [_]Coming{
-    .{ .step = 10, .entries = &.{
-        "net_grant_next",       "net_session_create", "net_session_close",        "net_session_info",
-        "net_channel_register", "net_channel_next",   "net_session_listen",       "net_session_connect",
-        "net_peer_next",        "net_peer_info",      "net_peer_disconnect",      "net_event_next",
-        "net_stats",            "net_baseline_send",  "net_baseline_acknowledge", "net_state_publish",
-        "net_command_send",     "net_delivery_next",  "net_delivery_take",        "net_batch_admit",
-        "net_batch_command",    "net_batch_copy",
-    } },
     .{ .step = 11, .entries = &.{
         "asset_acquire_start", "asset_acquire_poll", "asset_acquire_release",
     } },
@@ -887,6 +956,17 @@ pub fn misfit(comptime row: Row) ?[]const u8 {
                 if (i + 2 >= params.len or row.params[i + 1] != .capacity or row.params[i + 2] != .length) return "no capacity and length follow the words";
                 if (params[i + 1].type.? != u64) return "a capacity of words is a u64";
             },
+            .payload => |most| {
+                if (most > c.FOUNDRY_SCRIPT_MAX_PAYLOAD) return "a payload is longer than the network carries";
+                if (pointer == null or !pointer.?.is_const or pointer.?.child != anyopaque) return "a payload is not bytes the entry reads";
+                if (i + 1 >= params.len or row.params[i + 1] != .count) return "no count follows the payload";
+            },
+            .bytes => |most| {
+                if (most > c.FOUNDRY_SCRIPT_MAX_PAYLOAD) return "a payload is longer than the network carries";
+                if (pointer == null or pointer.?.is_const or pointer.?.child != u8) return "a payload is not a buffer of bytes";
+                if (i + 2 >= params.len or row.params[i + 1] != .capacity or row.params[i + 2] != .length) return "no capacity and length follow the payload";
+                if (params[i + 1].type.? != u64) return "a capacity of bytes is a u64";
+            },
             .length => if (pointer == null or pointer.?.is_const or pointer.?.child != u64) return "a length is a pointer to a u64",
             .args => {
                 if (pointer == null or !pointer.?.is_const or pointer.?.child != c.FoundryStringArg) return "arguments are not FoundryStringArgs";
@@ -948,6 +1028,12 @@ fn mismarked(comptime row: Row, comptime params: []const std.builtin.Type.Fn.Par
     if (row.takes != null and row.ends != null) return "a call both makes and ends";
     if (row.owned != 0 and (row.owned > params.len or params[row.owned - 1].type.? != c.FoundryEntity)) return "'owned' is not an entity";
     if (row.mine != 0 and (row.mine > params.len or (handleOf(params[row.mine - 1].type.?) orelse Handle{ .type = u8, .tag = 0, .what = "" }).made == 0)) return "the ledger does not keep 'mine'";
+    for (params, row.params, 1..) |param, said, number| {
+        if (said != .in) continue;
+        if (param.type.? == c.FoundryNetSession and row.mine != number) return "the row does not say the session is the script's own";
+        if (param.type.? == c.FoundryNetPeer and row.peer != number) return "the row does not say whose the peer is";
+    }
+    if (row.peer != 0 and (row.peer > params.len or params[row.peer - 1].type.? != c.FoundryNetPeer)) return "'peer' is not a network peer";
     if (row.tells != 0 and (row.tells > params.len or row.params[row.tells - 1] != .out)) return "'tells' is not an answer";
     if (row.notes != c.SCRIPT_NOTE_NONE and !std.mem.eql(u8, row.entry, if (row.notes == c.SCRIPT_NOTE_CONTEXT) "input_context_set" else "input_rumble")) return "that note is another call's";
     if (row.looks != 0 and (row.looks > params.len or params[row.looks - 1].type.? != u32)) return "'looks' is not a number of ticks";
@@ -978,6 +1064,8 @@ fn unread(comptime T: type, comptime rule: Rule, comptime out: bool) ?[]const u8
                 return "a bare u8 or i32 must be called a number, a flag or one of some names",
             .number, .one_of => {},
             .rest => if (T != u32) return "what stands for none is a u32",
+            .none => if (int.signedness != .unsigned or !out) return "what stands for none is only answered",
+            .by => return "only a field hangs on another",
             .flag => if (T != u8) return "a flag is a FoundryBool",
             .wide_flag => if (T != u32) return "a wide flag is a u32",
             .bits => if (int.signedness != .unsigned) return "bits are unsigned",
@@ -1008,6 +1096,12 @@ fn unread(comptime T: type, comptime rule: Rule, comptime out: bool) ?[]const u8
                     if (said.rule == .flat) {
                         if (numberOf(to.child) == null) return T_name(T) ++ "." ++ field.name ++ ": that does not hold numbers alone";
                     } else if (unread(to.child, .auto, false)) |why| return T_name(T) ++ "." ++ field.name ++ ": " ++ why;
+                    continue;
+                }
+                if (said.rule == .by) {
+                    if (!out) return "a field that hangs on another is only answered";
+                    if (!@hasField(T, said.rule.by.field) or @typeInfo(@FieldType(T, said.rule.by.field)) != .int) return "what a field hangs on is not a number beside it";
+                    for (said.rule.by.cases) |case| if (unread(field.type, case.rule, true)) |why| return T_name(T) ++ "." ++ field.name ++ ": " ++ why;
                     continue;
                 }
                 const array: ?std.builtin.Type.Array = if (@typeInfo(field.type) == .array) @typeInfo(field.type).array else null;
@@ -1072,6 +1166,8 @@ fn isHidden(comptime T: type, comptime name: []const u8, comptime index: usize) 
         };
         if (std.mem.eql(u8, count, name)) return true;
     }
+    // A count of what is reserved, and not room for later.
+    if (T == c.FoundryNetStats and std.mem.eql(u8, name, "reserved_events")) return false;
     return (index == 0 and std.mem.eql(u8, name, "size")) or std.mem.startsWith(u8, name, "reserved") or std.mem.startsWith(u8, name, "_padding");
 }
 
@@ -1104,6 +1200,8 @@ pub fn build(comptime from: []const Row) [from.len]c.ScriptCall {
             .marks = if (row.takes) |mark| mark.kind else if (row.ends) |mark| mark.kind else 0,
             .owned = row.owned,
             .mine = row.mine,
+            .peer = row.peer,
+            .holding = row.holding,
             .looks = row.looks,
             .tells = row.tells,
             .notes = row.notes,
@@ -1137,6 +1235,8 @@ fn Layout(comptime row: Row) type {
                         .changed => c.SCRIPT_ROLE_CHANGED,
                         .words => c.SCRIPT_ROLE_WORDS,
                         .edited => c.SCRIPT_ROLE_EDITED,
+                        .payload => c.SCRIPT_ROLE_PAYLOAD,
+                        .bytes => c.SCRIPT_ROLE_BYTES,
                         .length => c.SCRIPT_ROLE_LENGTH,
                         .args => c.SCRIPT_ROLE_ARGS,
                         .widget => c.SCRIPT_ROLE_WIDGET,
@@ -1152,7 +1252,7 @@ fn Layout(comptime row: Row) type {
                         .zero => c.SCRIPT_ROLE_ZERO,
                     },
                     .type = switch (said) {
-                        .self, .zero, .cursor, .resumes, .begins, .words, .edited, .args => std.mem.zeroes(c.ScriptType),
+                        .self, .zero, .cursor, .resumes, .begins, .words, .edited, .payload, .bytes, .args => std.mem.zeroes(c.ScriptType),
                         .in, .out, .changed => |rule| typeOf(Value, rule),
                         .widget, .count, .capacity, .found, .counted, .length => typeOf(Value, .auto),
                         .whether => typeOf(Value, .flag),
@@ -1162,7 +1262,7 @@ fn Layout(comptime row: Row) type {
                     .offset = offset,
                     .limit = switch (said) {
                         .items, .list => |of| of.limit,
-                        .words, .edited => |most| most,
+                        .words, .edited, .payload, .bytes => |most| most,
                         .args => 16,
                         .resumes => 1,
                         .begins => 2,
@@ -1194,7 +1294,7 @@ fn Layout(comptime row: Row) type {
             inline for (@typeInfo(F).@"fn".params, params, row.params, 0..) |param, slot, said, i| {
                 const at: *Held(param.type.?, said) = @ptrCast(@alignCast(storage + slot.offset));
                 args[i] = switch (said) {
-                    .zero, .items, .flat, .list, .words, .edited, .args => at.*,
+                    .zero, .items, .flat, .list, .words, .edited, .payload, .bytes, .args => at.*,
                     else => if (@typeInfo(param.type.?) == .pointer) blk: {
                         if (slot.present != 0 and storage[slot.present - 1] == 0) break :blk null;
                         break :blk at;
@@ -1210,7 +1310,7 @@ fn Layout(comptime row: Row) type {
 /// and its address is held.
 fn Held(comptime P: type, comptime said: Param) type {
     switch (said) {
-        .items, .flat, .list, .zero, .words, .edited, .args => return P,
+        .items, .flat, .list, .zero, .words, .edited, .payload, .bytes, .args => return P,
         else => {},
     }
     return if (@typeInfo(P) == .pointer) @typeInfo(P).pointer.child else P;
@@ -1229,12 +1329,17 @@ fn typeOf(comptime T: type, comptime rule: Rule) c.ScriptType {
     var out = std.mem.zeroes(c.ScriptType);
     out.width = @sizeOf(T);
     out.maybe = @intFromBool(rule == .maybe or rule == .or_null or rule == .rest);
-    out.rest = @intFromBool(rule == .rest);
+    out.rest = @intFromBool(rule == .rest or rule == .none);
+    out.none = switch (rule) {
+        .rest => std.math.maxInt(u32),
+        .none => |value| value,
+        else => 0,
+    };
     switch (@typeInfo(T)) {
         .int => |int| {
             out.is_signed = @intFromBool(int.signedness == .signed);
             switch (rule) {
-                .auto, .number, .rest => {
+                .auto, .number, .rest, .none => {
                     out.kind = c.SCRIPT_KIND_INTEGER;
                     out.what = "an integer";
                 },
@@ -1253,7 +1358,7 @@ fn typeOf(comptime T: type, comptime rule: Rule) c.ScriptType {
                     out.names = names;
                 },
                 .result => out.kind = c.SCRIPT_KIND_RESULT,
-                .set, .maybe, .or_null, .flat, .items => unreachable,
+                .set, .maybe, .or_null, .flat, .items, .by => unreachable,
             }
         },
         .float => {
@@ -1327,6 +1432,15 @@ fn structOf(comptime T: type) *const c.ScriptStruct {
                     described.count_offset = @offsetOf(T, count);
                     described.count_name = count.ptr;
                     described.count_width = @sizeOf(@FieldType(T, count));
+                } else if (said.rule == .by) {
+                    const by = said.rule.by;
+                    var each: [by.cases.len]c.ScriptCase = undefined;
+                    for (by.cases, &each) |case, *slot| slot.* = .{ .value = case.value, .type = typeOf(field.type, case.rule) };
+                    const kept = each;
+                    described.cases = &kept;
+                    described.case_count = kept.len;
+                    described.by_offset = @offsetOf(T, by.field);
+                    described.by_width = @sizeOf(@FieldType(T, by.field));
                 } else if (@typeInfo(field.type) == .array) {
                     const array = @typeInfo(field.type).array;
                     described.count = array.len;
@@ -1357,6 +1471,23 @@ pub fn literal(comptime given: []const [:0]const u8) *const c.ScriptNames {
         const items = blk: {
             var out: [given.len]c.ScriptName = undefined;
             for (given, &out, 0..) |text, *item, number| item.* = .{ .text = text.ptr, .value = number };
+            break :blk out;
+        };
+        const value: c.ScriptNames = .{ .items = &items, .count = items.len };
+    }.value;
+}
+
+/// These of the header's names, where nothing in how they begin tells them from others.
+pub fn constants(comptime prefix: []const u8, comptime given: []const []const u8) *const c.ScriptNames {
+    return &struct {
+        const items = blk: {
+            var out: [given.len]c.ScriptName = undefined;
+            for (given, &out) |name, *item| {
+                var lower: [name.len:0]u8 = undefined;
+                for (name, 0..) |byte, i| lower[i] = std.ascii.toLower(byte);
+                const text = lower;
+                item.* = .{ .text = &text, .value = @field(c, prefix ++ name) };
+            }
             break :blk out;
         };
         const value: c.ScriptNames = .{ .items = &items, .count = items.len };

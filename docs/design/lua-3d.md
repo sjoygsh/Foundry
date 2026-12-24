@@ -758,3 +758,42 @@ frame's alone.
 
 **Bar (Mac):** `zig build test` 3,832/3,842 (10 skips), null 3,814/3,824 (10), and `-Drhi=metal` 3,847/3,868 (21).
 These also pass: `zig fmt`, all four `check` variants, the four samples' thirty-frame runs, `fdt-check`, and `abi-v10-test` on Metal.
+
+## Resolution — Step 10: networking (2026-12-24)
+
+v5's 22 calls are bound, for `update` only. Three calls are left to bind, the asset requests.
+
+**What the step settled:**
+- **A payload is not a string of words.** It has its own two kinds of parameter, up to 64 KiB each way, charged one instruction for 64 bytes. The
+  16 KiB bound on every other string stays. The wire's 40-byte header comes out of the 64 KiB.
+- **A session is in the ledger,** and is closed when its script stops, reloads or loads. A server that reloads drops its players, and its next tick
+  makes another session.
+- **A script may use its own sessions and their peers, and nobody else's.** The ABI keeps no owner, so the binding asks a peer's session and looks for
+  that in the ledger. Another's raises `contract`.
+- **A peer that has gone is an answer,** `nil, "stale_handle"`, and one that is going answers `nil, "refused"`. Neither is a fault.
+- **A script with no session is told `end`,** and the host's one event queue is not touched, so it takes nobody's events. Two consumers that both hold
+  sessions still take each other's, which is M125's.
+- **An ending's `code` is a name,** and its `kind` says from which list. `index` is there only for a refusal, and `listen_endpoint` only while listening.
+- **More than a channel carries stops the script that sent it,** since it is that script's mistake.
+
+**The switch is `--script <package>`,** with `--serve` or `--join`. A package with no script running is refused at the start. What the two sides compare
+names the package, so a markers sandbox and a courier's are not each other's peers.
+
+**The comparison does not cover a script's bytes.** A compiled package names its `.lua` files, which lie beside it. A comment in the sandbox said
+otherwise and is corrected. A hash would find an honest mismatch and stop nobody who lies, so a networked script checks all it receives, as `courier`
+does. The guide has to say so (Step 12).
+
+**Review found one hole, in `courier` itself.** It greeted a peer as soon as it read that it was admitted, and asserted that this worked. A client that
+left at that moment, or was thrown out, was already going, so the assert stopped the script and ended the session for everybody. It now reads the
+queue to its end first and greets whoever is still there. A test runs the real `courier.lua` against such clients, and failed before the change.
+
+**The exit holds,** in `zig build sandbox-net-proof`, over loopback between separate processes:
+- An honest courier plays its whole round beside one that sends eight forgeries, all refused, and then 60,000 bytes on a 1,024-byte channel.
+- A client that promises larger parcels is refused before it is a peer.
+- A lying authority is believed in none of its seven lies, and the honest courier finishes.
+
+**Forty-four guards** were broken, in the binding, the ledger, the switch and `courier`, and all are caught.
+
+**Bar (Mac):** `zig build test` 3,843/3,853 (10 skips), null 3,825/3,835 (10), and `-Drhi=metal` 3,858/3,879 (21).
+These also pass: `zig fmt`, all four `check` variants, the four samples' thirty-frame runs, `fdt-check`, and `abi-v10-test` on Metal.
+`sandbox-net-proof`, `sandbox-net-matrix` and `markers-boundary` pass too.

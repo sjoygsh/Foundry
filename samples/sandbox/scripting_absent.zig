@@ -52,6 +52,11 @@ pub const Host = struct {
         _ = .{ self, report };
     }
 
+    pub fn running(self: *const Host, package: core.ContentId) bool {
+        _ = .{ self, package };
+        return false;
+    }
+
     pub fn deinit(self: *Host) void {
         _ = self;
     }

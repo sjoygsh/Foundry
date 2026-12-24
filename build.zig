@@ -907,6 +907,18 @@ pub fn build(b: *std.Build) void {
             // against its output and compiling it twice would be two answers to one
             // question.
             const compiled = if (index == 0) core_compiled.? else release.compilePackage(b, fpack, pkg);
+            // M49's networking mod (`lua-3d.md` §12), installed and never selected.
+            if (std.mem.eql(u8, pkg.stem, "sandbox")) {
+                const courier = release.compilePackage(b, fpack, .{
+                    .dir = "samples/sandbox/testdata/mods/courier",
+                    .stem = "courier",
+                    .dependencies = &.{ core_compiled.?.fpk, compiled.fpk },
+                });
+                b.getInstallStep().dependOn(&b.addInstallFileWithDir(courier.fpk, .prefix, "content/courier.fpk").step);
+                for ([_]std.Build.LazyPath{ b.path("samples/sandbox/testdata/mods/courier"), courier.generated }) |tree| {
+                    b.getInstallStep().dependOn(&b.addInstallDirectory(.{ .source_dir = tree, .install_dir = .prefix, .install_subdir = "content/courier" }).step);
+                }
+            }
             if (std.mem.eql(u8, pkg.stem, "court")) {
                 court_test_options.addOptionPath("package", compiled.fpk);
                 court_test_options.addOptionPath("generated", compiled.generated);
@@ -1610,6 +1622,7 @@ pub fn build(b: *std.Build) void {
         const sample_tests = b.addTest(.{ .root_module = sample_mod });
         const run_sample_tests = b.addRunArtifact(sample_tests);
         test_step.dependOn(&run_sample_tests.step);
+        if (sample_mod == sandbox_mod) b.step("sandbox-test", "Run the sandbox's own tests").dependOn(&run_sample_tests.step);
         if (sample_mod == court_mod) b.step("court-test", "Run the court's package and movement tests").dependOn(&run_sample_tests.step);
         if (sample_mod == sandbox3d_mod) {
             b.step("sandbox3d-test", "Run the 3D sample's content and workflow tests").dependOn(&run_sample_tests.step);
@@ -1822,6 +1835,9 @@ pub fn build(b: *std.Build) void {
             script_engine.addImport(name, modules.get(name).?);
         }
         script_engine.addImport("script", mod);
+        // Certificates made for a run, for scripts that serve and join (`lua-3d.md` §12).
+        script_engine.addImport("identities", identities_mod);
+        script_engine.addAnonymousImport("courier.lua", .{ .root_source_file = b.path("samples/sandbox/testdata/mods/courier/scripts/courier.lua") });
         const script_engine_tests = b.addTest(.{ .name = "script-engine-test", .root_module = script_engine, .filters = &.{"script_"} });
         script_engine_module = script_engine;
         check_step.dependOn(&script_engine_tests.step);

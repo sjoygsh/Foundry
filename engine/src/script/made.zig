@@ -41,6 +41,7 @@ const rules = [_]Rule{
     .{ .kind = c.SCRIPT_MADE_CONTEXT_ON, .where = .either, .end = switched(0) },
     .{ .kind = c.SCRIPT_MADE_CONTEXT_OFF, .where = .either, .end = switched(1) },
     .{ .kind = c.SCRIPT_MADE_RUMBLE, .where = .either, .end = &still },
+    .{ .kind = c.SCRIPT_MADE_NET_SESSION, .where = .either, .end = handle("net_session_close") },
     .{ .kind = c.SCRIPT_MADE_HOLD, .where = .either, .end = &releaseHold },
 };
 

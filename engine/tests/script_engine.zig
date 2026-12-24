@@ -7,4 +7,5 @@ test {
     _ = @import("script_bodies.zig");
     _ = @import("script_moving.zig");
     _ = @import("script_panels.zig");
+    _ = @import("script_net.zig");
 }

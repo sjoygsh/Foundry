@@ -1,7 +1,15 @@
 # Foundry Project State
 
 **Last updated:** 2026-12-24
-**Current handoff: Step 9 of M49, 3D in Lua, is complete ([`lua-3d.md`](docs/design/lua-3d.md), ADR-0110 to ADR-0113, accepted 2026-12-24). The owner asked on 2026-12-24 for Steps 2 to 13 in a row, stopping before Step 14, the PC. Next is Step 10: networking.** Everything up to tag `m48` is pushed; M49 is not. The PC holds no Foundry checkout, and nothing waits for hardware.
+**Current handoff: Step 10 of M49, 3D in Lua, is complete ([`lua-3d.md`](docs/design/lua-3d.md), ADR-0110 to ADR-0113, accepted 2026-12-24). The owner asked on 2026-12-24 for Steps 2 to 13 in a row, stopping before Step 14, the PC. Next is Step 11: background work.** Everything up to tag `m48` is pushed; M49 is not. The PC holds no Foundry checkout, and nothing waits for hardware.
+
+**M49 Step 10, networking (2026-12-24):**
+- **A script serves and joins network sessions.** `sandbox --script courier:content` gives the session to a Lua mod in place of the markers. Three calls are left to bind, the asset requests.
+- **The exit holds:** separate processes exchange commands and state through `courier`, and forged, oversized and lying peers harm neither side.
+- **Review found a hole in `courier`:** a client leaving as it was admitted could end everyone's session. It is fixed and tested.
+- **A script's bytes are not compared between peers,** so a networked script checks all it receives. The guide says so in Step 12.
+- **Forty-four guards** were broken, and all are caught.
+- **Bar (Mac):** `zig build test` 3,843/3,853 (10 skips), null 3,825/3,835 (10), and `-Drhi=metal` 3,858/3,879 (21). These also pass: `zig fmt`, all four `check` variants, the four samples' thirty-frame runs, `fdt-check`, and `abi-v10-test` on Metal. `sandbox-net-proof` and `sandbox-net-matrix` pass too.
 
 **M49 Step 9, panels, words and input's writes (2026-12-24):**
 - **A script draws in 2D, runs widgets and content layouts,** formats words in the player's language, reads what is loaded, and rebinds an action. 25 calls are left to bind: 22 of networking and three asset requests.
