@@ -702,7 +702,7 @@ Each item names the milestone that owns it (CLAUDE.md §2, rule 17).
 | 3D spatialisation, mixer buses, effects, a limiter and a compressor | M31 | Already its line. A music bus replaces `Music` setting `level` on each of its voices |
 | Loop points within a file (an intro before the loop), and starting a sound part-way (seek, and resuming a playlist where it was left) | M31 | Added to M31's intent at the close. Both need the decoder to seek by granule, and M31's buses and effects are the next change to the voice |
 | Streaming from disk rather than from resident compressed bytes | M60 | Added to M60's intent ("assets loaded and unloaded around a point") at the close. Compressed music is small enough to stay resident until a world streams |
-| Scheduled starts, fades, the clock and `Music` in the public table, and in Lua | M48, M49 | §10. M48's and M49's lines gain an "also" clause for music at the close |
+| Scheduled starts, fades, the clock and `Music` in the public table, and in Lua | M48, M49 | §10. M48's and M49's lines gain an "also" clause for music at the close **Lua done in M49 (2026-12-25)**, [`lua-3d.md`](lua-3d.md) |
 | Voice stealing (`audio.md` §11, question 1) | M31 | Its buses give priorities something to attach to; added to its intent at the close |
 | Device change and enumeration (`audio.md` §11, question 4) | M45 | Beside input's device handling; added to M45's intent at the close |
 | A music or sound editor with preview | M110 | Beside live emitter editing; the M15 editor already edits the records |

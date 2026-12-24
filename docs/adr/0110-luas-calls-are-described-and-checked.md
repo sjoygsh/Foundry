@@ -1,6 +1,6 @@
 # ADR-0110: Lua's calls are described in one table, checked against the header
 
-**Status:** Accepted 2026-12-24, when the owner accepted M49's design (proposed the same day)
+**Status:** Accepted 2026-12-24, when the owner accepted M49's design (proposed the same day); implemented in M49 (2026-12-25, tag `m49`)
 **Date:** 2026-12-24
 
 ## Context
@@ -51,3 +51,9 @@ ADR-0028's rule still holds: no Lua error may jump across a Zig frame.
 
 - The hand-written list grows past a tenth of the bound calls.
 - A measured script spends more of its time in the generic reader than in the engine.
+
+## Implementation note — M49 (2026-12-25)
+
+- **The account is 47, 265, 11, 22 and 100.** Three theme calls moved from bound to withheld: a pushed style would outlive its script.
+- **The table also writes the hostile tests.** A new row is attacked in every phase without anybody adding it.
+- **Only a test finds a wrong width.** A 16-bit field was read as eight bytes until one was tested, and each width now has its own path.

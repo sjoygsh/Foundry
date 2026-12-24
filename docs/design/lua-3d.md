@@ -1,6 +1,6 @@
 # Design: M49 — 3D in Lua: what v6 to v10 publish, for script mods
 
-**Status:** Accepted 2026-12-24 as written (§18).
+**Status:** Accepted 2026-12-24 as written (§18); **complete 2026-12-25, tag `m49`**. Where a Resolution below differs from §§1–18, the Resolution holds.
 **Date:** 2026-12-24
 **Baseline:** `781d190`, tag `m48`. M0–M48 are complete.
 **Decisions:**
@@ -115,10 +115,10 @@ value, which Lua passes and receives back.
 | | Calls | |
 | --- | --- | --- |
 | Reached by bindings 1 and 2 | 47 | unchanged |
-| Bound in binding 3 | 268 | |
+| Bound in binding 3 | 268 | *265, corrected in Step 9* |
 | Superseded by a later call that is bound | 11 | v6's shorter forms, and `audio_play` |
 | Used by the manager or the bridge | 22 | jobs and the frame callback, which §§5 and 10 give another form; systems; type layout |
-| Not for scripts | 97 | 50 authoring and 16 mod-management calls, which are a tool's; 12 that list registries; 7 of the host's own frame; 5 of raw memory; 4 clocks; 3 diagnostics |
+| Not for scripts | 97 | *100, corrected in Step 9 with three theme calls.* 50 authoring and 16 mod-management calls, which are a tool's; 12 that list registries; 7 of the host's own frame; 5 of raw memory; 4 clocks; 3 diagnostics |
 
 These counts were made for this design by parsing the header. Step 1 fixes them, and moves a call only with a reason.
 
@@ -955,7 +955,7 @@ four hashes are the same in both its runs. Beside `tinker`, the replay repeats o
 | The tick that starts a job, p95 (headless) | 1.00 ms | 0.39 to 0.56 ms |
 | One replacement of its code, worst | 16 ms | 3.6 ms, and 5.0 under validation |
 
-The worst single tick that started a job took 30 to 42 ms, against 7.8 ms on the Mac. It is outside a p95, and its cause was not looked for.
+The worst single tick that started a job took 30 to 42 ms, against 7.8 ms on the Mac. *(Step 15 found why: it is the game's first tick.)*
 
 **A host with no scripts is not measurably slower than M48's.** A first comparison said 0.15 ms slower, so a second gave eight turns to each of four installs: M48's, an exact copy of it, this
 program among M48's files, and this one. Their middle medians are 1.76, 1.84, 1.68 and 1.84 ms. The copy differs from M48 as much as this build does, and the 7 ms worst frame is in M48's runs too.
@@ -989,3 +989,20 @@ The driver's crash is not that hook's: the C program still crashes with it kept 
 
 `zig build test` 3,894/3,904 (10 skips), null 3,876/3,886 (10), and `-Drhi=metal` 3,909/3,930 (21).
 These also pass: `zig fmt`, all four `check` variants, the four samples' thirty-frame runs, `fdt-check`, and `abi-v10-test` on Metal.
+
+## Resolution — Step 15: M49 closed (2026-12-25)
+
+**Every document this milestone touches says so.** `scripting.md` has dated notes in §§7, 8, 11, 12 and 15; ADR-0029's fifth decision and ADR-0105's note on the caller are answered;
+and each design that left Lua to M49 names it done. ADR-0110 to ADR-0113 are implemented, each with what the building showed. `CLAUDE.md` §§4.1, 4.3, 5 and 9, the
+roadmap, the README and the design index follow. The README still counted six versions of the table and 261 calls; there are ten, and 445.
+
+**Step 14's slow tick is the game's first.** Measured again on the Mac, flat out and then at sixty ticks a second, the longest tick that starts a job is tick 0 both times, at about 6.8 ms,
+when `gardener` makes everything it has. The next longest is 0.25 ms flat out, and 1.7 ms at real pace, where the processor rests between ticks and runs slower. So it is part of starting and not a
+hitch in play. The PC was not measured again: that its 30 to 42 ms are the same tick is inferred.
+
+**M49's exit, item by item:** `gardener` on both machines beside `tinker` (Steps 13 and 14); without grants and under low limits (13); the same at any frame rate and in any order of background work (11, 13);
+an edit replaces it whole or not at all (4, 13); a fault leaves only entities (3, 13); two processes over a session (10); bindings 1 and 2 and every table untouched (their own tests and pins); every call bound
+or explained (11); and the guides' examples run (12).
+
+`zig build test` 3,894/3,904 (10 skips), null 3,876/3,886 (10), and `-Drhi=metal` 3,909/3,930 (21).
+These also pass: `zig fmt`, all four `check` variants, the four samples' thirty-frame runs, `fdt-check`, `abi-v10-test` on Metal, and the guides' 151 checks and 19 Lua examples.

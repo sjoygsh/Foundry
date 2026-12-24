@@ -1,6 +1,6 @@
 # ADR-0113: Script modules are assets, imported by content ID into the importer's own VM
 
-**Status:** Accepted 2026-12-24, when the owner accepted M49's design (proposed the same day)
+**Status:** Accepted 2026-12-24, when the owner accepted M49's design (proposed the same day); implemented in M49 (2026-12-25, tag `m49`)
 **Date:** 2026-12-24
 
 ## Context
@@ -49,3 +49,8 @@ makes a panel naturally a file of its own.
 
 - A widely used library makes the copies expensive in memory, with numbers.
 - Authors need a module chosen at run time.
+
+## Implementation note — M49 (2026-12-25)
+
+- **An import is written as a string,** since an ID made from one has lost the namespace that is compared.
+- **What is watched** includes the files a refused attempt asked for, so mending any of them is enough.

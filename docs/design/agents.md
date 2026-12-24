@@ -754,7 +754,7 @@ Each item names the milestone that owns it (CLAUDE.md §2, rule 17).
 | --- | --- | --- |
 | Rebuilding only the tiles around an obstacle | M60 | M33 rebuilds a whole mesh; tiles make it local |
 | A spatial index for `locate` | M60 | Tiles change how a polygon is found. Comes forward if a scan on a real level passes 50 µs on the i3 (§7) |
-| Navigation in the public table, and in Lua | M48, M49 | §12. M48's line gains this at the close |
+| Navigation in the public table, and in Lua | M48, M49 | §12. M48's line gains this at the close **Lua done in M49 (2026-12-25)**, [`lua-3d.md`](lua-3d.md) |
 | The clip an agent plays on a link | **Done in M34** (2026-11-06) | The warden and the sandbox's climber play one, put at `link_t` ([`animation-logic.md`](animation-logic.md) §11) |
 | Crowds over 256 agents, on `core.Jobs` | M100 | Its parallel systems are the first general reason to split a step |
 | The ~5 ms a crate's rebuild request spends in `navigation.pump` on the i3 (Step 11) | M60 | Inside the frame and unexplained. Tiles replace this request, and M60 measures its replacement |

@@ -77,7 +77,7 @@ milestone finishes it.
   is chosen *because* it needs none of them.
 - **`@patch` to change one string of someone else's table:** M103, which owns `@patch`. Until then
   a table is replaced whole (§3.4).
-- **String tables through the public ABI, and in Lua:** M48 (v9) and M49.
+- **String tables through the public ABI, and in Lua:** M48 (v9) and M49. *(Done in M49, 2026-12-25: [`lua-3d.md`](lua-3d.md).)*
 - **The editor's own words in tables:** M114, the UI editor, which rebuilds the editor's screens.
   Its words stay in `foundry:editor` records until then, overridable as records are today.
 - **Date, time and currency formatting:** M147, beside storefront integration. It is the first

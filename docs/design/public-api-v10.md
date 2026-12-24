@@ -577,7 +577,7 @@ Then ADR-0105 to ADR-0109 to implemented and into `CLAUDE.md` §4.1; §4.3's `ab
 ## 16. What stays open, deliberately
 
 - **Asking the player for a grant:** M50.
-- **Everything here in Lua:** M49 ([`lua-3d.md`](lua-3d.md), accepted 2026-12-24).
+- **Everything here in Lua:** done in M49 (2026-12-25, [`lua-3d.md`](lua-3d.md)): 265 calls for binding 3, and 100 withheld, each with its reason.
 - **A mod's work inside the frame's fork-join pool:** M99, which owns the pools. Its trigger is a mod with a
   measured per-frame load that a background job cannot serve.
 - **Unloading a native mod, and reloading its code** (`public-abi.md` §18, question 2): M121, Native
@@ -637,7 +637,7 @@ the native loader offer it. It is not frozen: each step appends to it until the 
   is 8. The rule was the point, so the number moved.
 - **Who asks.** `self` must name the mod whose code is running. A zeroed `FoundryMod` is the application's
   client, accepted only while no mod runs, so a mod cannot borrow the application's policy. **For M49:**
-  the script host does not mark its caller today, and binding v10 will need it to.
+  the script host does not mark its caller today, and binding v10 will need it to. *(Done in M49, 2026-12-25: a script has a policy as a native mod does.)*
 - **Acquiring a hold twice succeeds.** Releasing one you do not have is `NOT_FOUND`, which is also what a
   mod sees after the host took it back.
 - **Holds end at shutdown as well as at a refused init.** The loader ends them after the callback, or

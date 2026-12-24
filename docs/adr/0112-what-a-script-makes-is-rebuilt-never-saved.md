@@ -1,6 +1,6 @@
 # ADR-0112: What a script makes is rebuilt by `setup`, and never saved
 
-**Status:** Accepted 2026-12-24, when the owner accepted M49's design (proposed the same day)
+**Status:** Accepted 2026-12-24, when the owner accepted M49's design (proposed the same day); implemented in M49 (2026-12-25, tag `m49`)
 **Date:** 2026-12-24
 
 ## Context
@@ -48,3 +48,9 @@ by comparing its memory, which is not something to teach.
 
 - Rebuilding on reload is slow enough to spoil the editing loop for a real script.
 - A native mod needs the same service, which would justify a call in the table.
+
+## Implementation note — M49 (2026-12-25)
+
+- **What a script made ends in its own next turns,** in up to two parts, because the host lets some things end only in a tick and some only in a frame.
+- **The ledger holds what has no handle too:** a context switched, a pad set rumbling.
+- **What the player chose stays:** a rebinding, the language and the audio output are theirs.

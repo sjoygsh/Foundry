@@ -196,3 +196,9 @@ available to a proof that the boundary is documented as it behaves.
 
 Nothing was decided here; step 8 adds documentation and an execution record. §15's open
 questions — durable script state first among them — remain open.
+
+## Note — 2026-12-25, M49
+
+**The fifth decision's list of what Lua gets was M8's, and binding 3 widens it** to nearly all of `FoundryApi_v10` (ADR-0110), with drawing and
+UI in a frame callback (ADR-0111). Its rule stands: a wrapper is syntax and validation over the shared table. The other four decisions
+are unchanged, and a script still has one system.

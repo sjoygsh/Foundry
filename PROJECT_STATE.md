@@ -1,7 +1,14 @@
 # Foundry Project State
 
 **Last updated:** 2026-12-25
-**Current handoff: Step 14 of M49, 3D in Lua, is complete ([`lua-3d.md`](docs/design/lua-3d.md), ADR-0110 to ADR-0113, accepted 2026-12-24). Next is Step 15, the close. Stop before it.** Everything up to tag `m48` is pushed; M49 is not. The PC holds no Foundry checkout.
+**Current handoff: M49, 3D in Lua, is complete (tag `m49`, [`lua-3d.md`](docs/design/lua-3d.md), ADR-0110 to ADR-0113). Next is M50, the second 3D sample, which has no design yet. Stop before designing it, until the owner asks.** Everything up to tag `m49` is pushed. The PC holds no Foundry checkout.
+
+**M49 Step 15, the close (2026-12-25):**
+- **Every document that left Lua to M49 names it done,** `scripting.md` says where binding 3 differs, and ADR-0110 to ADR-0113 are implemented.
+- **Step 14's slow tick is the game's first,** when `gardener` makes everything it has. It is not a hitch in play.
+- **The README** had stopped at six versions of the table and 261 calls. It says ten and 445.
+- **For M50's design:** whether a PC step still needs the null suite, which the Mac runs too, and building the PC's tests on the Mac. The owner has not decided either.
+- `zig build test` 3,894/3,904 (10 skips), null 3,876/3,886 (10), and `-Drhi=metal` 3,909/3,930 (21). These also pass: `zig fmt`, all four `check` variants, the four samples' thirty-frame runs, `fdt-check`, `abi-v10-test` on Metal, and the guides' 151 checks and 19 Lua examples.
 
 **M49 Step 14, Windows/Vulkan (2026-12-25):**
 - **The exit holds:** all 22 windowed runs pass on the A750 with nothing from validation, and the replay's hash is the same in every process there, and on the Mac.

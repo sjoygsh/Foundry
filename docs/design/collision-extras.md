@@ -561,7 +561,7 @@ Each item names the milestone that owns it (CLAUDE.md §2, rule 17).
 | A friction or speed a surface sets in the controller | M50 | The controller moves what it is asked, and until then a game scales its own displacement by a surface |
 | Heightfield collision | M63 | Terrain II |
 | ~~The BVH baked into `.fcol`, a broadphase over bodies, hull assets, specialised pairs, a physics panel~~ | M38 | **Done in M38** (2026-11-11, tag `m38`; [`collision-scale.md`](collision-scale.md), ADR-0077/0078) |
-| All of this in the public table, and in Lua | M48, M49 | §15 |
+| All of this in the public table, and in Lua | M48, M49 | §15 **Lua done in M49 (2026-12-25)**, [`lua-3d.md`](lua-3d.md) |
 
 ## 19. Decisions acceptance fixes
 

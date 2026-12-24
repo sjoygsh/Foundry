@@ -65,7 +65,7 @@ On Windows, use `-Drhi=vulkan` with the pinned Vulkan SDK on `PATH` (see
   - an immediate-mode UI with content-driven themes.
 * **Three modding tiers, all working:**
   - content packages;
-  - sandboxed, hot-reloadable Lua 5.5.1 scripts;
+  - sandboxed, hot-reloadable Lua 5.5.1 scripts, in 2D and 3D;
   - native C mods through one versioned C ABI, in 2D and 3D.
 
   Players order their mods in an MO2-style mod screen.
@@ -146,8 +146,8 @@ layer cannot import a higher one.
   - `mod`: discovery, dependencies and deterministic load order.
 * **`debug`**: the in-process profiler, memory report, log console, entity inspector and
   content browser.
-* **`abi`**: the installed C99/C++ header, and six additive versions of the public API table
-  (261 calls), for native mods, scripts, tools and the editor alike.
+* **`abi`**: the installed C99/C++ header, and ten additive versions of the public API table
+  (445 calls), for native mods, scripts, tools and the editor alike.
 * **`script`**: the optional restricted Lua runtime, built on that same table.
 
 ## How it is built
@@ -192,11 +192,11 @@ beacons cast too, softening with distance and tinted through glass. A sky from c
 tone from content grades the frame and exposure follows the light, text is drawn from real fonts
 Foundry rasterizes itself, game screens are layouts in content, and players rebind actions on
 keyboard, mouse or gamepad. Games speak several languages from content, a save carries what its mods
-stored and survives their next version, and a native mod reaches nearly all of this through one public
-table, within what the player grants it. It runs on macOS, Windows and Linux (X11
+stored and survives their next version, and a mod in C or in Lua reaches nearly all of this through one
+public table, within what the player grants it. It runs on macOS, Windows and Linux (X11
 and Wayland), and the first game built on it is finished in its own repository.
 
-**What comes next** is M49, 3D in Lua, not yet designed, on the long roadmap
+**What comes next** is M50, the second 3D sample, not yet designed, on the long roadmap
 ([ADR-0060](docs/adr/0060-a-150-milestone-roadmap.md)): a complete game toolkit, dynamics and
 large worlds, the renderer's upper tier, tools, and reach onto more platforms, ending in
 Foundry 1.0 at M149. It is a gradual ascent, not a sprint: the count says how far there is to

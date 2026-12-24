@@ -531,7 +531,7 @@ complete and v6 frozen, and nothing names a contract the code does not have.
 | Mod-authored shaders and shading models | ADR-0015's trigger: a mod needs a look the engine's models cannot give |
 | Hull and mesh shapes, and `contacts`, for mod bodies | A mod's object is not a primitive and is not content. **Done in M48** |
 | An engine-declared "draws this model" component | A second host needs entity-driven drawing that a mod can join, or M26's sample does. **M26 did not fire it**: the court draws its level, beacons, gate and warden from its own state through `render3d`, and its mod is content only. It is M103's |
-| 3D in the Lua script host | A script mod needs 3D; the script host's surface is validation over the table and would grow with it |
+| 3D in the Lua script host | A script mod needs 3D; the script host's surface is validation over the table and would grow with it **Lua done in M49 (2026-12-25)**, [`lua-3d.md`](lua-3d.md) |
 | Immediate-mode drawing through a frame callback | Retained instances measured as a burden for a real mod (thousands of short-lived objects a frame). **Answered in M48:** 2D and UI are drawn in a frame callback; 3D stays retained, with runtime meshes, particles and a batch write for many objects ([ADR-0107](../adr/0107-mods-draw-2d-in-a-frame-callback.md)) |
 | Per-mod instance and body quotas | One mod starving another of a shared table in practice. **Done in M48:** limits per mod (ADR-0105) |
 | `render3d_stats` for mods | A mod with a use for frame counts. **Done in M48** |

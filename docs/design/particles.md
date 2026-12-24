@@ -524,7 +524,7 @@ Each item names the milestone that owns it (CLAUDE.md §2, rule 17).
 | Particles casting translucent shadows | M40 | Its line already names translucent shadows |
 | Soft particles (depth fade) | M81 | Needs the depth prepass M81 adds; added to its intent at the close |
 | Live emitter editing with a preview | M110 | The M15 editor already edits records |
-| `particles` in the public table, and in Lua | M48, M49 | §9 |
+| `particles` in the public table, and in Lua | M48, M49 | §9 **Lua done in M49 (2026-12-25)**, [`lua-3d.md`](lua-3d.md) |
 | Particles drawn by `render2d` | M106 | Added to M106's intent ("2D scenes") at the close; `particles` already sits below `render2d` |
 | An engine component that carries an emitter on an entity | M103 | Beside its "draws this model" component |
 | Exact ordering between two interpenetrating blended emitters | Not planned | A limit of sorted transparency, recorded in ADR-0064; its revisit names when it would need a decision |

@@ -7,7 +7,9 @@ Rests on [ADR-0028](../adr/0028-scripting-lua.md) (runtime),
 [ADR-0029](../adr/0029-script-host-and-reload.md) (boundary and lifetime), and
 [public-abi.md](public-abi.md) (the existing contract). Proposed symbols and defaults below
 are specifications for implementation, not claims about what the current header supports.
-M49's design, [`lua-3d.md`](lua-3d.md) (accepted 2026-12-24), adds binding 3.
+**M49 (2026-12-25) added binding 3,** [`lua-3d.md`](lua-3d.md): almost everything `FoundryApi_v10` publishes, a frame side,
+several files and background jobs. Bindings 1 and 2 are unchanged, and this document is still their contract. The dated notes
+below say where binding 3 differs, and [`script-mods.md`](../modding/script-mods.md) is the author's guide.
 
 ## 1. What M8 owes
 
@@ -202,6 +204,10 @@ not make them all script-callable. All unlisted table entries are unavailable in
 *Binding 2 (M47 Step 5, [`saves.md`](saves.md)'s Step 5 Resolution) is binding 1 unchanged plus
 `component_get`, `component_set` and a module's `migrations` table, and it needs v9.*
 
+> **Binding 3, 2026-12-25 (M49):** it needs v10. Its calls are rows in `calls.zig`, which the build checks against the header:
+> 265 described or written for it, beside the 47 that bindings 1 and 2 reach. Each of the other calls has a written reason (ADR-0110). A
+> refusal, a limit or an absence is `nil` and its name, where misuse still stops the script.
+
 | Lua exposure | ABI calls / behavior |
 | --- | --- |
 | Identity | `id_from_string`, `id_to_string`; copied names, opaque IDs. |
@@ -321,6 +327,15 @@ these paths at their actual limits. This is a bounded-work policy, **not a hard 
 deadline**. No wall-clock timeout drives simulation behavior; future process isolation is
 a separate architecture if a stronger failure boundary becomes necessary.
 
+> **Binding 3, 2026-12-25 (M49).** What changed:
+> - **Source:** up to 32 files and 1 MiB for a package, each still at most 256 KiB, through `foundry.import` (ADR-0113).
+> - **The frame** has a budget of its own, the same 100,000 instructions.
+> - **What a script makes,** other than entities, is at most 1,024 things.
+> - **The language** gains trigonometry by `core.trig`, `string.pack` and `unpack`, and `table.concat`. Work done in C is
+>   charged one instruction for each 64 bytes. What is absent above is still absent.
+> - **The VM's memory** comes from a heap of Foundry's own in every binding, twice the limit in size, so that whether a script meets its
+>   limit does not depend on addresses.
+
 ## 9. Deterministic-friendly execution
 
 `update(state, step)` receives `{tick, delta_ns}` copied from `FoundryStep`, never elapsed
@@ -398,6 +413,10 @@ is optional. Unsupported named lifecycle fields are diagnosed, catching misspell
 One file initially: authors factor local functions within it. Module loading is a future
 scope increase with its own dependency snapshot rules.
 
+> **Binding 3, 2026-12-25 (M49):** `setup` and `frame` are recognized too, both optional. `setup` makes again, after a start, a reload or
+> a load, what is never saved (ADR-0112). `frame` runs in an evaluation of its own, reads the state and cannot write it, and
+> speaks to `update` by messages (ADR-0111). A package may be several files (ADR-0113).
+
 Top-level evaluation, `init` and `migrate` may use pure helpers and read content, but cannot
 mutate world state, open resources, emit live logs or observe profiler/frame state.
 Preparation diagnostics are buffered. `update` gets the persistent state table; its return
@@ -453,6 +472,9 @@ host restart in M8; source changes and state migration are the supported iterati
 Removal of a source retains the last working VM and reports the problem. Faulted packages
 can attempt replacement on a new revision; invalid old state requires explicit host restart,
 not silently calling `init` over an existing world.
+
+> **Binding 3, 2026-12-25 (M49):** a change to any file the package imports replaces the whole package, or nothing. What the old
+> code made, other than its entities, is ended in the package's own next turns, and `setup` runs before the next `update`.
 
 ## 13. Errors and diagnostics
 
@@ -530,8 +552,10 @@ No fixed new test count is promised. Keep the actual passing count in PROJECT_ST
 2. More bindings, especially foreign component writes, input, rendering, UI, collision and
    audio. Trigger: the next concrete scripted feature the current surface cannot express.
    A missing engine capability must become public before it becomes script-callable.
+   **Answered 2026-12-25 by M49:** binding 3 has all of these. A foreign entity's components are still read and not written.
 3. Multiple script modules and cross-package imports. Trigger: one-file authoring becomes a
    demonstrated burden; requires an atomic dependency snapshot and import cycle semantics.
+   **Answered 2026-12-25 by M49** (ADR-0113): from the package itself or one it requires, reloaded together, and a cycle is refused.
 4. Live package enable/disable and independent system scheduling. Trigger: a mod manager or
    actual ordering dependency. World registrations remain fixed in M8.
 5. Per-mod C ABI tables/capability policy remain `public-abi.md` §18 question 4. Restricting

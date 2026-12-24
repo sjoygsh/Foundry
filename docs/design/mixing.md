@@ -764,7 +764,7 @@ Each item names the milestone that owns it (CLAUDE.md §2, rule 17).
 | --- | --- | --- |
 | HRTF, binaural rendering and front–back cues | M144 | VR and XR is where a head is tracked and headphones are assumed. Added to its intent at the close |
 | Doppler shift from relative velocity | M55 | Vehicles are the first sources fast enough to hear it. Added to its intent at the close |
-| The listener, positions, occlusion, buses, effects, priorities and start offsets in the public table, and in Lua | M48, M49 | §12. M48's line gains an "also" clause at the close, and M49's "audio" already covers its binding |
+| The listener, positions, occlusion, buses, effects, priorities and start offsets in the public table, and in Lua | M48, M49 | §12. M48's line gains an "also" clause at the close, and M49's "audio" already covers its binding **Lua done in M49 (2026-12-25)**, [`lua-3d.md`](lua-3d.md) |
 | Editing buses, effects and attenuation with preview | M110 | Beside the music and sound editor already on its line |
 | Occlusion from geometry the engine computes (portals, ray budgets) | M60 | A world large enough to stream is the first that needs more than a game's own ray. Added to its intent at the close |
 | Surround output (5.1, 7.1) | Not planned | Refused by name today (`UnsupportedChannelCount`); ADR-0068 says when it would be decided |

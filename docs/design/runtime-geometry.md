@@ -455,7 +455,7 @@ Each item is named with the milestone that owns it, or the measurement that woul
 | Item | Owner or trigger |
 | --- | --- |
 | Runtime geometry for mods through the table | M48 (`FoundryApi_v8`) |
-| Runtime geometry from Lua | M49 |
+| Runtime geometry from Lua | M49 **Lua done in M49 (2026-12-25)**, [`lua-3d.md`](lua-3d.md) |
 | Particle geometry | M29 decides whether it uses `updateMesh` or a ring of its own. **Decided in M29 (2026-10-24, tag `m29`):** `updateMeshFromStaged`, written straight into kept staging, no ring (`particles.md` §7, ADR-0064) |
 | Heightfield terrain as an engine feature | M62–M63 |
 | Voxel meshing and remeshing | M65, M67 |

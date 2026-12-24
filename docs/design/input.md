@@ -938,7 +938,7 @@ Then:
 ## 15. What stays open, deliberately
 
 Each item names the milestone that owns it (CLAUDE.md §2, rule 17).
-- **Lua bindings for input:** M49.
+- **Lua bindings for input:** M49. *(Done in M49, 2026-12-25: [`lua-3d.md`](lua-3d.md).)*
 - **Through the table, by host grant:** enabling contexts, writing bindings, capture, rumble, and
   audio outputs and their names. All are M48's.
 - **Hold-or-toggle per action, chords, remapping unknown joysticks with mapping strings, wheels and

@@ -558,7 +558,7 @@ Each item names the milestone that owns it (CLAUDE.md §2, rule 17).
 | A clip played backward | M35 | A negative speed is refused today, since §5's span runs one way |
 | A body correcting a clip it was blocked from following | M36 | Foot placement is where a clip gives way to the world. *2026-11-09: done in M36 ([`animation-ik.md`](animation-ik.md) §9): the game says `blocked` and the machine turns, and a locked foot stays planted* |
 | Foot locking during a matched speed | M36 | *2026-11-09: done in M36 ([`animation-ik.md`](animation-ik.md) §4), on the climber and the warden* |
-| Animation in the public table and in Lua, including skinned instances and event subscription | M48, M49 | §12 |
+| Animation in the public table and in Lua, including skinned instances and event subscription | M48, M49 | §12 **Lua done in M49 (2026-12-25)**, [`lua-3d.md`](lua-3d.md) |
 | A third-person player on this | M50 | |
 | A ragdoll taking over from a pose | M54 | |
 | Events and clips moved by an authoring view | M111 | With joints drawn in the world. `.fdt` is the authoring path until then |

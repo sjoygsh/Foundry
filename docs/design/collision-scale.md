@@ -624,7 +624,7 @@ Each item names the milestone that owns it (CLAUDE.md §2, rule 17).
 | Heightfield collision | M63 | Terrain II |
 | Collision streamed in pieces, for a level past a quarter-million triangles | M60 | Where a level outgrows one load, as `navigation.md` §13 says of its mesh |
 | `moveBody` finding characters through the tree; crowds past 256 | M100 | §4 |
-| All of this in the public table, and in Lua | M48, M49 | §13 |
+| All of this in the public table, and in Lua | M48, M49 | §13 **Lua done in M49 (2026-12-25)**, [`lua-3d.md`](lua-3d.md) |
 
 ## 17. Decisions acceptance fixes
 

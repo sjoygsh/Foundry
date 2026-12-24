@@ -541,7 +541,7 @@ Each item names the milestone that owns it (CLAUDE.md §2, rule 17).
 | Tiled meshes, a baked mesh asset, rebuilding tiles around a point | M60 | A world large enough to stream is the first whose build outgrows a load (§7). Added to its intent at the close |
 | Navigation over terrain heightfields | M63 | Terrain's collision is a heightfield, not triangles. Added to its intent at the close |
 | Navigation over voxel chunks | M66 | Chunk collision is a grid. Added to its intent at the close |
-| Navigation in the public table, and in Lua | M48, M49 | §10. M48's line gains an "also" clause at the close, and M49's binding covers what M48 publishes |
+| Navigation in the public table, and in Lua | M48, M49 | §10. M48's line gains an "also" clause at the close, and M49's binding covers what M48 publishes **Lua done in M49 (2026-12-25)**, [`lua-3d.md`](lua-3d.md) |
 | Grid pathfinding on 2D tile maps | Not planned for the engine | `tilemaps-and-collision.md` keeps it game logic; a tile map's grid is already its graph |
 
 ## 14. Decisions acceptance fixes

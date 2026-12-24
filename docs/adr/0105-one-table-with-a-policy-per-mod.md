@@ -73,5 +73,6 @@ The boundary already knows who is calling. Every entry into native code goes thr
   each time it is asked, so no release path can forget to uncount.
 - **Five things are held, not four:** the mix is held as well as the music.
 - **Casting a shadow is both** a grant, `shadows`, and a limit, because it spends what the host's own lights need.
-- **The script host does not mark its caller,** so M49 must make it do so before Lua can have a policy.
+- **The script host does not mark its caller,** so M49 must make it do so before Lua can have a policy. *(Done in M49,
+  2026-12-25: a script is granted, limited and refused as a native mod is.)*
 - Process isolation, which would make a grant enforceable, is in M148's row.

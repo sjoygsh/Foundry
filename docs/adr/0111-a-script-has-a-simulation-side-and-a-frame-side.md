@@ -1,6 +1,6 @@
 # ADR-0111: A script has a simulation side and a frame side, which share nothing they can both write
 
-**Status:** Accepted 2026-12-24, when the owner accepted M49's design (proposed the same day)
+**Status:** Accepted 2026-12-24, when the owner accepted M49's design (proposed the same day); implemented in M49 (2026-12-25, tag `m49`)
 **Date:** 2026-12-24
 
 ## Context
@@ -44,3 +44,9 @@ are many more, the mistake looks harmless, and it breaks I9 without any error.
 
 - Real scripts are repeatedly caught out by the two copies of a local.
 - The read-only views cost more than a tenth of a measured frame callback.
+
+## Implementation note — M49 (2026-12-25)
+
+- **A function in the state cannot be reached from `frame`,** since it would run with the simulation's own locals.
+- **A frame that leaves a panel or a widget open stops the script** and names the missing call. The host would otherwise have stopped calling its frame for good.
+- **Every VM has a heap of Foundry's own,** so that where memory lies decides nothing either.

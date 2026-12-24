@@ -776,7 +776,7 @@ Each item names the milestone that owns it (CLAUDE.md §2, rule 17).
 | Chains longer than two bones solved together, and full-body solving | M54 | An iterative solver, with ragdolls, where `anim` and physics join |
 | A blend space of scattered points, triangulated | M111 | A triangulation a person can see and correct is an authoring view's |
 | Contacts marked by hand, and a mirrored clip | M111 | Contacts are read from the clip until then; mirroring stays M111's, as M35 had it |
-| Blend spaces, feet and aims in the public table, and in Lua | M48, M49 | §15 |
+| Blend spaces, feet and aims in the public table, and in Lua | M48, M49 | §15 **Lua done in M49 (2026-12-25)**, [`lua-3d.md`](lua-3d.md) |
 | Placing feet and aims on `core.Jobs` | M100 | Measured against §16's per-figure budget, beside M35's 32-animator reading |
 
 ## 19. Decisions acceptance fixes

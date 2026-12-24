@@ -799,6 +799,9 @@ must not settle them opportunistically. Question 1 was resolved by the M7 exit p
 > jobs land there. *M48's design ([`public-api-v10.md`](public-api-v10.md), accepted 2026-12-22)
 > answers questions 4, 5 and 6.*
 >
+> **M49 closed, 2026-12-25:** the table did not change. Lua reaches v10 through binding 3, and each of the 445 calls is bound for scripts
+> or has a written reason, which the build checks ([`lua-3d.md`](lua-3d.md)).
+
 > **M48 closed, 2026-12-23:** `FoundryApi_v10` is v9 unchanged plus 152 calls, 445 in all, and is
 > frozen beside v1–v9. It publishes what M27 to M47 built, and a host gives each mod a policy. Of §18's questions:
 > - **3, a mod's own storage:** answered by M47 for state that belongs in a save. A file of a mod's own has no
