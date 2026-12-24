@@ -497,6 +497,9 @@ Run them when `anim`, `scene.animation`, `asset.Rigs`, a machine or either sampl
   FOUNDRY_SANDBOX3D_GRANTS=tinker:content=all bin/sandbox3d`. `_LIMITS=tinker:content=instances:2` lowers
   a limit, and the report prints its spans against `public-api-v10.md` §14.3's budgets.
   `FOUNDRY_SANDBOX3D_OVERLAY=0` switches off the 2D pass, and with it every mod's turn in the frame.
+- `zig build sandbox3d-gardener-test` runs M49's `gardener`, a mod in Lua, the same way, and edits its files as
+  it runs. `python3 scripts/m49/runs.py --install <prefix> --output <empty directory> --window` makes its ten
+  runs from a ReleaseSafe Metal install and fails one over `lua-3d.md` §13's budgets; without `--window` the install is a null one.
 - `FOUNDRY_SANDBOX3D_ANIMATORS=32 FOUNDRY_SANDBOX3D_FRAMES=900 bin/sandbox3d` prints the pacer's
   `animation`, its `render.skin`, and `animation.animators`, 32 animators each on the pacer's
   two-layer machine, advanced with no pose. Their budgets are 0.10, 0.25 and 0.10 ms p95. At M35

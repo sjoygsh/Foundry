@@ -18,6 +18,7 @@ const Policies = @import("grants.zig").Policies;
 const Orrery = @import("orrery.zig").Orrery;
 const Pacer = @import("pacer.zig").Figure;
 const Sounds = @import("sounds.zig").Sounds;
+const scripting = @import("scripting");
 const Walk = @import("walk.zig").Walk;
 const Walker = @import("walker.zig").Walker;
 const options = @import("walk_test_options");
@@ -25,13 +26,14 @@ const testing = std.testing;
 const gpa = testing.allocator;
 
 const tinker_id = core.ContentId.fromString("tinker:content");
+const gardener_id = core.ContentId.fromString("gardener:content");
 
 /// `tinker.c`'s `Work` and `Memory`, as their layouts say.
 const Work = extern struct { station: u32, busy: u32, walked: u32, heat: u32, visits: u32, yaw: f32 };
 const Memory = extern struct { figure: u64, cart: u32, strokes: u32 };
 
 /// How a run's background work ends.
-const Ending = enum {
+pub const Ending = enum {
     /// Each tick, oldest first.
     oldest,
     /// Each tick, one, the newest.
@@ -42,10 +44,13 @@ const Ending = enum {
     pool,
 };
 
-const Shop = struct {
+/// The room with everything the sample lends, and the mods a test asks for. M49's `gardener` is
+/// tested in the same one (`gardener_tests.zig`), beside `tinker` or alone.
+pub const Shop = struct {
     engine: *app.Engine,
     renderer: render3d.Renderer,
     content: render3d.Content,
+    particles: render3d.Particles,
     walk: Walk,
     walker: Walker,
     rigs: asset.Rigs,
@@ -54,14 +59,18 @@ const Shop = struct {
     sounds: Sounds,
     ctx: ui.Context,
     native: Native,
+    scripts: scripting.Host,
+    /// Lua's memory, whose thousands of small pieces a tick are checked for leaks without a stack
+    /// trace each.
+    lua: std.heap.DebugAllocator(.{ .stack_trace_frames = 0 }),
     manual: core.tasks.Manual,
     ending: Ending,
     scratch: std.testing.TmpDir,
     ticks: u64,
 
-    const Setup = struct { grants: ?[]const u8 = null, limits: ?[]const u8 = null, ending: Ending = .oldest, tinker: bool = true, orbiter: bool = false };
+    pub const Setup = struct { grants: ?[]const u8 = null, limits: ?[]const u8 = null, ending: Ending = .oldest, tinker: bool = true, orbiter: bool = false, gardener: bool = false };
 
-    fn init(self: *Shop, setup: Setup) !void {
+    pub fn init(self: *Shop, setup: Setup) !void {
         const Fixture = struct { name: []const u8, package: []const u8, generated: []const u8, library: []const u8, abi: u32, version: u32 };
         var fixtures: [2]Fixture = undefined;
         var count: usize = 0;
@@ -73,19 +82,26 @@ const Shop = struct {
             fixtures[count] = .{ .name = "tinker", .package = options.tinker_package, .generated = options.tinker_generated, .library = options.tinker_library, .abi = 10, .version = 1 };
             count += 1;
         }
-        var packages: [4]app.ContentPackage = undefined;
+        const Scripted = struct { name: []const u8, package: []const u8, generated: []const u8 };
+        const scripted: []const Scripted = if (setup.gardener) &.{
+            .{ .name = "plants", .package = options.plants_package, .generated = options.plants_generated },
+            .{ .name = "gardener", .package = options.gardener_package, .generated = options.gardener_generated },
+        } else &.{};
+        var packages: [6]app.ContentPackage = undefined;
         packages[0] = .{ .base_dir = std.fs.path.dirname(options.core_package).?, .file = std.fs.path.basename(options.core_package), .root = "core-assets" };
         packages[1] = .{ .base_dir = std.fs.path.dirname(options.package).?, .file = std.fs.path.basename(options.package), .root = "sandbox3d-assets" };
         for (fixtures[0..count], packages[2..][0..count]) |f, *out| out.* = .{ .base_dir = std.fs.path.dirname(f.package).?, .file = std.fs.path.basename(f.package), .root = f.name };
+        for (scripted, packages[2 + count ..][0..scripted.len]) |f, *out| out.* = .{ .base_dir = std.fs.path.dirname(f.package).?, .file = std.fs.path.basename(f.package), .root = f.name };
 
         self.ticks = 0;
         self.ending = setup.ending;
         self.manual = try .init(gpa, 64);
-        self.engine = try app.Engine.init(gpa, .{ .headless = true, .workers = 0, .background_workers = if (setup.ending == .pool) 2 else 0, .content_dir = options.generated, .content = packages[0 .. 2 + count], .locale = "en", .input = .{ .persist_bindings = false } });
+        self.engine = try app.Engine.init(gpa, .{ .headless = true, .workers = 0, .background_workers = if (setup.ending == .pool) 2 else 0, .content_dir = options.generated, .content = packages[0 .. 2 + count + scripted.len], .locale = "en", .input = .{ .persist_bindings = false } });
         const engine = self.engine;
         try engine.assets.registerLoader(gpa, asset.collisionMeshLoader());
         self.renderer = try .init(gpa, engine.gpu, .{ .cull = false });
         self.content = .init(gpa, &self.renderer, &engine.assets, .default);
+        self.particles = try .init(gpa, &self.renderer, &self.content, .default);
         self.rigs = .init(gpa, &engine.assets);
         self.walk = .init(gpa);
         self.walk.refresh(&engine.store, &engine.assets, engine.step_delta.toSecondsF32());
@@ -110,6 +126,7 @@ const Shop = struct {
         });
         try self.native.init(engine, &self.orrery.world, &self.content, &self.walk.world);
         self.native.host.rigs = &self.rigs;
+        self.native.host.render3d_particles = &self.particles;
         self.native.host.animator_events = &self.pacer.events;
         self.native.host.ui_context = &self.ctx;
         self.native.host.calls_frames = true;
@@ -145,10 +162,60 @@ const Shop = struct {
         }
         try testing.expectEqual(@as(usize, 0), diags.items.items.len);
         try testing.expectEqual(count, self.native.loader.loaded.items.len);
+        self.scripts = .{};
+        self.lua = .init;
+        for (scripted) |f| {
+            var buffer: [64]u8 = undefined;
+            const id = core.ContentId.fromString(try std.fmt.bufPrint(&buffer, "{s}:content", .{f.name}));
+            // A copy, which a test may edit as somebody at a running sample would.
+            const copy = try platform.os.joinPath(gpa, &.{ root, f.name });
+            defer gpa.free(copy);
+            try self.copyTree(f.generated, f.name);
+            try engine.assets.mount(gpa, engine.store.findPackage(id).?, copy);
+        }
+        if (setup.gardener) {
+            self.scripts.note(.{ .id = gardener_id, .name = "gardener:content", .base_dir = root, .file = "", .root = "gardener", .version = 1, .abi = .{ .min = 10, .max = 10 }, .script = .{ .entry = .fromString("gardener:scripts.main"), .binding = 3 }, .requires = &.{ "sandbox3d:content", "plants:content" } });
+            self.scripts.start(self.lua.allocator(), engine, &self.native.host);
+        }
         self.orrery.populate(&engine.store);
     }
 
-    fn deinit(self: *Shop) void {
+    fn copyTree(self: *Shop, from: []const u8, to: []const u8) !void {
+        var tree = try std.Io.Dir.cwd().openDir(testing.io, from, .{ .iterate = true });
+        defer tree.close(testing.io);
+        try self.scratch.dir.createDirPath(testing.io, to);
+        var target = try self.scratch.dir.openDir(testing.io, to, .{});
+        defer target.close(testing.io);
+        var walker = try tree.walk(gpa);
+        defer walker.deinit();
+        while (try walker.next(testing.io)) |entry| switch (entry.kind) {
+            .directory => try target.createDirPath(testing.io, entry.path),
+            .file => try tree.copyFile(entry.path, target, entry.path, testing.io, .{}),
+            else => {},
+        };
+    }
+
+    /// Saves over a file of a script package and lets the engine find it, as its watcher does.
+    pub fn edit(self: *Shop, path: []const u8, text: []const u8) !void {
+        try self.scratch.dir.writeFile(testing.io, .{ .sub_path = path, .data = text });
+        _ = self.engine.assets.reloadChanged(gpa);
+    }
+    /// Every asset read again, and then what the sample does before its next tick. A rig borrows its
+    /// skeleton and keys from the registry (`asset.Rigs`), so a figure stepped before
+    /// `contentChanged` reads freed memory.
+    pub fn reload(self: *Shop) !void {
+        try testing.expect(self.engine.assets.reloadAll(gpa) > 0);
+        try self.content.contentChanged();
+        try self.rigs.contentChanged();
+        try self.walker.refresh(gpa, &self.engine.store, &self.walk.world, &self.content, &self.rigs);
+    }
+    pub fn source(self: *Shop, path: []const u8) ![]u8 {
+        return self.scratch.dir.readFileAlloc(testing.io, path, gpa, .limited(1 << 20));
+    }
+
+    pub fn deinit(self: *Shop) void {
+        self.scripts.deinit();
+        std.debug.assert(self.lua.deinit() == .ok);
         self.native.deinit();
         self.manual.runAll();
         self.manual.deinit();
@@ -159,6 +226,7 @@ const Shop = struct {
         self.walker.deinit(gpa, &self.walk.world, &self.content, &self.rigs);
         self.walk.deinit(&self.engine.assets);
         self.rigs.deinit();
+        self.particles.deinit();
         self.content.deinit();
         self.renderer.deinit();
         self.engine.deinit();
@@ -166,7 +234,7 @@ const Shop = struct {
     }
 
     /// A tick, in the sample's order.
-    fn step(self: *Shop) !void {
+    pub fn step(self: *Shop) !void {
         const dt = self.engine.step_delta.toSecondsF32();
         switch (self.ending) {
             .oldest => self.manual.runAll(),
@@ -174,32 +242,34 @@ const Shop = struct {
             .waited, .pool => {},
         }
         self.native.host.pump();
+        self.scripts.poll(self.engine);
         try self.pacer.step(gpa, &self.orrery.world, &self.walk.world, &self.rigs, dt);
         self.orrery.step(.{ .tick = self.ticks, .delta = self.engine.step_delta });
+        try self.particles.step(self.ticks, dt, core.jobs.serial);
         try self.walk.step(.{}, dt);
         try self.walker.move(gpa, &self.walk.world, &self.rigs, dt);
         self.ticks += 1;
     }
-    fn run(self: *Shop, ticks: u64) !void {
+    pub fn run(self: *Shop, ticks: u64) !void {
         for (0..ticks) |_| try self.step();
     }
 
     /// One frame of its panel. Its words are in `ctx.list` until the next.
-    fn frame(self: *Shop, nav: ui.Nav) void {
+    pub fn frame(self: *Shop, nav: ui.Nav) void {
         const size: core.math.Vec2 = .init(1280, 720);
         self.ctx.begin(.{ .nav = nav, .dt = 1.0 / 60.0, .frame = self.ticks }, .init(0, 0, size.x, size.y));
         self.native.host.frame(.{ .extent = .{ .x = size.x, .y = size.y }, .delta = 1.0 / 60.0, .alpha = 0, .index = self.ticks });
         self.ctx.end();
     }
     /// Moves to the `n`th button from the top and presses it.
-    fn press(self: *Shop, n: usize) void {
+    pub fn press(self: *Shop, n: usize) void {
         self.frame(.{});
         for (0..n) |_| self.frame(.{ .next = true });
         self.frame(.{ .accept = true });
         self.frame(.{});
         for (0..n) |_| self.frame(.{ .previous = true });
     }
-    fn says(self: *const Shop, words: []const u8) bool {
+    pub fn says(self: *const Shop, words: []const u8) bool {
         for (self.ctx.list.commands.items) |command| switch (command) {
             .text => |t| if (std.mem.indexOf(u8, self.ctx.list.textOf(t.text), words) != null) return true,
             else => {},
@@ -207,18 +277,18 @@ const Shop = struct {
         return false;
     }
 
-    fn memory(self: *Shop) Memory {
+    pub fn memory(self: *Shop) Memory {
         return std.mem.bytesToValue(Memory, self.native.storages.bytes(tinker_id).?);
     }
     fn figure(self: *Shop) scene.Entity {
         return .fromBits(self.memory().figure);
     }
-    fn work(self: *Shop) Work {
+    pub fn work(self: *Shop) Work {
         const kind = self.orrery.world.findComponent(.fromStringUnchecked("tinker:work")).?;
         return std.mem.bytesToValue(Work, self.orrery.world.readComponent(self.figure(), kind).?);
     }
     /// Its `foundry:transform`, as this tick left it: the world's own is a tick behind.
-    fn place(self: *Shop) []const u8 {
+    pub fn place(self: *Shop) []const u8 {
         return self.orrery.world.readComponent(self.figure(), self.orrery.world.findComponent(.fromStringUnchecked("foundry:transform")).?).?;
     }
     fn feet(self: *Shop) core.math.Vec3 {
@@ -247,20 +317,22 @@ const Shop = struct {
         try testing.expect(@sqrt(off.x * off.x + off.z * off.z) < 0.35);
     }
 
-    fn save(self: *Shop) !std.ArrayList(u8) {
+    pub fn save(self: *Shop) !std.ArrayList(u8) {
         var arena: std.heap.ArenaAllocator = .init(gpa);
         defer arena.deinit();
+        self.scripts.stateIntoStorage();
         var out: std.ArrayList(u8) = .empty;
         errdefer out.deinit(gpa);
         _ = try self.orrery.saveWith(try self.native.extras(arena.allocator(), self.engine), &out);
         return out;
     }
-    fn load(self: *Shop, bytes: []const u8) !void {
+    pub fn load(self: *Shop, bytes: []const u8) !void {
         var saved: scene.save.Saved = .init(gpa);
         defer saved.deinit();
         _ = self.orrery.load(bytes, &saved) orelse return error.SaveRefused;
         const after = try self.native.loaded(self.engine, &saved);
         try testing.expect(after.report.same());
+        self.scripts.stateFromStorage();
         try testing.expectEqual(@as(u32, 1), after.restored.filled);
     }
 };
@@ -404,6 +476,24 @@ test "tinker: beside the orbiter with the default limits, neither changes the ot
     try testing.expectEqual(alone.hash, beside.hash);
     try testing.expectEqual(alone.instances + 4, beside.instances);
     try testing.expectEqual(alone.lights + 2, beside.lights);
+}
+
+test "tinker: a reload of every asset, between two ticks, changes nothing the tinker does" {
+    if (comptime !options.available) return error.SkipZigTest;
+    var ends: [2]u64 = undefined;
+    for (&ends, [_]bool{ false, true }) |*end, reloads| {
+        var shop: Shop = undefined;
+        try shop.init(.{});
+        defer shop.deinit();
+        var into: std.hash.Wyhash = .init(0);
+        for (0..400) |tick| {
+            if (reloads and tick % 100 == 50) try shop.reload();
+            try shop.step();
+            shop.hash(&into);
+        }
+        end.* = into.final();
+    }
+    try testing.expectEqual(ends[0], ends[1]);
 }
 
 test "tinker: the cart carries whoever stands on it" {

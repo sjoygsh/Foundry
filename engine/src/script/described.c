@@ -270,14 +270,22 @@ static void read_bits(lua_State *state, const ScriptCall *call, int index, const
     write_integer(into, bits, type->width);
 }
 
-/* Memory for the call, which lives until it has answered. Each block keeps the one before it, and
- * the last is in a stack slot of its own, so taking one leaves the stack as it was. */
+/* Memory for the call, which lives until it has answered. What fits is in the script's own record, since
+ * most calls want a few bytes and collecting them would cost more than the call. The rest is Lua's: each
+ * block keeps the one before it, and the last is in a stack slot of its own, so taking one leaves the
+ * stack as it was. */
 static uint8_t *scratch(lua_State *state, FoundryScript *script, uint32_t count, uint32_t stride) {
     size_t size = (size_t)count * stride;
     uint8_t *memory;
+    if (size <= sizeof(script->small) - script->small_used) {
+        memory = (uint8_t *)script->small + script->small_used;
+        memset(memory, 0, size);
+        script->small_used += ((uint32_t)size + 7u) & ~7u;
+        return memory;
+    }
     luaL_checkstack(state, 2, "a described call");
-    memory = (uint8_t *)lua_newuserdatauv(state, size == 0 ? 1u : size, 1);
-    memset(memory, 0, size == 0 ? 1u : size);
+    memory = (uint8_t *)lua_newuserdatauv(state, size, 1);
+    memset(memory, 0, size);
     lua_pushvalue(state, script->scratch);
     (void)lua_setiuservalue(state, -2, 1);
     lua_replace(state, script->scratch);
@@ -1504,6 +1512,7 @@ static int described_call(lua_State *state) {
     reading.given = lua_gettop(state);
     lua_pushnil(state);
     script->scratch = lua_gettop(state);
+    script->small_used = 0;
     read_arguments(state, script, call, &storage, &reading);
 
     if (call->owned != 0) {

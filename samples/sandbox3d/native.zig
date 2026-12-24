@@ -95,7 +95,7 @@ pub const Native = struct {
                 continue;
             }
             try self.loader.load(&.{entry}, diags);
-            self.sayPolicy(entry);
+            self.sayPolicy("native", entry);
         }
         for (self.loader.loaded.items) |item| {
             if (item.id.eql(orbiter_id) and self.host.modId(item.self) != null) self.orbiter_owner = item.self.bits;
@@ -103,7 +103,7 @@ pub const Native = struct {
     }
 
     /// What a mod asked for and what it got, once, so a player can see why a button does nothing.
-    fn sayPolicy(self: *const Native, entry: mod.Entry) void {
+    pub fn sayPolicy(self: *const Native, kind: []const u8, entry: mod.Entry) void {
         const given = self.policies.of(entry.id).grants;
         if (given.count() == 0 and entry.wants.count() == 0) return;
         var buffer: [256]u8 = undefined;
@@ -113,7 +113,7 @@ pub const Native = struct {
             if (!given.contains(grant) and !wanted) continue;
             line.print(" {t}{s}", .{ grant, if (!given.contains(grant)) " (wanted, not granted)" else if (!wanted) " (not asked for)" else "" }) catch break;
         }
-        log.info("native {s}: grants:{s}", .{ entry.name, line.buffered() });
+        log.info("{s} {s}: grants:{s}", .{ kind, entry.name, line.buffered() });
     }
 
     pub fn deinit(self: *Native) void {

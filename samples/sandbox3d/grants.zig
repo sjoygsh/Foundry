@@ -1,4 +1,4 @@
-//! What each native mod may do here (ADR-0105): the player's grants and limits, asked for in the
+//! What each mod with code, native or Lua, may do here (ADR-0105): the player's grants and limits, asked for in the
 //! environment as consent is.
 //!
 //! - `FOUNDRY_SANDBOX3D_GRANTS=tinker:content=camera+look,other:content=all` grants by content ID.

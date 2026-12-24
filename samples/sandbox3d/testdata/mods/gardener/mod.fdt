@@ -1,0 +1,10 @@
+foundry:mod gardener:content {
+    name     "Gardener"
+    version  1
+    license  "Apache-2.0"
+    summary  "Somebody who waters a plant that grows, a wheelbarrow that carries you, and a panel that asks before it touches anything of yours. Written in Lua."
+    requires [ { id sandbox3d:content } { id plants:content } ]
+    abi      { min 10 max 10 }
+    script   { entry gardener:scripts.main  binding 3 }
+    wants    [ "camera" "pointer" "look" "music" "mix" "shadows" "input_contexts" "bindings" "rumble" "audio_outputs" "language" ]
+}

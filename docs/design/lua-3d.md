@@ -886,3 +886,53 @@ Allocation failure at each point of the reader, the views, the imports and the j
 
 **Bar (Mac):** `zig build test` 3,878/3,888 (10 skips), null 3,860/3,870 (10), and `-Drhi=metal` 3,893/3,914 (21).
 These also pass: `zig fmt`, all four `check` variants, the four samples' thirty-frame runs, `fdt-check`, and `abi-v10-test` on Metal.
+
+## Resolution — Step 13: `gardener`, on Metal (2026-12-24)
+
+**`sandbox3d` runs scripts, up to eight, in the `abi.Host` its native mods have.** `scripting.zig` is the one file that names `script`, and `scripting_absent.zig`
+answers the same calls in a build with no Lua. A script needs no consent, and `FOUNDRY_SANDBOX3D_GRANTS` and `_LIMITS` name it as they name a native mod. A changed
+script is taken before a tick, where none is running. F5 keeps each script's state as its storage, and F9 gives it back.
+
+**`gardener` and its library `plants`** are §1's, with these decisions:
+- **The garden brings its own floor,** south of M37's corner, since the room is full. **L** goes to the corner, and it is a walk south from there.
+- **The panel shows a button only for what was granted,** where `tinker` shows all eleven and is refused. It starts with nothing in focus, so it takes no key from another mod.
+- **The plant's shape is a job,** asked for one at a time and seen twenty ticks later. With no room for one, it asks again every twenty ticks and says so once.
+- **The look at whoever is near uses the camera,** and moves only the picture, never the state.
+
+**One engine fault was found and fixed.** `Rigs.contentChanged` stopped at the first rig that memory ran out for, and left the later ones pointing into assets the reload
+had freed. Now it rebuilds or drops every rig and then returns the error. A half-built rig also gave back handles it never had, which is mended.
+
+**The tests** (`zig build sandbox3d-gardener-test`, thirteen) run the staged scripts in `tinker`'s room: a replay to the bit at four frame rates and four orders of background work,
+the round and the plant picked, a save loaded into a fresh run and saved again to the same bytes, no grants, every button, low limits, no room for a job, beside `tinker`
+with neither changing the other, each of the seven files edited and half-written, a reload of every asset, a fault that leaves only entities, and the barrow carrying the player.
+
+**The first timed runs in a window were over budget,** at up to 0.69 ms a tick and 0.62 ms a frame, though headless ones were not. Two things were done:
+- **The engine:** every described call took its arguments' memory from Lua and left it to be collected, about a quarter of a frame's cost. What fits now goes in 4 KiB of the script's
+  own record, for every script.
+- **`gardener`:** who is near, each foot and the eyes take turns over four ticks, feet are left alone from more than 12 m away, and the animator is told only what changed. The
+  run from nearby is new, so that the far view hides nothing.
+
+**One test of Step 7's assumed a thread is done within three frames.** A busy computer failed it, 17 times in 36 under load. It now waits, and failed none of 36.
+
+**Twenty-four guards** were broken, nineteen in the sample and `gardener` and five in the new memory. All are caught, three of the five only after stricter tests.
+
+**In a build with no Lua,** the sample says once that the code does not run, holds no Lua symbol, and its other tests pass.
+
+**The guides' nine Lua packages ran in this sandbox too,** headless, granted everything and then nothing. Their records say so.
+
+**The Metal runs,** ten in a window from a ReleaseSafe install (`scripts/m49/runs.py`), all pass on the M5: no mods, every grant with every button pressed, the same from nearby, no
+grants, low limits, beside `tinker`, `orbiter` and `plinth`, saved, restarted and loaded to the same bytes, edited live, and the tour.
+
+| What | Budget | Measured |
+| --- | --- | --- |
+| The world's systems, `gardener`'s among them, p95 | 0.50 ms | 0.38 ms, and 0.42 from nearby |
+| Its frame callback, p95 | 0.50 ms | 0.41 ms |
+| The tick that starts a job, p95 (headless, before the savings above) | 0.50 ms | 0.29 ms |
+| One replacement of its code, worst | 8 ms | 1.8 ms |
+
+The first moves with the Mac's clock: from nearby, four earlier runs of the same code gave 0.32 to 0.50 ms. It holds every system in the world, so it is an upper bound.
+
+**Left of the exit:** the owner's look at it.
+
+`zig build test` 3,893/3,903 (10 skips), null 3,875/3,885 (10), and `-Drhi=metal` 3,908/3,929 (21).
+These also pass: `zig fmt`, all four `check` variants, the four samples' thirty-frame runs, `fdt-check`, and `abi-v10-test` on Metal.

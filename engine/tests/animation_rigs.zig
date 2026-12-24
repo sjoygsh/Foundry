@@ -742,6 +742,42 @@ test "out of memory building a version 2 rig or a machine leaks nothing, and a r
     try testing.expect(fail > 6);
 }
 
+test "out of memory in a reload leaves no rig or machine that borrows what the reload freed" {
+    const s = try Stack.init();
+    defer s.deinit();
+    try s.writeAssets(3, 0.5);
+    try s.set(v2_set ++ "\nfoundry:animation_set demo:other { model demo:hero start \"walk\" }");
+    try s.write("machine.fdt", machine_text);
+    try s.build();
+    var fail: usize = 0;
+    var short = true;
+    while (short) : (fail += 1) {
+        var failing = testing.FailingAllocator.init(gpa, .{});
+        var rigs = Rigs.init(failing.allocator(), &s.assets);
+        defer rigs.deinit();
+        const handles = [_]asset.RigHandle{ try rigs.acquire(id("demo:set")), try rigs.acquire(id("demo:other")) };
+        const machine = try rigs.acquireMachine(id("demo:set"), id("demo:machine"));
+        try testing.expect(s.assets.reloadAll(gpa) > 0);
+
+        failing.fail_index = failing.alloc_index + fail;
+        short = if (rigs.contentChanged()) false else |err| err == error.OutOfMemory;
+        try testing.expectEqual(failing.has_induced_failure, short);
+        // What the registry holds now is what a rig that is there borrows.
+        const now = try s.assets.acquireWith(gpa, id("demo:rig"), asset.skeleton.skeletonLoader());
+        defer s.assets.release(now);
+        const parents = asset.skeleton.fromPayload(s.assets.getIfLoader(now, asset.skeleton.skeletonLoader()).?.payload).parents;
+        for (handles) |handle| if (rigs.get(handle)) |rig| try testing.expectEqual(parents.ptr, rig.skeleton.parents.ptr);
+        if (rigs.getMachine(machine)) |m| try m.validate(rigs.get(handles[0]).?.*);
+
+        // Memory again, and the next call makes everything.
+        failing.fail_index = std.math.maxInt(usize);
+        try rigs.contentChanged();
+        for (handles) |handle| try rigs.get(handle).?.validate();
+        try testing.expect(rigs.getMachine(machine) != null);
+    }
+    try testing.expect(fail > 12);
+}
+
 // ---------------------------------------------------------------------------------------------
 // Version 3 and machine version 2 (`docs/design/animation-ik.md` §6, §8, M36 Step 4)
 

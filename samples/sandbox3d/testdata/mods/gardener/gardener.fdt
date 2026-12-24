@@ -1,0 +1,109 @@
+# M49's consumer (`docs/design/lua-3d.md` §1): everything here is read by the scripts beside it, and
+# there is no native code. The figure, its clips, the lamp and the particles' texture are the sandbox's.
+
+# The garden, whose floor meets the south edge of M37's corner, and the barrow that crosses it. Both
+# are written by `scripts/m49/make_garden.py`.
+foundry:model_import gardener:models.garden {
+    source "models/garden.gltf"
+    collision true
+    collision_exclude [ "ButtWater" ]
+    surfaces [
+        { material "Grass" surface sandbox3d:surface.stone }
+        { material "Wood" surface sandbox3d:surface.wood }
+        { material "Soil" surface sandbox3d:surface.stone }
+        { material "Clay" surface sandbox3d:surface.stone }
+    ]
+}
+foundry:model_import gardener:models.barrow { source "models/barrow.gltf" }
+
+# The way round it. What moves or is not in the model, the script hands over as boxes.
+foundry:nav_mesh gardener:nav.garden {
+    sources [ gardener:models.garden.collision ]
+    agent_radius 0.3  agent_height 1.8  agent_climb 0.35  agent_slope 0.785398
+}
+
+# A walk that follows their speed, and over it their arms, held out while they work.
+foundry:animation_machine gardener:machine.figure {
+    params [ { name "speed" } { name "working" } ]
+    layers [
+        { name "body" entry "move" states [ { name "move" clip "move" } ] }
+        { name "arms" mask "upper" weight_param "working" weight_fade 0.3 entry "reach"
+            states [ { name "reach" clip "reach" } ] }
+    ]
+    axes [ { blend "move" x "speed" } ]
+}
+
+foundry:particle_emitter gardener:effects.water {
+    material        sandbox3d:materials.fountain
+    capacity        256
+    rate            160
+    lifetime        { min 0.4  max 0.55 }
+    shape           { kind "cone"  radius 0.05  angle 0.2 }
+    speed           { min 0.4  max 0.9 }
+    acceleration    { x 0  y -5  z 0 }
+    size            { min 0.008  max 0.016 }
+    color_over_life [ { t 0  color { r 0.7  g 0.85  b 1  a 0.8 } } { t 1  color { r 0.7  g 0.85  b 1  a 0 } } ]
+    facing          "velocity"
+    stretch         0.04
+    seed            49
+}
+
+foundry:audio_attenuation gardener:attenuation.garden {
+    min_distance 0.8  max_distance 10  occluded_gain 0.4  occluded_cutoff 900
+}
+foundry:sound gardener:sounds.water { source "sounds/water.wav" bus sandbox3d:bus.world attenuation gardener:attenuation.garden }
+foundry:sound gardener:sounds.fill { source "sounds/fill.wav" bus sandbox3d:bus.world attenuation gardener:attenuation.garden }
+foundry:sound gardener:sounds.done { source "sounds/done.wav" bus sandbox3d:bus.music priority 255 }
+foundry:music_stinger gardener:music.done { sound gardener:sounds.done }
+
+# The world from under the soil, for the mix's button.
+foundry:audio_filter gardener:fx.soil { shape "lowpass"  frequency 600 }
+
+# What the look's button puts on: late sun, warm and green.
+foundry:tone gardener:tones.evening {
+    curve "agx"
+    exposure { mode "auto" ev100 8 min_ev100 1 max_ev100 14 speed_up 3 speed_down 1 }
+    bloom { strength 0.06 radius 1.25 }
+    grade gardener:grades.evening
+}
+foundry:color_grade gardener:grades.evening { temperature 4800  contrast 1.08  saturation 1.2 }
+
+# Its own action in its own context, which it may switch on by itself. V calls the gardener over.
+foundry:input_context gardener:context.garden { priority 20 }
+foundry:input_action gardener:action.call {
+    kind     "button"
+    contexts [ gardener:context.garden ]
+    bindings [ { source "key.v" } ]
+}
+
+# The panel. `#key` is a word from the tables; `@name` is one the script gives each frame. A button is
+# there only for what the player granted.
+foundry:ui_layout gardener:layouts.panel {
+    strings gardener:words
+    root    "screen"
+    enter   "fade"
+    nodes [
+        { name "screen"   kind "overlay"  fill "both"  padding 0 }
+        { name "place"    parent "screen"  kind "overlay"  anchor "top_left"  offset_x 16  offset_y 16  width 340  padding 0 }
+        { name "backing"  parent "place"  kind "image"  image "backing"  fill "both" }
+        { name "panel"    parent "place"  kind "stack"  width 340  padding 8  gap 3  align "stretch" }
+        { name "title"    parent "panel"  kind "label"      text "#title"  scale 1.5 }
+        { name "doing"    parent "panel"  kind "paragraph"  text "@doing" }
+        { name "plant"    parent "panel"  kind "progress"   text "#plant" }
+        { name "granted"  parent "panel"  kind "paragraph"  text "@granted"  tone "dim" }
+        { name "left_out" parent "panel"  kind "paragraph"  text "@left_out"  tone "warning" }
+        { name "rule"     parent "panel"  kind "separator" }
+        { name "camera"          parent "panel"  kind "button"  text "@camera" }
+        { name "look"            parent "panel"  kind "button"  text "@look" }
+        { name "mix"             parent "panel"  kind "button"  text "@mix" }
+        { name "pointer"         parent "panel"  kind "button"  text "@pointer" }
+        { name "shadows"         parent "panel"  kind "button"  text "@shadows" }
+        { name "input_contexts"  parent "panel"  kind "button"  text "@input_contexts" }
+        { name "music"           parent "panel"  kind "button"  text "#music" }
+        { name "rumble"          parent "panel"  kind "button"  text "#rumble" }
+        { name "bindings"        parent "panel"  kind "button"  text "@bindings" }
+        { name "audio_outputs"   parent "panel"  kind "button"  text "#audio_outputs" }
+        { name "language"        parent "panel"  kind "button"  text "#language" }
+        { name "note"     parent "panel"  kind "paragraph"  text "@note"  tone "accent" }
+    ]
+}

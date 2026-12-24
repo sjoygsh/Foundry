@@ -588,4 +588,4 @@ were refused it. With `FOUNDRY_SANDBOX3D_GRANTS=swap:content=all`, the sandbox's
 
 On 2026-12-24 `scripts/m49/guides.py` compiled the Lua `pulse` and `swap` and ran them in the engine's own test host, granted everything and then
 nothing, reloaded, saved and loaded each time. `pulse`
-counted its presses. `swap` moved the jump to K with the grant, and was refused without it. No sample runs them yet ([`script-mods.md`](script-mods.md)).
+counted its presses. `swap` moved the jump to K with the grant, and was refused without it. Both also ran headless in the 3D sandbox that day, where nothing was pressed. `swap` was refused the sandbox's context there without the grant.

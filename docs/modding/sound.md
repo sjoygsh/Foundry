@@ -345,4 +345,4 @@ and gave it back. Nobody has listened for the hum's place or the beat yet.
 
 On 2026-12-24 `scripts/m49/guides.py` compiled the Lua `chime` and ran it in the engine's own test host, granted everything and then
 nothing, reloaded, saved and loaded each time. With the grant it
-held the music. Nobody has listened to it. No sample runs it yet ([`script-mods.md`](script-mods.md)).
+held the music. Nobody has listened to it. It also ran headless in the 3D sandbox that day, where it had the music with the grant and gave it back.

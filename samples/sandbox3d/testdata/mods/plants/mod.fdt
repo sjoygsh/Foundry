@@ -1,0 +1,6 @@
+foundry:mod plants:content {
+    name     "Plants"
+    version  1
+    license  "Apache-2.0"
+    summary  "A library for script mods: the shape of a plant, from how far it has grown. It does nothing on its own."
+}

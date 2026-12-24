@@ -97,7 +97,7 @@ const Built = struct {
 
     fn release(self: *Built, gpa: Allocator, assets: *Registry) void {
         if (!self.skeleton.isNone()) assets.release(self.skeleton);
-        for (self.assets) |handle| assets.release(handle);
+        for (self.assets) |handle| if (!handle.isNone()) assets.release(handle);
         gpa.free(self.assets);
         gpa.free(self.clips);
         gpa.free(self.tracks);
@@ -264,9 +264,10 @@ pub const Rigs = struct {
     /// Rebuilds every rig from what is loaded now, keeping handles, and then every machine against
     /// its rebuilt rig. Call it after the registry's reload. A rig or machine that no longer builds
     /// answers null, and is said once. It can't keep what it had, because what it borrowed may be
-    /// gone. It is tried again at the next call.
+    /// gone. It is tried again at the next call. One that memory ran out for is the same, and the error
+    /// says so after everything else is rebuilt.
     pub fn contentChanged(self: *Rigs) Allocator.Error!void {
-        try self.rebuildRigs();
+        var short = self.rebuildRigs();
         var it = self.machines.iterator();
         while (it.next()) |entry| {
             const slot = self.machines.get(entry.id).?;
@@ -274,18 +275,21 @@ pub const Rigs = struct {
             if (slot.built) |*arena| arena.deinit();
             slot.built = null;
             self.buildMachine(slot) catch |err| {
-                if (err == error.OutOfMemory) return error.OutOfMemory;
+                if (err == error.OutOfMemory) short = true;
                 if (had) log.warn("animation machine {f} for set {f} no longer builds ({t}); it is gone until it does", .{ slot.machine, slot.set, err });
             };
         }
+        if (short) return error.OutOfMemory;
     }
 
-    fn rebuildRigs(self: *Rigs) Allocator.Error!void {
+    /// Whether memory ran out for any.
+    fn rebuildRigs(self: *Rigs) bool {
+        var short = false;
         var it = self.entries.iterator();
         while (it.next()) |entry| {
             const had = entry.value.built != null;
             const fresh: ?Built = self.build(entry.value.id) catch |err| blk: {
-                if (err == error.OutOfMemory) return error.OutOfMemory;
+                if (err == error.OutOfMemory) short = true;
                 if (had) log.warn("animation set {f} no longer builds ({t}); its rig is gone until it does", .{ entry.value.id, err });
                 break :blk null;
             };
@@ -293,6 +297,7 @@ pub const Rigs = struct {
             if (slot.built) |*old| old.release(self.gpa, self.assets);
             slot.built = fresh;
         }
+        return short;
     }
 
     fn build(self: *Rigs, set: ContentId) BuildError!Built {

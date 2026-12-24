@@ -730,6 +730,20 @@ pub fn build(b: *std.Build) void {
         sandbox3d_mod.addImport(name, modules.get(name).?);
     }
     sandbox3d_mod.addImport("platform", platform_module);
+    // Tier 2 beside Tier 3 (`lua-3d.md` §7, M49), as the 2D sandbox has it: the one place in this sample
+    // that names `script`, and another file for a build without Lua. It runs in the sample's own
+    // `abi.Host`, so both are given `abi`.
+    const sandbox3d_scripting = b.createModule(.{
+        .root_source_file = b.path(if (script_mod == null) "samples/sandbox3d/scripting_absent.zig" else "samples/sandbox3d/scripting.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    for ([_][]const u8{ "abi", "app", "core", "mod" }) |name| sandbox3d_scripting.addImport(name, modules.get(name).?);
+    if (script_mod) |lua_host| {
+        sandbox3d_scripting.addImport("asset", modules.get("asset").?);
+        sandbox3d_scripting.addImport("script", lua_host);
+    }
+    sandbox3d_mod.addImport("scripting", sandbox3d_scripting);
 
     const sandbox3d = b.addExecutable(.{ .name = "sandbox3d", .root_module = sandbox3d_mod });
     b.installArtifact(sandbox3d);
@@ -1023,6 +1037,29 @@ pub fn build(b: *std.Build) void {
                 _ = tinker_tree.addCopyDirectory(tinker.generated, "", .{});
                 walk_test_options.addOptionPath("tinker_package", tinker.fpk);
                 walk_test_options.addOptionPath("tinker_generated", tinker_tree.getDirectory());
+                // M49's Lua mod and the library it requires (`lua-3d.md` §1). Scripts and sounds are
+                // sources, staged as tinker's are, and the tests edit a copy of them as they run.
+                const plants = release.compilePackage(b, fpack, .{
+                    .dir = "samples/sandbox3d/testdata/mods/plants",
+                    .stem = "plants",
+                    .dependencies = &.{core_compiled.?.fpk},
+                });
+                const gardener = release.compilePackage(b, fpack, .{
+                    .dir = "samples/sandbox3d/testdata/mods/gardener",
+                    .stem = "gardener",
+                    .dependencies = &.{ core_compiled.?.fpk, compiled.fpk, plants.fpk },
+                });
+                const plants_tree = b.addWriteFiles();
+                _ = plants_tree.addCopyDirectory(b.path("samples/sandbox3d/testdata/mods/plants/scripts"), "scripts", .{});
+                _ = plants_tree.addCopyDirectory(plants.generated, "", .{});
+                const gardener_tree = b.addWriteFiles();
+                _ = gardener_tree.addCopyDirectory(b.path("samples/sandbox3d/testdata/mods/gardener/scripts"), "scripts", .{});
+                _ = gardener_tree.addCopyDirectory(b.path("samples/sandbox3d/testdata/mods/gardener/sounds"), "sounds", .{});
+                _ = gardener_tree.addCopyDirectory(gardener.generated, "", .{});
+                walk_test_options.addOptionPath("plants_package", plants.fpk);
+                walk_test_options.addOptionPath("plants_generated", plants_tree.getDirectory());
+                walk_test_options.addOptionPath("gardener_package", gardener.fpk);
+                walk_test_options.addOptionPath("gardener_generated", gardener_tree.getDirectory());
                 // M41's and M42's content-only evening (`tone.md` §10): its tone, grade and table.
                 const dusk = release.compilePackage(b, fpack, .{
                     .dir = "samples/sandbox3d/testdata/mods/dusk",
@@ -1073,6 +1110,10 @@ pub fn build(b: *std.Build) void {
                     b.getInstallStep().dependOn(&b.addInstallFileWithDir(fixture.compiled.fpk, .prefix, b.fmt("content/{s}.fpk", .{fixture.stem})).step);
                     b.getInstallStep().dependOn(&b.addInstallDirectory(.{ .source_dir = fixture.compiled.generated, .install_dir = .prefix, .install_subdir = b.fmt("content/{s}", .{fixture.stem}) }).step);
                 }
+                b.getInstallStep().dependOn(&b.addInstallFileWithDir(plants.fpk, .prefix, "content/plants.fpk").step);
+                b.getInstallStep().dependOn(&b.addInstallDirectory(.{ .source_dir = plants_tree.getDirectory(), .install_dir = .prefix, .install_subdir = "content/plants" }).step);
+                b.getInstallStep().dependOn(&b.addInstallFileWithDir(gardener.fpk, .prefix, "content/gardener.fpk").step);
+                b.getInstallStep().dependOn(&b.addInstallDirectory(.{ .source_dir = gardener_tree.getDirectory(), .install_dir = .prefix, .install_subdir = "content/gardener" }).step);
                 b.getInstallStep().dependOn(&b.addInstallFileWithDir(tinker.fpk, .prefix, "content/tinker.fpk").step);
                 b.getInstallStep().dependOn(&b.addInstallDirectory(.{ .source_dir = tinker_tree.getDirectory(), .install_dir = .prefix, .install_subdir = "content/tinker" }).step);
                 for (native_libraries) |library| {
@@ -1638,6 +1679,8 @@ pub fn build(b: *std.Build) void {
             b.step("sandbox3d-native-test", "Run M25's real-loader consent, movement, submission and cleanup proofs").dependOn(&b.addRunArtifact(native_tests).step);
             const tinker_tests = b.addTest(.{ .root_module = sample_mod, .filters = &.{ "tinker:", "grants:" } });
             b.step("sandbox3d-tinker-test", "Run M48's tinker: its replay, its save, its grants and its limits").dependOn(&b.addRunArtifact(tinker_tests).step);
+            const gardener_tests = b.addTest(.{ .root_module = sample_mod, .filters = &.{"gardener:"} });
+            b.step("sandbox3d-gardener-test", "Run M49's gardener: its replay, its save, its grants, its limits and its edits").dependOn(&b.addRunArtifact(gardener_tests).step);
             const yard_tests = b.addTest(.{ .root_module = sample_mod, .filters = &.{"yard:"} });
             b.step("sandbox3d-yard-test", "Run M38's yard: the baked hillside, the hull, the stage, its replay and the tilted stage").dependOn(&b.addRunArtifact(yard_tests).step);
         }

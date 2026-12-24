@@ -91,6 +91,13 @@ fn cross() !u64 {
     try s.edit("return { state_version = 1, init = function() return {} end, update = function() error('done') end, frame = function() end }");
     for (0..3) |_| try s.w.frame();
     try testing.expectEqual(script.Status.faulted, s.slot.status);
+    // The mesh it only looked at has no tick, and counts until a thread, which a busy computer may
+    // keep waiting, is done with it.
+    for (0..5000) |_| {
+        if (s.used(.nav_meshes) == 0) break;
+        std.Io.sleep(testing.io, .fromNanoseconds(std.time.ns_per_ms), .awake) catch {};
+        try s.w.frame();
+    }
     try s.expectNothing();
     return hash;
 }

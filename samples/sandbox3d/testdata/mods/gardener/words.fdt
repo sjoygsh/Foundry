@@ -1,0 +1,85 @@
+# The gardener's words, one table a language. The base has every key; another falls back to it.
+foundry:string_table gardener:strings.en {
+    domain gardener:words  locale "en"  base true
+    messages [
+        { key "title"        text "The gardener" }
+        { key "doing"        text "{busy, select, yes {{where, select, butt {Filling the can.} bed {Watering the plant.} bench {Potting.} other {Looking at you.}}} other {{where, select, butt {Going for water.} bed {Taking water to the bed.} bench {Going to the bench.} other {Coming over.}}}} {picked, plural, one {# plant picked so far.} other {# plants picked so far.}}" }
+        { key "away"         text "Nobody is here: what you allow leaves no room for them." }
+        { key "plant"        text "The plant" }
+        { key "granted"      text "You let me use: {list}." }
+        { key "nothing"      text "You let me use nothing, so there is nothing here to press." }
+        { key "left_out"     text "{count, plural, one {# thing was left out: not granted, or over my limits.} other {# things were left out: not granted, or over my limits.}}" }
+        { key "camera"         text "{on, select, yes {Give the camera back} other {Show me the garden}}" }
+        { key "look"           text "{on, select, yes {Give the light back} other {See by evening light}}" }
+        { key "mix"            text "{on, select, yes {Dig the sound up} other {Bury the sound}}" }
+        { key "pointer"        text "{on, select, yes {Give the pointer back} other {Free the pointer}}" }
+        { key "shadows"        text "{on, select, yes {Lamp without a shadow} other {Lamp with a shadow}}" }
+        { key "input_contexts" text "{on, select, yes {Let me walk} other {Keep me standing}}" }
+        { key "music"          text "Play three notes" }
+        { key "rumble"         text "Shake the pad" }
+        { key "bindings"       text "Call me with another key (now {key})" }
+        { key "audio_outputs"  text "Try the next speaker" }
+        { key "language"       text "Po polsku" }
+        { key "done"         text "Done." }
+        { key "refused"      text "You have not let me do that." }
+        { key "held"         text "Somebody else has that just now." }
+        { key "limit"        text "That is over my limits." }
+        { key "missing"      text "There is nothing here to do that with." }
+        { key "taken"        text "Another action has that key." }
+        { key "speaker"      text "The sound goes to {name}." }
+        { key "speaker_any"  text "The sound goes where the system sends it." }
+        { key "camera_grant"         text "the camera" }
+        { key "pointer_grant"        text "the pointer" }
+        { key "look_grant"           text "the look" }
+        { key "music_grant"          text "the music" }
+        { key "mix_grant"            text "the mix" }
+        { key "shadows_grant"        text "shadows" }
+        { key "input_contexts_grant" text "your controls" }
+        { key "bindings_grant"       text "your keys" }
+        { key "rumble_grant"         text "rumble" }
+        { key "audio_outputs_grant"  text "your speakers" }
+        { key "language_grant"       text "the language" }
+    ]
+}
+foundry:string_table gardener:strings.pl {
+    domain gardener:words  locale "pl"
+    messages [
+        { key "title"        text "Ogrodnik" }
+        { key "doing"        text "{busy, select, yes {{where, select, butt {Napełnia konewkę.} bed {Podlewa roślinę.} bench {Sadzi w doniczce.} other {Patrzy na ciebie.}}} other {{where, select, butt {Idzie po wodę.} bed {Niesie wodę na grządkę.} bench {Idzie do stołu.} other {Idzie do ciebie.}}}} {picked, plural, one {Na razie zebrano # roślinę.} few {Na razie zebrano # rośliny.} many {Na razie zebrano # roślin.} other {Na razie zebrano # rośliny.}}" }
+        { key "away"         text "Nikogo tu nie ma: twoje limity nie zostawiają na to miejsca." }
+        { key "plant"        text "Roślina" }
+        { key "granted"      text "Pozwalasz mi używać: {list}." }
+        { key "nothing"      text "Nie pozwalasz mi używać niczego, więc nie ma tu czego nacisnąć." }
+        { key "left_out"     text "{count, plural, one {Pominięto # rzecz: bez zgody albo ponad moje limity.} few {Pominięto # rzeczy: bez zgody albo ponad moje limity.} many {Pominięto # rzeczy: bez zgody albo ponad moje limity.} other {Pominięto # rzeczy: bez zgody albo ponad moje limity.}}" }
+        { key "camera"         text "{on, select, yes {Oddaj kamerę} other {Pokaż mi ogród}}" }
+        { key "look"           text "{on, select, yes {Oddaj światło} other {Zobacz w świetle wieczoru}}" }
+        { key "mix"            text "{on, select, yes {Odkop dźwięk} other {Zakop dźwięk}}" }
+        { key "pointer"        text "{on, select, yes {Oddaj wskaźnik} other {Uwolnij wskaźnik}}" }
+        { key "shadows"        text "{on, select, yes {Lampa bez cienia} other {Lampa z cieniem}}" }
+        { key "input_contexts" text "{on, select, yes {Pozwól mi chodzić} other {Niech stoję w miejscu}}" }
+        { key "music"          text "Zagraj trzy nuty" }
+        { key "rumble"         text "Potrząśnij padem" }
+        { key "bindings"       text "Wołaj mnie innym klawiszem (teraz {key})" }
+        { key "audio_outputs"  text "Wypróbuj następny głośnik" }
+        { key "language"       text "In English" }
+        { key "done"         text "Gotowe." }
+        { key "refused"      text "Nie pozwalasz mi na to." }
+        { key "held"         text "Ktoś inny teraz tego używa." }
+        { key "limit"        text "To ponad moje limity." }
+        { key "missing"      text "Nie ma tu czym tego zrobić." }
+        { key "taken"        text "Ten klawisz ma już inna czynność." }
+        { key "speaker"      text "Dźwięk idzie do: {name}." }
+        { key "speaker_any"  text "Dźwięk idzie tam, gdzie wyśle go system." }
+        { key "camera_grant"         text "kamery" }
+        { key "pointer_grant"        text "wskaźnika" }
+        { key "look_grant"           text "wyglądu" }
+        { key "music_grant"          text "muzyki" }
+        { key "mix_grant"            text "miksu" }
+        { key "shadows_grant"        text "cieni" }
+        { key "input_contexts_grant" text "twojego sterowania" }
+        { key "bindings_grant"       text "twoich klawiszy" }
+        { key "rumble_grant"         text "wibracji" }
+        { key "audio_outputs_grant"  text "twoich głośników" }
+        { key "language_grant"       text "języka" }
+    ]
+}

@@ -73,7 +73,7 @@ const Fake = struct {
     var args: [16]c.FoundryStringArg = undefined;
     var arg_count: u32 = 0;
     var binding: c.FoundryBinding = undefined;
-    /// Meshes whose first vertex was not where the test put it.
+    /// Meshes whose vertices were not what the test gave.
     var spoiled: u32 = 0;
 
     fn reset() void {
@@ -254,11 +254,17 @@ const Fake = struct {
     fn meshCreate(_: c.FoundryMod, desc: [*c]const c.FoundryRuntimeMeshDesc, out: [*c]c.FoundryRuntimeMesh) callconv(.c) c.FoundryResult {
         made += 1;
         mesh = desc.*;
-        if (mesh.positions) |from| for (from[0..mesh.vertex_count], 0..) |v, i| {
+        if (mesh.positions) |from| for (from[0..@min(mesh.vertex_count, 10)], 0..) |v, i| {
             numbers[i * 3 ..][0..3].* = .{ v.x, v.y, v.z };
         };
-        if (mesh.positions != null and mesh.uvs != null and numbers[1] != 1) spoiled += 1;
-        if (mesh.uvs) |from| for (from[0..mesh.vertex_count], 0..) |uv, i| {
+        if (mesh.positions != null and mesh.uvs != null) {
+            // Every one of them, since what takes the place of memory let go may take only some of it.
+            for (mesh.positions[0..mesh.vertex_count]) |v| if (v.x != 0 or v.y != 1 or v.z != 2) {
+                spoiled += 1;
+                break;
+            };
+        }
+        if (mesh.uvs) |from| for (from[0..@min(mesh.vertex_count, 10)], 0..) |uv, i| {
             numbers[32 + i * 2 ..][0..2].* = uv;
         };
         if (mesh.indices) |from| @memcpy(indices[0..@min(mesh.index_count, indices.len)], from[0..@min(mesh.index_count, indices.len)]);
@@ -595,18 +601,19 @@ test "a mesh's arrays are tables of numbers or strings of their bytes, and their
 }
 
 test "an array read first is still there when the last has been read" {
-    // Somewhere here is a VM with so little room that the last array is only had by collecting
+    // The last is as long as the first, so it would take its place. Somewhere here is a VM with so little room that the last array is only had by collecting
     // everything nobody holds.
     var finished: u32 = 0;
-    for (0..90) |more| {
+    for (0..180) |more| {
         var bound: Bound = .{};
-        bound.init(.{ .heap_limit = (32 + more * 4) * 1024 }) catch continue;
+        bound.init(.{ .heap_limit = (32 + more) * 1024 }) catch continue;
         defer bound.deinit();
         Fake.spoiled = 0;
         if (bound.runtime.run(
-            \\local many = {} for i = 1, 6000 do many[i] = 1 end
+            \\local many, first, uvs = {}, {}, {} for i = 1, 1650 do many[i], first[i] = 1, (i - 1) % 3 end
+            \\for i = 1, 1100 do uvs[i] = (i - 1) % 2 end
             \\for i = 1, 5 do
-            \\    foundry.runtime_mesh_create({ positions = { 0, 1, 2 }, uvs = { 0, 1 }, indices = many })
+            \\    foundry.runtime_mesh_create({ positions = first, uvs = uvs, indices = many })
             \\end
             \\return 1
         , .update)) |_| {
@@ -615,7 +622,48 @@ test "an array read first is still there when the last has been read" {
         try testing.expectEqual(@as(u32, 0), Fake.spoiled);
     }
     // Some had room and some had not, so the ones between were tried.
-    try testing.expect(finished > 10 and finished < 90);
+    try testing.expect(finished > 10 and finished < 180);
+}
+
+test "a call that takes little leaves nothing to collect, and one after a large one is as clean" {
+    var peaks: [2]usize = undefined;
+    for (&peaks, [_][]const u8{
+        "local t, b = foundry.runtime_texture_create({ width = 1, height = 1, pixels = { 9, 8, 7, 255 } }), { 1, 2, 3, 4, 5, 6, 7, 8 } for i = 1, 1 do foundry.runtime_texture_write(t, 5, 0, 1, 2, b) end return 1",
+        "local t, b = foundry.runtime_texture_create({ width = 1, height = 1, pixels = { 9, 8, 7, 255 } }), { 1, 2, 3, 4, 5, 6, 7, 8 } for i = 1, 900 do foundry.runtime_texture_write(t, 5, 0, 1, 2, b) end return 1",
+    }) |*peak, source| {
+        var bound: Bound = .{};
+        try bound.init(.{});
+        defer bound.deinit();
+        try bound.ok(source);
+        peak.* = bound.runtime.metrics().heap_peak;
+    }
+    try testing.expect(peaks[1] < peaks[0] + 256);
+
+    var bound: Bound = .{};
+    try bound.init(.{});
+    defer bound.deinit();
+    // Each of these would fit alone. Together they do not.
+    Fake.spoiled = 0;
+    try bound.ok(
+        \\local first, uvs = {}, {} for i = 1, 750 do first[i] = (i - 1) % 3 end for i = 1, 500 do uvs[i] = 9 end
+        \\for i = 1, 3 do foundry.runtime_mesh_create({ positions = first, uvs = uvs, indices = { 0, 1, 2 }, submeshes = { { first_index = 7, index_count = 9 } } }) end
+        \\return 1
+    );
+    try testing.expectEqualSlices(f32, &.{ 0, 1, 2, 0, 1, 2 }, Fake.numbers[0..6]);
+    try testing.expectEqualSlices(f32, &.{ 9, 9, 9, 9 }, Fake.numbers[32..36]);
+    try testing.expectEqualSlices(u32, &.{ 0, 1, 2 }, Fake.indices[0..3]);
+    try testing.expectEqual(@as(u32, 0), Fake.spoiled);
+    // What a call does not say is nothing, and not what the last one said there.
+    try bound.ok(
+        \\local t = foundry.runtime_texture_create({ width = 1, height = 1, pixels = { 9, 8, 7, 255 } })
+        \\local full = {} for i = 1, 64 do full[i] = 255 end
+        \\foundry.runtime_texture_write(t, 5, 0, 1, 16, full)
+        \\foundry.string_format('demo:words', 'grown', { a = 1 })
+        \\return 1
+    );
+    try testing.expectEqual(@as(u32, 0), Fake.args[0].reserved);
+    try testing.expectEqual(@as(f64, 0), Fake.args[0].number);
+    try testing.expectEqual(@as(u64, 0), Fake.args[0].text.len);
 }
 
 test "a struct that says less begins as the header's own does" {

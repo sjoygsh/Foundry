@@ -364,4 +364,4 @@ are lit" once its button had been pressed, and "Świeci 1 lampa" when started in
 
 On 2026-12-24 `scripts/m49/guides.py` compiled the Lua `tally` and ran it in the engine's own test host, granted everything and then
 nothing, reloaded, saved and loaded each time. Its button was
-pressed and the message reached a tick. No sample runs it yet ([`script-mods.md`](script-mods.md)).
+pressed and the message reached a tick. It also ran headless in the 3D sandbox that day, where nobody pressed its button.

@@ -72,8 +72,8 @@ Being honest about this is more useful than a feature list.
   implemented, and a mod using one is told so rather than having it quietly ignored —
   because a mod that appears to load and does not work is the worst outcome available.
   Overriding a whole record works today.
-* **Only the 2D sandbox runs scripts today,** and it lends them content, the world and a network session. The 3D sandbox is
-  next, in M49. A script has no shaders of its own, no files and no clock, and packages are not enabled or disabled without a
+* **What a script reaches depends on the host.** The 2D sandbox lends scripts content, the world and a network session. The 3D
+  sandbox lends nearly everything else. A script has no shaders of its own, no files and no clock, and packages are not enabled or disabled without a
   restart. [`script-mods.md` §16](script-mods.md) has the list.
 * **Instances of a component type a mod registers are not saved or built from content — yet.**
   The engine reads a component through the type's own serializer rather than by casting its bytes,

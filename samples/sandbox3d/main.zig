@@ -69,8 +69,9 @@
 //! - `FOUNDRY_SANDBOX3D_NAV=show` starts with M32's navigation mesh drawn (`nav.zig`), which N
 //!   shows and hides, and `off` builds none, measuring the same frames as a baseline;
 //! - `FOUNDRY_SANDBOX3D_GRANTS=<mod>=<grant>+<grant>,...` or `=all`, and
-//!   `FOUNDRY_SANDBOX3D_LIMITS=<mod>=<what>:<count>+...`, say what a consented mod may do and own
-//!   (`grants.zig`, M48); with neither, a mod is granted nothing and has the default limits;
+//!   `FOUNDRY_SANDBOX3D_LIMITS=<mod>=<what>:<count>+...`, say what a mod may do and own, native and
+//!   consented or a script (`grants.zig`, M48); with neither, a mod is granted nothing and has the
+//!   default limits;
 //! - `FOUNDRY_SANDBOX3D_LOCALE=pl` chooses the language for the run, over the system's.
 //!
 //! **M22's is a lit room a content mod changes** (`light.md` §10). Lights, ambient and
@@ -133,6 +134,12 @@
 //! to draw panels in (`mod_ui.zig`), and the camera and look when one holds them.
 //! `testdata/mods/tinker` uses it all: select `tinker:content`, consent to it in NATIVE, and grant
 //! it what you like in GRANTS. Tab and Shift-Tab move through a mod's panel and Enter presses.
+//!
+//! **M49's is the same in Lua** (`lua-3d.md` §1). `scripting.zig` runs scripts in the native mods'
+//! host. `testdata/mods/gardener`, with `plants`, a library it requires, is a garden south of M37's
+//! corner: select `gardener:content`, go to the corner with **L** and walk south. It needs no consent;
+//! GRANTS and LIMITS name it as they name a native mod. A debug build runs an edit of
+//! `content/gardener/scripts/*.lua` or `content/plants/scripts/shape.lua` as soon as it is saved.
 
 const std = @import("std");
 
@@ -170,6 +177,7 @@ const physics = @import("physics3d");
 const YardTour = @import("yard_tour.zig").YardTour;
 const Native = native_mod.Native;
 const Policies = @import("grants.zig").Policies;
+const scripting = @import("scripting");
 const Sounds = @import("sounds.zig").Sounds;
 const mod_ui = @import("mod_ui.zig");
 const ModUi = mod_ui.ModUi;
@@ -502,6 +510,8 @@ fn run(gpa: std.mem.Allocator, env: []const platform.os.EnvVar, options: Options
     defer gpa.destroy(native);
     try native.init(engine, &sample.orrery.world, &sample.content.?, &sample.walk.world);
     defer native.deinit(); // before Sample.deinit and every lent subsystem
+    var scripts: scripting.Host = .{};
+    defer scripts.deinit(); // while the native host is bound
     if (sample.effects) |effects| native.host.render3d_particles = &effects.particles;
     native.host.rigs = &sample.rigs;
     native.host.animator_events = &sample.pacer.events;
@@ -524,6 +534,13 @@ fn run(gpa: std.mem.Allocator, env: []const platform.os.EnvVar, options: Options
         break :blk native_mod.Consent{};
     };
     try native.load(mods.loaded().?.order, consent, &diags);
+    // Scripts after native mods, in load order, and with no consent to ask for (`lua-3d.md` §7).
+    for (mods.loaded().?.order) |entry| if (entry.script != null) {
+        scripts.note(entry);
+        native.sayPolicy("script", entry);
+    };
+    scripts.start(gpa, engine, &native.host);
+    sample.scripts = &scripts;
     sample.populate(engine);
     if (os.envVar("FOUNDRY_SANDBOX3D_INSTANCES")) |count| {
         if (!std.mem.eql(u8, count, "1024")) return error.InvalidInstanceCount;
@@ -845,7 +862,7 @@ fn report(gpa: std.mem.Allocator, engine: *app.Engine, sample: *Sample, skipped_
     });
 
     const recorder = engine.profiler() orelse return;
-    for ([_][]const u8{ "animation", "render.skin", "abi.instances", "animation.animators", "animation.strafer", "abi.figures", "tinker.system", "mod.frame:tinker:content", "audio" }) |name| {
+    for ([_][]const u8{ "animation", "render.skin", "abi.instances", "animation.animators", "animation.strafer", "abi.figures", "tinker.system", "world.systems", "mod.frame:tinker:content", "mod.frame:gardener:content", "audio" }) |name| {
         var values: [240]i64 = undefined;
         var work: [240]i64 = undefined;
         var count: usize = 0;
@@ -1166,6 +1183,8 @@ const Sample = struct {
     physics_report: physics.Report = .{},
     physics_last: physics.Report = .{},
     native: ?*Native = null,
+    /// Lua mods, in the same `abi.Host` (`scripting.zig`, M49).
+    scripts: ?*scripting.Host = null,
     /// What mods play through and the screen they draw in (M48 Step 13), lent to `native`.
     sounds: ?*Sounds = null,
     mod_ui: ModUi,
@@ -1518,6 +1537,8 @@ const Sample = struct {
         // What a mod's job promised this tick is ready before its systems run (ADR-0106), and what
         // its figures play is held before their animators advance (`public-api-v10.md` §8).
         if (self.native) |native| native.host.pump();
+        // A script whose file changed is replaced here, where none is running (`scripting.md` §12).
+        if (self.scripts) |scripts| scripts.poll(engine);
         // Before the propagation in the orrery's step, so what it draws is this tick's.
         {
             const pacer_scope = engine.beginScope("animation.advance");
@@ -1534,7 +1555,13 @@ const Sample = struct {
         }
         // The game translates `app`'s step into `scene`'s tick: the number and the fixed
         // delta, and nothing a system could read a device through.
-        self.orrery.step(.{ .tick = s.tick, .delta = s.delta });
+        {
+            // The world's systems, every mod's among them. A script opens no span of its own, so a run
+            // of one mod reads its system's cost here, with the propagation's.
+            const systems = engine.beginScope("world.systems");
+            defer systems.end();
+            self.orrery.step(.{ .tick = s.tick, .delta = s.delta });
+        }
         if (self.pacer.entity != null) {
             // The tour proves the pose replays to the bit, so it has no camera to look at.
             try self.pacer.evaluate(&self.orrery.world, &self.rigs, if (self.tour == null) self.eye() else null, dt);
@@ -1863,6 +1890,7 @@ const Sample = struct {
         defer arena.deinit();
         const started = engine.os.monotonicNanos(); // Measurement only.
         // The package set and each package's storage go with the world (`saves.md` §3).
+        if (self.scripts) |scripts| scripts.stateIntoStorage();
         const extras: scene.save.Extras = if (self.native) |native| native.extras(arena.allocator(), engine) catch |err| {
             log.warn("f5: the package set could not be gathered ({t})", .{err});
             return;
@@ -1913,6 +1941,7 @@ const Sample = struct {
             const r = after.restored;
             if (r.filled + r.migrated + r.unmigrated + r.reset + r.kept != 0)
                 log.info("f9: storage: {d} filled, {d} migrated, {d} with no way across, {d} started empty, {d} kept for packages not loaded", .{ r.filled, r.migrated, r.unmigrated, r.reset, r.kept });
+            if (self.scripts) |scripts| scripts.stateFromStorage();
         }
         // Its character is in the walk world, which no save holds.
         self.refreshPacer(engine);
@@ -2523,6 +2552,7 @@ test {
     _ = @import("strafer_tests.zig");
     _ = @import("native_tests.zig");
     _ = @import("tinker_tests.zig");
+    _ = @import("gardener_tests.zig");
     _ = @import("grants.zig");
     _ = @import("spin.zig");
     _ = gallery_mod;

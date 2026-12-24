@@ -22,9 +22,10 @@ code: it is text, and the engine reads it when the game runs.
 **Which hosts run scripts today:** the 2D sandbox does, up to four of them, and one of the four is its own. It lends a
 script content, the world and, when it is started for it, a network session. It lends no 3D, sound, input, panels or
 background work, it grants nothing, and it never calls a script's `frame` (§8). A call to what it does not lend answers
-`nil, "unavailable"`. **The 3D sandbox runs no scripts yet.** That is M49's next step. Until then the Lua in
-[`3d.md`](3d.md), [`figures.md`](figures.md), [`sound.md`](sound.md), [`interface.md`](interface.md),
-[`input.md`](input.md) and [`policy.md`](policy.md) is run by the engine's own test host, and not by a sample.
+`nil, "unavailable"`. **The 3D sandbox runs up to eight,** and lends them everything in this guide but a network
+session. It calls their frames, and grants what its player asks for in `FOUNDRY_SANDBOX3D_GRANTS`
+([`policy.md`](policy.md)). `samples/sandbox3d/testdata/mods/gardener` is a whole mod to read: a figure who walks and works, a plant
+grown in the background, a wheelbarrow that carries you, and a panel.
 
 ## 1. What a script package is
 

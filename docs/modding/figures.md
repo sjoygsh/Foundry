@@ -399,4 +399,4 @@ The macOS library then ran in the 3D sandbox, in a window on macOS/Metal: the fi
 frames, with 17 footfalls. On a host that lent no rigs it said so, and walked its agent unseen.
 
 On 2026-12-24 `scripts/m49/guides.py` compiled the Lua `stroller` and ran it in the engine's own test host, granted everything and then
-nothing, reloaded, saved and loaded each time. It crossed the room and counted 8 footfalls. No sample runs it yet ([`script-mods.md`](script-mods.md)).
+nothing, reloaded, saved and loaded each time. It crossed the room and counted 8 footfalls. It also ran headless in the 3D sandbox that day, and crossed the room twice in 700 frames with 17 footfalls, as the C one did.

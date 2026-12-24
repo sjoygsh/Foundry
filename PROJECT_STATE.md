@@ -1,7 +1,16 @@
 # Foundry Project State
 
 **Last updated:** 2026-12-24
-**Current handoff: Step 12 of M49, 3D in Lua, is complete ([`lua-3d.md`](docs/design/lua-3d.md), ADR-0110 to ADR-0113, accepted 2026-12-24). The owner asked on 2026-12-24 for Steps 2 to 13 in a row, stopping before Step 14, the PC. Next is Step 13: `gardener`, a mod for `sandbox3d` written in Lua, on Metal.** Everything up to tag `m48` is pushed; M49 is not. The PC holds no Foundry checkout, and nothing waits for hardware.
+**Current handoff: Step 13 of M49, 3D in Lua, is built and passes its checks, and waits for the owner to see `gardener` in a window ([`lua-3d.md`](docs/design/lua-3d.md), ADR-0110 to ADR-0113, accepted 2026-12-24). Then comes Step 14, Windows/Vulkan on the PC, which waits for the owner's word.** Everything up to tag `m48` is pushed; M49 is not. The PC holds no Foundry checkout.
+
+**M49 Step 13, `gardener` on Metal (2026-12-24):**
+- **`sandbox3d` runs scripts,** up to eight, in its native mods' host, with the same grants, limits and saves. A build without Lua says so and runs on.
+- **`gardener` is a mod in Lua alone,** with a library, `plants`: somebody who walks and works, a plant shaped in the background, a barrow that carries the player, and a panel in two languages.
+- **All ten windowed runs pass within budget.** The first ones did not. Small arguments of a script's calls now cost no collection, which helps every script, and `gardener` spreads its work over ticks.
+- **Fixed on the way:** a reload that ran out of memory could leave animation rigs pointing at freed assets, and a test of Step 7's failed on a busy computer.
+- **The guides' nine Lua packages** run in this sandbox too, headless.
+- **Twenty-four guards** were broken, and all are caught.
+- **Bar (Mac):** `zig build test` 3,893/3,903 (10 skips), null 3,875/3,885 (10), and `-Drhi=metal` 3,908/3,929 (21). These also pass: `zig fmt`, all four `check` variants, the four samples' thirty-frame runs, `fdt-check`, and `abi-v10-test` on Metal.
 
 **M49 Step 12, hostile scripts and the guides (2026-12-24):**
 - **The exit holds:** every Lua example in the guides runs in a real VM, and no hostile script stops the host or changes the script beside it.

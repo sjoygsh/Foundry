@@ -67,6 +67,9 @@ typedef struct ScriptMigration {
     char key[FOUNDRY_SCRIPT_MAX_CHUNK_NAME + 1];
 } ScriptMigration;
 
+/* Bytes of a described call's memory that cost no collection. */
+#define FOUNDRY_SCRIPT_SMALL 4096u
+
 struct FoundryScript {
     lua_State *state;
     FoundryScriptAllocator allocator;
@@ -110,6 +113,9 @@ struct FoundryScript {
     const FoundryScriptMath *math;
     /* The stack slot that keeps a described call's memory while it runs. */
     int scratch;
+    /* The first of a call's memory, and how much of it the call has taken: in 8s. */
+    uint32_t small_used;
+    uint64_t small[FOUNDRY_SCRIPT_SMALL / 8u];
     uint32_t binding;
     FoundryMod self;
     FoundryScriptLedger *ledger;

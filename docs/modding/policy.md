@@ -430,4 +430,6 @@ were refused, and goes without whatever is over its limits.
 
 On 2026-12-24 `scripts/m49/guides.py` compiled the Lua `scout` and ran it in the engine's own test host, granted everything and then
 nothing, reloaded, saved and loaded each time. Its sum was
-500000500000 both times, and with the grant it turned the camera once around and gave it back. No sample runs it yet ([`script-mods.md`](script-mods.md)).
+500000500000 both times, and with the grant it turned the camera once around and gave it back. It also ran headless in the 3D sandbox that day, with the same sum and, with the grant, the same turn.
+
+`samples/sandbox3d/testdata/mods/gardener` is the larger example in Lua, and has a button for each of the eleven grants it was given.
