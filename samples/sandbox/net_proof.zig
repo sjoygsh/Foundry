@@ -325,7 +325,10 @@ const Proof = struct {
         const round = "6 parcels, weight 21, 0 refused";
         check("the authority took an honest round in order, beside the forger", has(post, "participant 2 left (peer_disconnected: application): " ++ round));
         check("the honest courier saw every parcel taken", has(first, "every parcel taken (6), 0 totals refused; leaving"));
-        check("eight forgeries moved nothing", has(post, "participant 1 left (peer_disconnected: closed): 0 parcels, weight 0, 8 refused"));
+        // Its script was stopped, so it left without a word: a socket closed with input unread is
+        // a reset on some systems and an ordinary close on others (networking.md, Step 3).
+        const nothing = "0 parcels, weight 0, 8 refused";
+        check("eight forgeries moved nothing", has(post, "participant 1 left (peer_disconnected: closed): " ++ nothing) or has(post, "participant 1 left (transport: reset): " ++ nothing));
         check("a payload past the channel stops the script that sent it", has(forger, "invalid_argument") and has(forger, "the session's script has stopped"));
         check("the authority's script never stopped", !has(post, "the session's script has stopped") and !has(first, "the session's script has stopped") and !has(second, "the session's script has stopped"));
         check("larger parcels are refused by their channel", has(greedy, "greedy: ended refused_by_peer channel") and has(post, "a connection ended before it was a courier (refused: channel)"));

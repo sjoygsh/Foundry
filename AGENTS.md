@@ -705,6 +705,14 @@ Run them when `anim`, `scene.animation`, `asset.Rigs`, a machine or either sampl
     bytes. With `-Baseline`, it compares the sample with no mods against another commit's install.
     `suites` runs the native suites, and the tests that load real DLLs at ReleaseSafe.
 
+- **M49's `gardener`.** Run it when the script host, a described call or what sandbox3d lends its
+  scripts changes. `zig build sandbox3d-gardener-test` is the part without a window.
+  - `scripts/m49/windows.ps1` runs it on the PC, in M48's three modes. `desktop`, through
+    `m49-launch.ps1`, makes the ten runs of `scripts/m49/runs.py` and one that loads the Mac's save,
+    each with and without validation. `suites` adds `courier` as separate processes.
+  - `-KnownDriverCrash` accepts one crash only: inside Intel's driver, in `vkDestroyDevice`, after the
+    sample has stopped as asked (`lua-3d.md`, Step 14). It counts them. Leave it out on any other driver.
+
 On the Windows target, `scripts/m31/windows.ps1` runs M30's and M31's, with M31's court runs,
 `scripts/m32/windows.ps1` runs M32's, with both samples' navigation runs,
 `scripts/m33/windows.ps1` runs M33's, with the crowd, `marsh` and the warden's endings, and

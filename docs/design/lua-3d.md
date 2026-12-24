@@ -937,3 +937,43 @@ sun's and stays, and the soft one is the lamp's own light, which the button swit
 
 `zig build test` 3,893/3,903 (10 skips), null 3,875/3,885 (10), and `-Drhi=metal` 3,908/3,929 (21).
 These also pass: `zig fmt`, all four `check` variants, the four samples' thirty-frame runs, `fdt-check`, and `abi-v10-test` on Metal.
+
+## Resolution — Step 14: Windows/Vulkan (2026-12-25)
+
+**`gardener` runs on the PC as it does on the Mac.** `scripts/m49/windows.ps1` made Step 13's ten runs, and one that loads the Mac's save, from a relocated read-only install
+on the Arc A750, each with and without validation. All 22 pass, and validation has nothing to say in any of them.
+
+**The exit's hashes hold.** `gardener`'s replay gives 2025167613940211483 in each of four processes on the PC (ReleaseSafe twice, Debug with Vulkan and with null), and on the Mac. The tour's
+four hashes are the same in both its runs. Beside `tinker`, the replay repeats on the PC with a value that is not the Mac's, which ADR-0013 allows.
+
+**Saves cross both ways.** The Mac's save re-saves on the PC as the same bytes, and the PC's does on the Mac.
+
+| What | Budget | Measured on the A750 |
+| --- | --- | --- |
+| The world's systems, `gardener`'s among them, p95 | 1.00 ms | 0.25 ms, and 0.46 from nearby |
+| Its frame callback, p95 | 1.00 ms | 0.29 ms, and 0.54 from nearby |
+| The tick that starts a job, p95 (headless) | 1.00 ms | 0.39 to 0.56 ms |
+| One replacement of its code, worst | 16 ms | 3.6 ms, and 5.0 under validation |
+
+The worst single tick that started a job took 30 to 42 ms, against 7.8 ms on the Mac. It is outside a p95, and its cause was not looked for.
+
+**A host with no scripts is not measurably slower than M48's.** A first comparison said 0.15 ms slower, so a second gave eight turns to each of four installs: M48's, an exact copy of it, this
+program among M48's files, and this one. Their middle medians are 1.76, 1.84, 1.68 and 1.84 ms. The copy differs from M48 as much as this build does, and the 7 ms worst frame is in M48's runs too.
+
+**Every windowed run ends in a crash that is not Foundry's.** Intel's driver 32.0.101.9261, installed on the PC after M48's runs, faults inside `vkDestroyDevice` in a process that has presented a
+frame. It comes after the sample has stopped and saved, and only the exit code shows it.
+- All four samples do it, and so does M48's build, which ended cleanly on the driver before.
+- A C program of about a hundred lines with no Foundry code does it too, and validation finds nothing wrong with it.
+- Leaving out that one call ends cleanly; leaving out any other part of the teardown does not.
+
+The script accepts exactly this crash, only when asked (`-KnownDriverCrash`), and counts it. **Whether Foundry works around it is the owner's decision,** and is open.
+
+**Two test faults, neither the engine's:**
+- `sandbox-net-proof` wanted the forger to leave by an ordinary close. Its script is stopped with input unread, and Windows reports that as a reset, as `networking.md`'s Step 3 says a system may.
+  The check takes either now, and still wants all eight forgeries refused and nothing moved.
+- The null suite failed once, when two test programs were silent for over a minute while the PC ran other work at high priority. Each passed alone, and then the whole suite passed.
+
+**Suites on the PC:** ReleaseSafe with the real DLLs 890/896 (6 skips), Debug with Vulkan 4,169/4,199 (30), Debug with null 3,867/3,886 (19), and `courier` as separate processes.
+
+`zig build test` 3,893/3,903 (10 skips), null 3,875/3,885 (10), and `-Drhi=metal` 3,908/3,929 (21).
+These also pass: `zig fmt`, all four `check` variants, the four samples' thirty-frame runs, `fdt-check`, and `abi-v10-test` on Metal.
