@@ -254,6 +254,12 @@ const field_rules = [_]FieldRule{
     .{ .type = c.FoundryNavWish, .field = "on_link", .rule = .flag },
     .{ .type = c.FoundryNavWish, .field = "complete", .rule = .flag },
     .{ .type = c.FoundryNavCrowdReport, .field = "agents_in", .keys = nav_states },
+
+    // An asset asked for ahead.
+    .{ .type = c.FoundryAssetStatus, .field = "state", .rule = .{ .one_of = namesOf("FOUNDRY_WORK_", &.{}, false) } },
+    .{ .type = c.FoundryAssetStatus, .field = "result", .rule = .result },
+    .{ .type = c.FoundryAssetStatus, .field = "asset", .rule = .maybe },
+
     // Drawing, panels and words.
     .{ .type = c.FoundryRenderSprite, .field = "blend", .rule = .{ .one_of = blends } },
     .{ .type = c.FoundryRenderSprite, .field = "flip_x", .rule = .flag },
@@ -348,6 +354,7 @@ const handles = [_]Handle{
     .{ .type = c.FoundryNavCrowd, .tag = c.TAG_NAV_CROWD, .what = "a crowd", .made = c.SCRIPT_MADE_NAV_CROWD },
     .{ .type = c.FoundryNavAgent, .tag = c.TAG_NAV_AGENT, .what = "an agent" },
     .{ .type = c.FoundryAsset, .tag = c.TAG_ASSET, .what = "an asset", .made = c.SCRIPT_MADE_ASSET },
+    .{ .type = c.FoundryAssetRequest, .tag = c.TAG_ASSET_REQUEST, .what = "an asset request", .made = c.SCRIPT_MADE_REQUEST },
     .{ .type = c.FoundryTexture, .tag = c.TAG_TEXTURE, .what = "a texture", .made = c.SCRIPT_MADE_SPRITE_TEXTURE },
     .{ .type = c.FoundryUiScreen, .tag = c.TAG_SCREEN, .what = "a screen", .made = c.SCRIPT_MADE_SCREEN },
     .{ .type = c.FoundryVoice, .tag = c.TAG_VOICE, .what = "a voice", .made = c.SCRIPT_MADE_VOICE, .fleeting = true },
@@ -615,6 +622,9 @@ const rows = [_]Row{
     // Drawing in 2D, in a frame (ADR-0107). A texture is an asset's, kept by a reference of its own.
     .{ .entry = "asset_acquire", .when = running, .params = &.{ .{ .in = .auto }, .{ .out = .auto } } },
     .{ .entry = "asset_release", .when = running, .mine = 1, .ends = ending(c.FoundryAsset), .params = &.{.{ .in = .auto }} },
+    .{ .entry = "asset_acquire_start", .when = running, .params = &.{ .self, .{ .in = .auto }, .{ .in = .auto }, .{ .out = .auto } } },
+    .{ .entry = "asset_acquire_poll", .when = running, .notes = c.SCRIPT_NOTE_ARRIVED, .params = &.{ .{ .in = .auto }, .{ .out = .auto } } },
+    .{ .entry = "asset_acquire_release", .when = running, .ends = ending(c.FoundryAssetRequest), .params = &.{.{ .in = .auto }} },
     .{ .entry = "render_texture_of_asset", .when = running, .params = &.{ .{ .in = .auto }, .{ .out = .auto } } },
     .{ .entry = "render_destroy_texture", .when = running, .mine = 1, .ends = ending(c.FoundryTexture), .params = &.{.{ .in = .auto }} },
     .{ .entry = "render_draw_sprite", .when = frame, .params = &.{.{ .in = .auto }} },
@@ -766,8 +776,6 @@ pub const table: []const c.ScriptCall = &struct {
 // -- Every other entry --------------------------------------------------------------------------
 
 pub const Withheld = struct { why: []const u8, entries: []const [:0]const u8 };
-/// Bound by a later step of M49. Empty when it closes.
-pub const Coming = struct { step: u8, entries: []const [:0]const u8 };
 
 /// Reached by bindings 1 and 2, whose wrappers `binding.c` keeps.
 pub const earlier = [_][:0]const u8{
@@ -804,7 +812,8 @@ pub const superseded = [_][2][:0]const u8{
     .{ "audio_play", "audio_play_ex" },
 };
 
-/// Used by the manager or the bridge on a script's behalf.
+/// Used by the manager or the bridge on a script's behalf. A job's three are under `jobs.c`, whose
+/// functions have their names and give and take bytes.
 pub const trusted = [_][:0]const u8{
     "result_name",                "script_source_copy",             "world_register_system",        "scope_begin",                 "scope_end",
     "job_start",                  "job_poll",                       "job_release",                  "frame_callback_register",     "frame_callback_unregister",
@@ -863,12 +872,6 @@ pub const withheld = [_]Withheld{
     } },
 };
 
-pub const coming = [_]Coming{
-    .{ .step = 11, .entries = &.{
-        "asset_acquire_start", "asset_acquire_poll", "asset_acquire_release",
-    } },
-};
-
 comptime {
     @setEvalBranchQuota(4_000_000);
     if (account(true)) |name| @compileError("FoundryApi_v10's '" ++ name ++ "' is not in calls.zig exactly once: bind it, or say why not");
@@ -895,7 +898,6 @@ pub fn account(comptime with_earlier: bool) ?[]const u8 {
     }
     for (trusted) |name| if (lists.mark(&seen, name)) |bad| return bad;
     for (withheld) |group| for (group.entries) |name| if (lists.mark(&seen, name)) |bad| return bad;
-    for (coming) |group| for (group.entries) |name| if (lists.mark(&seen, name)) |bad| return bad;
     for (fields, seen) |field, count| {
         const wanted: u8 = if (EntryFn(field.name) == null) 0 else 1;
         if (count != wanted) return field.name;
@@ -1035,7 +1037,11 @@ fn mismarked(comptime row: Row, comptime params: []const std.builtin.Type.Fn.Par
     }
     if (row.peer != 0 and (row.peer > params.len or params[row.peer - 1].type.? != c.FoundryNetPeer)) return "'peer' is not a network peer";
     if (row.tells != 0 and (row.tells > params.len or row.params[row.tells - 1] != .out)) return "'tells' is not an answer";
-    if (row.notes != c.SCRIPT_NOTE_NONE and !std.mem.eql(u8, row.entry, if (row.notes == c.SCRIPT_NOTE_CONTEXT) "input_context_set" else "input_rumble")) return "that note is another call's";
+    if (row.notes != c.SCRIPT_NOTE_NONE and !std.mem.eql(u8, row.entry, switch (row.notes) {
+        c.SCRIPT_NOTE_CONTEXT => "input_context_set",
+        c.SCRIPT_NOTE_RUMBLE => "input_rumble",
+        else => "asset_acquire_poll",
+    })) return "that note is another call's";
     if (row.looks != 0 and (row.looks > params.len or params[row.looks - 1].type.? != u32)) return "'looks' is not a number of ticks";
     // A call that ends something names it last: `nav_crowd_remove` takes the crowd, and ends an agent.
     var last: ?Handle = null;

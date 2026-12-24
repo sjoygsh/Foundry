@@ -33,6 +33,7 @@ static const char module_registry_key = 0;
 static const char state_registry_key = 0;
 static const char frame_registry_key = 0;
 static const char frame_globals_key = 0;
+static const char job_answer_key = 0;
 
 FoundryScript *foundry_script_from_state(lua_State *state) {
     FoundryScript *script = NULL;
@@ -817,7 +818,7 @@ static int bootstrap_function(lua_State *state) {
     if (script->api != NULL) {
         foundry_script_open_binding(state);
     }
-    if (script->binding >= 3u) {
+    if (script->binding >= 3u && script->job == 0) {
         /* The frame side's globals, made now, before a script can have changed the first ones. The
          * libraries are the same views: nothing can write to them from either side. */
         static const char *const shared[] = {"math", "string", "foundry"};
@@ -986,6 +987,11 @@ static FoundryScriptStatus invoke(FoundryScript *script, lua_CFunction inner,
     return finish_invocation(script, status_from_failure(script->failure));
 }
 
+FoundryScriptStatus foundry_script_invoke(FoundryScript *script, lua_CFunction inner,
+                                          FoundryScriptPhase phase) {
+    return invoke(script, inner, phase);
+}
+
 static uint32_t limit_or_default(uint32_t value, uint32_t fallback) {
     uint32_t chosen = value == 0 ? fallback : value;
     return chosen > (uint32_t)INT_MAX ? (uint32_t)INT_MAX : chosen;
@@ -1037,7 +1043,7 @@ FoundryScriptStatus foundry_script_create(FoundryScript **out,
                 return FOUNDRY_SCRIPT_UNSUPPORTED;
             }
         }
-    } else if (binding >= 2u) {
+    } else if (binding >= 2u && (config->job == 0 || binding != 3u || config->math == NULL)) {
         return FOUNDRY_SCRIPT_INVALID_ARGUMENT;
     }
 
@@ -1073,6 +1079,7 @@ FoundryScriptStatus foundry_script_create(FoundryScript **out,
     script->call_count = config->calls == NULL ? 0u : config->call_count;
     script->math = config->math;
     script->binding = binding;
+    script->job = config->job;
     script->self = config->self;
     script->ledger = config->ledger;
     script->made = config->made;
@@ -1655,6 +1662,73 @@ FoundryScriptStatus foundry_script_frame(FoundryScript *script, const FoundryFra
     }
     script->frame = *frame;
     return invoke(script, frame_runner, FOUNDRY_SCRIPT_PHASE_FRAME);
+}
+
+/* -- A job's VM (lua-3d.md §10) --------------------------------------------------------- */
+
+/* Calls what is under its arguments. 0 when it failed, which is then what the diagnostic says. */
+static int job_call(lua_State *state, FoundryScript *script, int given) {
+    int status = lua_pcall(state, given, 1, 0);
+    if (status == LUA_OK) {
+        return 1;
+    }
+    if (script->failure == SCRIPT_FAILURE_NONE) {
+        script->failure = status == LUA_ERRMEM ? SCRIPT_FAILURE_MEMORY : SCRIPT_FAILURE_RUNTIME;
+    }
+    diagnostic_from_stack(script, state, "job");
+    return 0;
+}
+
+static int bytes_runner(lua_State *state) {
+    FoundryScript *script = foundry_script_from_state(state);
+    int status = luaL_loadbufferx(state, (const char *)script->source, script->source_len,
+                                  script->chunk_name, "t");
+    if (status != LUA_OK) {
+        script->failure = status == LUA_ERRMEM ? SCRIPT_FAILURE_MEMORY : SCRIPT_FAILURE_COMPILE;
+        diagnostic_from_stack(script, state, "load");
+        return 0;
+    }
+    if (!job_call(state, script, 0)) {
+        return 0;
+    }
+    if (lua_type(state, -1) != LUA_TFUNCTION) {
+        diagnostic_contract(script, "contract: a job's module must return a function; it returned a %s",
+                            luaL_typename(state, -1));
+        return 0;
+    }
+    foundry_script_charge_work(state, script->job_input_length / FOUNDRY_SCRIPT_BYTES_PER_INSTRUCTION);
+    lua_pushlstring(state, script->job_input, script->job_input_length);
+    if (!job_call(state, script, 1)) {
+        return 0;
+    }
+    if (lua_type(state, -1) != LUA_TSTRING) {
+        diagnostic_contract(script, "contract: a job's function must return a string of bytes; it returned a %s",
+                            luaL_typename(state, -1));
+        return 0;
+    }
+    script->job_answer = lua_tolstring(state, -1, &script->job_answer_length);
+    if (script->job_answer_length > FOUNDRY_SCRIPT_MAX_PACKED) {
+        script->failure = SCRIPT_FAILURE_NATIVE_WORK;
+        diagnostic_literal(script, "limit: a job's answer may have at most 1 MiB");
+        return 0;
+    }
+    lua_rawsetp(state, LUA_REGISTRYINDEX, &job_answer_key);
+    return 0;
+}
+
+FoundryScriptStatus foundry_script_run_bytes(FoundryScript *script, const char *source,
+                                             size_t source_length, const char *chunk_name,
+                                             const char *input, size_t input_length) {
+    size_t name_length = strlen(chunk_name);
+    if (name_length > FOUNDRY_SCRIPT_MAX_CHUNK_NAME) {
+        return FOUNDRY_SCRIPT_INVALID_ARGUMENT;
+    }
+    memcpy(script->chunk_name + 1, chunk_name, name_length + 1u);
+    script->source = (const uint8_t *)source;
+    script->source_len = source_length;
+    script->job_input = input;
+    script->job_input_length = input_length;
+    return invoke(script, bytes_runner, FOUNDRY_SCRIPT_PHASE_PREPARE);
 }
 
 uint32_t foundry_script_state_version(const FoundryScript *script) {

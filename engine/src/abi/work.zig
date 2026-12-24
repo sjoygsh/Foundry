@@ -55,6 +55,9 @@ const Job = struct {
         const outer = in_job;
         in_job = true;
         defer in_job = outer;
+        // What a job leaves unwritten must read the same every time. Megabytes of it are a job's work and
+        // not a tick's.
+        @memset(self.output, 0);
         self.code = self.run_fn(pointer(self.input), self.input.len, @constCast(pointer(self.output)), self.output.len);
     }
 
@@ -63,9 +66,21 @@ const Job = struct {
     }
 
     fn destroy(self: *Job, gpa: Allocator) void {
-        gpa.free(self.input);
-        gpa.free(self.output);
+        giveBack(gpa, self.input);
+        giveBack(gpa, self.output);
         gpa.destroy(self);
+    }
+
+    /// As `alignedAlloc` and `free`, which in a safe build also write over every byte of both buffers, on
+    /// the main thread: milliseconds of a tick for a job with megabytes.
+    fn take(gpa: Allocator, len: usize) Allocator.Error![]align(16) u8 {
+        if (len == 0) return &.{};
+        const bytes = gpa.rawAlloc(len, alignment, @returnAddress()) orelse return error.OutOfMemory;
+        return @alignCast(bytes[0..len]);
+    }
+
+    fn giveBack(gpa: Allocator, bytes: []align(16) u8) void {
+        if (bytes.len != 0) gpa.rawFree(bytes, alignment, @returnAddress());
     }
 };
 
@@ -169,13 +184,11 @@ pub const Work = struct {
     pub fn startJob(self: *Work, gpa: Allocator, tasks: core.Tasks, owner: Mod, desc: work_types.JobDesc) StartError!u64 {
         const input_len = std.math.cast(usize, desc.input_size) orelse return error.OutOfMemory;
         const output_len = std.math.cast(usize, desc.output_size) orelse return error.OutOfMemory;
-        const input = try gpa.alignedAlloc(u8, alignment, input_len);
-        errdefer gpa.free(input);
+        const input = try Job.take(gpa, input_len);
+        errdefer Job.giveBack(gpa, input);
         if (input_len != 0) @memcpy(input, @as([*]const u8, @ptrCast(desc.input.?))[0..input_len]);
-        const output = try gpa.alignedAlloc(u8, alignment, output_len);
-        errdefer gpa.free(output);
-        // What a job leaves unwritten must read the same every time.
-        @memset(output, 0);
+        const output = try Job.take(gpa, output_len);
+        errdefer Job.giveBack(gpa, output);
         const job = try gpa.create(Job);
         errdefer gpa.destroy(job);
         job.* = .{ .run_fn = desc.run.?, .input = input, .output = output };

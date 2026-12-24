@@ -207,6 +207,32 @@ test "a presentation result arrives when it is done, and a system may not look" 
     try expectEqual(Result.ok, f.release(f.a, job));
 }
 
+test "a job finds its output all zeros, whatever the memory held" {
+    const f = try Fixture.init(4);
+    defer f.deinit();
+    const memory = try testing.allocator.alloc(u8, 4096);
+    defer testing.allocator.free(memory);
+    @memset(memory, 0xa5);
+    var fixed: std.heap.FixedBufferAllocator = .init(memory);
+    f.host.tasks_allocator = fixed.allocator();
+    const looks = struct {
+        fn at(_: ?*const anyopaque, _: u64, output: ?*anyopaque, size: u64) callconv(.c) i32 {
+            const bytes = @as([*]u8, @ptrCast(output.?))[0..@intCast(size)];
+            defer @memset(bytes, 0x5a);
+            return if (std.mem.allEqual(u8, bytes, 0)) 0 else @intFromEnum(Result.internal);
+        }
+    };
+    // The second has the first one's memory. One is run by a thread, and one by the tick that wanted it.
+    for ([_]core.Tasks{ core.tasks.immediate, f.manual.tasks() }) |tasks| {
+        f.host.tasks = tasks;
+        var job: work_types.Job = .none;
+        try expectEqual(Result.ok, f.start(f.a, .{ .run = looks.at, .after_ticks = 1, .output_size = 64 }, &job));
+        f.host.pump();
+        try expectEqual(work_types.succeeded, (try f.poll(f.a, job)).state);
+        try expectEqual(Result.ok, f.release(f.a, job));
+    }
+}
+
 test "a job that fails says why, and an answer that is no code is an internal error" {
     const f = try Fixture.init(4);
     defer f.deinit();

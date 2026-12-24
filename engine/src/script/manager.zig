@@ -162,6 +162,8 @@ pub const Slot = struct {
     attempted_revision: u64 = 0,
     watched: [2 * c.FOUNDRY_SCRIPT_MAX_MODULES]Watched = undefined,
     watched_count: usize = 0,
+    /// How many of the running VM's files are watched. A job may ask for another in any turn.
+    adopted: usize = 0,
     /// The content generation the last attempt saw. A module that was missing can only have come
     /// with another.
     watched_generation: u64 = 0,
@@ -495,6 +497,7 @@ pub const Slot = struct {
     /// world holds stays valid; what it points at stops doing anything.
     fn closeRuntime(self: *Slot) void {
         if (!self.has_runtime) return;
+        self.adopt();
         self.runtime.deinit();
         self.has_runtime = false;
     }
@@ -522,6 +525,7 @@ pub const Slot = struct {
     /// stay beside it, and those of an earlier refusal go.
     fn watch(self: *Slot, files: []const root.File, as: enum { running, refused }) void {
         self.unwatch(if (as == .running) .all else .refused);
+        if (as == .running) self.adopted = files.len;
         self.watched_generation = self.generation();
         for (files) |file| {
             // At most the running package's and one attempt's, so there is always room.
@@ -530,9 +534,20 @@ pub const Slot = struct {
         }
     }
 
+    /// Takes over the modules a job has asked for since, whether or not they could be had.
+    fn adopt(self: *Slot) void {
+        const files = self.runtime.files();
+        for (files[self.adopted..]) |file| {
+            self.watched[self.watched_count] = .{ .id = file.id, .asset = file.asset, .revision = file.revision, .refused = false };
+            self.watched_count += 1;
+        }
+        self.adopted = files.len;
+    }
+
     /// What was watched for the last attempt is the running package now.
     fn accept(self: *Slot) void {
         self.unwatch(.running);
+        self.adopted = self.watched_count;
         for (self.watched[0..self.watched_count]) |*file| file.refused = false;
     }
 
@@ -608,7 +623,8 @@ pub const Slot = struct {
             self.setup_due = false;
             if (self.runtime.hasSetup()) self.runtime.setup() catch |err| return self.fault(.setup, err);
         }
-        self.runtime.update(step) catch |err| self.fault(.update, err);
+        self.runtime.update(step) catch |err| return self.fault(.update, err);
+        self.adopt();
     }
 
     /// The state is another one now, or there is no script to have one: everything made for the
@@ -634,7 +650,8 @@ pub const Slot = struct {
         if (self.status != .ready or !self.runtime.hasFrame()) return;
         // `own` is empty until `setup` has filled it, and a frame is written for a full one.
         if (self.setup_due and self.runtime.hasSetup()) return;
-        self.runtime.frame(given) catch |err| self.fault(.frame, err);
+        self.runtime.frame(given) catch |err| return self.fault(.frame, err);
+        self.adopt();
     }
 
     fn fault(self: *Slot, phase: Phase, err: root.Error) void {
@@ -1250,7 +1267,11 @@ pub const Manager = struct {
         var committed = false;
         defer if (!committed) candidate.deinit();
 
-        const loaded = candidate.loadModule(source, target.chunkName());
+        // With the modules that jobs run, which no import of its names.
+        const loaded = if (candidate.loadModule(source, target.chunkName()))
+            (if (target.has_runtime) candidate.carryJobs(&target.runtime) else {})
+        else |err|
+            err;
         // Refused until it is committed.
         target.watch(candidate.files(), .refused);
         loaded catch |err| {

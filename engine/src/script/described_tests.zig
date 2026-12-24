@@ -719,12 +719,10 @@ test "every entry of the table has a row or a reason, in the numbers the design 
         if (@typeInfo(field.type) == .optional) total += 1;
     }
     try testing.expectEqual(@as(usize, 445), total);
-    var coming: usize = 0;
-    for (calls.coming) |group| coming += group.entries.len;
     var withheld: usize = 0;
     for (calls.withheld) |group| withheld += group.entries.len;
     try testing.expectEqual(@as(usize, 47), calls.earlier.len);
-    try testing.expectEqual(@as(usize, 265), calls.table.len + calls.written.len + coming);
+    try testing.expectEqual(@as(usize, 265), calls.table.len + calls.written.len);
     try testing.expectEqual(@as(usize, 11), calls.superseded.len);
     try testing.expectEqual(@as(usize, 22), calls.trusted.len);
     try testing.expectEqual(@as(usize, 100), withheld);
@@ -867,8 +865,9 @@ test "binding 3 publishes exactly its rows, beside what binding 2 has" {
             try testing.expectEqual(@as(i64, 1), try runtime.execute("return type(foundry." ++ name ++ ") == \"function\" and 1 or 0"));
         };
     }
-    // And `send` and `import`, which are no entries of the table.
-    try testing.expectEqual(counts[0] + @as(i64, @intCast(calls.table.len + calls.written.len)) + 2, counts[1]);
+    // And `send` and `import`, which are no entries of the table, and a job's three, which are ones the
+    // bridge uses.
+    try testing.expectEqual(counts[0] + @as(i64, @intCast(calls.table.len + calls.written.len)) + 5, counts[1]);
 }
 
 test "a struct is a table with the header's names, both ways" {

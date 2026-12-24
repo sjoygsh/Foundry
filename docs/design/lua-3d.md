@@ -797,3 +797,50 @@ queue to its end first and greets whoever is still there. A test runs the real `
 **Bar (Mac):** `zig build test` 3,843/3,853 (10 skips), null 3,825/3,835 (10), and `-Drhi=metal` 3,858/3,879 (21).
 These also pass: `zig fmt`, all four `check` variants, the four samples' thirty-frame runs, `fdt-check`, and `abi-v10-test` on Metal.
 `sandbox-net-proof`, `sandbox-net-matrix` and `markers-boundary` pass too.
+
+## Resolution — Step 11: background work (2026-12-24)
+
+A script starts a job written in Lua, polls it and ends it, and asks for an asset ahead of need. Every entry of v10 now has a row or a
+written reason, so the list of calls to come is gone from `calls.zig`.
+
+**What the step settled:**
+- **`job_start` takes exactly three arguments.** Bytes in are at most 1 MiB, as the answer is.
+- **`job_poll` answers `"pending"`, `"succeeded", bytes` or `"failed", reason`.** The reason names the module, the line where Lua gives one, and the
+  limit that was met. `limit`, `refused` and `unavailable` are `nil` and the name, as for every call.
+- **Everything a job needs goes in as one block:** its module's name and text, and its bytes. Its answer and its VM's whole heap are the output. So the
+  threads share no memory.
+- **The heap (`job_heap.c`) takes and gives back a piece in the same few steps however broken up it is,** since a job cannot be stopped. Which piece it
+  picks follows from sizes alone.
+- **A module's text is read once for each VM.** An edit reaches jobs when the package reloads, and a job's module that does not compile refuses the
+  reload, as any other file does.
+- **An asset that arrives is the script's reference once,** whichever of the request and the asset it lets go first.
+
+**A job's memory did not repeat, and now does (I9).** Lua hashes a key that is a table or a function by its address, which decides when a table is made
+again and how long. The least heap for one job ran from 201,440 to 230,192 bytes with where the system had put it. A job near its limit could pass one
+time and fail the next, and a tick would see it. `lua_ltable.c` and `lua_lstring.c` compile Lua's own two files unchanged, with pointers counted
+from the start of the heap. **A script's main VM still hashes by address.** Step 12, which is about scripts at their limits, measures that and settles it.
+
+**One thing Lua shared between threads** was `localeconv`, for the decimal point. It is fixed at the point, which is what Foundry's locale has.
+
+**`abi/work.zig` changed, and the table did not.** Zeroing a job's output now happens on the job's thread. On the main thread, 4 MiB of it took more than
+the whole budget for a start.
+
+**What a start costs,** ReleaseSafe on the M5, paced, the whole script system at p95: 17 µs with no job, 43 µs with 4 bytes, 154 µs with 64 KiB and
+1,742 µs with 1 MiB. The 500 µs budget therefore holds for what a tick would hand over, and **not for the largest input allowed**. The bytes are copied
+twice, and the ABI's copy is part of its promise. The limit stays, because a mod may start one such job at a quiet moment, and the guide gives these numbers.
+
+**Three consequences for the guide (Step 12):**
+- 16 MiB, a mod's default for jobs, is room for three.
+- A job let go before its tick keeps its place until that tick, so that no thread's timing decides a `limit`.
+- Jobs of the frame side count against the same limit, and how many are in flight depends on the frame rate. A mod that starts jobs on both sides leaves
+  room for its ticks.
+
+**The exit holds:** four jobs are wanted on the four ticks after one, two of them failing. In all 24 orders of finishing, with none to four finished
+before each tick, with a queue of no room and of one, and in 20 rounds on real threads, the state's hash is the same. Two jobs run at once on the pool, each
+in its own VM. Outside the build, Apple clang's thread, address and undefined-behaviour checkers found nothing in the job's function on eight threads.
+
+**Fifty-one guards** were broken. A test catches fifty of them, one after a new test: a piece that cannot grow must leave the free one after it alone. The
+last, a row that ends a request without saying so, does not build.
+
+**Bar (Mac):** `zig build test` 3,870/3,880 (10 skips), null 3,852/3,862 (10), and `-Drhi=metal` 3,885/3,906 (21).
+These also pass: `zig fmt`, all four `check` variants, the four samples' thirty-frame runs, `fdt-check`, and `abi-v10-test` on Metal.

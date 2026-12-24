@@ -36,6 +36,9 @@ const rules = [_]Rule{
     .{ .kind = c.SCRIPT_MADE_MESH, .where = .either, .end = handle("runtime_mesh_destroy") },
     .{ .kind = c.SCRIPT_MADE_SCREEN, .where = .frame, .end = handle("ui_screen_close") },
     .{ .kind = c.SCRIPT_MADE_SPRITE_TEXTURE, .where = .either, .end = handle("render_destroy_texture") },
+    .{ .kind = c.SCRIPT_MADE_JOB, .where = .either, .end = handle("job_release") },
+    .{ .kind = c.SCRIPT_MADE_REQUEST, .where = .either, .end = handle("asset_acquire_release") },
+    .{ .kind = c.SCRIPT_MADE_REQUEST_MET, .where = .either, .end = handle("asset_acquire_release") },
     .{ .kind = c.SCRIPT_MADE_ASSET, .where = .either, .end = &releaseAsset },
     // What went on goes off first, since only so many may be on.
     .{ .kind = c.SCRIPT_MADE_CONTEXT_ON, .where = .either, .end = switched(0) },

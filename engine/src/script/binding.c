@@ -1836,6 +1836,7 @@ void foundry_script_open_binding(lua_State *state) {
         luaL_setfuncs(state, binding_v3, 0);
         foundry_script_install_send(state);
         foundry_script_install_import(state);
+        foundry_script_install_jobs(state);
         foundry_script_push_view(state, SCRIPT_VIEW_LIBRARY);
     }
     lua_setglobal(state, "foundry");

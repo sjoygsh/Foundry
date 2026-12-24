@@ -46,6 +46,8 @@ typedef enum ScriptTag {
     TAG_SCREEN,
     TAG_NET_SESSION,
     TAG_NET_PEER,
+    TAG_JOB,
+    TAG_ASSET_REQUEST,
 } ScriptTag;
 
 /* What a script makes and the slot must end for it (ADR-0112), by kind. `made.zig` says how each is
@@ -72,6 +74,11 @@ typedef enum ScriptMadeKind {
     /* Which only a frame may open or close. */
     SCRIPT_MADE_SCREEN,
     SCRIPT_MADE_SPRITE_TEXTURE,
+    /* It may still be running when it is let go. */
+    SCRIPT_MADE_JOB,
+    /* An asset asked for, and one that has handed its reference over, which is then an ASSET's. */
+    SCRIPT_MADE_REQUEST,
+    SCRIPT_MADE_REQUEST_MET,
     /* References, and `extra` is how many beside the first. */
     SCRIPT_MADE_ASSET,
     /* An input context this script switched on, or off, by its id: its end is the other. */
@@ -271,6 +278,8 @@ typedef enum ScriptNote {
     SCRIPT_NOTE_CONTEXT,
     /* (self, slot, low, high, milliseconds) */
     SCRIPT_NOTE_RUMBLE,
+    /* (request, status) */
+    SCRIPT_NOTE_ARRIVED,
 } ScriptNote;
 
 typedef struct ScriptCall {

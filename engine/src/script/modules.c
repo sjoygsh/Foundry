@@ -14,6 +14,8 @@
 
 /* What each side's modules returned, by name: a table each, whose addresses are the keys. */
 static const char modules_keys[2] = {0, 0};
+/* The text of each module that jobs run, by name. */
+static const char texts_key = 0;
 
 void foundry_script_reset_modules(lua_State *state, FoundryScript *script) {
     uint32_t side;
@@ -21,6 +23,8 @@ void foundry_script_reset_modules(lua_State *state, FoundryScript *script) {
         lua_newtable(state);
         lua_rawsetp(state, LUA_REGISTRYINDEX, &modules_keys[side]);
     }
+    lua_newtable(state);
+    lua_rawsetp(state, LUA_REGISTRYINDEX, &texts_key);
     script->files.count = 0;
     script->files.bytes = 0;
     script->import_depth = 0;
@@ -46,8 +50,8 @@ static int may_import(const FoundryScript *script, const char *name, size_t leng
 }
 
 /* The file already in the list, or a new last one for it. */
-static FoundryScriptFile *file_for(lua_State *state, FoundryScript *script, FoundryContentId id,
-                                   const char *name, size_t length) {
+static FoundryScriptFile *file_for(lua_State *state, FoundryScript *script, const char *fn,
+                                   FoundryContentId id, const char *name, size_t length) {
     FoundryScriptFiles *files = &script->files;
     FoundryScriptFile *file;
     uint32_t i;
@@ -57,7 +61,7 @@ static FoundryScriptFile *file_for(lua_State *state, FoundryScript *script, Foun
         }
     }
     if (files->count == FOUNDRY_SCRIPT_MAX_MODULES) {
-        luaL_error(state, "limit: foundry.import: a package may import at most %d modules",
+        luaL_error(state, "limit: %s: a package may import at most %d modules", fn,
                    (int)FOUNDRY_SCRIPT_MAX_MODULES);
         return NULL;
     }
@@ -81,8 +85,8 @@ static const char *result_text(const FoundryScript *script, FoundryResult result
 }
 
 /* Pushes the file's text, in memory the VM owns and will collect. */
-static const char *read_file(lua_State *state, FoundryScript *script, FoundryScriptFile *file,
-                             size_t *length) {
+static const char *read_file(lua_State *state, FoundryScript *script, const char *fn,
+                             FoundryScriptFile *file, size_t *length) {
     const FoundryApi_v2 *api = script->api;
     char why[48];
     uint64_t needed = 0, revision = 0;
@@ -90,35 +94,35 @@ static const char *read_file(lua_State *state, FoundryScript *script, FoundryScr
     FoundryResult result;
     char *text;
     if (api->asset_acquire == NULL || api->script_source_copy == NULL || api->content_find == NULL) {
-        luaL_error(state, "unavailable: foundry.import: this host publishes no script source");
+        luaL_error(state, "unavailable: %s: this host publishes no script source", fn);
     }
     if (file->asset.bits == 0) {
         /* Asked of content first: the asset registry reports a name it does not know. */
         if (api->content_find(file->id, &record) != FOUNDRY_OK) {
-            luaL_error(state, "source_rejected: foundry.import: there is no '%s' in the loaded content",
+            luaL_error(state, "source_rejected: %s: there is no '%s' in the loaded content", fn,
                        file->name);
         }
         result = api->asset_acquire(file->id, &file->asset);
         if (result != FOUNDRY_OK) {
             file->asset.bits = 0;
-            luaL_error(state, "source_rejected: foundry.import: '%s' could not be loaded: %s", file->name,
+            luaL_error(state, "source_rejected: %s: '%s' could not be loaded: %s", fn, file->name,
                        result_text(script, result, why, sizeof(why)));
         }
     }
     /* The sizing answer is `limit`, as it is for the entry (`manager.zig`). */
     result = api->script_source_copy(file->asset, NULL, 0, &needed, &revision);
     if (result != FOUNDRY_OK && result != FOUNDRY_ERR_LIMIT) {
-        luaL_error(state, "source_rejected: foundry.import: '%s' is not a script: %s", file->name,
+        luaL_error(state, "source_rejected: %s: '%s' is not a script: %s", fn, file->name,
                    result_text(script, result, why, sizeof(why)));
     }
     file->revision = revision;
     if (needed == 0 || needed > FOUNDRY_SCRIPT_MAX_SOURCE) {
-        luaL_error(state, "source_rejected: foundry.import: '%s' must have between 1 byte and %d KiB",
+        luaL_error(state, "source_rejected: %s: '%s' must have between 1 byte and %d KiB", fn,
                    file->name, (int)(FOUNDRY_SCRIPT_MAX_SOURCE / 1024u));
     }
     if (file->bytes == 0) {
         if (needed > FOUNDRY_SCRIPT_MAX_PACKAGE_SOURCE - script->source_len - script->files.bytes) {
-            luaL_error(state, "limit: foundry.import: with '%s' the package's scripts would pass %d KiB",
+            luaL_error(state, "limit: %s: with '%s' the package's scripts would pass %d KiB", fn,
                        file->name, (int)(FOUNDRY_SCRIPT_MAX_PACKAGE_SOURCE / 1024u));
         }
         file->bytes = (uint32_t)needed;
@@ -127,11 +131,11 @@ static const char *read_file(lua_State *state, FoundryScript *script, FoundryScr
     text = (char *)lua_newuserdatauv(state, (size_t)needed, 0);
     result = api->script_source_copy(file->asset, (uint8_t *)text, needed, &needed, &revision);
     if (result != FOUNDRY_OK) {
-        luaL_error(state, "source_rejected: foundry.import: '%s' could not be copied: %s", file->name,
+        luaL_error(state, "source_rejected: %s: '%s' could not be copied: %s", fn, file->name,
                    result_text(script, result, why, sizeof(why)));
     }
     if (memchr(text, '\0', (size_t)needed) != NULL || text[0] == LUA_SIGNATURE[0]) {
-        luaL_error(state, "source_rejected: foundry.import: '%s' is not text", file->name);
+        luaL_error(state, "source_rejected: %s: '%s' is not text", fn, file->name);
     }
     *length = (size_t)needed;
     return text;
@@ -152,12 +156,32 @@ static void refuse_cycle(lua_State *state, const FoundryScript *script, uint32_t
     luaL_error(state, "contract: foundry.import: %s", lua_tostring(state, -1));
 }
 
+/* The string at `index` as the id of a module this package may have, or raises. */
+static const char *module_named(lua_State *state, FoundryScript *script, const char *fn, int index,
+                                FoundryContentId *id, size_t *length) {
+    FoundryStr given;
+    const char *name;
+    if (lua_type(state, index) != LUA_TSTRING) {
+        luaL_error(state, "invalid_argument: %s: takes one content id, written as a string", fn);
+    }
+    name = lua_tolstring(state, index, length);
+    given.ptr = (const uint8_t *)name;
+    given.len = *length;
+    if (*length > FOUNDRY_SCRIPT_MAX_CHUNK_NAME || script->api->id_from_string == NULL ||
+        script->api->id_from_string(given, id) != FOUNDRY_OK) {
+        luaL_error(state, "invalid_argument: %s: '%s' is not a content id", fn, name);
+    }
+    if (!may_import(script, name, *length)) {
+        luaL_error(state, "contract: %s: '%s' belongs to a package this one's manifest does not require", fn, name);
+    }
+    return name;
+}
+
 static int call_import(lua_State *state) {
     static const char fn[] = "foundry.import";
     FoundryScript *script = foundry_script_enter(state, fn);
     FoundryScriptFile *file;
     FoundryContentId id = {0};
-    FoundryStr given;
     const char *name, *text;
     size_t length = 0, source_length = 0;
     uint32_t i;
@@ -166,19 +190,10 @@ static int call_import(lua_State *state) {
     if (script->loading == 0) {
         return luaL_error(state, "contract: %s: may be called only while a file loads, not from a function that runs later", fn);
     }
-    if (lua_gettop(state) != 1 || lua_type(state, 1) != LUA_TSTRING) {
+    if (lua_gettop(state) != 1) {
         return luaL_error(state, "invalid_argument: %s: takes one content id, written as a string", fn);
     }
-    name = lua_tolstring(state, 1, &length);
-    given.ptr = (const uint8_t *)name;
-    given.len = length;
-    if (length > FOUNDRY_SCRIPT_MAX_CHUNK_NAME || script->api->id_from_string == NULL ||
-        script->api->id_from_string(given, &id) != FOUNDRY_OK) {
-        return luaL_error(state, "invalid_argument: %s: '%s' is not a content id", fn, name);
-    }
-    if (!may_import(script, name, length)) {
-        return luaL_error(state, "contract: %s: '%s' belongs to a package this one's manifest does not require", fn, name);
-    }
+    name = module_named(state, script, fn, 1, &id, &length);
 
     lua_rawgetp(state, LUA_REGISTRYINDEX, &modules_keys[script->frame_side]);
     lua_pushvalue(state, 1);
@@ -197,8 +212,8 @@ static int call_import(lua_State *state) {
         return luaL_error(state, "limit: %s: imports go at most %d deep", fn, (int)FOUNDRY_SCRIPT_MAX_IMPORT_DEPTH);
     }
 
-    file = file_for(state, script, id, name, length);
-    text = read_file(state, script, file, &source_length);
+    file = file_for(state, script, fn, id, name, length);
+    text = read_file(state, script, fn, file, &source_length);
     chunk[0] = '=';
     memcpy(chunk + 1, file->name, length + 1u);
     if (luaL_loadbufferx(state, text, source_length, chunk, "t") != LUA_OK) {
@@ -224,4 +239,79 @@ static int call_import(lua_State *state) {
 void foundry_script_install_import(lua_State *state) {
     lua_pushcfunction(state, call_import);
     lua_setfield(state, -2, "import");
+}
+
+const char *foundry_script_job_module(lua_State *state, FoundryScript *script, const char *fn, int index,
+                                      const FoundryScriptFile **file, size_t *length) {
+    FoundryScriptFile *found;
+    FoundryContentId id = {0};
+    const char *name, *text;
+    size_t name_length = 0;
+    int texts;
+
+    luaL_checkstack(state, 4, fn);
+    name = module_named(state, script, fn, index, &id, &name_length);
+    found = file_for(state, script, fn, id, name, name_length);
+    found->job = 1u;
+    *file = found;
+
+    lua_rawgetp(state, LUA_REGISTRYINDEX, &texts_key);
+    texts = lua_gettop(state);
+    lua_pushvalue(state, index);
+    if (lua_rawget(state, texts) != LUA_TNIL) {
+        lua_remove(state, texts);
+        *length = (size_t)lua_rawlen(state, -1);
+        return (const char *)lua_touserdata(state, -1);
+    }
+    lua_pop(state, 1);
+    text = read_file(state, script, fn, found, length);
+    lua_pushvalue(state, index);
+    lua_pushvalue(state, -2);
+    lua_rawset(state, texts);
+    lua_remove(state, texts);
+    return text;
+}
+
+static int carry_runner(lua_State *state) {
+    static const char fn[] = "foundry.job_start";
+    FoundryScript *script = foundry_script_from_state(state);
+    const FoundryScriptFiles *files = &script->carried->files;
+    uint32_t i;
+    for (i = 0; i < files->count; ++i) {
+        const FoundryScriptFile *file;
+        const char *text;
+        size_t length = 0;
+        FoundryRecord record;
+        char chunk[FOUNDRY_SCRIPT_MAX_CHUNK_NAME + 2];
+        if (files->files[i].job == 0 || script->api->content_find == NULL ||
+            script->api->content_find(files->files[i].id, &record) != FOUNDRY_OK) {
+            continue;
+        }
+        lua_settop(state, 0);
+        lua_pushstring(state, files->files[i].name);
+        text = foundry_script_job_module(state, script, fn, 1, &file, &length);
+        chunk[0] = '=';
+        memcpy(chunk + 1, file->name, sizeof(file->name));
+        if (luaL_loadbufferx(state, text, length, chunk, "t") != LUA_OK) {
+            if (script->failure == SCRIPT_FAILURE_NONE && lua_type(state, -1) == LUA_TSTRING) {
+                script->failure = SCRIPT_FAILURE_COMPILE;
+            }
+            return lua_error(state);
+        }
+    }
+    return 0;
+}
+
+FoundryScriptStatus foundry_script_carry_jobs(FoundryScript *script, const FoundryScript *running) {
+    FoundryScriptStatus status;
+    if (script == NULL || script->state == NULL || running == NULL || script->has_module == 0) {
+        return FOUNDRY_SCRIPT_INVALID_ARGUMENT;
+    }
+    if (script->binding < 3u) {
+        return FOUNDRY_SCRIPT_OK;
+    }
+    script->carried = running;
+    status = foundry_script_invoke(script, carry_runner, FOUNDRY_SCRIPT_PHASE_PREPARE);
+    script->carried = NULL;
+    return status;
 }

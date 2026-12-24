@@ -49,6 +49,8 @@ pub const Host = struct {
     var frame_registrations: u32 = 0;
     var frame_desc: ?c.FoundryFrameCallbackDesc = null;
     var in_system: bool = false;
+    /// What a test adds to v10.
+    pub var more: ?*const fn (*c.FoundryApi_v10) void = null;
     var converters_result: c.FoundryResult = 0;
     var converters_given: u32 = 0;
     var sources: [max_sources]Source = undefined;
@@ -93,6 +95,7 @@ pub const Host = struct {
         frame_registrations = 0;
         frame_desc = null;
         in_system = false;
+        more = null;
     }
 
     /// Only from inside a system, where a real host knows who is asking.
@@ -118,6 +121,7 @@ pub const Host = struct {
             table10.version = 10;
             table10.size = @sizeOf(c.FoundryApi_v10);
             table10.frame_callback_register = &frameRegister;
+            if (more) |add| add(&table10);
             return &table10;
         }
         if (version == 9) {
@@ -181,6 +185,11 @@ pub const Host = struct {
         const source = find(hashOf(entry_name)).?;
         source.text = text;
         source.revision += 1;
+    }
+
+    /// The file is in no loaded package any more.
+    pub fn lose(name: []const u8) void {
+        find(hashOf(name)).?.id = 1;
     }
 
     fn find(id: u64) ?*Source {

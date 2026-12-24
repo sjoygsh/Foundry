@@ -519,18 +519,24 @@ pub fn build(b: *std.Build) void {
         mod.link_libc = true;
 
         const lua_sources = .{
-            "lapi.c",    "lcode.c",  "lctype.c",  "ldebug.c", "ldo.c",     "ldump.c",
-            "lfunc.c",   "lgc.c",    "llex.c",    "lmem.c",   "lobject.c", "lopcodes.c",
-            "lparser.c", "lstate.c", "lstring.c", "ltable.c", "ltm.c",     "lundump.c",
-            "lvm.c",     "lzio.c",   "lauxlib.c",
+            "lapi.c",    "lcode.c",  "lctype.c", "ldebug.c",  "ldo.c",     "ldump.c",
+            "lfunc.c",   "lgc.c",    "llex.c",   "lmem.c",    "lobject.c", "lopcodes.c",
+            "lparser.c", "lstate.c", "ltm.c",    "lundump.c", "lvm.c",     "lzio.c",
+            "lauxlib.c",
         };
         inline for (lua_sources) |name| {
             mod.addCSourceFile(.{
                 .file = lua.path(b.fmt("src/{s}", .{name})),
-                .flags = &.{ "-std=c99", "-fno-fast-math" },
+                // `localeconv` answers from memory every thread shares, and a job's VM is on
+                // another (`lua-3d.md` §10). Foundry leaves the locale at C's, whose point is this.
+                .flags = &.{ "-std=c99", "-fno-fast-math", "-Dlua_getlocaledecpoint()='.'" },
             });
         }
-        inline for (.{ "bridge.c", "binding.c", "described.c", "views.c", "modules.c", "language.c" }) |name| {
+        // Lua's other two, each inside a file of ours that says how a pointer is hashed.
+        inline for (.{ "lua_ltable.c", "lua_lstring.c" }) |name| {
+            mod.addCSourceFile(.{ .file = b.path("engine/src/script/" ++ name), .flags = &.{ "-std=c99", "-fno-fast-math" } });
+        }
+        inline for (.{ "bridge.c", "binding.c", "described.c", "views.c", "modules.c", "language.c", "jobs.c", "job_heap.c" }) |name| {
             mod.addCSourceFile(.{
                 .file = b.path("engine/src/script/" ++ name),
                 .flags = &.{ "-std=c99", "-pedantic", "-Wall", "-Wextra", "-Werror", "-fno-fast-math" },

@@ -1,7 +1,15 @@
 # Foundry Project State
 
 **Last updated:** 2026-12-24
-**Current handoff: Step 10 of M49, 3D in Lua, is complete ([`lua-3d.md`](docs/design/lua-3d.md), ADR-0110 to ADR-0113, accepted 2026-12-24). The owner asked on 2026-12-24 for Steps 2 to 13 in a row, stopping before Step 14, the PC. Next is Step 11: background work.** Everything up to tag `m48` is pushed; M49 is not. The PC holds no Foundry checkout, and nothing waits for hardware.
+**Current handoff: Step 11 of M49, 3D in Lua, is complete ([`lua-3d.md`](docs/design/lua-3d.md), ADR-0110 to ADR-0113, accepted 2026-12-24). The owner asked on 2026-12-24 for Steps 2 to 13 in a row, stopping before Step 14, the PC. Next is Step 12: hostile scripts and the guides.** Everything up to tag `m48` is pushed; M49 is not. The PC holds no Foundry checkout, and nothing waits for hardware.
+
+**M49 Step 11, background work (2026-12-24):**
+- **A script runs a job written in Lua on the pool,** bytes in and bytes out, in a VM of its own whose heap is part of the job's output. It also asks for assets ahead. Every call of v10 is now bound or has its reason.
+- **The exit holds:** a tick sees each answer on exactly its chosen tick, in all 24 orders of finishing and on real threads.
+- **A job's memory now repeats exactly.** Lua hashed some keys by address, so a job near its limit could pass once and fail the next time. A script's main VM still does; Step 12 measures and settles that.
+- **A start costs 43 µs with a few bytes and 154 µs with 64 KiB, at p95.** The largest input, 1 MiB, takes 1.7 ms and misses the 0.5 ms budget; the guide will say so.
+- **Fifty-one guards** were broken: a test catches fifty, and the last does not build.
+- **Bar (Mac):** `zig build test` 3,870/3,880 (10 skips), null 3,852/3,862 (10), and `-Drhi=metal` 3,885/3,906 (21). These also pass: `zig fmt`, all four `check` variants, the four samples' thirty-frame runs, `fdt-check`, and `abi-v10-test` on Metal.
 
 **M49 Step 10, networking (2026-12-24):**
 - **A script serves and joins network sessions.** `sandbox --script courier:content` gives the session to a Lua mod in place of the markers. Three calls are left to bind, the asset requests.

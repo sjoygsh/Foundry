@@ -131,6 +131,8 @@ typedef struct FoundryScriptFile {
     FoundryAsset asset;
     uint64_t revision;
     uint32_t bytes;
+    /* A job has run it, or been asked to. */
+    uint8_t job;
     char name[FOUNDRY_SCRIPT_MAX_CHUNK_NAME + 1];
 } FoundryScriptFile;
 
@@ -141,13 +143,45 @@ typedef struct FoundryScriptFiles {
     FoundryScriptFile files[FOUNDRY_SCRIPT_MAX_MODULES];
 } FoundryScriptFiles;
 
+/* -- Background work (lua-3d.md §10) ---------------------------------------------------- */
+
+#define FOUNDRY_SCRIPT_JOB_HEAP (4u * 1024u * 1024u)
+#define FOUNDRY_SCRIPT_JOB_INSTRUCTIONS 10000000u
+
+/* A heap in one block of memory (`job_heap.c`). `resize` is a FoundryScriptAllocator whose userdata is
+ * the heap; the block is aligned to 16 bytes, and so is all that comes from it. */
+#define FOUNDRY_SCRIPT_JOB_HEAP_LISTS 256u
+#define FOUNDRY_SCRIPT_JOB_HEAP_MOST (4u * 1024u * 1024u)
+typedef struct FoundryScriptJobHeap {
+    uint8_t *memory;
+    uint32_t units;
+    uint32_t filled[FOUNDRY_SCRIPT_JOB_HEAP_LISTS / 32u];
+    uint32_t lists[FOUNDRY_SCRIPT_JOB_HEAP_LISTS];
+} FoundryScriptJobHeap;
+/* 0, with a heap that has nothing to give, for a block too small or too large to be one. */
+int foundry_script_job_heap_init(FoundryScriptJobHeap *heap, void *memory, size_t size);
+void *foundry_script_job_heap_resize(void *userdata, void *pointer, size_t old_size, size_t new_size);
+
+/* What a job writes at the front of its output, before its bytes: the answer's, or why there is none. */
+typedef struct FoundryScriptJobAnswer {
+    uint32_t failed;
+    uint32_t reserved;
+    uint64_t length;
+} FoundryScriptJobAnswer;
+#define FOUNDRY_SCRIPT_JOB_OUTPUT ((uint64_t)sizeof(FoundryScriptJobAnswer) + FOUNDRY_SCRIPT_JOB_HEAP)
+
+/* A FoundryJobFn: runs the module in `input` (`jobs.c` says how it is laid out) in a VM whose heap is
+ * the rest of `output`. It touches nothing but the two, on whatever thread it is. */
+FoundryResult foundry_script_job_run(const void *input, uint64_t input_size, void *output,
+                                     uint64_t output_size);
+
 /* -- What the language gains (lua-3d.md §9) --------------------------------------------- */
 
 /* The longest string a binding copies in or out (scripting.md §8). */
 #define FOUNDRY_SCRIPT_MAX_STRING (16u * 1024u)
 /* The longest network payload, which is bytes and not words: the wire's own frame (lua-3d.md §12). */
 #define FOUNDRY_SCRIPT_MAX_PAYLOAD (64u * 1024u)
-/* The longest string `string.pack` or `table.concat` makes. */
+/* The longest string `string.pack` or `table.concat` makes, and the longest a job is given or answers. */
 #define FOUNDRY_SCRIPT_MAX_PACKED (1024u * 1024u)
 #define FOUNDRY_SCRIPT_MAX_UNPACKED 256
 #define FOUNDRY_SCRIPT_MAX_JOINED 65536u
@@ -201,6 +235,8 @@ typedef struct FoundryScriptConfig {
     uint32_t call_count;
     /* Required with binding 3, and borrowed as long. */
     const FoundryScriptMath *math;
+    /* A job's VM (lua-3d.md §10): binding 3's language and no `foundry`, so `get_api` is NULL. */
+    uint8_t job;
 } FoundryScriptConfig;
 
 /* Step 1's fixture result: the chunk returns one integer. The module contract that replaces
@@ -340,6 +376,10 @@ uint32_t foundry_script_error_line(const FoundryScript *script);
 /* The module that line is in, or NULL for the entry. */
 const char *foundry_script_error_file(const FoundryScript *script);
 const FoundryScriptFiles *foundry_script_files(const FoundryScript *script);
+/* For a replacement, once it has loaded: reads and compiles the modules that `running` has given to
+ * jobs, so that a broken one refuses the replacement as any other file does. One that content no
+ * longer has is passed over. */
+FoundryScriptStatus foundry_script_carry_jobs(FoundryScript *script, const FoundryScript *running);
 /* Engine calls the most recent invocation made. For tests and the budget's own evidence. */
 uint32_t foundry_script_abi_calls(const FoundryScript *script);
 /* Copies current/high-water budget measurements without entering Lua. */

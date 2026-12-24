@@ -116,6 +116,8 @@ struct FoundryScript {
     const FoundryStr *packages;
     uint32_t package_count;
     uint8_t loading;
+    /* This VM is a job's. */
+    uint8_t job;
     uint8_t frame_side;
     uint32_t import_depth;
     const char *import_chain[FOUNDRY_SCRIPT_MAX_IMPORT_DEPTH + 1u];
@@ -167,6 +169,13 @@ struct FoundryScript {
     FoundryRecord pending_record;
     uint32_t pending_version;
     void *pending_out;
+    /* The VM whose jobs' modules a replacement is to have as well. */
+    const FoundryScript *carried;
+    /* A job's input, and what its function returned, which the registry keeps alive. */
+    const char *job_input;
+    size_t job_input_length;
+    const char *job_answer;
+    size_t job_answer_length;
     /* What a diagnostic calls this script. `=`-prefixed for Lua, so its own messages spell
      * the name literally rather than wrapping it in `[string "..."]`. */
     char chunk_name[FOUNDRY_SCRIPT_MAX_CHUNK_NAME + 2];
@@ -179,6 +188,10 @@ struct FoundryScript {
 };
 
 FoundryScript *foundry_script_from_state(lua_State *state);
+
+/* One protected invocation of `inner`: the only way into a VM, and no Lua error comes out of it. */
+FoundryScriptStatus foundry_script_invoke(FoundryScript *script, lua_CFunction inner,
+                                          FoundryScriptPhase phase);
 
 /* Installs the `foundry` table into the global environment. Runs inside the bootstrap's
  * protected call. */
@@ -229,8 +242,28 @@ void foundry_script_table_library(lua_State *state);
 void foundry_script_reset_modules(lua_State *state, FoundryScript *script);
 /* Adds `import` to the module table on top of the stack. */
 void foundry_script_install_import(lua_State *state);
+/* The module named by the string at `index`, for a job: its text is pushed, and answered. It is read and
+ * checked once, and the package's jobs all run that text, whatever becomes of the file. */
+const char *foundry_script_job_module(lua_State *state, FoundryScript *script, const char *fn, int index,
+                                      const FoundryScriptFile **file, size_t *length);
 /* Gives the chunk on top of the stack the globals of the side being evaluated. */
 void foundry_script_use_side(lua_State *state, FoundryScript *script);
+
+/* -- Background work (jobs.c) ----------------------------------------------------------- */
+
+/* The heap this thread's VM counts its pointers from, or NULL for as they are. Answers the one before. */
+const FoundryScriptJobHeap *foundry_script_job_heap_run(const FoundryScriptJobHeap *heap);
+/* Adds `job_start`, `job_poll` and `job_release` to the module table on top of the stack. */
+void foundry_script_install_jobs(lua_State *state);
+/* In a job's VM: runs the text, and gives the function it returns the bytes. */
+FoundryScriptStatus foundry_script_run_bytes(FoundryScript *script, const char *source,
+                                             size_t source_length, const char *chunk_name,
+                                             const char *input, size_t input_length);
+
+/* What a script made, for a wrapper that is not a row (ADR-0112). Whether there is room for one more. */
+int foundry_script_made_room(FoundryScript *script);
+void foundry_script_made_add(FoundryScript *script, uint32_t kind, uint64_t bits);
+void foundry_script_made_forget(FoundryScript *script, uint32_t kind, uint64_t bits);
 
 /* Whether the world may be changed here: an update, or the setup before it. */
 int foundry_script_may_change(const FoundryScript *script);

@@ -335,6 +335,12 @@ pub const Runtime = struct {
         return list.*.files[0..list.*.count];
     }
 
+    /// Reads the modules `running` has given to jobs, for a VM that is to take its place.
+    pub fn carryJobs(self: *Runtime, running: *const Runtime) Error!void {
+        const script = self.script orelse return error.NotInitialized;
+        return check(status(c.foundry_script_carry_jobs(script, running.script)));
+    }
+
     /// The module `errorLine` is in, or null for the entry.
     pub fn errorFile(self: *const Runtime) ?[:0]const u8 {
         const script = self.script orelse return null;
@@ -521,6 +527,7 @@ test {
     _ = @import("binding_tests.zig");
     _ = @import("described_tests.zig");
     _ = @import("frame_tests.zig");
+    _ = @import("job_tests.zig");
     _ = @import("made_tests.zig");
     _ = @import("module_tests.zig");
     _ = @import("language_tests.zig");

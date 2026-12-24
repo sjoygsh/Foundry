@@ -1207,11 +1207,15 @@ static void made_sweep(FoundryScript *script) {
     made->count = kept;
 }
 
-/* A mesh to look at and one to walk on are one kind of handle and end in different places. */
+/* A mesh to look at and one to walk on are one kind of handle and end in different places. A request is
+ * one whether or not it has been met. */
 static void made_end(FoundryScriptMade *made, uint32_t kind, uint64_t bits) {
     made_forget(made, kind, bits);
     if (kind == SCRIPT_MADE_NAV_MESH) {
         made_forget(made, SCRIPT_MADE_NAV_VIEW, bits);
+    }
+    if (kind == SCRIPT_MADE_REQUEST) {
+        made_forget(made, SCRIPT_MADE_REQUEST_MET, bits);
     }
 }
 
@@ -1286,6 +1290,19 @@ static void record_made(FoundryScript *script, const ScriptCall *call, const Sto
 static void note_after(FoundryScript *script, const ScriptCall *call, const Storage *storage, int was_on) {
     uint64_t bits;
     if (call->notes == SCRIPT_NOTE_NONE) {
+        return;
+    }
+    if (call->notes == SCRIPT_NOTE_ARRIVED) {
+        FoundryAssetStatus status;
+        memcpy(&status, storage->bytes + call->params[1].offset, sizeof(status));
+        bits = marked(call, storage, 1);
+        /* The first answer hands over a reference, and those after it hand over no more. */
+        if (status.state == FOUNDRY_WORK_SUCCEEDED &&
+            made_find(script->made, SCRIPT_MADE_REQUEST, bits) >= 0) {
+            made_forget(script->made, SCRIPT_MADE_REQUEST, bits);
+            made_add(script->made, SCRIPT_MADE_REQUEST_MET, bits);
+            made_add(script->made, SCRIPT_MADE_ASSET, status.asset.bits);
+        }
         return;
     }
     bits = marked(call, storage, 2);
@@ -1518,6 +1535,21 @@ static int described_call(lua_State *state) {
     record_made(script, call, &storage, &reading);
     note_after(script, call, &storage, was_on);
     return push_answers(state, script, call, &storage, &reading);
+}
+
+int foundry_script_made_room(FoundryScript *script) {
+    if (script->made->count == FOUNDRY_SCRIPT_MAX_MADE) {
+        made_sweep(script);
+    }
+    return script->made->count < FOUNDRY_SCRIPT_MAX_MADE;
+}
+
+void foundry_script_made_add(FoundryScript *script, uint32_t kind, uint64_t bits) {
+    made_add(script->made, kind, bits);
+}
+
+void foundry_script_made_forget(FoundryScript *script, uint32_t kind, uint64_t bits) {
+    made_forget(script->made, kind, bits);
 }
 
 void foundry_script_install_calls(lua_State *state, const ScriptCall *calls, uint32_t count) {
