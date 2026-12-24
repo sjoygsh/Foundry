@@ -1,15 +1,15 @@
 # Foundry Project State
 
 **Last updated:** 2026-12-25
-**Current handoff: Step 14 of M49, 3D in Lua, is complete ([`lua-3d.md`](docs/design/lua-3d.md), ADR-0110 to ADR-0113, accepted 2026-12-24). Next is Step 15, the close. Stop before it. One decision is the owner's: whether Foundry works around the Intel driver's crash at exit, below.** Everything up to tag `m48` is pushed; M49 is not. The PC holds no Foundry checkout.
+**Current handoff: Step 14 of M49, 3D in Lua, is complete ([`lua-3d.md`](docs/design/lua-3d.md), ADR-0110 to ADR-0113, accepted 2026-12-24). Next is Step 15, the close. Stop before it.** Everything up to tag `m48` is pushed; M49 is not. The PC holds no Foundry checkout.
 
 **M49 Step 14, Windows/Vulkan (2026-12-25):**
 - **The exit holds:** all 22 windowed runs pass on the A750 with nothing from validation, and the replay's hash is the same in every process there, and on the Mac.
 - **Every budget holds,** the nearest at about half. Saves cross both ways as the same bytes, and a host with no scripts is not measurably slower than M48's.
-- **Intel's driver 32.0.101.9261 crashes when the device is destroyed,** after a sample has stopped and saved. M48's build and a small C program with no Foundry code do it too. Nothing is worked around yet.
-- **One check mended:** `sandbox-net-proof` takes a reset as well as a close when the forger leaves. No engine code changed.
-- **Suites on the PC:** ReleaseSafe 890/896 (6 skips), Vulkan 4,169/4,199 (30), null 3,867/3,886 (19), and `courier`.
-- `zig build test` 3,893/3,903 (10 skips), null 3,875/3,885 (10), and `-Drhi=metal` 3,908/3,929 (21). These also pass: `zig fmt`, all four `check` variants, the four samples' thirty-frame runs, `fdt-check`, and `abi-v10-test` on Metal.
+- **Intel's driver 32.0.101.9261 crashes when the device is destroyed,** after a sample has stopped and saved. M48's build and a small C program with no Foundry code do it too. On exactly that driver Foundry now leaves the emptied device to the system, as the owner decided, and every run ends cleanly.
+- **One check mended:** `sandbox-net-proof` takes a reset as well as a close when the forger leaves. The driver workaround is the step's one engine change.
+- **Suites on the PC:** ReleaseSafe 890/896 (6 skips), Vulkan 4,170/4,200 (30), null 3,867/3,886 (19), and `courier`.
+- `zig build test` 3,894/3,904 (10 skips), null 3,876/3,886 (10), and `-Drhi=metal` 3,909/3,930 (21). These also pass: `zig fmt`, all four `check` variants, the four samples' thirty-frame runs, `fdt-check`, and `abi-v10-test` on Metal.
 
 **M49 Step 13, `gardener` on Metal (2026-12-24):**
 - **`sandbox3d` runs scripts,** up to eight, in its native mods' host, with the same grants, limits and saves. A build without Lua says so and runs on.

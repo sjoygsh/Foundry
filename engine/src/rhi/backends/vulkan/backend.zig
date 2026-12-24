@@ -337,6 +337,8 @@ pub const Device = struct {
 
     debug_fns: dispatch.DebugUtils = undefined,
     messenger: c.VkDebugUtilsMessengerEXT = null,
+    /// Whether a frame was ever handed to the presentation engine, for `teardown`.
+    has_presented: bool = false,
     /// Borrowed by both messengers — the one covering instance creation and destruction, and the
     /// one for everything between — so it lives exactly as long as the device does.
     messages: Messages = .{},
@@ -1853,6 +1855,7 @@ pub const Device = struct {
         };
         const fault = self.takePresentationFault(.present);
         const presented = self.swapchain_fns.vkQueuePresentKHR(self.queue, &info);
+        self.has_presented = true;
         const result = if (fault) |injected_result| injected_result.native() else presented;
         switch (result) {
             c.VK_SUCCESS => {},
@@ -2592,6 +2595,11 @@ pub const Device = struct {
     /// nothing. Destroying the pool frees every command buffer it allocated.
     fn teardown(self: *Device) void {
         const gpa = self.gpa;
+        // One driver faults in `vkDestroyDevice` after presenting. There, everything below is still
+        // released, but the empty device stays, with the instance and the library its threads may be
+        // running in, for the system to take back when the process ends.
+        const keep_device = self.device != null and self.has_presented and
+            selection.faultsDestroyingDevice(builtin.os.tag, self.adapter.vendor_id, self.adapter.driver_version);
         if (self.device != null) {
             // Dependency backings are destroyed in one ordered sweep below. A lost device may
             // leave retirement entries unresolved, so ref drops during this sweep must not append
@@ -2659,11 +2667,15 @@ pub const Device = struct {
             }
             if (self.command_pool != null) self.device_fns.vkDestroyCommandPool(self.device, self.command_pool, null);
             if (self.timeline_semaphore != null) self.device_fns.vkDestroySemaphore(self.device, self.timeline_semaphore, null);
-            self.instance_fns.vkDestroyDevice(self.device, null);
+            if (keep_device) {
+                log.info("vulkan: this Intel driver faults when a device that has presented is destroyed, so it is left to the system", .{});
+            } else {
+                self.instance_fns.vkDestroyDevice(self.device, null);
+            }
         }
         if (self.surface != null) self.surface_fns.vkDestroySurfaceKHR(self.instance, self.surface, null);
         if (self.messenger != null) self.debug_fns.vkDestroyDebugUtilsMessengerEXT(self.instance, self.messenger, null);
-        if (self.instance != null) {
+        if (self.instance != null and !keep_device) {
             if (self.destroy_instance) |destroy| {
                 destroy(self.instance, null);
             } else {
@@ -2671,7 +2683,9 @@ pub const Device = struct {
             }
         }
         // Last: every function called above lives in it.
-        if (self.loader) |*library| library.close();
+        if (!keep_device) {
+            if (self.loader) |*library| library.close();
+        }
 
         self.timeline.deinit(gpa);
         for (self.command_buffers.items) |cb| gpa.destroy(cb);

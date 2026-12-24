@@ -966,14 +966,26 @@ frame. It comes after the sample has stopped and saved, and only the exit code s
 - A C program of about a hundred lines with no Foundry code does it too, and validation finds nothing wrong with it.
 - Leaving out that one call ends cleanly; leaving out any other part of the teardown does not.
 
-The script accepts exactly this crash, only when asked (`-KnownDriverCrash`), and counts it. **Whether Foundry works around it is the owner's decision,** and is open.
+The script accepts exactly this crash, only when asked (`-KnownDriverCrash`), and counts it.
+
+**Foundry works around it, as the owner decided the same day.** On Windows, with Intel's driver of exactly that version, a device that has presented is emptied as before but not destroyed. Its
+instance and the Vulkan library stay with it, since the driver's threads may be running in them, and the system takes all three back when the process ends. Any other driver is treated as before.
+The match is plain data in `selection.zig`, tested on every machine, and five ways of getting it wrong all fail that test. A process that opens and closes several windows leaves one
+empty device behind for each. When Intel mends it, nothing has to change here; a later version that still faults has to be added by name.
+
+**With it, no run ends in the crash.** All 22 windowed runs pass again without `-KnownDriverCrash`, on a virtual display this time, with the same hashes, the Mac's save as the same bytes and every
+budget held. `sandbox`, `room` and `court` exit cleanly, with nothing from validation. The Vulkan suite passes, 4,170/4,200 (30 skips). The ReleaseSafe suite was not run again.
+
+**The window tests failed first, for another reason.** RivaTuner Statistics Server hooks presenting programs on that PC, and asks for swapchain settings Foundry never does. Three tests failed on its
+validation messages and three crashed inside its hook. With window hooks kept out of the test's own process, ten pass and one, which needs a person, skips, three times of three.
+The driver's crash is not that hook's: the C program still crashes with it kept out. A Windhawk mod was still loaded there, and was not ruled out.
 
 **Two test faults, neither the engine's:**
 - `sandbox-net-proof` wanted the forger to leave by an ordinary close. Its script is stopped with input unread, and Windows reports that as a reset, as `networking.md`'s Step 3 says a system may.
   The check takes either now, and still wants all eight forgeries refused and nothing moved.
 - The null suite failed once, when two test programs were silent for over a minute while the PC ran other work at high priority. Each passed alone, and then the whole suite passed.
 
-**Suites on the PC:** ReleaseSafe with the real DLLs 890/896 (6 skips), Debug with Vulkan 4,169/4,199 (30), Debug with null 3,867/3,886 (19), and `courier` as separate processes.
+**Suites on the PC:** ReleaseSafe with the real DLLs 890/896 (6 skips), Debug with Vulkan 4,169/4,199 (30, before the workaround), Debug with null 3,867/3,886 (19), and `courier` as separate processes.
 
-`zig build test` 3,893/3,903 (10 skips), null 3,875/3,885 (10), and `-Drhi=metal` 3,908/3,929 (21).
+`zig build test` 3,894/3,904 (10 skips), null 3,876/3,886 (10), and `-Drhi=metal` 3,909/3,930 (21).
 These also pass: `zig fmt`, all four `check` variants, the four samples' thirty-frame runs, `fdt-check`, and `abi-v10-test` on Metal.

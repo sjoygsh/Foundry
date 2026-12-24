@@ -711,7 +711,10 @@ Run them when `anim`, `scene.animation`, `asset.Rigs`, a machine or either sampl
     `m49-launch.ps1`, makes the ten runs of `scripts/m49/runs.py` and one that loads the Mac's save,
     each with and without validation. `suites` adds `courier` as separate processes.
   - `-KnownDriverCrash` accepts one crash only: inside Intel's driver, in `vkDestroyDevice`, after the
-    sample has stopped as asked (`lua-3d.md`, Step 14). It counts them. Leave it out on any other driver.
+    sample has stopped as asked (`lua-3d.md`, Step 14). It counts them. Only a build from before the
+    workaround needs it, such as M48's as a `-Baseline`.
+  - `vulkan-window-test` fails where RivaTuner Statistics Server runs, since it hooks the test. Close it,
+    or start the test with `PROCESS_CREATION_MITIGATION_POLICY_EXTENSION_POINT_DISABLE_ALWAYS_ON`.
 
 On the Windows target, `scripts/m31/windows.ps1` runs M30's and M31's, with M31's court runs,
 `scripts/m32/windows.ps1` runs M32's, with both samples' navigation runs,

@@ -191,6 +191,27 @@ fn expectOnlyUnmet(candidate: Candidate, needs: Needs, comptime field: []const u
     try testing.expectEqual(@as(?usize, null), choose(&.{candidate}, needs));
 }
 
+/// Intel's Windows driver 32.0.101.9261, packed as that driver packs it: its last two parts, the
+/// final one in fourteen bits.
+const intel_faulting_driver: u32 = (101 << 14) | 9261;
+
+/// Whether this driver faults inside `vkDestroyDevice` once the process has presented a frame.
+/// One driver version is known to, whatever program calls it (`docs/design/lua-3d.md`, Step 14),
+/// so exactly that one is named: any other is destroyed as Vulkan asks, and a later one that still
+/// faults has to be seen to before it is added.
+pub fn faultsDestroyingDevice(os: std.Target.Os.Tag, vendor_id: u32, driver_version: u32) bool {
+    return os == .windows and vendor_id == 0x8086 and driver_version == intel_faulting_driver;
+}
+
+test "only Intel's one faulting Windows driver keeps its device" {
+    try std.testing.expect(faultsDestroyingDevice(.windows, 0x8086, 1664045));
+    // The driver before it, the next, another vendor's same number, and Mesa's on Linux.
+    try std.testing.expect(!faultsDestroyingDevice(.windows, 0x8086, (101 << 14) | 8991));
+    try std.testing.expect(!faultsDestroyingDevice(.windows, 0x8086, 1664046));
+    try std.testing.expect(!faultsDestroyingDevice(.windows, 0x10de, 1664045));
+    try std.testing.expect(!faultsDestroyingDevice(.linux, 0x8086, 1664045));
+}
+
 test "the floor is Vulkan 1.3, whatever the patch and variant bits say" {
     try testing.expect(meetsFloor(apiVersion(1, 3)));
     try testing.expect(meetsFloor(apiVersion(1, 4) | 356));

@@ -1347,3 +1347,10 @@ for SPIR-V 1.6, and the device had not enabled `shaderDemoteToHelperInvocation`.
 now includes that feature. Vulkan 1.3 requires it of every device, so no qualifying device is
 lost. Selection reads it and refuses a device without it by name, and `createDevice` enables it.
 See `meshes.md`, Step 7's Resolution.
+
+## Note — 2026-12-25, M49 Step 14: one driver whose device is not destroyed
+
+Intel's Windows driver 32.0.101.9261 faults inside `vkDestroyDevice` in any process that has presented a
+frame. On exactly that driver, `teardown` releases everything a device made and leaves the device, its
+instance and the loader to the end of the process (`selection.faultsDestroyingDevice`). On every other
+driver, teardown is as it was. The evidence is in `lua-3d.md`, Step 14's Resolution.
