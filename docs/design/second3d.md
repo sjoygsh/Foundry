@@ -940,3 +940,51 @@ exactly, and a twin rebuilt at every tick stays the same.
 - **The engine:** the reversed normal, and the shorter step; the push along a face, and its two conditions.
 
 **Not yet known:** how it feels, which is Step 9's play. The tour sets `carrying` by itself; picking up is the rules'.
+
+## Resolution — Step 9: the game (2026-12-25)
+
+**What exists:** `game.zig` and beside it the weights, the lift, the tide, the sextons and the crabs, over a `scene.World`;
+`world_save.zig`; and scripts that reach all three endings on the compiled tower with the real body. Each replays exactly:
+
+| Ending | Ticks | Time |
+| --- | --- | --- |
+| Won | 9,613 | 2:40 |
+| Caught | 1,222 | 0:20 |
+| Drowned | 20,355 | 5:39 |
+
+**The saver is the loader's equal at every later tick,** saving on the lift, on a ladder, on the curved wall, with a weight in hand,
+in a chase and while ringing. Each save re-saves byte for byte.
+
+**One tick, in order:** a navigation mesh the input names; a menu's action, which is then the whole tick; the tide; the lifts and
+what lies on them; `use`, if the game has something to use, and otherwise the body gets the press; the body; the block's place
+and a carried weight; the sextons, the crabs and the crowd; one ending (the bell, then the water, then a sexton); the count.
+
+**What the step settled:**
+
+- **A save changes what follows it, on both sides alike.** Rebuilding the crowd can send a sexton another way. So a run that saves
+  is not, tick for tick, the run that never did.
+- **Bodies are made in one order and taken down in the reverse,** so a rebuild gives each the handle it had. `physics3d` breaks
+  ties by handle.
+- **The lift moves before the keeper,** so nobody is owed a ride at a tick's end. It stops for a person or a weight beneath it, and
+  for a rider with no headroom. Called to a stop it is too fast for, it runs past and comes back.
+- **A weight has no body.** One lying in reach is picked up before the lift is sent. It is refused where there is no room.
+- **A save is read into a world of its own and checked there first.** A wrong one is refused by name, and the game is as it was.
+  One made with other content loads only when the player says so, matched by record.
+- **A tick looks its entities up afresh,** since a mod may add or change them.
+- **`Sexton.stride`** was added to the shared base.
+
+**Guards broken, and each seen to fail:**
+
+- **Saves:** the rebuild when saving; the checks when loading; two of what there is one of; a missing thing; counters, velocities and
+  the tick; the hoisted count; ringing too early; what is in hand; the lift's height and stop; a waypoint; an edge while hanging.
+- **Weights:** reaching through a wall; put down through a board, off an edge, and on another weight.
+- **The lift:** a person and a weight beneath; headroom; weights riding; a stop too near; a lever's own floor; turning at an end.
+- **Sextons and crabs:** the sight's range, angle and clear ray; catching through a wall; scattering.
+- **The rest:** a record in the wrong slot; every weight fitted; the block's place written back; a mod's moving it; standing still
+  when paused; records in order; the tide's stages; the order of taking down; the host's two counts; old animators dropped.
+
+**For the owner's try, which is the other half of this step's exit:**
+
+- **Length.** The winning script knows the way. How long a person takes, and whether that is the five to ten minutes of §3.1, is not
+  known.
+- **The lift's platform is a refuge.** A sexton stops at the shaft's edge, about a metre off, and catches at 0.8.

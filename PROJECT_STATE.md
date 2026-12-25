@@ -1,7 +1,15 @@
 # Foundry Project State
 
 **Last updated:** 2026-12-25
-**Current handoff: M50, the second 3D sample, has an accepted design ([`second3d.md`](docs/design/second3d.md), ADR-0114 to ADR-0117). Steps 1 to 8 of 16 are complete.** The owner asked to go on quickly with subagents: Steps 9 to 12, the rest of the sample, are being drafted side by side from the local branch `belfry`, and land one at a time, each after the full bar. Stop at Step 9's exit, which needs the owner to try the game. M49 is complete, and everything up to tag `m49` is pushed; nothing of M50 is. The PC holds no Foundry checkout.
+**Current handoff: M50, the second 3D sample, has an accepted design ([`second3d.md`](docs/design/second3d.md), ADR-0114 to ADR-0117). Steps 1 to 8 of 16 are complete, and Step 9 is but for the owner's try.** The owner asked to go on quickly with subagents: Steps 10 to 12, the rest of the sample, are being drafted side by side from the local branch `belfry`, and land one at a time, each after the full bar. Stop at Step 9's exit, which needs the owner to try the game. M49 is complete, and everything up to tag `m49` is pushed; nothing of M50 is. The PC holds no Foundry checkout.
+
+**M50 Step 9, the game's rules (2026-12-25), but for the owner's try:**
+- **Scripts reach all three endings on the real tower and replay exactly:** the bell rung in 2:40, caught in 0:20, drowned in 5:39.
+- **A game that saves and one that loads that save are the same at every later tick,** saved on the lift, a ladder, the curved wall, with a weight in hand, in a chase and while ringing.
+- **A save is checked in a world of its own first.** A wrong one is refused by name, and the running game is left as it was.
+- **Still open:** the owner's try, for length and feel. The lift's platform is a refuge a sexton does not reach.
+- **Every guard** listed in the Resolution was broken, and all are caught.
+- **Bar (Mac):** `zig build test` 4,099/4,109 (10 skips), null 4,081/4,091 (10), and `-Drhi=metal` 4,114/4,135 (21). The rest of the bar passes.
 
 **M50 Step 8, the keeper's body and camera (2026-12-25):**
 - **The keeper does every verb on the real tower:** the block, both ladders, the ledges, the rope, the lift, and the curved wall up to the balcony. A scripted tour replays exactly, and a twin rebuilt at every tick stays the same.

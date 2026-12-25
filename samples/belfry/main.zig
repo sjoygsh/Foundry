@@ -344,4 +344,15 @@ test {
     _ = @import("body_tests.zig");
     _ = @import("camera_tests.zig");
     _ = @import("tower_tour_tests.zig");
+    _ = @import("game_records.zig");
+    _ = @import("tide.zig");
+    _ = @import("lift.zig");
+    _ = @import("weights.zig");
+    _ = @import("sextons.zig");
+    _ = @import("crabs.zig");
+    _ = @import("game.zig");
+    _ = @import("world_save.zig");
+    _ = @import("scripted.zig");
+    _ = @import("game_tests.zig");
+    _ = @import("tower_tests.zig");
 }

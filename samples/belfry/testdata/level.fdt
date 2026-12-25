@@ -1,0 +1,76 @@
+# A small level for the game's tests: a yard with a wall and a hollow, one lift to one upper floor,
+# and the hoist on it. Its solids are `level.zig`'s boxes.
+rules belfry:rules.main {
+    spawn { x 0  y 0  z 3 }
+    radius 0.3  height 1.75
+    max_slope 0.785398  step_height 0.35  snap_distance 0.3
+    walk_speed 2.2  run_speed 4.6  carry_speed 1.4
+    gravity 14  jump_speed 4.6
+    accelerate 20  air_accelerate 6
+    turn_rate 10  up_rate 3
+    climb_speed 1.2  shimmy_speed 0.8  pull_up_seconds 0.8
+    ledge_reach 0.6  push_speed 0.9
+    reach 1.2  ring_seconds 2
+    head_height 1.6
+    collision [belfry:collision.none]
+    seed 7
+}
+weight belfry:weight.near {
+    model belfry:model.none
+    position { x 2.4  y 0  z 3 }
+    radius 0.2  height 0.5
+    name "weight.near"
+}
+weight belfry:weight.far {
+    model belfry:model.none
+    position { x -2.4  y 0  z 3.4 }
+    radius 0.2  height 0.5
+    name "weight.far"
+}
+hoist belfry:hoist.main {
+    model belfry:model.none
+    position { x 7.5  y 6.6  z 0.4 }
+    places [ { x -0.4 y 0 z 0 } { x 0.4 y 0 z 0 } ]
+    rope { x 8.8  y 5.2  z 0.4 }
+}
+block belfry:block.main {
+    model belfry:model.none
+    position { x 1  y 0.41  z -4 }
+    half_extents { x 0.4  y 0.4  z 0.4 }
+}
+lift belfry:lift.main {
+    model belfry:model.none
+    position { x 4.6  y 0.05  z 0 }
+    half_extents { x 0.8  y 0.05  z 0.8 }
+    rise 4  speed 1.5  accelerate 1.5
+    levers [ { x 3.4 y 1.1 z -1.4 } { x 5.8 y 5.2 z -1.4 } ]
+    counterweight_model belfry:model.none
+    counterweight { x 6  y 4  z -3 }
+}
+sexton belfry:sexton.west {
+    model belfry:model.none  set belfry:set.none  machine belfry:machine.none
+    waypoints [ { x -7 y 0 z -7 } { x -7 y 0 z -3 } ]
+    pause 0.5
+    radius 0.3  height 1.8
+    speed 1.4  chase_speed 3
+    sight_range 6  sight_angle 1  lose_seconds 1
+    catch_distance 0.9
+}
+crab belfry:crab.a {
+    model belfry:model.none
+    position { x 4  y -0.3  z 8 }
+    roam 1.5  speed 0.6  scatter_speed 2.5  scare_distance 2
+}
+crab belfry:crab.b {
+    model belfry:model.none
+    position { x -4  y -0.3  z 8 }
+    roam 1.5  speed 0.6  scatter_speed 2.5  scare_distance 2
+}
+ladder belfry:ladder.main {
+    foot { x -9  y 0  z 3 }
+    height 3  facing 1.5707963
+}
+tide belfry:tide.main {
+    start -1
+    stages [ { at 60  level 0.2  seconds 4 } { at 66  level 2  seconds 6 } ]
+}
