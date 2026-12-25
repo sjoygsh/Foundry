@@ -557,8 +557,8 @@ Each item names the milestone that owns it (CLAUDE.md §2, rule 17).
 | Item | Owner | Note |
 | --- | --- | --- |
 | Mass, momentum, and chains of pushes | M51, M52 | Rigid bodies and contacts, then stacking: ADR-0051's first revisit. §8's push is the bounded kind |
-| Walking on walls: an up that changes with each step | M50 | Its third-person body's; §3's up is one a world |
-| A friction or speed a surface sets in the controller | M50 | The controller moves what it is asked, and until then a game scales its own displacement by a surface |
+| Walking on walls: an up that changes with each step | M50 | Its third-person body's; §3's up is one a world. Proposed 2026-12-25: [`second3d.md`](second3d.md) §4 |
+| A friction or speed a surface sets in the controller | M50 | The controller moves what it is asked, and until then a game scales its own displacement by a surface. Proposed 2026-12-25: [`second3d.md`](second3d.md) §5 |
 | Heightfield collision | M63 | Terrain II |
 | ~~The BVH baked into `.fcol`, a broadphase over bodies, hull assets, specialised pairs, a physics panel~~ | M38 | **Done in M38** (2026-11-11, tag `m38`; [`collision-scale.md`](collision-scale.md), ADR-0077/0078) |
 | All of this in the public table, and in Lua | M48, M49 | §15 **Lua done in M49 (2026-12-25)**, [`lua-3d.md`](lua-3d.md) |

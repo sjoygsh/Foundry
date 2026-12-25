@@ -1,7 +1,13 @@
 # Foundry Project State
 
 **Last updated:** 2026-12-25
-**Current handoff: M49, 3D in Lua, is complete (tag `m49`, [`lua-3d.md`](docs/design/lua-3d.md), ADR-0110 to ADR-0113). Next is M50, the second 3D sample, which has no design yet. Stop before designing it, until the owner asks.** Everything up to tag `m49` is pushed. The PC holds no Foundry checkout.
+**Current handoff: M50, the second 3D sample, has a proposed design ([`second3d.md`](docs/design/second3d.md), ADR-0114 to ADR-0117). It awaits the owner's acceptance of its §18. Stop before Step 1.** M49 is complete, and everything up to tag `m49` is pushed. The PC holds no Foundry checkout.
+
+**M50's design (2026-12-25), proposed:**
+- **`samples/belfry`,** a third-person game slice in one bell tower with a rising tide, in sixteen steps. It ends in a published pre-release, which needs its own yes from the owner.
+- **Engine work is only what earlier designs left to M50:** a character's own up, hands, save slots with pictures, and what a player allows a mod.
+- **The PC's test time:** the null suite leaves the PC, except at a phase's last milestone. Building the PC's tests on the Mac is M51's design to decide, from times M50 records.
+- **A fault found by reading, not yet fixed:** `zig build dist -Dapp=editor` stages `sandbox3d`'s content (`build.zig:1362`). Step 6 mends it.
 
 **M49 Step 15, the close (2026-12-25):**
 - **Every document that left Lua to M49 names it done,** `scripting.md` says where binding 3 differs, and ADR-0110 to ADR-0113 are implemented.

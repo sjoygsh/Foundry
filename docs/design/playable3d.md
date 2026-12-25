@@ -566,7 +566,7 @@ Each item names the roadmap milestone that owns it (CLAUDE.md §2, rule 17; revi
 | An engine-declared "draws this model" component | **M103**, Prefabs |
 | A hierarchy authored in content | **M103**, Prefabs |
 | An animation component saved with a world | **Done in M34** (2026-11-06, [`animation-logic.md`](animation-logic.md)): `foundry:animator`, saved by the sandbox's pacer. The court still saves no pose, and its warden plays through `anim.Player` |
-| A third-person player body | **M50**, the second 3D sample |
+| A third-person player body | **M50**, the second 3D sample ([`second3d.md`](second3d.md), proposed 2026-12-25) |
 | A sky, image-based lighting | **M41**, Environment ([`environment.md`](environment.md)), done 2026-11-17 |
 | A save game | **M47**, Saves II ([`saves.md`](saves.md), proposed 2026-12-18), proved in M50's sample |
 | A mod screen and profiles in a 3D sample | **M50**, the second 3D sample |

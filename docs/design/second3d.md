@@ -1,0 +1,485 @@
+# Design: M50 — The second 3D sample: `samples/belfry`, a third-person body, save slots, and mods a player manages
+
+**Status:** Proposed 2026-12-25; awaiting the owner's acceptance of §18. No step has begun.
+**Date:** 2026-12-25
+**Baseline:** `8150a73`, tag `m49`. M0–M49 are complete.
+**Decisions:**
+- **Constraining it:**
+  - I1 to I5, I8 and I9;
+  - ADR-0017 (a sample is not a game), ADR-0040 (a selection applies at the next start; consent is the host's alone), ADR-0047 (unsigned, labelled pre-releases);
+  - ADR-0051 and ADR-0075 (collision without dynamics), ADR-0073 (inverse kinematics corrects a pose), ADR-0102 (a save carries its package set), ADR-0105 (a policy per mod).
+- **Proposed with it:**
+  - [ADR-0114](../adr/0114-a-players-grants-live-in-the-profile.md): what a player allows a mod is kept in the profile, per version, and a save never brings it.
+  - [ADR-0115](../adr/0115-a-save-slot-is-one-file.md): a save slot is one file, holding its label, its picture and the save.
+  - [ADR-0116](../adr/0116-a-character-has-its-own-up.md): a character has its own up.
+  - [ADR-0117](../adr/0117-hands-hold-points-the-game-finds.md): a figure's hands hold points the game finds.
+
+## 1. Purpose and boundary
+
+The roadmap's row, quoted: "A game slice built only from the above, played by someone who did not build it; also
+a third-person body, a save game, the mod screen and profiles, and the sample published as a labelled
+pre-release; also a save's package set applied as a profile, and save slots, thumbnails and a save screen (M47);
+also the screen that asks the player for what a mod `wants` (M48)."
+
+It closes Phase 6. M27 to M49 were each proved in a corner of a sample. This milestone asks whether they hold
+together in one small game, in the hands of somebody who has not read the code.
+
+**The runnable result: `samples/belfry`.** A bell tower stands in the sea at dusk, and the tide is coming in.
+The player is its keeper, seen from behind. They find three weights, fit them to the bell's hoist, climb to the
+top and ring it, before the water or the sextons get them. §3 describes it.
+
+**The exit:**
+- somebody who did not write the sample plays it on macOS/Metal and on Windows/Vulkan, from the very archives to
+  be published. They report that they understood the goal from its own screens, reached an ending, saved and came
+  back to a save, and turned a mod on (§14.4);
+- a scripted play-through reaches each ending, and replays to the same hash every tick;
+- a run that saves and a run that loads that save are the same run from there on, tick for tick;
+- a content mod, a Lua mod and a native mod work in it at once. Each was turned on through its own screens, and
+  has only what the player allowed;
+- a save made with those mods, opened without them, says what differs and offers to bring them back;
+- the pre-release is published, once the owner says yes to that publication.
+
+**In:** the sample; the engine pieces that earlier designs left to M50 by name (§13 maps each); one fault in the
+release build (§12); and two questions about the PC's test time (§15).
+
+**Engine work is limited to what was already left here.** "Built only from the above" is the test this milestone
+sets, so §§4–9 are the whole list. If a step finds another engine change it cannot do without, it stops and puts
+it to the owner, as M26 did.
+
+**Not in, each with its owner (rule 17):**
+- **Applying a changed mod selection while running:** M121. Here it applies at the next start (ADR-0040).
+- **Publishing slots, pictures, hands or a character's own up in the table:** M115, or an earlier milestone if one
+  needs a new table version first. `FoundryApi_v10` is frozen, and no mod has asked for these.
+- **Dates in the player's own format:** M147. The save screen shows time played and puts the newest first (§7).
+- **Finding, downloading or updating mods:** M123.
+- **A block that falls, rolls or stacks:** M51 and M52. The block here is pushed along the ground (ADR-0075).
+- **Fingers:** M54, with full-body solving. The figure's hand is one joint.
+- **A Linux release:** M137. **Certification:** M150.
+- **A second level, an inventory, combat, a score:** not planned. Those are a game's (ADR-0017).
+
+## 2. What exists
+
+Read from the code at the baseline.
+
+- **`samples/court`** (about 11,000 lines with tests) is the model for a playable sample. It has phases, menus as
+  `foundry:ui_layout`, English and Polish, rebinding, music and spatial sound, and scripted play-throughs replayed
+  against a twin. It is first person, keeps its state in one plain struct, saves nothing and runs no mod's code.
+- **`samples/sandbox3d`** has the rest: a `scene.World` with saved components, moving platforms, a crowd, particles,
+  native and Lua mods with a policy each. It takes consent and grants from environment variables
+  (`main.zig:532`, `grants.zig`).
+- **`samples/room/mods_screen.zig`** (996 lines) is a mod screen over the public table alone. It has profiles,
+  order, conflicts and problems. It is laid out in code, for a mouse, with no consent and no grants.
+- **`app.ModSet` and `app.profiles`** keep profiles as `foundry:profile` v1: a name, the ordered packages, and
+  native consents by `{id, version}`. `consented` and `setConsent` exist (`mods.zig:359`), and **no host calls
+  either**. Grants are kept nowhere. The profile store passes no migrations to its settings files.
+- **A manifest's `wants`** reaches the host in `mod.resolve.Entry`. The host's `PolicySource` is asked once, when
+  a mod is loaded (`abi/host.zig:689`).
+- **`scene/save.zig`** writes `.fsav` v2 with the package set, and `compare` reports what differs. Reading the
+  package set needs the whole file. `Os.readFileConfined` reads a file whole or refuses it.
+- **`render3d`** reads one small thing back: a frame's luminance, copied into a buffer per frame slot and read when
+  the slot comes round (`renderer.zig:3186`). Nothing gives a game a picture. The RHI has the copy on every backend.
+- **`ui.Screen`** has scrolling, repeated rows and images, but an image names an icon in the theme. A row cannot
+  show a picture made at run time.
+- **`physics3d`** has one up a world, set before any character exists. A character is carried by a moving body and
+  pushes a pushable one (M37). What it stands on is reported as a surface ID.
+- **`anim`** has `ik.twoBone`, `Feet` and `Aim`. The generated figure has a shoulder, an elbow, a wrist and one hand
+  joint on each side, and clips to idle, walk, stride, run, turn, jump, drop, climb and reach.
+- **No player climbs anything today,** and no third-person camera exists.
+
+## 3. The slice
+
+### 3.1 What a person does
+
+One level, a tower about 25 m tall with a yard round its foot. It should take five to ten minutes. That figure is
+a guess until Step 9's play, and it is tuned by content.
+
+1. **The yard.** Weed slows the keeper, wet stone slides, and boards are quick. The first weight lies here. A block
+   pushed against the wall makes the step up to a ledge.
+2. **The tower's inside.** A ladder, a ledge to hang from and pull up on, and a counterweight lift that carries the
+   keeper. Sextons walk their rounds by lamplight and chase the keeper on sight.
+3. **The buttress.** A curved wall grown over with mussels, which the keeper's boots hold to. They walk up it, and
+   their own up turns with it (§4).
+4. **The bell chamber.** Three weights on the hoist, then the rope.
+
+**The tide rises in stages,** each at a tick from the start of the game. Water over the keeper's head sweeps them
+away. The lower yard floods first, so a weight left there has to be fetched early.
+
+- **Won:** the bell rings.
+- **Lost:** caught by a sexton, or swept away. The end screen offers the latest save, or the start.
+- **Carrying a weight,** the keeper can walk and climb steps. They cannot run, hang or climb a ladder. The lift is
+  how weights go up.
+
+### 3.2 Why these pieces
+
+Each uses something M27 to M49 built, so the play-through is their regression test together: background loading and
+runtime meshes (the water's surface), particles (spray, lamp sparks), streamed music and spatial sound, navigation
+and a crowd (the sextons, and crabs that scatter), animation machines, feet and aims, platforms, pushing and
+surfaces, all three kinds of shadow, environment and automatic exposure (a dark stair, then the open roof), scalable text,
+layouts, actions and pads, two languages, saves, and mods of all three tiers.
+
+### 3.3 State lives in a world
+
+The court keeps a struct. `belfry` keeps its state in a `scene.World`, as components with schemas in its package:
+the keeper, each weight, the block, the lift, each sexton, and one entity for the tide and the rules. Two things
+follow: the world is what gets saved, and a mod can see and add to it through the table like any other world.
+
+**What is not in the world is rebuilt from it:** physics bodies, navigation agents and paths, voices, particles and
+poses in flight. This matters for saving. If a running game kept a path that a loaded one had to search for again,
+the two would drift apart. So **taking a save also rebuilds that derived state in the running game, on the same
+tick,** by the same function a load uses. The game that saved and the game that loaded are then equal by
+construction, and one test proves it at every tick after.
+
+### 3.4 Everything is content
+
+`belfry:content` holds every position, speed, time, word and sound (I5): `belfry:rules`, `belfry:surface`,
+`belfry:ladder`, `belfry:ledge`, `belfry:weight`, `belfry:lift`, `belfry:sexton`, `belfry:tide`, `belfry:camera` and
+string tables in English and Polish. A record that is wrong is refused with a log line, and the sample says what it
+cannot do.
+
+## 4. Up, for one character (`physics3d`, ADR-0116)
+
+`collision-extras.md` §3 gave a world one up, and said an up that changes each step "is a different controller, not
+a field". Reading the controller again shows it is nearly a field. Every step of a move already works along one local
+`up`, and the tilted-world test shows that any up gives the same answers.
+
+- **A character has its own `up`,** copied from its world when it is added. `World.setUp` keeps its rule and
+  supplies the default.
+- **`World.setCharacterUp(handle, up) error{InvalidUp, InvalidPose, Blocked}!bool`** turns it. The capsule pivots about its
+  lower sphere's centre, not its feet: in an inside corner that sphere already touches both faces, so only the
+  upper part moves. If the turned capsule would overlap something, the answer is `Blocked` and nothing changes.
+- **The ground is asked for again at once.** Without that, the next move would neither step nor snap.
+- **Walkable, steps, snapping and ceilings** follow the character's up. A carrier turns its rider about the rider's
+  up. A pushed character moves under its own.
+- **The game chooses the up.** `belfry` turns it toward the ground's normal, a bounded angle a tick, while the surface
+  underfoot is one its content says holds. It turns back to +Y otherwise. The engine never turns a character by itself.
+
+**Nothing at +Y may change.** The four court digests, sandbox3d's five pins and `up_tests.zig` stay bit for bit.
+
+**In the public table,** `physics3d_character_feet` answers feet from the world's up. It moves to the character's own,
+which is the same value for every character a mod can make.
+
+## 5. Surfaces that change how the keeper moves (`belfry`)
+
+`collision-extras.md` §18 left "a friction or speed a surface sets **in the controller**" to M50. Its own §6 says
+`physics3d` interprets nothing about a surface, and I5 agrees. **This design keeps §6 and corrects the row:** the
+controller moves what it is asked, and the game decides what to ask.
+
+`belfry:surface` gives each surface a `speed` (a scale), a `grip` (how quickly the keeper's velocity follows the
+stick, so that wet stone slides), a `holds` flag for §4, and its footstep. The body reads the surface from the last
+move's ground, so it is one tick behind. That is deterministic, and cannot be felt.
+
+## 6. Hands (`asset`, `anim`, `scene`, ADR-0117)
+
+- **`foundry:animation_set` v4 gains `arms`:** a name, the shoulder, elbow and wrist joints, and the grip, which is
+  where the palm is from the wrist. v3 sets read as before. An arm that is not a chain in the skeleton is refused by
+  name, as a leg is.
+- **`anim.Hands`** holds, for each arm, a world point or none, and a weight that eases in and out as `Aim`'s does. It
+  solves with `ik.twoBone`, keeps the clip's own elbow direction, and lets go when the point is out of reach. The
+  wrist may be given a rotation. The grip's offset is solved after it, or the palm would miss.
+- **`scene.animation.Figure`** applies hands last, after feet and aims, because both of those move the shoulders.
+- **It is presentation:** never saved, stepped once a tick, and nothing in the simulation reads it (ADR-0073).
+- **The game finds the points** with its own queries: a rung, a ledge's edge, the sides of a weight, the block, the
+  bell rope.
+
+**Climbing is the sample's.** A ladder is a record with a foot, a top, a facing and a rung spacing. A ledge is found
+by three queries `physics3d` has: a cast forward to the wall, a cast down beyond it to a top that can be stood on,
+and an overlap to see that the keeper fits. Pulling up is a move up and then forward through the controller, never a
+teleport, so it cannot end inside a wall.
+
+## 7. Save slots (`platform`, `scene`, `app`, ADR-0115)
+
+**One file for each slot,** `<user data>/saves/<key>.fslot`. In order:
+- a versioned header: the label, where the player was (a string key), ticks played, when it was saved, the packages
+  it was made with, the picture's size, and the length and hash of the save;
+- the picture, as plain sRGB bytes;
+- the `.fsav`, unchanged, which `app` never interprets.
+
+One file, replaced whole, cannot lose its picture or show another save's.
+
+**`app.Slots`** follows `app.profiles.Store`: `list`, `read`, `write` and `remove`, with numbered files, so a label
+never becomes a path. **Listing reads only the front of each file,** through a new
+`Os.readFilePrefixConfined`, so fifty saves do not mean fifty worlds read. `belfry` offers eight slots and one autosave,
+written when a weight is fitted. The store allows 64.
+
+**Every byte of a slot is untrusted.** Players share saves. Sizes are bounded before anything is allocated, and a file
+that is cut short, malformed, from a newer version, or whose save does not match its hash is listed as unusable with
+the reason. It is never deleted for them. The header is for showing. What loads is decided by the `.fsav` alone.
+
+**`scene.save.readPackages(gpa, bytes, limits)`** answers which packages a save names without building a world. The
+private reader already does this.
+
+**Writing does not hold up a frame.** The world is copied out on the tick. The file is written on the background pool,
+and the slot shows as saving until it is done. Quitting waits for it.
+
+**When it was saved** is a UTC time used only for sorting. Showing it properly needs time zones and date formats, which
+are M147's. The row shows the picture, the place, the time played and the mods.
+
+## 8. A picture of the frame (`render3d`, `ui`)
+
+- **`Renderer.requestCapture(size)`** asks for a small picture of the next frame. **`takeCapture()`** gives it a few
+  frames later, as sRGB bytes with its frame's number, or nothing yet.
+- **It takes the path exposure already takes:** reduce the lit image on the GPU, tone it into a small target of its own,
+  copy that into the frame slot's buffer, and read the buffer when the slot comes round. No frame waits for it, and no
+  RHI type appears. Reducing first matters, since toning one pixel in thirty would shimmer.
+- **The picture has no menu in it,** since 2D is drawn afterwards. It is cropped to 16:9 from the middle, at 320 × 180.
+- **A device that is lost, or a window that is minimised,** gives no picture. The save is written without one after
+  thirty frames, and its row shows the place's icon.
+- **`ui.Screen` gains `image(node, source)` and `imageAt(node, item, source)`,** asked before the theme's icons, so
+  that a repeated row can show its own picture. The layout record does not change.
+
+## 9. What the player allows (`app`, ADR-0114)
+
+**`foundry:profile` v2** adds `grants`: for a package and a version, the names allowed and the names refused. An entry
+means the player was asked. A new version, or a name not in either list, asks again. v1 profiles migrate, and the old
+file is kept once, as settings do. The migration must be given to both reading and writing a profile, or every
+existing profile would read as another build's.
+
+- **`ModSet.answer` and `setAnswer`** sit beside `consented` and `setConsent`.
+- **`ModSet.unanswered()`** lists what the loaded set still has to ask: native code without consent, and wants without an
+  answer.
+- **`ModSet.createProfileFrom(name, packages)`** makes a profile from an ordered list, keeping names that are not
+  installed. It copies consents and grants from the current profile, only where the package and its version match what
+  is installed. **It takes none from the list,** because a save comes from anyone.
+
+**When the player is asked.** Content is mounted, then the question screen runs, and only then are libraries opened and
+policies given. So an answer counts from this start, and no mod's code has run before it. A refused native mod keeps its
+content and loads no code. A refused grant is `REFUSED` to the mod, which it must already handle.
+
+**The screen says plainly what each thing means,** from string tables: "move the camera", "change your key bindings". For
+native code it says that the mod can do anything the player's own programs can, and that Foundry does not check it.
+"Allow" is never the focused button, and there is no "allow all".
+
+**None of this is in the table.** Consent is the host's alone (ADR-0040, decision 5). A mod cannot read what another was
+allowed.
+
+## 10. The sample's screens
+
+All are layouts in content, in two languages, for mouse, keys and pad, in the court's look.
+
+- **Title, pause, options, controls and end screens,** as the court has them.
+- **Saves:** rows with a picture, the place, the time played and the mods. Load, save, rename, delete. Deleting and
+  overwriting ask first.
+- **"This save was made with other mods."** Shown when `compare` finds a difference. It lists what is missing, added,
+  changed or moved, with three choices: load anyway, load with its mods, or back. "Load with its mods" makes the profile
+  (§9), notes the slot in the preferences, and asks the player to quit. The next start asks what it must and opens that
+  slot. A mod that is not installed is named, with the folder it belongs in.
+- **Mods:** profiles, the ordered list, conflicts, problems, and what each mod was allowed, which can be changed there.
+  Changes apply at the next start, and the screen says so.
+- **Questions** (§9).
+
+**The mod screen is built on `app.ModSet` directly,** not on the public table as the room's is. The room has already
+proved that a mod could build that screen, and this one must also show consent, which the table never carries.
+
+## 11. Mods
+
+The sample loads all three tiers from `<user data>/mods`, scripts included. Three examples live in its `testdata`, built
+from the guides and never installed with it:
+- **`neap`, content:** a slower tide and a calmer sky;
+- **`wisp`, Lua:** a light that leads the keeper to the nearest weight, with a panel; it wants `shadows`;
+- **`gull`, C99:** a gull that steals a weight if it is left in the open; it wants `camera`, for one look at the theft,
+  and saves where it is.
+
+## 12. One copy fewer, and a broken release
+
+**Rebinding moves into `app`.** Hearing the next press, refusing a clash and putting back the defaults are about 450
+lines in the court. A third screen would be a second copy of them. `app.Rebinding` takes them, the court's copy goes, and
+the screen stays each sample's own. This is what M14 did with the mod set. The rest of the court's shell is wording and
+layout, and `belfry` writes its own.
+
+**`zig build dist -Dapp=editor` stages the wrong content.** `build.zig:1362` picks a package by its place in a list, and
+`sandbox3d` was put into that place later. The published editor was built before that. Packages are now found by name,
+and a test stages each app's description and checks that its own package is in it.
+
+## 13. Every item earlier designs left here
+
+| Item | From | Section |
+| --- | --- | --- |
+| A third-person player body, on the animation machine | `playable3d.md` §13, `animation3d.md` §14, `animation-logic.md` | §§3–6 |
+| A save game, proved in the sample | `playable3d.md` §13 | §3.3, §7 |
+| Save slots, thumbnails and a save screen | `saves.md` §14 | §§7, 8, 10 |
+| A save's package set applied as a profile | `saves.md` §14, ADR-0102 | §§9, 10 |
+| The mod screen and profiles in a 3D sample | `playable3d.md` §13 | §10 |
+| The screen that asks for what a mod `wants` | `public-api-v10.md` §16, `lua-3d.md` §1 | §9 |
+| A hand on a rung, a ledge, a door | `animation-ik.md` §18 | §6; no door, but the same call serves one |
+| An up that changes with each step | `collision-extras.md` §18 | §4 |
+| A friction or speed a surface sets | `collision-extras.md` §18 | §5, corrected to the game |
+| A published, labelled pre-release | `playable3d.md` §13 | §14.5 |
+
+## 14. Platforms and verification
+
+### 14.1 Platforms
+
+- **macOS/Metal and Windows/Vulkan:** built, run, played and published.
+- **Linux: compile-only.** `3d.md` §10.2's trigger, a change specific to Linux, is not met. The prefix read is POSIX code
+  the Mac runs too.
+- **The new GPU work** is one small target and one copy. Both are read back on Metal and Vulkan.
+
+### 14.2 Tests
+
+- **Up:** every pin at +Y unchanged; a walk round an inside corner, under a ceiling and back; `Blocked` leaves everything
+  as it was; a carrier under a tilted rider.
+- **Hands:** the palm lands within 1 mm of a point in reach, for a turned wrist too; out of reach lets go with no jump;
+  a set naming a broken chain is refused.
+- **Profiles:** v1 fixtures migrate; asked, refused and new names; a profile from a list takes no consent from it.
+- **Slots:** every refusal in §7, by a sweep that cuts a good file at each length and flips each header byte; two copies
+  of the game writing at once; a full disk.
+- **Pictures:** pinned on the null backend; a reference within ±2/255 on Metal and ±3/255 on Vulkan; no frame waits.
+- **The game:** each ending scripted; the replay's twin; a save taken at many ticks, on the lift, on a ladder, on the
+  curved wall and mid-chase, where the saver and the loader stay equal; a save re-saved byte for byte, and carried
+  between the Mac and the PC.
+- **Mods:** the three together, with everything allowed, with nothing, and removed after a save.
+
+**Each new guard is broken once and seen to fail.**
+
+### 14.3 Budgets, read inside the paced loop at ReleaseSafe
+
+| What | M5 | A750 |
+| --- | --- | --- |
+| Frame work at 60 Hz, p95 | 16.67 ms, no skipped frame | the same |
+| The keeper's move, p95 | 0.25 ms | 0.25 ms |
+| Feet, aims and hands for one figure, p95 | 0.05 ms | 0.10 ms |
+| The tick that takes a save, rebuilding included | 8 ms | 12 ms |
+| A frame that makes a picture, extra CPU | 0.20 ms | 0.40 ms |
+
+### 14.4 The play
+
+An agent cannot claim this (`playable3d.md` §10.5). On each of the two systems, somebody who did not write the sample
+starts it from the archive with nothing but its own screens. They say whether they understood the goal, how it ended,
+whether they saved and came back, whether they turned a mod on, and what confused them. The owner may be that person,
+as in M26. What confused them is fixed before publishing, and does not wait for a later milestone.
+
+### 14.5 The pre-release
+
+`v0.50.0-preview`, in the form ADR-0047 set: a macOS and a Windows zip, `foundry.h` as a file of its own, checksums, and
+notes that say it is unsigned, how to open it, what it needs, and that native mods are not checked. The archives are run
+before publishing, and once more as downloaded. **Publishing is a separate yes from the owner at that step.** Accepting
+this design is not that yes.
+
+## 15. The PC's test time
+
+The owner asked for shorter PC steps, and M49 left two questions here.
+
+**The no-graphics suite leaves the PC.** The Mac runs it on every commit. On the PC, the Vulkan Debug suite covers the same
+modules, `platform`'s Windows code among them. Eleven tests need the null renderer, and their logic is the same on every
+system. The matrix that `courier` repeats goes too. *The risk* is a fault in those eleven that appears only when run on
+Windows. The Windows null `check` still compiles them, and each phase's last milestone runs the full suite there once.
+M50 is Phase 6's last, so Step 14 runs it.
+
+**Building the PC's tests on the Mac waits for a number.** Linking them on the Mac works: 95 seconds for all of them. But
+they carry the Mac's paths, and tests that need built mods would skip without a word. Making them portable is a step's
+work, and no record says how long the PC's builds take. So Step 14 records the time of every part, and **M51's design
+decides** with that in hand.
+
+## 16. Implementation order — 16 bounded steps
+
+Each step ends with a Resolution here, an updated `PROJECT_STATE.md`, the bar and a commit. There is no automatic chaining.
+Steps 1 to 6 do not depend on one another, so they can be drafted side by side by subagents, then checked and committed one
+at a time.
+
+### Step 1 — `physics3d`: a character's own up
+§4. **Exit:** a character walks from a floor up a wall and back, and every pin at +Y is unchanged.
+
+### Step 2 — `asset`, `anim`, `scene`: hands
+§6's set v4, `anim.Hands` and the figure's correction. **Exit:** both palms stay on a moving bar, with a turned wrist, and
+let go smoothly out of reach.
+
+### Step 3 — `app`: grants in the profile
+§9 without its screen. **Exit:** an answer survives a restart, a new version asks again, and a profile made from a save's
+list carries no consent from it.
+
+### Step 4 — `platform`, `scene`, `app`: save slots
+§7. **Exit:** a list of 64 slots reads no world, and every damaged file is refused by name.
+
+### Step 5 — `render3d`, `ui`: the picture
+§8. **Exit:** a frame's picture matches its reference on Metal, no frame waits for it, and two rows show two pictures.
+
+### Step 6 — `app`, `build.zig`, `scripts`: rebinding, releases and the PC's suites
+§12 and §15's first part. **Exit:** the court's rebinding tests pass on `app.Rebinding`, and each app stages its own content.
+
+### Step 7 — `belfry`: the package and the figure
+The sample's module, its place in the bar, and `scripts/m50/`: the level, props, textures and sounds, and the figure with
+new clips to hang, shimmy, pull up, climb, land, carry and push. **Exit:** the tower draws on Metal with every clip
+playing, and the generator repeats byte for byte.
+
+### Step 8 — `belfry`: the body and the camera
+§§4–6 in the sample: running, jumping, ladders, ledges, the curved wall, surfaces, pushing, carrying. The camera follows on
+a boom that a sphere cast shortens at walls. The yaw that steers the keeper is tick state, and the rest of the camera is
+presentation. **Exit:** a scripted tour does every verb, and replays exactly.
+
+### Step 9 — `belfry`: the game
+Weights, hoist, lift, tide, sextons, crabs, and the endings, all in the world of §3.3. **Exit:** scripts reach all three
+endings and replay exactly, and the owner has tried it once for length and feel.
+
+### Step 10 — `belfry`: how it looks and sounds
+Lights and shadows, sky, exposure, water, particles, buses, spatial sound and music that follows the chase. **Exit:** the
+scripts' hashes are unchanged by all of it, and the frame is in budget on Metal.
+
+### Step 11 — `belfry`: menus and saves
+§10's menus and save screen, in two languages. **Exit:** the saver and the loader stay equal at every tested tick, and a
+script saves, dies and loads by pad alone.
+
+### Step 12 — `belfry`: mods
+§9's questions, the mod screen, the other-mods screen, §11's three mods, and the guides. **Exit:** the three run together with
+only what was allowed, and a save made with them brings them back through the screens.
+
+### Step 13 — Metal, from a relocated install
+`dist -Dapp=belfry`, the scripts windowed from a read-only copy, and §14.3's budgets. **Exit:** everything passes paced, with
+no skipped frame.
+
+### Step 14 — Windows/Vulkan
+The same on the PC, with and without validation, `gull` as a DLL, a save crossing both ways, the full null suite once, and the
+time of every part. **Exit:** every run is clean, and the times are in the record.
+
+### Step 15 — The play and the pre-release
+§14.4 on both systems, the fixes it asks for, then §14.5 when the owner says yes. **Exit:** both reports are in, and the
+published files run as downloaded.
+
+### Step 16 — Close M50, and Phase 6
+Resolve each discrepancy by a dated note:
+- **`collision-extras.md` §3, §6 and §18:** a character's own up, and surfaces staying the game's;
+- **`animation-ik.md`, `animation-logic.md`, `animation3d.md`:** hands, and the third-person body;
+- **`saves.md`, `playable3d.md`, `public-api-v10.md`, `lua-3d.md`:** what each left to M50;
+- **`mod-management.md`, ADR-0040 and ADR-0102:** profile v2, and a set applied as a profile;
+- **`distribution.md`:** the editor's package, and the new release.
+
+Then ADR-0114 to ADR-0117 to implemented and into `CLAUDE.md` §4.1; its §4.3, §4.5 and §9; the roadmap, with M51's, M115's and
+M147's additions; `AGENTS.md`; the README; the design index and `PROJECT_STATE.md`. Clean the PC and the Mac, and tag `m50`. Push
+when asked. **Exit:** every document names M50 and Phase 6 complete, and nothing names a contract the code does not have.
+
+## 17. What stays open, deliberately
+
+| Item | Owner |
+| --- | --- |
+| Slots, pictures, hands and a character's up in the public table and in Lua | M115, or the first milestone before it that adds a table version |
+| A changed selection applied without a restart | M121 |
+| When a save was made, as a date the player reads | M147 |
+| Building the PC's tests on the Mac | M51's design, with Step 14's times |
+| Fingers | M54 |
+| Blocks that fall and stack | M51, M52 |
+| A Linux release of the sample | M137 |
+
+## 18. Decisions acceptance fixes
+
+Every choice is recommended as written.
+
+| # | Choice | Where |
+| --- | --- | --- |
+| 1 | The sample is `samples/belfry`: one level, a bell tower in a rising tide, third person, five to ten minutes | §3 |
+| 2 | Its state is a `scene.World`, and taking a save rebuilds derived state in the running game, so saver and loader are the same run | §3.3 |
+| 3 | A character has its own up, which only the game turns; this corrects `collision-extras.md` §3's "a different controller" | §4, ADR-0116 |
+| 4 | A surface's speed and grip are the game's, correcting §18 of the same document, which put them in the controller | §5 |
+| 5 | Hands hold points the game finds, through `foundry:animation_set` v4; climbing itself is the sample's | §6, ADR-0117 |
+| 6 | A slot is one file with its picture; eight and an autosave; the save's date is not shown until M147 | §7, ADR-0115 |
+| 7 | The renderer gives a small picture a few frames later, and no frame waits | §8 |
+| 8 | What a player allows is kept in the profile, by version, and asked before any mod's code runs; no "allow all" | §9, ADR-0114 |
+| 9 | "Load with its mods" makes a profile, takes no consent from the save, and applies at the next start | §§9, 10 |
+| 10 | The mod screen is the host's own, over `app.ModSet`, since consent is never in the table | §10 |
+| 11 | No new table version; these pieces are published by M115 or the first version before it | §1, §17 |
+| 12 | Rebinding moves into `app`, and the editor's release is mended | §12 |
+| 13 | The PC stops running the null suite, except at each phase's last milestone | §15 |
+| 14 | Building the PC's tests on the Mac is decided in M51's design, from times Step 14 records | §15 |
+| 15 | Played by a person on macOS and Windows; Linux is compile-only | §14 |
+| 16 | `v0.50.0-preview` is published only on a separate yes at Step 15 | §14.5 |
+| 17 | Sixteen steps, the first six drafted side by side; a step that is too big is split, not the milestone | §16 |
+
+Nothing blocks Step 1 once these are accepted.
