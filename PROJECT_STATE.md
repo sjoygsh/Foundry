@@ -1,9 +1,9 @@
 # Foundry Project State
 
 **Last updated:** 2026-12-25
-**Current handoff: M50, the second 3D sample, has a proposed design ([`second3d.md`](docs/design/second3d.md), ADR-0114 to ADR-0117). It awaits the owner's acceptance of its §18. Stop before Step 1.** M49 is complete, and everything up to tag `m49` is pushed. The PC holds no Foundry checkout.
+**Current handoff: M50, the second 3D sample, has an accepted design ([`second3d.md`](docs/design/second3d.md), ADR-0114 to ADR-0117). Steps 1 to 6 are being drafted side by side, as the owner asked, and are committed one at a time. Stop before Step 7.** M49 is complete, and everything up to tag `m49` is pushed. The PC holds no Foundry checkout.
 
-**M50's design (2026-12-25), proposed:**
+**M50's design (2026-12-25), accepted the same day:**
 - **`samples/belfry`,** a third-person game slice in one bell tower with a rising tide, in sixteen steps. It ends in a published pre-release, which needs its own yes from the owner.
 - **Engine work is only what earlier designs left to M50:** a character's own up, hands, save slots with pictures, and what a player allows a mod.
 - **The PC's test time:** the null suite leaves the PC, except at a phase's last milestone. Building the PC's tests on the Mac is M51's design to decide, from times M50 records.

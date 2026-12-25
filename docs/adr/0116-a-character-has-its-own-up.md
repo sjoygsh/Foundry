@@ -1,6 +1,6 @@
 # ADR-0116: A character has its own up, which only the game turns
 
-**Status:** Proposed
+**Status:** Accepted 2026-12-25, when the owner accepted M50's design (proposed the same day)
 **Date:** 2026-12-25
 **Builds on:** [ADR-0051](0051-3d-collision-without-dynamics.md) and [ADR-0075](0075-platforms-and-pushing-without-dynamics.md)
 

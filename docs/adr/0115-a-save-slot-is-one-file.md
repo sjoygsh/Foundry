@@ -1,6 +1,6 @@
 # ADR-0115: A save slot is one file, holding its label, its picture and the save
 
-**Status:** Proposed
+**Status:** Accepted 2026-12-25, when the owner accepted M50's design (proposed the same day)
 **Date:** 2026-12-25
 **Builds on:** [ADR-0102](0102-a-save-carries-its-package-set-and-each-mods-storage.md)
 

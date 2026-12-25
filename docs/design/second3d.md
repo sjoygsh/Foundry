@@ -1,6 +1,6 @@
 # Design: M50 — The second 3D sample: `samples/belfry`, a third-person body, save slots, and mods a player manages
 
-**Status:** Proposed 2026-12-25; awaiting the owner's acceptance of §18. No step has begun.
+**Status:** Accepted 2026-12-25 as written (§18), when the owner asked to begin. Where a Resolution below differs from §§1–18, the Resolution holds.
 **Date:** 2026-12-25
 **Baseline:** `8150a73`, tag `m49`. M0–M49 are complete.
 **Decisions:**
@@ -8,7 +8,7 @@
   - I1 to I5, I8 and I9;
   - ADR-0017 (a sample is not a game), ADR-0040 (a selection applies at the next start; consent is the host's alone), ADR-0047 (unsigned, labelled pre-releases);
   - ADR-0051 and ADR-0075 (collision without dynamics), ADR-0073 (inverse kinematics corrects a pose), ADR-0102 (a save carries its package set), ADR-0105 (a policy per mod).
-- **Proposed with it:**
+- **Accepted with it:**
   - [ADR-0114](../adr/0114-a-players-grants-live-in-the-profile.md): what a player allows a mod is kept in the profile, per version, and a save never brings it.
   - [ADR-0115](../adr/0115-a-save-slot-is-one-file.md): a save slot is one file, holding its label, its picture and the save.
   - [ADR-0116](../adr/0116-a-character-has-its-own-up.md): a character has its own up.

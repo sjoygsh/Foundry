@@ -1,6 +1,6 @@
 # ADR-0117: A figure's hands hold points the game finds
 
-**Status:** Proposed
+**Status:** Accepted 2026-12-25, when the owner accepted M50's design (proposed the same day)
 **Date:** 2026-12-25
 **Builds on:** [ADR-0073](0073-inverse-kinematics-corrects-a-pose.md)
 
