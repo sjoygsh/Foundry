@@ -1,0 +1,10 @@
+foundry:mod gull:content {
+    name     "The gull"
+    version  1
+    license  "Apache-2.0"
+    summary  "A gull on the sea wall. Leave a weight lying in the open yard too long, and it takes it."
+    requires [ { id belfry:content } ]
+    native   "gull"
+    abi      { min 10 max 10 }
+    wants    [ "camera" ]
+}

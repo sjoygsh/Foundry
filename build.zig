@@ -764,6 +764,18 @@ pub fn build(b: *std.Build) void {
     for ([_][]const u8{ "abi", "app", "asset", "audio", "anim", "core", "data", "debug", "input", "locale", "mod", "nav", "physics3d", "render2d", "render3d", "scene", "ui" }) |name| belfry_mod.addImport(name, modules.get(name).?);
     belfry_mod.addImport("platform", platform_module);
     belfry_mod.addImport("build_options", build_options_module);
+    // Tier 2 as `sandbox3d` has it: the one place that names `script`, and another file without Lua.
+    const belfry_scripting = b.createModule(.{
+        .root_source_file = b.path(if (script_mod == null) "samples/belfry/scripting_absent.zig" else "samples/belfry/scripting.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    for ([_][]const u8{ "abi", "app", "core", "mod" }) |name| belfry_scripting.addImport(name, modules.get(name).?);
+    if (script_mod) |lua_host| {
+        belfry_scripting.addImport("asset", modules.get("asset").?);
+        belfry_scripting.addImport("script", lua_host);
+    }
+    belfry_mod.addImport("scripting", belfry_scripting);
     const belfry = b.addExecutable(.{ .name = "belfry", .root_module = belfry_mod });
     b.installArtifact(belfry);
 
@@ -903,18 +915,19 @@ pub fn build(b: *std.Build) void {
     // an install. Cross checks compile it but cannot execute a target-built fpack here.
     const walk_test_options = b.addOptions();
     // The fixtures consume the installed public header, not a private engine import: M25's
-    // `orbiter`, held at v9, and M48's `tinker` (`public-api-v10.md` §1).
+    // `orbiter`, held at v9, M48's `tinker` (`public-api-v10.md` §1) and M50's `gull` (`second3d.md` §11).
     const native_header = b.addInstallFileWithDir(b.path("engine/src/abi/foundry.h"), .header, "foundry.h");
-    var native_libraries: [2]*std.Build.Step.Compile = undefined;
-    for ([_][]const u8{ "orbiter", "tinker" }, &native_libraries) |name, *library| {
+    var native_libraries: [3]*std.Build.Step.Compile = undefined;
+    for ([_][2][]const u8{ .{ "sandbox3d", "orbiter" }, .{ "sandbox3d", "tinker" }, .{ "belfry", "gull" } }, &native_libraries) |of, *library| {
+        const name = of[1];
         const module = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true });
         module.addIncludePath(.{ .cwd_relative = b.getInstallPath(.header, "") });
         module.addCMacro("FOUNDRY_HEADER_REVISION", b.fmt("0x{x}ULL", .{std.hash.Wyhash.hash(0, @embedFile("engine/src/abi/foundry.h"))}));
-        module.addCSourceFile(.{ .file = b.path(b.fmt("samples/sandbox3d/testdata/mods/{s}/{s}.c", .{ name, name })), .flags = &.{ "-std=c99", "-pedantic", "-Wall", "-Wextra", "-Werror" } });
+        module.addCSourceFile(.{ .file = b.path(b.fmt("samples/{s}/testdata/mods/{s}/{s}.c", .{ of[0], name, name })), .flags = &.{ "-std=c99", "-pedantic", "-Wall", "-Wextra", "-Werror" } });
         if (target.result.os.tag == .linux) module.linkSystemLibrary("m", .{});
         library.* = b.addLibrary(.{ .name = name, .linkage = .dynamic, .root_module = module });
         library.*.step.dependOn(&native_header.step);
-        walk_test_options.addOptionPath(b.fmt("{s}_library", .{name}), library.*.getEmittedBin());
+        if (std.mem.eql(u8, of[0], "sandbox3d")) walk_test_options.addOptionPath(b.fmt("{s}_library", .{name}), library.*.getEmittedBin());
     }
     walk_test_options.addOption(bool, "available", target.query.isNative());
     if (core_compiled) |compiled| walk_test_options.addOptionPath("core_package", compiled.fpk);
@@ -957,6 +970,29 @@ pub fn build(b: *std.Build) void {
                 belfry_test_options.addOptionPath("package", compiled.fpk);
                 belfry_test_options.addOptionPath("generated", compiled.generated);
                 belfry_test_options.addOptionPath("sources", b.path(pkg.dir));
+                // An installation as a player has it, in two folders: the belfry, and its three mods with
+                // the C99 library beside its package (`second3d.md` §11). For the tests alone.
+                const player = b.addWriteFiles();
+                _ = player.addCopyFile(core_compiled.?.fpk, "content/core.fpk");
+                _ = player.addCopyFile(compiled.fpk, "content/belfry.fpk");
+                _ = player.addCopyDirectory(b.path(pkg.dir), "content/belfry", .{});
+                _ = player.addCopyDirectory(compiled.generated, "content/belfry", .{});
+                for ([_][]const u8{ "neap", "wisp", "gull" }) |stem| {
+                    const made = release.compilePackage(b, fpack, .{
+                        .dir = b.fmt("samples/belfry/testdata/mods/{s}", .{stem}),
+                        .stem = stem,
+                        .dependencies = &.{ core_compiled.?.fpk, compiled.fpk },
+                    });
+                    _ = player.addCopyFile(made.fpk, b.fmt("mods/{s}.fpk", .{stem}));
+                    _ = player.addCopyDirectory(made.generated, b.fmt("mods/{s}", .{stem}), .{});
+                }
+                _ = player.addCopyDirectory(b.path("samples/belfry/testdata/mods/wisp/scripts"), "mods/wisp/scripts", .{});
+                _ = player.addCopyFile(native_libraries[2].getEmittedBin(), b.fmt("mods/gull/{s}", .{native_libraries[2].out_filename}));
+                belfry_test_options.addOptionPath("player", player.getDirectory());
+                // The same, with the belfry beside it, for `scripts/m50/play_mods.py`. Never part of an install.
+                const with_mods = b.step("belfry-mods", "Stage the belfry with its three test mods in zig-out/belfry-mods");
+                with_mods.dependOn(&b.addInstallDirectory(.{ .source_dir = player.getDirectory(), .install_dir = .prefix, .install_subdir = "belfry-mods" }).step);
+                with_mods.dependOn(&b.addInstallArtifact(belfry, .{ .dest_dir = .{ .override = .{ .custom = "belfry-mods/bin" } } }).step);
             }
             if (std.mem.eql(u8, pkg.stem, "court")) {
                 court_test_options.addOptionPath("package", compiled.fpk);
@@ -1135,7 +1171,7 @@ pub fn build(b: *std.Build) void {
                 b.getInstallStep().dependOn(&b.addInstallDirectory(.{ .source_dir = gardener_tree.getDirectory(), .install_dir = .prefix, .install_subdir = "content/gardener" }).step);
                 b.getInstallStep().dependOn(&b.addInstallFileWithDir(tinker.fpk, .prefix, "content/tinker.fpk").step);
                 b.getInstallStep().dependOn(&b.addInstallDirectory(.{ .source_dir = tinker_tree.getDirectory(), .install_dir = .prefix, .install_subdir = "content/tinker" }).step);
-                for (native_libraries) |library| {
+                for (native_libraries[0..2]) |library| {
                     b.getInstallStep().dependOn(&b.addInstallFileWithDir(library.getEmittedBin(), .prefix, b.fmt("content/{s}/{s}", .{ library.name, library.out_filename })).step);
                 }
             }
@@ -1301,6 +1337,7 @@ pub fn build(b: *std.Build) void {
         release_mod.addImport("build_options", bundle_options.createModule());
         // The room's mod screen is built through the public table, as the room's own module is.
         if (dist_app == .room or dist_app == .editor or dist_app == .belfry) release_mod.addImport("abi", modules.get("abi").?);
+        if (dist_app == .belfry) release_mod.addImport("scripting", belfry_scripting);
         // The editor's client is the same header-only module the development build uses,
         // and `author` is its host's service; its bootstrap needs no bundle option.
         if (dist_app == .editor) {

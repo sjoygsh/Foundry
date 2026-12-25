@@ -34,7 +34,7 @@ pub const Questions = struct {
     stood: u32 = 0,
     note: ?[]const u8 = null,
 
-    const Step = union(enum) { native, want: mod.Grant };
+    pub const Step = union(enum) { native, want: mod.Grant };
 
     pub fn init(gpa: Allocator) Questions {
         return .{ .gpa = gpa };
@@ -55,6 +55,11 @@ pub const Questions = struct {
 
     pub fn pending(self: *const Questions) bool {
         return self.at < self.asked.len;
+    }
+
+    /// What the screen asks now. Only while `pending`.
+    pub fn asking(self: *const Questions) Step {
+        return stepAt(self.asked[self.at], self.step);
     }
 
     fn stepsOf(q: app.mods.Question) usize {

@@ -1,0 +1,27 @@
+# M50's content mod (`docs/design/second3d.md` §11). An override replaces a whole record, so what
+# neap leaves as it was is written again; every schema is the belfry's or the engine's.
+
+# At a neap tide the sea rises least. The stages are the belfry's, half as long again in coming, and
+# the last two stop short: the lamp room stays dry.
+belfry:tide belfry:tide.main {
+    start -1.8
+    stages [
+        { at 105  level -0.7  seconds 90 }
+        { at 285  level -0.05 seconds 90 }
+        { at 465  level 0.8   seconds 90 }
+        { at 630  level 6.1   seconds 200 }
+        { at 930  level 9     seconds 240 }
+        { at 1260 level 11.5  seconds 240 }
+    ]
+}
+
+# A clear evening, an hour earlier, with less in it.
+foundry:environment belfry:environments.dusk {
+    kind      "gradient"
+    zenith    { r 0.22  g 0.36  b 0.7   l 26 }
+    horizon   { r 1     g 0.72  b 0.5   l 58 }
+    ground    { r 0.14  g 0.16  b 0.2   l 7 }
+    sharpness 3
+    size      128
+}
+foundry:color_grade belfry:grades.dusk { contrast 1.02  saturation 0.94 }

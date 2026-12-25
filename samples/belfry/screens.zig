@@ -69,8 +69,20 @@ pub const Screens = struct {
 
     /// Before the menus describe a frame.
     pub fn dress(self: *Screens) void {
-        self.ctx.style = if (self.theme) |*theme| theme.style else fallback();
-        self.ctx.skin = if (self.theme) |*theme| theme.skin else null;
+        self.dressAs(&self.ctx);
+    }
+    /// The same look for a kernel that is not the menus': mods'.
+    pub fn dressAs(self: *Screens, ctx: *ui.Context) void {
+        ctx.style = if (self.theme) |*theme| theme.style else fallback();
+        ctx.skin = if (self.theme) |*theme| theme.skin else null;
+    }
+    pub fn kernel(self: *const Screens) ui.Context {
+        return .init(self.gpa, fallback());
+    }
+    /// Draws what `dressAs` dressed, once it is described.
+    pub fn drawFor(self: *Screens, ctx: *ui.Context) !void {
+        const theme = if (self.theme) |*t| t else return;
+        try app.drawUi(&ctx.list, self.renderer, theme.font, .screen, theme.drawOptions(0));
     }
     pub fn atlas(self: *const Screens) render2d.TextureHandle {
         return if (self.theme) |*theme| theme.images[0] else .none;

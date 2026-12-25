@@ -1,7 +1,16 @@
 # Foundry Project State
 
 **Last updated:** 2026-12-26
-**Current handoff: M50, the second 3D sample, has an accepted design ([`second3d.md`](docs/design/second3d.md), ADR-0114 to ADR-0117). Steps 1 to 11 of 16 are complete. Step 12, the mods, is next.** Step 12 is written on the local branch `belfry` and lands after its own full bar. Step 13 then owes the lost frames and the figures' p95. Publishing the pre-release in Step 15 needs the owner's separate yes, and they will not play the belfry again. M49 is complete, and everything up to tag `m49` is pushed; nothing of M50 is. The PC holds no Foundry checkout.
+**Current handoff: M50, the second 3D sample, has an accepted design ([`second3d.md`](docs/design/second3d.md), ADR-0114 to ADR-0117). Steps 1 to 12 of 16 are complete. Step 13, Metal from a relocated install, is next.** It owes the lost frames, the figures' p95 and the frame with three mods running. Publishing the pre-release in Step 15 needs the owner's separate yes, and they will not play the belfry again. M49 is complete, and everything up to tag `m49` is pushed; nothing of M50 is. The PC holds no Foundry checkout.
+
+**M50 Step 12, the belfry's mods (2026-12-26):**
+- **Three mods run together with only what the player allowed:** `neap` (content), `wisp` (Lua) and `gull` (C99). No mod's code is opened before every question has its answer.
+- **By pad alone, in a window on Metal,** one player's five starts choose them, play and save with them, turn them off, and get them back with the save.
+- **`belfry:weight_move` is a new public name,** by which a mod asks for a weight to be moved. The owner may rename it before M50 closes.
+- **A mod away for a save keeps its storage and loses its components,** which is less than the design's §11.
+- **Not measured yet:** the frame with the three running, which is Step 13's.
+- **Every guard** listed in the Resolution was broken, and all are caught.
+- **Bar (Mac):** `zig build test` 4,156/4,166 (10 skips), null 4,138/4,148 (10), and `-Drhi=metal` 4,171/4,192 (21). The rest of the bar passes.
 
 **M50 Steps 10 and 11, the belfry's sound, sea, menus and saves, and the owner's try that closes Step 9 (2026-12-26):**
 - **The belfry is played from its title to an ending** in a window on Metal, by keyboard, mouse or pad, in English and Polish, and saved, loaded and rebound on the way. The two steps land together, since the sound was joined to Step 11's host.

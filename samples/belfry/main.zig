@@ -9,7 +9,8 @@
 //! `FOUNDRY_BELFRY_PLAY=menus|saves|win|caught|drowned` plays a script through this same host, logs its
 //! result and fails the process if it did not do what it says. The first two are a virtual gamepad's,
 //! need a `FOUNDRY_BELFRY_SAVE_DIR`, and in a window nobody clicks also
-//! `SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS=1`.
+//! `SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS=1`. `mods_choose`, `mods_play`, `mods_leave`, `mods_return` and
+//! `mods_back` are five starts of one player with the three test mods: `scripts/m50/play_mods.py`.
 //!
 //! `FOUNDRY_BELFRY_MUTE=1` keeps the master volume at nothing whatever the player chose, and
 //! `FOUNDRY_BELFRY_BARE=1` leaves out sound, sea and particles, which must change no run.
@@ -93,4 +94,6 @@ test {
     _ = @import("effects.zig");
     _ = @import("atmosphere.zig");
     _ = @import("atmosphere_tests.zig");
+    _ = @import("mod_host.zig");
+    _ = @import("mod_tests.zig");
 }

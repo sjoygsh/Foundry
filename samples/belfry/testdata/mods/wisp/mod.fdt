@@ -1,0 +1,10 @@
+foundry:mod wisp:content {
+    name     "Will-o'-the-wisp"
+    version  1
+    license  "Apache-2.0"
+    summary  "A light that goes ahead of you to the nearest weight still lying about. Written in Lua."
+    requires [ { id belfry:content } ]
+    abi      { min 10 max 10 }
+    script   { entry wisp:scripts.main  binding 3 }
+    wants    [ "shadows" ]
+}

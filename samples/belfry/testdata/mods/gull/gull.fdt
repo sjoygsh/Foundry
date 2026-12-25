@@ -1,0 +1,42 @@
+# M50's native mod (`docs/design/second3d.md` §11): everything here is read by `gull.c`, through
+# `foundry.h` alone.
+
+# What a save keeps of the bird, on an entity of its own: where it is and what it is doing.
+@schema bird {
+    mode   u32
+    # Ticks the weight below has lain in the open.
+    ticks  u32
+    # The game's tick as the gull last saw it: one that went back is a new game.
+    seen   u64
+    weight id
+    x f32  y f32  z f32
+    # Where the weight is to be dropped.
+    to_x f32  to_y f32  to_z f32
+}
+# And what it remembers whoever is playing: the package's own storage, kept while the mod is away.
+@schema memory { thefts u32 }
+
+# When it steals and where it leaves things. Seconds and metres.
+@schema habits {
+    perch { x f32 y f32 z f32 }
+    # How long a weight lies in the open before the gull comes for it.
+    patience f32
+    speed f32
+    # It does not come while the keeper is nearer the weight than this.
+    shy f32
+    # The yard: no farther out than this from the tower's middle, and no higher.
+    yard f32  height f32
+    # The most it ever takes in one game.
+    thefts u32
+    # Each is looked for from above, and used in turn when it is dry and nobody is near.
+    drops [{ x f32 y f32 z f32 }]
+}
+habits gull:habits.main {
+    perch { x -13.75 y 1.2 z 13.75 }
+    patience 40
+    speed 4.5
+    shy 5
+    yard 14  height 3
+    thefts 4
+    drops [ { x 6 y -0.5 z 11.5 } { x -9.5 y -0.5 z 9 } { x 10 y -0.5 z 8 } { x -3 y -0.5 z 10.5 } ]
+}

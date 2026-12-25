@@ -71,10 +71,15 @@ pub const Play = struct {
     arrivals: u32 = 0,
     /// Moves when the keeper is somewhere else at once: a new game, a load. The camera cuts.
     cuts: u32 = 0,
+    /// What every animator in the world played in the last tick, for mods: the belfry's own steps are the
+    /// rules' to say. Of one tick that plays more than fit, the rest are counted and lost.
+    fired: scene.animation.Events = .{ .buffer = &.{} },
+    fired_room: [64]scene.animation.Fired = undefined,
 
     /// `game.meshes` and the mods' components come next, and then `refresh`.
     pub fn init(self: *Play, gpa: Allocator, schemas: *data.Registry, rigs: *asset.Rigs) !void {
         self.* = .{ .game = try .init(gpa, schemas), .rigs = rigs };
+        self.fired.buffer = &self.fired_room;
     }
 
     pub fn deinit(self: *Play, assets: ?*asset.Registry) void {
@@ -112,6 +117,7 @@ pub const Play = struct {
 
     /// The figures, after `tick`. A paused game's stand still, and so are the same in one that loads it.
     pub fn pose(self: *Play, dt: f32) !void {
+        self.fired.count = 0;
         if (self.game.phase() == .paused) return;
         const rigs = self.rigs;
         const world = &self.game.world;
@@ -123,7 +129,7 @@ pub const Play = struct {
         for (self.sextons[0..self.sexton_count], 0..) |*f, slot| if (s.sextons[slot]) |sexton| {
             f.driveSexton(world, entities.sexton_entities[slot], rigs, sexton, caught_by == slot, dt);
         };
-        _ = try scene.animation.advance(world, scene.animation.rigSource(rigs), dt, .{});
+        _ = try scene.animation.advance(world, scene.animation.rigSource(rigs), dt, .{ .events = &self.fired });
         self.present(dt);
     }
 

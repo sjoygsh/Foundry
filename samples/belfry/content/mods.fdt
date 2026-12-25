@@ -1,0 +1,11 @@
+# What the belfry takes from a mod's code (`docs/modding/policy.md`, "The belfry"). Every component
+# in `state.zig` can be read by any mod, and none written, so this is how one asks for a change.
+
+# Put a weight somewhere else. A mod adds it to an entity of its own, and the game takes it off again
+# before the next tick, whether or not it could be done: only a weight that lies free moves, and at
+# most three metres a tick. `mod_host.zig` is what reads it.
+@schema weight_move {
+    weight id
+    x f32  y f32  z f32
+}
+foundry:component_type belfry:weight_move { schema belfry:weight_move }

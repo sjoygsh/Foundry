@@ -1057,3 +1057,36 @@ figures and no device. `scripts/m50/make_ui.py` makes the theme's images.
 **Thirty-one guards** were broken: 24 of the screens and seven of `play.zig`. Three slipped through at first, and their tests are stricter now.
 
 **Not seen by a reader of Polish.** The words are the drafter's.
+
+## Resolution — Step 12: mods (2026-12-26)
+
+**What exists:** `mod_host.zig` over one `abi.Host`, with `native.zig` and `scripting.zig` (or `scripting_absent.zig` in a build without Lua); three mods in
+`testdata/mods/`; and `docs/modding/policy.md`'s account of what a player is asked. `zig build belfry-mods` stages the belfry with the three, for tests alone: an
+install and a release hold none of them.
+
+- **Starting is two calls, and no mod's code runs in the first.** `init` registers what content declares. The world has nobody in it until each question has its answer.
+  Then `open` runs what was allowed, and the game begins. `open` refuses while a question is left, and a policy asked for earlier grants nothing.
+- **A tick:** what mods' jobs promised it, the weights they asked to move, the game's step, then mods' systems. None of it runs in a menu, and a menu takes back every hold.
+- **A mod's panel** is drawn under the belfry's screens and used by Tab and Enter or the d-pad, which play uses for nothing.
+- **Limits are the belfry's own** and lower than a host's defaults, since a frame's sixteen lights are the tower's first.
+
+**The three mods:**
+
+- **`neap`,** content alone: a slower and lower tide, another dusk and a grade.
+- **`wisp`,** in Lua: a light that goes ahead to the nearest weight, with a panel and a button. Refused `shadows`, it lights without one.
+- **`gull`,** in C99: a bird that carries off a weight left in the open yard. Refused `camera`, it steals unseen, and every tick is the same.
+
+**`belfry:weight_move` is a public name.** No mod may write another package's component, so the gull puts this one on an entity of its own, and the belfry
+carries it out before the next tick and takes it off. It refuses a weight that is not lying free, a move over three metres, a place outside the yard and tower, a
+number that is not finite, and any phase but playing.
+
+**Less than §11 says:** a mod away for a save keeps its storage and loses its components, since a world has no type to hold them. The gull makes its bird again, and its
+count of thefts survives.
+
+**The exit holds,** headless and in a window on Metal, by pad alone (`scripts/m50/play_mods.py`): one player's five starts choose the three; answer three questions, play and save with
+exactly what was allowed; turn them off; open the save without them, which offers them back; and get them back with it, asked nothing again.
+
+**Eighteen guards** were broken and all were caught: thirteen of the mod host and the mods, and five of the game's host, among them storage neither saved nor restored,
+and the host marked open before the answers.
+
+**Checked besides:** `dist -Dapp=belfry` stages a signed application, and the build without Lua compiles. **Not measured yet:** the frame with the three running.

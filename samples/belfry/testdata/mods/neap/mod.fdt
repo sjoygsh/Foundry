@@ -1,0 +1,7 @@
+foundry:mod neap:content {
+    name     "Neap"
+    version  1
+    license  "Apache-2.0"
+    summary  "A neap tide under a calm sky: the water comes later, slower and less high. Content only."
+    requires [ { id belfry:content } ]
+}

@@ -7,7 +7,10 @@
 //! the first press of what it changed to.
 //!
 //! What is only shown or heard is `atmosphere.zig`'s, which is given copies and is read by nothing a tick
-//! does: a run without it is the same run. The places marked MODS are for `mod_host.zig`.
+//! does: a run without it is the same run.
+//!
+//! **Mods' code comes last** (ADR-0114). The world has nobody in it until each question the start raised
+//! has its answer: then `ModHost.open` runs what was allowed, and only then does the game begin (`begin`).
 const std = @import("std");
 const app = @import("app");
 const asset = @import("asset");
@@ -25,6 +28,7 @@ const cast_mod = @import("cast.zig");
 const controls = @import("controls.zig");
 const game_mod = @import("game.zig");
 const level_mod = @import("level.zig");
+const ModHost = @import("mod_host.zig").ModHost;
 const menus_mod = @import("menus.zig");
 const packages_mod = @import("packages.zig");
 const pad_script = @import("pad_script.zig");
@@ -62,22 +66,42 @@ pub const Options = struct {
 
 /// `FOUNDRY_BELFRY_PLAY`. The first two go through the screens by a virtual pad; the rest play the tower
 /// to an ending from its script, beside a twin that is given the same inputs and must be the same game.
+/// The `mods_` five are one player's five evenings, in this order and in one directory
+/// (`scripts/m50/play_mods.py`): they choose three mods, play and save with them, turn them off, open
+/// the save without them, and get them back.
 const Script = enum {
     menus,
     saves,
     win,
     caught,
     drowned,
+    mods_choose,
+    mods_play,
+    mods_leave,
+    mods_return,
+    mods_back,
 
     fn byPad(self: Script) bool {
-        return self == .menus or self == .saves;
+        return self.pad() != null;
+    }
+    fn pad(self: Script) ?[]const pad_script.Step {
+        return switch (self) {
+            .menus => &pad_script.menus_script,
+            .saves => &pad_script.saves_script,
+            .mods_choose => &pad_script.mods_choose,
+            .mods_play => &pad_script.mods_play,
+            .mods_leave => &pad_script.mods_leave,
+            .mods_return => &pad_script.mods_return,
+            .mods_back => &pad_script.mods_back,
+            .win, .caught, .drowned => null,
+        };
     }
     fn steps(self: Script) *const scripted.Script {
         return switch (self) {
             .win => &tower_play.won,
             .caught => &tower_play.caught,
             .drowned => &tower_play.drowned,
-            .menus, .saves => unreachable,
+            else => unreachable,
         };
     }
 };
@@ -91,7 +115,7 @@ pub fn run(gpa: Allocator, env: []const platform.os.EnvVar, options: Options) !v
     const workers = try number(u16, os, "FOUNDRY_BELFRY_WORKERS");
     const save_dir = os.envVar("FOUNDRY_BELFRY_SAVE_DIR");
     const script: ?Script = if (os.envVar("FOUNDRY_BELFRY_PLAY")) |name| std.meta.stringToEnum(Script, name) orelse {
-        log.err("FOUNDRY_BELFRY_PLAY='{s}' is none of menus, saves, win, caught, drowned", .{name});
+        log.err("FOUNDRY_BELFRY_PLAY='{s}' is no script; see main.zig", .{name});
         return error.InvalidPlayScript;
     } else null;
     if (script) |s| if (s.byPad() and save_dir == null) {
@@ -128,7 +152,9 @@ pub fn run(gpa: Allocator, env: []const platform.os.EnvVar, options: Options) !v
     }, &diags);
     defer mods.deinit();
     // With nowhere to keep profiles there are no mods to choose, and the belfry plays without.
+    // An ending's script was made for the belfry as it is, and has none either.
     const chooses_mods = if (user_dir) |dir| attached: {
+        if (script) |s| if (!s.byPad()) break :attached false;
         const store = app.profiles.Store.open(gpa, os, dir, persist) catch |err| {
             if (err == error.OutOfMemory) return err;
             log.warn("mods: no profiles ({t})", .{err});
@@ -216,10 +242,27 @@ pub fn run(gpa: Allocator, env: []const platform.os.EnvVar, options: Options) !v
     try play.init(gpa, &engine.schemas, &rigs);
     defer play.deinit(&engine.assets);
     play.game.meshes = &navigation.meshes;
-    // MODS: `ModHost.init`, which registers what content declares in the world, before it has an entity.
-    try play.refresh(&engine.store, &engine.assets, dt);
-    if (play.game.records.rules) |r| navigation.request(engine.tasks(), &engine.store, &engine.assets, r.navigation) else return error.NoContent;
-    var cast = cast_mod.Cast.init(&content, &engine.store, &play.game.records);
+    var mods_ui = screens.kernel();
+    defer mods_ui.deinit();
+    // Components are registered while the world is empty: content's here, and a library's own in `open`.
+    const mod_host = try gpa.create(ModHost);
+    defer gpa.destroy(mod_host);
+    try mod_host.init(gpa, .{
+        .engine = engine,
+        .world = &play.game.world,
+        .collision = &play.game.collision,
+        .collision_allocator = gpa,
+        .content = &content,
+        .renderer = &overlay,
+        .ui = &mods_ui,
+        .mixer = if (air) |*a| a.mixer else null,
+        .music = if (air) |*a| (if (a.music.music) |*m| m else null) else null,
+        .particles = if (air) |*a| &a.effects.particles else null,
+        .rigs = &rigs,
+        .animator_events = &play.fired,
+    });
+    defer mod_host.deinit();
+    var cast: cast_mod.Cast = .{};
     defer cast.deinit(&content);
 
     // -- the screens and the saves --
@@ -246,14 +289,13 @@ pub fn run(gpa: Allocator, env: []const platform.os.EnvVar, options: Options) !v
     var twin: ?Game = null;
     defer if (twin) |*g| g.deinit(&engine.assets);
     if (script) |s| if (s.byPad()) {
-        hand = .{ .steps = if (s == .menus) &pad_script.menus_script else &pad_script.saves_script };
+        hand = .{ .steps = s.pad().? };
         try pad.attach(engine);
         if (!headless and os.envVar(pad_script.allow_background) == null) log.warn("the pad is heard only while the window has the focus: set {s}=1 for a run nobody clicks", .{pad_script.allow_background});
     } else {
         driver = .init(s.steps());
         twin = try .init(gpa, &engine.schemas);
         twin.?.meshes = &navigation.meshes;
-        try twin.?.refresh(&engine.store, &engine.assets, dt);
     };
 
     var parade: ?Parade = null;
@@ -266,13 +308,15 @@ pub fn run(gpa: Allocator, env: []const platform.os.EnvVar, options: Options) !v
     const costs = try gpa.create(Costs);
     defer gpa.destroy(costs);
     costs.* = .{};
-    log.info("content: '{s}'; {d} weights, {d} sextons, {d} lights; {d} model(s) missing", .{ settings.config.title, level.weights.len, play.sexton_count, settings.light_count, level.missing });
 
     var host: Host = .{
         .gpa = gpa,
         .engine = engine,
         .prefs = &prefs,
         .mods = if (chooses_mods) &mods else null,
+        .set = &mods,
+        .mod_host = mod_host,
+        .mods_ui = &mods_ui,
         .mods_dir = mods_dir orelse "",
         .packages = packages,
         .settings = &settings,
@@ -299,18 +343,19 @@ pub fn run(gpa: Allocator, env: []const platform.os.EnvVar, options: Options) !v
         .driver = if (driver) |*d| d else null,
         .twin = if (twin) |*t| t else null,
         .arena = .init(gpa),
+        .arena_of_script = .init(gpa),
         .dt = dt,
         .content_generation = engine.contentGeneration(),
         .feel = .read(&engine.store),
         .orbit = if (parade != null) Parade.orbit() else .{},
     };
     defer host.arena.deinit();
-    host.camera.use(play.game.body.records.camera);
+    defer host.arena_of_script.deinit();
     host.window_sizes = try prefs_mod.windowSizes(host.arena.allocator(), &engine.store);
     host.setVolumes();
     // Nothing of a mod's runs until every question has an answer.
     if (host.mods) |set| host.asking = try menus.startQuestions(set);
-    if (!host.asking) host.questionsDone();
+    if (!host.asking) try host.begin();
     _ = controls.syncContexts(&engine.actions, false);
 
     // Headless with neither a budget nor a script would run for ever.
@@ -355,7 +400,15 @@ const Host = struct {
     gpa: Allocator,
     engine: *app.Engine,
     prefs: *prefs_mod.Preferences,
+    /// What the player may choose from, or null where nothing would be kept.
     mods: ?*app.ModSet,
+    /// What this run started with, either way.
+    set: *app.ModSet,
+    mod_host: *ModHost,
+    /// Mods' own screen, under the belfry's.
+    mods_ui: *ui.Context,
+    /// The ticks mods' systems have run, which is what those are numbered by.
+    mod_ticks: u64 = 0,
     mods_dir: []const u8,
     packages: []const save_screen.Package,
     settings: *Settings,
@@ -388,6 +441,7 @@ const Host = struct {
 
     /// For what lasts as long as the run.
     arena: std.heap.ArenaAllocator,
+    arena_of_script: std.heap.ArenaAllocator,
     /// One tick, in seconds.
     dt: f32,
     content_generation: u64,
@@ -406,6 +460,8 @@ const Host = struct {
     last_ns: u64 = 0,
 
     asking: bool = false,
+    /// The questions are answered, and there is a game.
+    begun: bool = false,
     /// A menu's choice, for exactly one tick.
     owed: @import("intent.zig").Action = .none,
     /// A save read and waiting for the first navigation mesh.
@@ -429,7 +485,13 @@ const Host = struct {
             .play = play,
             .saving = self.saver.busy(),
             .save_failure = self.saver.failure,
+            .set = self.set,
+            .mod_host = self.mod_host,
+            .mods_ui = self.mods_ui,
+            .store = &engine.store,
+            .arena = self.arena_of_script.allocator(),
         });
+        _ = self.arena_of_script.reset(.retain_capacity);
         engine.beginFrame();
         if (engine.contentGeneration() != self.content_generation) try self.contentChanged();
         self.navigation.pump();
@@ -447,7 +509,7 @@ const Host = struct {
             else => {},
         };
         const info = engine.windowInfo();
-        const logical: platform.Size = if (info) |i| i.logical_size else .{ .width = self.prefs.width.value, .height = self.prefs.height.value };
+        const logical = self.logicalSize();
         const scale: f32 = if (info) |i| i.scale else 1;
         self.screens.follow(engine, scale);
 
@@ -458,6 +520,8 @@ const Host = struct {
 
         // -- the screens --
         const actions = engine.actionFrame();
+        // A mod's text field takes the keys while somebody types in it.
+        engine.setInputBlocked(.{ .keyboard = self.modsTurn() and self.mods_ui.wantsKeyboard() });
         self.guard.update(actions);
         self.device.note(&engine.input);
         if (actions.state(controls.ids.panels).pressed or engine.input.wasPressed(.f1)) self.panels.open = !self.panels.open;
@@ -500,10 +564,13 @@ const Host = struct {
         // -- the controls, for the next frame --
         const after = play.phase();
         if (after == .caught and self.was == .playing) self.feel.rumble.play(engine);
+        // No tick runs in a menu, so no mod would let go of what it holds.
+        if (after != .playing and self.was == .playing) self.mod_host.takeBack();
         self.was = after;
         const playing = after == .playing and !self.asking;
         if (controls.syncContexts(&engine.actions, playing)) self.guard.arm(engine.inputMap(), &engine.input);
-        self.capturePointer(playing and !self.byScript());
+        // A mod that holds the pointer says what it does, until the next menu.
+        if (!playing or self.mod_host.host.holder(.pointer) == null) self.capturePointer(playing and !self.byScript());
         return drew;
     }
 
@@ -529,12 +596,37 @@ const Host = struct {
         self.look.deinit(self.content);
         self.look.* = .init(self.content, self.settings);
         try self.rigs.contentChanged();
-        try self.play.refresh(store, &self.engine.assets, self.dt);
-        if (self.twin) |twin| try twin.refresh(store, &self.engine.assets, self.dt);
+        if (self.begun) try self.readGame();
+    }
+
+    /// The game from the store, at its beginning and wherever content changes.
+    fn readGame(self: *Host) !void {
+        const engine = self.engine;
+        const store = &engine.store;
+        try self.play.refresh(store, &engine.assets, self.dt);
+        if (self.twin) |twin| try twin.refresh(store, &engine.assets, self.dt);
         self.camera.use(self.play.game.body.records.camera);
         self.cast.deinit(self.content);
         self.cast.* = .init(self.content, store, &self.play.game.records);
         if (self.play.game.records.rules) |r| self.navigation.request(engine.tasks(), store, &engine.assets, r.navigation);
+    }
+
+    /// Every mod's code has its answer, or there is none to ask about: what was allowed runs, and then
+    /// there is a world for it to find.
+    fn begin(self: *Host) !void {
+        self.asking = false;
+        self.mod_host.open(self.set) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            // Nothing ran, and nothing will: a question that got no answer is a refusal.
+            error.Unanswered => log.err("mods: a question was left without an answer, so no mod's code runs", .{}),
+        };
+        self.begun = true;
+        try self.readGame();
+        if (self.play.game.records.rules == null) return error.NoContent;
+        log.info("content: '{s}'; {d} weights, {d} sextons, {d} lights; {d} model(s) missing", .{
+            self.settings.config.title, self.level.weights.len, self.play.sexton_count, self.settings.light_count, self.level.missing,
+        });
+        try self.openChosenSave();
     }
 
     // -- the screens ----------------------------------------------------------------------
@@ -621,7 +713,7 @@ const Host = struct {
         return command;
     }
 
-    fn carryOut(self: *Host, command: menus_mod.Command, logical: platform.Size) !void {
+    fn carryOut(self: *Host, command: menus_mod.Command, logical: platform.Size) HostError!void {
         const engine = self.engine;
         // A slider says so as it moves, and would rattle.
         if (command != .none and command != .options) if (self.air) |air| air.sounds.click();
@@ -649,10 +741,7 @@ const Host = struct {
                 self.prefs.noteStart(a.profile, a.slot);
                 self.prefs.flush(self.gpa);
             },
-            .questions_done => {
-                self.asking = false;
-                self.questionsDone();
-            },
+            .questions_done => if (!self.begun) try self.begin(),
             .options => {
                 self.prefs.noteOptions(self.menus.options);
                 self.setVolumes();
@@ -674,15 +763,15 @@ const Host = struct {
         }
     }
 
-    /// Every mod's code has its answer, or there is none to ask about.
-    fn questionsDone(self: *Host) void {
-        // MODS: `ModHost.open`, which loads what was allowed.
+    /// The save the player chose with the mods this start has.
+    fn openChosenSave(self: *Host) HostError!void {
         const key = self.prefs.takeSlot() orelse return;
-        // The save the player chose with the mods this start has.
-        const logical = if (self.engine.windowInfo()) |i| i.logical_size else platform.Size{ .width = self.prefs.width.value, .height = self.prefs.height.value };
-        const shown = self.view(logical) catch return;
-        const command = self.menus.openSave(shown, key) catch return;
-        self.carryOut(command, logical) catch |err| log.warn("the save could not be opened ({t})", .{err});
+        const logical = self.logicalSize();
+        try self.carryOut(try self.menus.openSave(try self.view(logical), key), logical);
+    }
+
+    fn logicalSize(self: *const Host) platform.Size {
+        return if (self.engine.windowInfo()) |i| i.logical_size else .{ .width = self.prefs.width.value, .height = self.prefs.height.value };
     }
 
     fn chooseLanguage(self: *Host, at: usize) void {
@@ -704,6 +793,7 @@ const Host = struct {
     // -- a tick ---------------------------------------------------------------------------
 
     fn tick(self: *Host, step: *const app.Step) !void {
+        if (!self.begun) return;
         const engine = self.engine;
         const play = self.play;
         var intent: Intent = .{};
@@ -711,7 +801,7 @@ const Host = struct {
         const settled = self.navigation.settled();
         if (self.driver) |driver| {
             if (settled) intent = driver.next(&play.game);
-        } else if (!self.asking) {
+        } else {
             if (play.phase() == .playing) {
                 intent = controls.intentOf(step.actions, .{
                     .feel = self.feel,
@@ -727,10 +817,19 @@ const Host = struct {
             }
         }
         intent.navigation = self.navigation.takeOwed();
+        // Decided once, so that what a mod's job promised for a tick is there in a tick that runs its systems.
+        const mods_run = play.phase() == .playing and intent.action == .none;
+        if (mods_run) self.mod_host.beginTick();
         {
             const scope = engine.beginScope("belfry.tick");
             defer scope.end();
             try play.tick(intent, self.dt);
+        }
+        if (mods_run) {
+            const scope = engine.beginScope("belfry.mods");
+            defer scope.end();
+            play.game.world.update(.{ .tick = self.mod_ticks, .delta = engine.step_delta });
+            self.mod_ticks += 1;
         }
         {
             const scope = engine.beginScope("belfry.figures");
@@ -796,8 +895,9 @@ const Host = struct {
         defer scope.end();
         var bytes: std.ArrayList(u8) = .empty;
         defer bytes.deinit(self.gpa);
-        // MODS: each mod's storage joins these, from `ModHost.storages`.
-        try self.play.save(.{ .packages = self.packages }, &bytes);
+        var arena: std.heap.ArenaAllocator = .init(self.gpa);
+        defer arena.deinit();
+        try self.play.save(try self.mod_host.extras(arena.allocator()), &bytes);
         // A save rebuilds the game that made it, so its twin is rebuilt on the same tick.
         if (self.twin) |twin| try twin.rebuild();
         try self.saver.start(key, .{
@@ -835,10 +935,9 @@ const Host = struct {
         const other = try self.madeWithOthers(slot.save);
         self.play.load(slot.save, &saved, .{ .other_content = other }) catch |err| {
             if (err == error.OutOfMemory) return err;
-            const logical = if (self.engine.windowInfo()) |i| i.logical_size else platform.Size{ .width = self.prefs.width.value, .height = self.prefs.height.value };
-            return self.menus.saveFailed(try self.view(logical), err);
+            return self.menus.saveFailed(try self.view(self.logicalSize()), err);
         };
-        // MODS: `ModHost.loaded`, with `saved`'s storage.
+        _ = try self.mod_host.loaded(&saved);
         // It was saved from a pause, and is loaded to be played.
         self.owed = if (self.play.phase() == .paused) .unpause else .none;
         self.autosave = false;
@@ -888,8 +987,18 @@ const Host = struct {
         const content = self.content;
         const play = self.play;
         const alpha = self.engine.alpha();
-        const seen = self.shot(alpha, simulated, seconds);
-        const frame_view = self.look.view(renderer, content, self.settings, seen.camera, extent, simulated);
+        var seen = self.shot(alpha, simulated, seconds);
+        try self.overlay.begin(.{
+            .camera = .{ .viewport = .init(0, 0, @floatFromInt(logical.width), @floatFromInt(logical.height)) },
+            .pixel_scale = scale,
+        });
+        try self.overlay.setView(.screen);
+        const held = try self.modsFrame(seen.camera, extent, logical, alpha, seconds);
+        // Whoever has the camera sees the keeper.
+        if (self.mod_host.host.heldCamera() != null) seen.hide_keeper = false;
+        seen.camera = held;
+        var frame_view = self.look.view(renderer, content, self.settings, seen.camera, extent, simulated);
+        self.mod_host.applyLook(&frame_view, seconds);
         self.looking = seen.camera.rotation;
         var places = play.places(self.level, alpha);
         var copies: Seen = .of(&play.after);
@@ -904,18 +1013,55 @@ const Host = struct {
         try self.cast.addLights(renderer, play, alpha, if (self.air) |air| &air.effects else null, self.settings.placedLights().len);
         try self.level.draw(content, self.settings, &places);
         if (self.parade) |p| try p.draw(content) else try self.cast.draw(content, play, alpha, seen.hide_keeper);
-        // MODS: `ModHost.submit`.
+        try self.mod_host.submit(renderer);
         if (self.air) |air| try air.draw(&shown);
 
-        try self.overlay.begin(.{
-            .camera = .{ .viewport = .init(0, 0, @floatFromInt(logical.width), @floatFromInt(logical.height)) },
-            .pixel_scale = scale,
-        });
-        try self.overlay.setView(.screen);
-        // MODS: `ModHost.frame`, under the belfry's own screens.
         try self.screens.draw(&self.menus.images(self.screens.atlas()));
         try self.panels.draw(self.engine, self.overlay);
         try self.engine.renderScene(.{}, renderer, self.overlay);
+    }
+
+    /// Mods draw and are pressed while the game is played, and never in a menu.
+    fn modsTurn(self: *const Host) bool {
+        return self.begun and self.play.phase() == .playing;
+    }
+
+    /// Mods' 2D and their screen, under the belfry's own, and the camera to draw with. Tab, Shift-Tab and
+    /// Enter, or the d-pad's down, up and right, go through their controls: play uses none of the six.
+    fn modsFrame(self: *Host, camera: render3d.Camera, pixels: render3d.Extent2D, logical: platform.Size, alpha: f32, seconds: f32) !render3d.Camera {
+        const engine = self.engine;
+        const ctx = self.mods_ui;
+        const turn = self.modsTurn();
+        const size: Vec2 = .init(@floatFromInt(logical.width), @floatFromInt(logical.height));
+        const in = &engine.input;
+        const shift = in.modifiers.shift;
+        const free = !(self.panels.open and self.panels.ctx.wantsKeyboard());
+        const nav: ui.Nav = if (!turn) .{} else .{
+            .next = (free and in.wasPressed(.tab) and !shift) or padPressed(in, .dpad_down),
+            .previous = (free and in.wasPressed(.tab) and shift) or padPressed(in, .dpad_up),
+            .accept = (free and in.wasPressed(.enter)) or padPressed(in, .dpad_right),
+        };
+        self.screens.dressAs(ctx);
+        ctx.begin(.{
+            .keys = if (turn and free) in.* else .{},
+            .pointer = if (!turn or in.mouse.captured or self.byScript()) .init(-1, -1) else in.mouse.position,
+            .wheel = if (turn) in.mouse.wheel else .zero,
+            .text = if (turn and free) self.typed[0..self.typed_len] else &.{},
+            .frame = engine.frame_index,
+            .dt = seconds,
+            .nav = nav,
+        }, .init(0, 0, size.x, size.y));
+        self.mod_host.host.calls_frames = turn;
+        const seen = blk: {
+            const scope = engine.beginScope("belfry.mod_frames");
+            defer scope.end();
+            break :blk self.mod_host.frame(.{ .camera = camera, .pixels = pixels, .size = size, .dt = seconds, .alpha = alpha });
+        };
+        ctx.end();
+        try self.screens.drawFor(ctx);
+        // A mod may have drawn through a view of its own.
+        try self.overlay.setView(.screen);
+        return seen;
     }
 
     fn capturePointer(self: *Host, want: bool) void {
@@ -972,6 +1118,14 @@ const Host = struct {
         log.info("play '{t}': done", .{script});
     }
 };
+
+/// Named, since a save opened at the start is a command that `begin` carries out.
+const HostError = anyerror;
+
+fn padPressed(in: *const platform.InputSnapshot, button: platform.GamepadButton) bool {
+    for (&in.gamepads) |*pad| if (pad.wasPressed(button)) return true;
+    return false;
+}
 
 /// A tick's state as `atmosphere.zig` sees it: copies, without the slots that are empty.
 const Seen = struct {

@@ -416,6 +416,61 @@ return {
   most 43 µs with a few bytes, 154 µs with 64 KiB and 1.7 ms with 1 MiB. Start a large one at a quiet moment.
 * **What is in flight is not saved.** The example starts its job again in `setup` when `state.sum` is not there yet.
 
+## What a player is asked: the belfry
+
+`samples/belfry` asks its player, and is the reference for a game that does (`design/second3d.md` §9). It shows
+one page for each package that wants something, **before any mod's code is opened**:
+
+* **Whether its library may run,** for a native mod. A library that is not allowed is never opened: its
+  content is loaded, and no call is made. A script is not asked about, since its VM holds it.
+* **Each grant in `wants`,** by name. One you do not list is never asked about, and is always refused.
+  Ask for as little as you can: each is a line somebody has to read.
+
+The answers are kept in the player's profile, by package and version (ADR-0114). **A new version is asked
+about again,** and so is a package that a save or a profile names and this player has never answered for. An
+answer can be changed on the mods screen, and is in effect from the next start.
+
+**A refusal is an ordinary answer, and there is no call to ask again.** `mod_granted` says what you have at
+any time, a call that needed the grant is `FOUNDRY_ERR_REFUSED`, and in Lua it is `nil, "refused"`. Say once in the
+log what you go without, and go on. Keep what a grant changes out of the simulation: a mod whose ticks
+differ with the camera granted plays differently for two people with one save.
+
+The belfry's limits are lower than a host's defaults: 64 instances, two lights of which one casts, 8 MiB of
+geometry, 32 bodies, two screens, two jobs. While a menu is open it takes every hold back.
+
+Your frame callback runs while the game is played, and not on the title, in a pause or at the end. The pointer is the
+look's then, so a player goes through your panel's controls with Tab, Shift-Tab and Enter, or with the d-pad's
+down, up and right.
+
+### What the belfry publishes
+
+Its components are its `belfry:` schemas, and any mod can read them: `belfry:keeper_state`, `belfry:weight_state`,
+`belfry:rules_state` and the rest. **No mod can write another package's component,** so what the belfry lets be changed
+is asked for. To move a weight that lies free, put a `belfry:weight_move` on an entity of yours:
+
+```fdt
+@schema weight_move {
+    weight id              # the weight's record, such as belfry:weight.yard
+    x f32  y f32  z f32    # where its foot goes
+}
+```
+
+The belfry carries it out before the next tick and takes it off, whether or not it could: a weight in
+the keeper's hands or on the hoist does not move, nor does one asked to go more than three metres in a tick. Read the
+weight on the next tick to learn what came of it. In C, take each field's place from
+`world_component_type_field_offset`; `samples/belfry/testdata/mods/gull` does it.
+
+### Your saved component, when it comes back
+
+* **A save holds your entities and your storage.** After a load both are as they were saved. A handle or an
+  entity you kept in a static is not: find your entity again with a query each tick, as `gull` does.
+* **Your mod is taken out, and the game saved without it.** Your *storage* is kept, and is there when the mod is
+  back. Your *components* are not: a world has no type to hold them in. So keep on an entity what can be lost with
+  it, make the entity again when a query finds none, and keep in storage what must not be lost.
+* **A load may go back in time, and a new game may start over the same world.** Compare the game's own tick
+  (`belfry:rules_state`'s `tick`) with the one you last saw, and begin again when it is lower.
+* **A save is a file from anybody.** Check what you read back before you use it, as you would content.
+
 ## Verification record
 
 On 2026-12-23 `scripts/m48/guides.py` wrote this page's files out, compiled the package with the installed `fpack`, and

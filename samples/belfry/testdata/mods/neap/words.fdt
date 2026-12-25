@@ -1,0 +1,16 @@
+# Neap's own words, for whoever shows them: `neap:words` is a domain of its own. To change the belfry's
+# own words a mod carries the belfry's whole table (`docs/modding/interface.md`).
+foundry:string_table neap:strings.en {
+    domain neap:words  locale "en"  base true
+    messages [
+        { key "title"  text "A neap tide" }
+        { key "about"  text "The sea comes slowly tonight, and stops below the lamp room." }
+    ]
+}
+foundry:string_table neap:strings.pl {
+    domain neap:words  locale "pl"
+    messages [
+        { key "title"  text "Pływ kwadrowy" }
+        { key "about"  text "Morze przybiera dziś powoli i zatrzyma się poniżej izby z lampą." }
+    ]
+}

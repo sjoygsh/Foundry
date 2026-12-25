@@ -99,6 +99,12 @@ pub const ModsScreen = struct {
 
     // -- the list --
 
+    /// Where `id` stands in the list as the player has it now.
+    pub fn placeOf(arena: Allocator, set: *const app.ModSet, id: ContentId) Allocator.Error!?usize {
+        for (try rowsOf(arena, set), 0..) |row, i| if (row.id.eql(id)) return i;
+        return null;
+    }
+
     /// The pending order first, then what is off, by name.
     fn rowsOf(arena: Allocator, set: *const app.ModSet) Allocator.Error![]const Row {
         var rows: std.ArrayList(Row) = .empty;

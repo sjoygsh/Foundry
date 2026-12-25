@@ -1,0 +1,39 @@
+# M50's script mod (`docs/design/second3d.md` §11): what `scripts/main.lua` reads. Metres, and
+# candela for the light.
+@schema habits {
+    # How far ahead of the keeper it goes, and how high.
+    ahead f32  height f32
+    # The part of the way to where it wants to be that it covers in a tick.
+    ease f32
+    intensity f32  range f32
+    color { r f32 g f32 b f32 }
+}
+habits wisp:habits.main {
+    ahead 2.2  height 1.5
+    ease 0.05
+    intensity 90  range 6
+    color { r 0.45 g 1 b 0.8 }
+}
+
+foundry:string_table wisp:strings.en {
+    domain wisp:words  locale "en"  base true
+    messages [
+        { key "title"  text "The wisp" }
+        { key "near"   text "{floor, select, up {A weight lies above you, {metres, integer} m away.} down {A weight lies below you, {metres, integer} m away.} other {A weight lies {metres, integer} m away.}}" }
+        { key "none"   text "No weight lies about." }
+        { key "rest"   text "Rest" }
+        { key "wake"   text "Lead me" }
+        { key "asleep" text "The wisp is resting." }
+    ]
+}
+foundry:string_table wisp:strings.pl {
+    domain wisp:words  locale "pl"
+    messages [
+        { key "title"  text "Błędny ognik" }
+        { key "near"   text "{floor, select, up {Ciężar leży nad tobą, {metres, integer} m stąd.} down {Ciężar leży pod tobą, {metres, integer} m stąd.} other {Ciężar leży {metres, integer} m stąd.}}" }
+        { key "none"   text "Żaden ciężar nie leży." }
+        { key "rest"   text "Odpocznij" }
+        { key "wake"   text "Prowadź" }
+        { key "asleep" text "Ognik odpoczywa." }
+    ]
+}
