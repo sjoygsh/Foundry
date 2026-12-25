@@ -1,0 +1,41 @@
+# How the belfry's screens look (ADR-0041): the court's near-black surfaces, hairlines and one mint
+# accent. `theme/ui.png` is drawn by scripts/m50/make_ui.py. Colours are sRGB, 0xRRGGBBAA. The text
+# is `fonts/body.ttf`, Go Regular (`THIRD_PARTY_LICENSES/go-fonts.md`), at 14 points.
+foundry:ui_theme belfry:ui.theme {
+    atlas       belfry:theme.ui
+    face        { font belfry:fonts.body  size 14 }
+    text_scale  1
+    line_height 34
+    padding_x   14
+    padding_y   8
+    spacing     6
+    separator   1
+    patch_scale 1
+    colors {
+        text     0xf4f4f5ff   text_dim    0x9a9aa2ff   surface        0x0b0b0ce6
+        control  0x1c1c20ff   control_hot 0x26262cff   control_active 0x7ee2b8ff
+        accent   0x7ee2b8ff
+        positive 0x7ee2b8ff   negative    0xf08a7bff   warning        0xf0c050ff
+        selection 0x7ee2b8ff
+    }
+    patches [
+        { part "panel"           x 0   y 0   w 12  h 12  left 4  top 4  right 4  bottom 4 }
+        { part "button"          x 12  y 0   w 12  h 12  left 4  top 4  right 4  bottom 4 }
+        { part "button_hot"      x 24  y 0   w 12  h 12  left 4  top 4  right 4  bottom 4 }
+        { part "button_active"   x 36  y 0   w 12  h 12  left 4  top 4  right 4  bottom 4 }
+        { part "button_disabled" x 48  y 0   w 12  h 12  left 4  top 4  right 4  bottom 4 }
+        { part "field"           x 0   y 12  w 12  h 12  left 4  top 4  right 4  bottom 4 }
+        { part "check_off"       x 12  y 12  w 12  h 12  left 4  top 4  right 4  bottom 4 }
+        { part "check_on"        x 24  y 12  w 12  h 12  left 4  top 4  right 4  bottom 4 }
+        { part "row"             x 36  y 12  w 12  h 12  left 4  top 4  right 4  bottom 4 }
+        { part "row_selected"    x 48  y 12  w 12  h 12  left 4  top 4  right 4  bottom 4 }
+        { part "tab"             x 0   y 24  w 12  h 12  left 4  top 4  right 4  bottom 4 }
+        { part "tab_on"          x 12  y 24  w 12  h 12  left 4  top 4  right 4  bottom 4 }
+        { part "scroll_track"    x 24  y 24  w 12  h 12  left 4  top 4  right 4  bottom 4 }
+        { part "scroll_thumb"    x 36  y 24  w 12  h 12  left 4  top 4  right 4  bottom 4 }
+    ]
+    icons [
+        # A save that has no picture.
+        { name "no_picture" x 0  y 37  w 48  h 27 }
+    ]
+}

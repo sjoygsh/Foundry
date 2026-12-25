@@ -988,3 +988,72 @@ and a carried weight; the sextons, the crabs and the crowd; one ending (the bell
 - **Length.** The winning script knows the way. How long a person takes, and whether that is the five to ten minutes of §3.1, is not
   known.
 - **The lift's platform is a refuge.** A sexton stops at the shaft's edge, about a metre off, and catches at 0.8.
+
+**The owner's try (2026-12-26), which closes the step.** They had the game open for 8 minutes 47 seconds, menus included, in the build with Step 10's and Step 11's
+work. They found it far too hard, the figures flickering and roughly animated, no stutter, and "all else fine". They expect an engine test's polish, and
+will not play it again.
+
+- **The flicker was measured** over the winning script. Each sexton snapped at every stop, a joint going 20 to 32 cm in a tick: a body stops in one tick, and
+  the pose's `speed` stopped with it. The posed speed now changes by at most 14 m/s a second, going on from the animator's own parameter, which a save holds. 23
+  snaps became 2. This counted poses, not pixels, so it may not be all that the owner saw.
+- **The camera was suspected and is not changed.** It was never inside the keeper in the script. It comes in at once when a wall, a floor or a doorway gets
+  behind them, as Step 8 meant it to, and in a tower that is often. Two changes to it made no fewer jumps, and were taken out.
+- **A sexton on its round is a moment being sure:** `belfry:sexton`'s `notice_seconds`, 0.7 in the tower, counted in the saved `noticed_ticks` and forgotten
+  as fast as gathered. One already chasing or searching sees at once.
+- **The clips stay as they are,** and so does the lift as a refuge: it is the one place to breathe in a game found too hard.
+- **Both mends were broken** and their tests failed.
+
+## Resolution — Step 10: how it looks and sounds (2026-12-26)
+
+**What exists:** `atmosphere.zig`, which owns `sounds.zig`, `music.zig`, `water.zig` and `effects.zig`; their content; and `scripts/m50/make_sounds.py`, which
+makes the 38 sounds and two particle textures. **Nothing here is read by a tick:** it is given a tick's events and copies of the state.
+
+- **Sound.** Each of the 23 kinds of event has one, and a kind without a field in `SoundSet` does not compile. Steps and landings are the surface's own, or a wade in
+  water. `belfry:space` records say which bus a room uses and how much sea and wind come in. The ears are at the keeper's head and face as the camera does. The lift,
+  wading, sea and wind follow the state, so a load needs nothing saved. Short sounds are held from the start, or a tick would decode them.
+- **Music.** Five tracks and four stingers. A chase outranks the tide, and each lasts three seconds past its cause.
+- **The sea** is one runtime mesh at `Rules.water`, reaching 110 m and flat before its squares are too wide for a wave.
+- **Particles:** 11 standing emitters and 6 that events start. One under the water stops.
+- **The glass casts no coloured shadow.** It is nearly clear, and `render3d`'s transmittance atlas (ADR-0081) costs the M5's GPU more than the glass
+  is worth: the winning script drew 8,147 frames for 9,627 ticks with it, and 9,328 for 9,620 without. Smaller tiles did not help. The engine's default is unchanged.
+- **`render3d` no longer says a blended material that casts has an ignored field.** That was so until M40.
+
+**The exit holds.** The three endings have the same hashes with and without all of this (`FOUNDRY_BELFRY_BARE=1`), new since `notice_seconds`:
+
+| Ending | Tick | Hash |
+| --- | --- | --- |
+| Won | 9,612 | `ad31aaa7e6b097c9` |
+| Caught | 1,248 | `27671132a0696199` |
+| Drowned | 20,354 | `d452b37d4e18d729` |
+
+**The frame** (ReleaseSafe, Metal, in a window, the winning script with its twin): frame work p95 5.89 ms of 16.67, the tick 0.23 of 1 and audio 0.074 of 0.10, with no
+frame skipped. **It does not yet draw every refresh.** That run drew 97 in 100, and `caught` 90 in 100, where shadows off altogether draw all of them. Pacing is not
+why: the sleep woke at most about 1 ms late, and without it frames were lost as before. `caught` also read the figures at 0.275 ms p95 against 0.25. Step 13 owes both.
+
+**Twenty-eight guards** were broken in the parts and all were caught: six of the music, three of the sea, eleven of the sounds and eight of the effects.
+
+**Still to do in M50:** changed content does not reach sounds, music, sea or particles until a restart, and the bell rope's drop repeats constants of `figure.zig`. With
+the whole tower in view the atlas is full and one light casts nothing.
+
+## Resolution — Step 11: menus and saves (2026-12-26)
+
+**What exists:** `host.zig`, which is one frame of the belfry in order; `menus.zig` over its screens, which holds no game state and answers with one `Command` a
+frame; fourteen layouts, and their words in English and Polish; `save_screen.zig` on `app.Slots`; `controls.zig` and `prefs.zig`; and `play.zig`, the game with its
+figures and no device. `scripts/m50/make_ui.py` makes the theme's images.
+
+- **One path for everybody.** `FOUNDRY_BELFRY_PLAY` plays scripts through this same host: `menus` and `saves` by a virtual pad, and the three endings beside a twin.
+- **Allow does nothing for its first twenty frames,** so that a held press consents to nothing, and the focus starts on Don't allow. Refusing a library refuses its
+  grants unasked.
+- **A save is compared with this run's packages from its own bytes,** never from its slot's header, before any load, Continue's included.
+- **Where the design was silent or is departed from:** loading waits for the first navigation mesh; a game saved from a pause goes on at once when loaded; losing the
+  focus pauses; there is no prompt for pushing, which walking begins; a run with a frame budget saves nothing; the display option is the window's size alone; a long list
+  shows a window of rows that follows the focus; and a dependency not installed is "another mod", since a manifest keeps only its hash.
+- **A release stages a file once when two of its records name it.** The tower and its rope share a texture, and `dist -Dapp=belfry` refused the second. Another file
+  for the same place is still refused.
+
+**The exit holds:** a saver and a loader stay equal at every tested tick through the host's own save and load, animators included. By pad alone `menus` does its 50 steps and
+`saves` its 29: it saves, dies and loads. Every layout resolves whole in both languages and the pseudo-locale at two window sizes.
+
+**Thirty-one guards** were broken: 24 of the screens and seven of `play.zig`. Three slipped through at first, and their tests are stricter now.
+
+**Not seen by a reader of Polish.** The words are the drafter's.

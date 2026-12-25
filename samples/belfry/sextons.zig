@@ -70,13 +70,23 @@ pub fn think(game: *Game, things: *const Things, dt: f32) void {
         const sexton = things.sextons[slot] orelse continue;
         const walker = &game.walkers[slot];
         const pause: u32 = @intCast(tide.ticksOf(record.pause, dt));
+        const notice: u32 = @intCast(tide.ticksOf(record.notice_seconds, dt));
         const lose: u32 = @intCast(tide.ticksOf(record.lose_seconds, dt));
         // Never past the list, whatever a mod or an older record says.
         sexton.waypoint %= @intCast(record.waypoints.len);
         const view = crowd.agent(walker.agent);
         const done = if (view) |v| walker.target != null and (v.state == .arrived or v.state == .blocked) else false;
         sexton.mode_ticks +|= 1;
-        if (sees(game, record, sexton, keeper)) {
+        const in_sight = sees(game, record, sexton, keeper);
+        // One on its round takes a moment to be sure, and forgets a glimpse as fast. One that is after
+        // the keeper already does not.
+        const sure = switch (modeOf(sexton)) {
+            .chasing, .searching => true,
+            .waiting, .walking => sexton.noticed_ticks >= notice,
+        };
+        sexton.noticed_ticks = if (in_sight) sexton.noticed_ticks +| 1 else sexton.noticed_ticks -| 1;
+        if (in_sight and sure) {
+            sexton.noticed_ticks = 0;
             if (modeOf(sexton) != .chasing) {
                 setMode(sexton, .chasing);
                 game.events.add(.{ .kind = .sexton_sees, .position = eye(record, sexton), .slot = @intCast(slot) });

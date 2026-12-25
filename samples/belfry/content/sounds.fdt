@@ -1,0 +1,132 @@
+# What the belfry sounds like, and the mix it goes through (`docs/design/second3d.md` §3.4).
+# scripts/m50/make_sounds.py writes every .wav, each at its own loudness. Distances are metres.
+
+# One sound for each thing a tick can say it did (`events.zig`), and those that follow the state.
+# A step or a landing plays its `belfry:surface`'s own; `step` and `land` are for ground with none.
+@schema sound_set {
+    step id  land id
+    jump id  rung id  grab id  pull_up id
+    let_go id  scrape id  lift_weight id  put_down id
+    fit_weight id  lift_start id  lift_stop id  sexton_step id
+    sexton_sees id  sexton_loses id  crab_scatter id  tide_stage id
+    wade id  haul id  won id  caught id
+    drowned id
+    # Heard for as long as they last: the lift, wading, and the sea and the wind.
+    lift id  wading id  sea id  wind id
+    click id
+    # The sea is loudest at the water, and falls to `sea_far` of that `sea_height` above it; the
+    # wind rises from `wind_low` at the yard to all of it `wind_height` up.
+    sea_gain f32  sea_far f32  sea_height f32
+    wind_gain f32  wind_low f32  wind_height f32
+}
+sound_set belfry:sounds.main {
+    step belfry:sounds.step_stone  land belfry:sounds.land_stone
+    jump belfry:sounds.jump  rung belfry:sounds.rung
+    grab belfry:sounds.grab  pull_up belfry:sounds.pull_up
+    let_go belfry:sounds.let_go  scrape belfry:sounds.scrape
+    lift_weight belfry:sounds.lift_weight  put_down belfry:sounds.put_down
+    fit_weight belfry:sounds.fit_weight  lift_start belfry:sounds.lift_start
+    lift_stop belfry:sounds.lift_stop  sexton_step belfry:sounds.sexton_step
+    sexton_sees belfry:sounds.sexton_sees  sexton_loses belfry:sounds.sexton_loses
+    crab_scatter belfry:sounds.crab_scatter  tide_stage belfry:sounds.tide_stage
+    wade belfry:sounds.wade  haul belfry:sounds.haul
+    won belfry:sounds.won  caught belfry:sounds.caught
+    drowned belfry:sounds.drowned
+    lift belfry:sounds.lift  wading belfry:sounds.wading
+    sea belfry:sounds.sea  wind belfry:sounds.wind
+    click belfry:sounds.click
+    sea_gain 0.6  sea_far 0.35  sea_height 18
+    wind_gain 0.5  wind_low 0.25  wind_height 18
+}
+
+# Priorities decide which voice gives way when all are in use: the keeper's own feet first, then
+# the crabs' and the sextons', then what moves, and never an ending.
+foundry:sound belfry:sounds.step_stone { source "sounds/step_stone.wav" bus belfry:bus.yard priority 32 }
+foundry:sound belfry:sounds.land_stone { source "sounds/land_stone.wav" bus belfry:bus.yard priority 32 }
+foundry:sound belfry:sounds.step_wet { source "sounds/step_wet.wav" bus belfry:bus.yard priority 32 }
+foundry:sound belfry:sounds.land_wet { source "sounds/land_wet.wav" bus belfry:bus.yard priority 32 }
+foundry:sound belfry:sounds.step_weed { source "sounds/step_weed.wav" bus belfry:bus.yard priority 32 }
+foundry:sound belfry:sounds.land_weed { source "sounds/land_weed.wav" bus belfry:bus.yard priority 32 }
+foundry:sound belfry:sounds.step_boards { source "sounds/step_boards.wav" bus belfry:bus.yard priority 32 }
+foundry:sound belfry:sounds.land_boards { source "sounds/land_boards.wav" bus belfry:bus.yard priority 32 }
+foundry:sound belfry:sounds.step_mussels { source "sounds/step_mussels.wav" bus belfry:bus.yard priority 32 }
+foundry:sound belfry:sounds.land_mussels { source "sounds/land_mussels.wav" bus belfry:bus.yard priority 32 }
+foundry:sound belfry:sounds.step_iron { source "sounds/step_iron.wav" bus belfry:bus.yard priority 32 }
+foundry:sound belfry:sounds.land_iron { source "sounds/land_iron.wav" bus belfry:bus.yard priority 32 }
+foundry:sound belfry:sounds.jump { source "sounds/jump.wav" bus belfry:bus.yard priority 32 }
+foundry:sound belfry:sounds.rung { source "sounds/rung.wav" bus belfry:bus.yard priority 32 }
+foundry:sound belfry:sounds.grab { source "sounds/grab.wav" bus belfry:bus.yard priority 32 }
+foundry:sound belfry:sounds.pull_up { source "sounds/pull_up.wav" bus belfry:bus.yard priority 32 }
+foundry:sound belfry:sounds.let_go { source "sounds/let_go.wav" bus belfry:bus.yard priority 32 }
+foundry:sound belfry:sounds.scrape { source "sounds/scrape.wav" bus belfry:bus.yard priority 128 attenuation belfry:attenuation.near }
+foundry:sound belfry:sounds.lift_weight { source "sounds/lift_weight.wav" bus belfry:bus.yard priority 128 attenuation belfry:attenuation.near }
+foundry:sound belfry:sounds.put_down { source "sounds/put_down.wav" bus belfry:bus.yard priority 128 attenuation belfry:attenuation.near }
+foundry:sound belfry:sounds.fit_weight { source "sounds/fit_weight.wav" bus belfry:bus.yard priority 128 attenuation belfry:attenuation.far }
+foundry:sound belfry:sounds.lift_start { source "sounds/lift_start.wav" bus belfry:bus.yard priority 128 attenuation belfry:attenuation.far }
+foundry:sound belfry:sounds.lift_stop { source "sounds/lift_stop.wav" bus belfry:bus.yard priority 128 attenuation belfry:attenuation.far }
+foundry:sound belfry:sounds.sexton_step { source "sounds/sexton_step.wav" bus belfry:bus.yard priority 64 attenuation belfry:attenuation.near }
+foundry:sound belfry:sounds.sexton_sees { source "sounds/sexton_sees.wav" bus belfry:bus.yard priority 192 attenuation belfry:attenuation.far }
+foundry:sound belfry:sounds.sexton_loses { source "sounds/sexton_loses.wav" bus belfry:bus.yard priority 192 attenuation belfry:attenuation.far }
+foundry:sound belfry:sounds.crab_scatter { source "sounds/crab_scatter.wav" bus belfry:bus.yard priority 64 attenuation belfry:attenuation.near }
+foundry:sound belfry:sounds.tide_stage { source "sounds/tide_stage.wav" bus belfry:bus.ui priority 192 }
+foundry:sound belfry:sounds.wade { source "sounds/wade.wav" bus belfry:bus.yard priority 32 }
+foundry:sound belfry:sounds.haul { source "sounds/haul.wav" bus belfry:bus.yard priority 128 attenuation belfry:attenuation.far }
+foundry:sound belfry:sounds.won { source "sounds/won.wav" bus belfry:bus.yard priority 200 attenuation belfry:attenuation.far }
+foundry:sound belfry:sounds.caught { source "sounds/caught.wav" bus belfry:bus.ui priority 200 }
+foundry:sound belfry:sounds.drowned { source "sounds/drowned.wav" bus belfry:bus.ui priority 200 }
+foundry:sound belfry:sounds.lift { source "sounds/lift.wav" bus belfry:bus.yard priority 150 attenuation belfry:attenuation.far }
+foundry:sound belfry:sounds.wading { source "sounds/wading.wav" bus belfry:bus.yard priority 40 }
+foundry:sound belfry:sounds.sea { source "sounds/sea.wav" bus belfry:bus.ambience priority 240 }
+foundry:sound belfry:sounds.wind { source "sounds/wind.wav" bus belfry:bus.ambience priority 240 }
+foundry:sound belfry:sounds.click { source "sounds/click.wav" bus belfry:bus.ui priority 200 }
+
+# How far each carries, and what a wall between does to it, from one ray (`sounds.zig`).
+foundry:audio_attenuation belfry:attenuation.near {
+    min_distance 1.5  max_distance 16  occluded_gain 0.4  occluded_cutoff 900
+}
+foundry:audio_attenuation belfry:attenuation.far {
+    min_distance 3  max_distance 40  occluded_gain 0.5  occluded_cutoff 1200
+}
+
+# Where a sound is decides the room it rings in, and how much of the sea and the wind comes in.
+# The lowest content ID wins where two overlap; outside all of them is the yard, in the open.
+@schema space {
+    min { x f32 y f32 z f32 }
+    max { x f32 y f32 z f32 }
+    bus id
+    outside f32 (default 1)
+}
+space belfry:space.tower {
+    min { x -4.5 y -1 z -4.5 }  max { x 4.5 y 17.9 z 4.5 }
+    bus belfry:bus.tower  outside 0.3
+}
+space belfry:space.chamber {
+    min { x -4.5 y 17.9 z -4.5 }  max { x 4.5 y 25 z 4.5 }
+    bus belfry:bus.chamber  outside 0.85
+}
+
+# The mix: music, the world and the menus under a limiter. The stair and the bell chamber have a
+# reverb each, and a pause sweeps the world's low-pass down.
+foundry:audio_bus belfry:bus.master { effects [ belfry:fx.limit ] }
+foundry:audio_limiter belfry:fx.limit { ceiling_db -1 }
+foundry:audio_bus belfry:bus.music { parent belfry:bus.master }
+foundry:audio_bus belfry:bus.world { parent belfry:bus.master  effects [ belfry:fx.world_glue  belfry:fx.muffle ] }
+foundry:audio_compressor belfry:fx.world_glue { threshold_db -20  ratio 2 }
+foundry:audio_filter belfry:fx.muffle { shape "lowpass"  frequency 20000 }
+foundry:audio_bus belfry:bus.yard { parent belfry:bus.world }
+foundry:audio_bus belfry:bus.tower { parent belfry:bus.world  effects [ belfry:fx.stair ] }
+foundry:audio_reverb belfry:fx.stair { decay 2.2  damping 0.55  size 1.3  predelay 0.012  wet 0.3 }
+foundry:audio_bus belfry:bus.chamber { parent belfry:bus.world  effects [ belfry:fx.chamber ] }
+foundry:audio_reverb belfry:fx.chamber { decay 3  damping 0.35  size 1.7  predelay 0.02  wet 0.32 }
+foundry:audio_bus belfry:bus.ambience { parent belfry:bus.world }
+foundry:audio_bus belfry:bus.ui { parent belfry:bus.master }
+
+# Which bus each slider moves, and what a pause does to the world.
+@schema mix_set {
+    master id  music id  effects id
+    muffle id  muffle_frequency f32  muffle_fade f32
+}
+mix_set belfry:mix.main {
+    master belfry:bus.master  music belfry:bus.music  effects belfry:bus.world
+    muffle belfry:fx.muffle  muffle_frequency 800  muffle_fade 0.25
+}

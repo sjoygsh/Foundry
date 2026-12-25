@@ -109,6 +109,8 @@
     radius f32  height f32
     speed f32  chase_speed f32
     sight_range f32  sight_angle f32  lose_seconds f32
+    # In sight this long before one that was not looking for anybody gives chase.
+    notice_seconds f32 (default 0)
     catch_distance f32
     # The lamp it carries, a `foundry:light`, and how high.
     lamp id (optional)

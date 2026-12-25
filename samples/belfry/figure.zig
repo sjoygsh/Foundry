@@ -91,6 +91,8 @@ const air_grace: u32 = 6;
 const wade_depth: f32 = 0.2;
 /// A body that went less far than this in a tick, metres, is still.
 const still: f32 = 1e-4;
+/// How fast the speed a figure is posed at may change, m/s a second.
+const speed_ease: f32 = 14;
 
 pub const Ladder = struct {
     /// The middle of its foot. Rung `k`, from 1, is `k * rung` above it, up to `height`.
@@ -240,7 +242,7 @@ pub const Figure = struct {
         };
         self.turned_from = k.yaw;
         const deep = if (things.water) |water| water - k.feet.y >= wade_depth else false;
-        self.set(world, entity, rigs, "speed", if (back) -flat.length() else flat.length());
+        self.setSpeed(world, entity, rigs, if (back) -flat.length() else flat.length(), dt);
         self.set(world, entity, rigs, "grounded", if (grounded) 1 else 0);
         self.set(world, entity, rigs, "rise", rise);
         self.set(world, entity, rigs, "mode", @floatFromInt(@intFromEnum(mode)));
@@ -251,8 +253,8 @@ pub const Figure = struct {
     }
 
     /// `caught` is whether this one has the keeper, which only the rules know.
-    pub fn driveSexton(self: *Figure, world: *scene.World, entity: Entity, rigs: *const asset.Rigs, s: state.Sexton, caught: bool) void {
-        self.set(world, entity, rigs, "speed", (Vec3{ .x = s.velocity.x, .y = 0, .z = s.velocity.z }).length());
+    pub fn driveSexton(self: *Figure, world: *scene.World, entity: Entity, rigs: *const asset.Rigs, s: state.Sexton, caught: bool, dt: f32) void {
+        self.setSpeed(world, entity, rigs, (Vec3{ .x = s.velocity.x, .y = 0, .z = s.velocity.z }).length(), dt);
         self.set(world, entity, rigs, "searching", if (s.mode == @intFromEnum(state.SextonMode.searching)) 1 else 0);
         self.set(world, entity, rigs, "caught", if (caught) 1 else 0);
     }
@@ -360,6 +362,17 @@ pub const Figure = struct {
         const stack = scene.animation.stack(world, entity) orelse return;
         // A mod's machine need not read every one, and a value that is not finite is not said.
         anim.machine.set(stack, machine.*, comptime anim.clipName(name), value) catch {};
+    }
+
+    /// The speed a figure is posed at, which follows the body's over a few ticks: a body stops in one, and
+    /// a pose that did would snap from the middle of a stride. It goes on from the animator's own, which a
+    /// save holds, so a loaded figure is posed as the one that saved it.
+    fn setSpeed(self: *const Figure, world: *scene.World, entity: Entity, rigs: *const asset.Rigs, to: f32, dt: f32) void {
+        const machine = rigs.getMachine(self.machine) orelse return;
+        const stack = scene.animation.stack(world, entity) orelse return;
+        const from = anim.machine.get(stack, machine.*, comptime anim.clipName("speed")) orelse return;
+        const most = speed_ease * dt;
+        self.set(world, entity, rigs, "speed", if (most > 0) from + std.math.clamp(to - from, -most, most) else to);
     }
 
     fn turning(self: *const Figure, yaw: f32, dt: f32) f32 {

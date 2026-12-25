@@ -703,6 +703,11 @@ fn appendEntry(
         });
         return;
     }
+    // Two records may name one file, as two imported models that share a texture do. It is staged once.
+    // Another file for the same place is `checkDestinations`' to refuse.
+    for (entries.items) |entry| {
+        if (std.mem.eql(u8, entry.staged, options.staged) and sameFile(entry.source, options.source)) return;
+    }
     try entries.append(arena, .{
         .staged = options.staged,
         .source = switch (options.source) {
@@ -717,6 +722,11 @@ fn appendEntry(
         .origin = options.origin,
         .because = try arena.dupe(u8, options.because),
     });
+}
+
+fn sameFile(a: Source, b: Source) bool {
+    if (a != .file or b != .file) return false;
+    return std.mem.eql(u8, a.file.root, b.file.root) and std.mem.eql(u8, a.file.relative, b.file.relative);
 }
 
 /// Every package a staged manifest requires must itself be staged.
@@ -1458,6 +1468,23 @@ test "an asset that is missing, escaping or a symlink refuses the release before
         // release somebody will find later and believe.
         try expectStaged(&fx, &.{});
     }
+}
+
+test "a file that two records name is staged once" {
+    var fx = try plainFixture();
+    defer fx.deinit();
+    try fx.compile("demo:pack", demo_package ++
+        \\
+        \\foundry:texture demo:sheet_again { source "textures/sheet.png" }
+        \\
+    , "build/demo.fpk");
+
+    var buf: [2048]u8 = undefined;
+    var writer: std.Io.Writer = .fixed(&buf);
+    var report: Report = .{ .writer = &writer };
+    const result = try run(testing.allocator, fx.os, try plainOptions(&fx), &report);
+    try testing.expectEqual(@as(u32, 0), report.refusals);
+    try testing.expectEqual(@as(u32, 6), result.files);
 }
 
 test "two inputs cannot write one file, whether or not they are spelled the same" {

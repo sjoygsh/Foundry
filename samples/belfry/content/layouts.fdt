@@ -1,0 +1,396 @@
+# The belfry's screens as layouts (ADR-0096): where each thing goes, and what has the focus when a
+# screen opens. A word is a key of `belfry:strings` (`#title.play`); a value the belfry formats is a
+# binding (`@volume_value`). The node names are the contract with a mod's layout: a mod that renames
+# one loses it. Every screen works from a pad alone, so the first focus is never a choice that
+# loses or allows something.
+
+foundry:ui_layout belfry:layouts.hud {
+    root  "screen"
+    strings belfry:strings
+    nodes [
+        { name "screen"      kind "overlay"  fill "both"  padding 0 }
+        { name "weights"     parent "screen"  kind "stack"  anchor "top_left"  offset_x 10  offset_y 12  gap 0  padding 0 }
+        { name "count"       parent "weights"  kind "label"  text "@count"  scale 1.5 }
+        { name "count_words" parent "weights"  kind "label"  text "@count_words"  tone "dim" }
+        { name "goals"       parent "screen"  kind "stack"  anchor "top"  offset_y 12  gap 0  padding 0  align "center" }
+        { name "goal"        parent "goals"  kind "label"  text "@goal" }
+        { name "goal_detail" parent "goals"  kind "label"  text "#hud.goal_detail"  tone "dim" }
+        { name "tide"        parent "goals"  kind "label"  text "@tide"  tone "warning" }
+        { name "way_out"     parent "screen"  kind "label"  text "@way_out"  tone "dim"  anchor "top_right"  offset_x -10  offset_y 12 }
+        { name "prompt"      parent "screen"  kind "stack"  axis "horizontal"  anchor "bottom"  offset_y -120  gap 0  padding 0 }
+        { name "prompt_key"  parent "prompt"  kind "label"  text "@prompt_key"  tone "accent" }
+        { name "prompt_words" parent "prompt"  kind "label"  text "@prompt_words" }
+        { name "saving"      parent "screen"  kind "label"  text "#hud.saving"  tone "accent"  anchor "bottom_right"  offset_x -10  offset_y -12 }
+    ]
+}
+
+foundry:ui_layout belfry:layouts.title {
+    root  "screen"
+    strings belfry:strings
+    focus "play"
+    enter "fade"
+    nodes [
+        { name "screen"      kind "overlay"  fill "both"  padding 0 }
+        { name "column"      parent "screen"  kind "stack"  anchor "left"  offset_x 64  width 760  gap 6 }
+        { name "heading"     parent "column"  kind "label"  text "#title.heading"  scale 2.5 }
+        { name "goal"        parent "column"  kind "label"  text "#title.goal"  tone "dim" }
+        { name "goal_detail" parent "column"  kind "label"  text "#title.goal_detail"  tone "dim" }
+        { name "gap"         parent "column"  kind "spacer"  height 12 }
+        { name "latest"      parent "column"  kind "button"  text "#title.continue"  width 340 }
+        { name "play"        parent "column"  kind "button"  text "#title.play"  width 340 }
+        { name "saves"       parent "column"  kind "button"  text "#menu.load"  width 340 }
+        { name "mods"        parent "column"  kind "button"  text "#menu.mods"  width 340 }
+        { name "options"     parent "column"  kind "button"  text "#menu.options"  width 340 }
+        { name "quit"        parent "column"  kind "button"  text "#title.quit"  width 340 }
+        { name "note"        parent "column"  kind "label"  text "@note"  tone "warning" }
+        { name "hints"       parent "screen"  kind "label"  text "#menu.hints"  tone "dim"  anchor "bottom_left"  offset_x 64  offset_y -16 }
+    ]
+}
+
+foundry:ui_layout belfry:layouts.pause {
+    root  "screen"
+    strings belfry:strings
+    focus "resume_game"
+    enter "fade"
+    nodes [
+        { name "screen"      kind "overlay"  fill "both"  padding 0 }
+        { name "column"      parent "screen"  kind "stack"  anchor "center"  gap 6  align "center" }
+        { name "heading"     parent "column"  kind "label"  text "#pause.heading"  scale 2 }
+        { name "progress"    parent "column"  kind "label"  text "@count_words"  tone "dim" }
+        { name "gap"         parent "column"  kind "spacer"  height 12 }
+        { name "resume_game" parent "column"  kind "button"  text "#pause.resume"  width 340 }
+        { name "saves"       parent "column"  kind "button"  text "#menu.saves"  width 340 }
+        { name "restart"     parent "column"  kind "button"  text "#menu.restart"  width 340 }
+        { name "options"     parent "column"  kind "button"  text "#menu.options"  width 340 }
+        { name "to_title"    parent "column"  kind "button"  text "#menu.to_title"  width 340 }
+        { name "note"        parent "column"  kind "label"  text "@note"  tone "warning" }
+        { name "hints"       parent "screen"  kind "label"  text "#menu.hints"  tone "dim"  anchor "bottom"  offset_y -16 }
+    ]
+}
+
+foundry:ui_layout belfry:layouts.ended {
+    root  "screen"
+    strings belfry:strings
+    focus "restart"
+    enter "slide_up"
+    nodes [
+        { name "screen"      kind "overlay"  fill "both"  padding 0 }
+        { name "column"      parent "screen"  kind "stack"  anchor "center"  gap 6  align "center" }
+        { name "won"         parent "column"  kind "label"  text "#ended.won"  scale 2  tone "accent" }
+        { name "lost"        parent "column"  kind "label"  text "@lost"  scale 2  tone "negative" }
+        { name "detail"      parent "column"  kind "label"  text "@detail"  tone "dim" }
+        { name "gap"         parent "column"  kind "spacer"  height 12 }
+        { name "latest"      parent "column"  kind "button"  text "#ended.latest"  width 340 }
+        { name "restart"     parent "column"  kind "button"  text "#ended.restart"  width 340 }
+        { name "to_title"    parent "column"  kind "button"  text "#menu.to_title"  width 340 }
+        { name "note"        parent "column"  kind "label"  text "@note"  tone "warning" }
+        { name "hints"       parent "screen"  kind "label"  text "#menu.hints"  tone "dim"  anchor "bottom"  offset_y -16 }
+    ]
+}
+
+foundry:ui_layout belfry:layouts.options {
+    root  "screen"
+    strings belfry:strings
+    focus "volume"
+    enter "fade"
+    nodes [
+        { name "screen"        kind "overlay"  fill "both"  padding 0 }
+        { name "panel"         parent "screen"  kind "stack"  anchor "top"  offset_y 12  width 640  gap 2  align "stretch"  padding 0 }
+        { name "heading"       parent "panel"  kind "label"  text "#menu.options"  scale 1.75 }
+        { name "audio"         parent "panel"  kind "label"  text "#options.audio"  tone "dim" }
+        { name "volume_row"    parent "panel"  kind "stack"  axis "horizontal"  align "center"  padding 0 }
+        { name "volume_name"   parent "volume_row"  kind "label"  text "#options.master_volume"  fill "width" }
+        { name "volume"        parent "volume_row"  kind "slider"  text "@volume_value"  width 280  min 0 max 1 step 0.05 }
+        { name "music_row"     parent "panel"  kind "stack"  axis "horizontal"  align "center"  padding 0 }
+        { name "music_name"    parent "music_row"  kind "label"  text "#options.music_volume"  fill "width" }
+        { name "music"         parent "music_row"  kind "slider"  text "@music_value"  width 280  min 0 max 1 step 0.05 }
+        { name "effects_row"   parent "panel"  kind "stack"  axis "horizontal"  align "center"  padding 0 }
+        { name "effects_name"  parent "effects_row"  kind "label"  text "#options.effects_volume"  fill "width" }
+        { name "effects"       parent "effects_row"  kind "slider"  text "@effects_value"  width 280  min 0 max 1 step 0.05 }
+        # The outputs are the OS's device names, which on Windows run past 40 characters.
+        { name "output_row"    parent "panel"  kind "stack"  axis "horizontal"  align "center"  padding 0 }
+        { name "output_name"   parent "output_row"  kind "label"  text "#options.output"  fill "width" }
+        { name "output"        parent "output_row"  kind "dropdown"  width 420  tooltip "#options.output_tip" }
+        { name "look"          parent "panel"  kind "label"  text "#options.look"  tone "dim" }
+        { name "sensitivity_row" parent "panel"  kind "stack"  axis "horizontal"  align "center"  padding 0 }
+        { name "sensitivity_name" parent "sensitivity_row"  kind "label"  text "#options.look_sensitivity"  fill "width" }
+        { name "sensitivity"   parent "sensitivity_row"  kind "slider"  text "@sensitivity_value"  width 280  min 0.2 max 3 step 0.1  tooltip "#options.sensitivity_tip" }
+        { name "invert_row"    parent "panel"  kind "stack"  axis "horizontal"  align "center"  padding 0 }
+        { name "invert_name"   parent "invert_row"  kind "label"  text "#options.invert_look"  fill "width" }
+        { name "invert"        parent "invert_row"  kind "checkbox"  text "@invert_state"  width 280  tooltip "#options.invert_tip" }
+        { name "display"       parent "panel"  kind "label"  text "#options.display"  tone "dim" }
+        { name "size_row"      parent "panel"  kind "stack"  axis "horizontal"  align "center"  padding 0 }
+        { name "size_name"     parent "size_row"  kind "label"  text "#options.window_size"  fill "width" }
+        { name "window_size"   parent "size_row"  kind "dropdown"  width 280 }
+        { name "language_row"  parent "panel"  kind "stack"  axis "horizontal"  align "center"  padding 0 }
+        { name "language_name" parent "language_row"  kind "label"  text "#options.language"  fill "width" }
+        { name "language"      parent "language_row"  kind "dropdown"  width 280  tooltip "#options.language_tip" }
+        { name "gap"           parent "panel"  kind "spacer"  height 6 }
+        { name "buttons"       parent "panel"  kind "stack"  axis "horizontal"  gap 8  padding 0 }
+        { name "controls"      parent "buttons"  kind "button"  text "#controls.heading"  fill "width" }
+        { name "back"          parent "buttons"  kind "button"  text "#menu.back"  fill "width" }
+        { name "note"          parent "panel"  kind "label"  text "#options.applies_at_once"  tone "dim" }
+        { name "hints"         parent "screen"  kind "label"  text "#options.hints"  tone "dim"  anchor "bottom"  offset_y -8 }
+    ]
+}
+
+foundry:ui_layout belfry:layouts.controls {
+    root  "screen"
+    strings belfry:strings
+    focus "key"
+    enter "fade"
+    nodes [
+        { name "screen"      kind "overlay"  fill "both"  padding 0 }
+        { name "panel"       parent "screen"  kind "stack"  anchor "top"  offset_y 6  gap 1  padding 0 }
+        { name "columns"     parent "panel"  kind "stack"  axis "horizontal"  gap 4  padding 0 }
+        { name "heading"     parent "columns"  kind "label"  text "#controls.heading"  tone "accent"  width 260 }
+        { name "keyboard"    parent "columns"  kind "label"  text "#controls.keyboard"  tone "dim"  width 280 }
+        { name "pad_column"  parent "columns"  kind "label"  text "#controls.pad"  tone "dim"  width 330 }
+        { name "rows"        parent "panel"  kind "repeat"  gap 1 }
+        { name "row"         parent "rows"  kind "stack"  axis "horizontal"  gap 4  align "center"  padding 0 }
+        { name "action"      parent "row"  kind "label"  text "@action_name"  width 260 }
+        { name "key"         parent "row"  kind "button"  text "@key_cell"  width 280 }
+        { name "pad"         parent "row"  kind "button"  text "@pad_cell"  width 330 }
+        # One under the other: beside each other, a pad's right from the first finds the cell above.
+        { name "buttons"     parent "panel"  kind "stack"  gap 1  padding 0 }
+        { name "reset"       parent "buttons"  kind "button"  text "#controls.reset"  width 400 }
+        { name "back"        parent "buttons"  kind "button"  text "#menu.back"  width 400 }
+        { name "line"        parent "panel"  kind "label"  text "@line"  tone "accent" }
+        { name "detail"      parent "panel"  kind "label"  text "@detail_line"  tone "dim" }
+    ]
+}
+
+# Saves: rows on the left, newest first, and what is chosen on the right.
+foundry:ui_layout belfry:layouts.saves {
+    root  "screen"
+    strings belfry:strings
+    focus "slot"
+    enter "fade"
+    nodes [
+        { name "screen"     kind "overlay"  fill "both"  padding 0 }
+        { name "frame"      parent "screen"  kind "stack"  fill "both"  max_width 1120  anchor "top"  padding 20  gap 6  align "stretch" }
+        { name "heading"    parent "frame"  kind "label"  text "@heading"  scale 1.75 }
+        { name "body"       parent "frame"  kind "stack"  axis "horizontal"  fill "both"  gap 20  padding 0  align "stretch" }
+        { name "list"       parent "body"  kind "stack"  fill "both"  padding 0  gap 0  align "stretch" }
+        { name "none"       parent "list"  kind "label"  text "#saves.none"  tone "dim" }
+        { name "rows"       parent "list"  kind "repeat"  gap 6  align "stretch" }
+        { name "row"        parent "rows"  kind "stack"  axis "horizontal"  gap 10  padding 0  align "center" }
+        { name "thumb"      parent "row"  kind "image"  image "no_picture"  width 112  height 63 }
+        { name "words"      parent "row"  kind "stack"  fill "width"  gap 0  padding 0  align "stretch" }
+        { name "slot"       parent "words"  kind "button"  text "@slot_name" }
+        { name "slot_line"  parent "words"  kind "label"  text "@slot_line"  tone "dim" }
+        { name "more"       parent "list"  kind "label"  text "@more"  tone "dim" }
+        { name "side"       parent "body"  kind "stack"  width 340  gap 4  padding 0  align "stretch" }
+        { name "picture"    parent "side"  kind "image"  image "no_picture"  width 256  height 144 }
+        { name "chosen"     parent "side"  kind "label"  text "@chosen" }
+        { name "chosen_line" parent "side"  kind "paragraph"  text "@chosen_line"  tone "dim" }
+        { name "problem"    parent "side"  kind "paragraph"  text "@problem"  tone "negative" }
+        { name "load"       parent "side"  kind "button"  text "#saves.load" }
+        { name "save_here"  parent "side"  kind "button"  text "#saves.save_here" }
+        { name "rename"     parent "side"  kind "button"  text "#saves.rename" }
+        { name "delete"     parent "side"  kind "button"  text "#saves.delete" }
+        { name "back"       parent "side"  kind "button"  text "#menu.back" }
+        { name "note"       parent "frame"  kind "label"  text "@note"  tone "warning" }
+    ]
+}
+
+# A name for a save or a profile: typed, or picked letter by letter with a pad.
+foundry:ui_layout belfry:layouts.rename {
+    root  "screen"
+    strings belfry:strings
+    focus "name"
+    enter "fade"
+    nodes [
+        { name "screen"  kind "overlay"  fill "both"  padding 0 }
+        { name "panel"   parent "screen"  kind "stack"  anchor "center"  gap 8  align "center" }
+        { name "heading" parent "panel"  kind "label"  text "@heading"  scale 1.75 }
+        { name "name"    parent "panel"  kind "text_field"  width 560 }
+        # The gaps are wider than half a letter's step, so that right goes to the next letter and
+        # not to the field above or to Back below.
+        { name "over"    parent "panel"  kind "spacer"  height 12 }
+        { name "body"    parent "panel"  kind "stack"  axis "horizontal"  gap 16  padding 0 }
+        # From one edge, not staggered as a keyboard's are: a pad's right is then the next letter, and
+        # not one in the row below that starts nearer.
+        { name "letters" parent "body"  kind "stack"  gap 8  padding 0 }
+        { name "keys0"   parent "letters"  kind "repeat"  axis "horizontal"  gap 4 }
+        { name "key0"    parent "keys0"  kind "button"  text "@key0"  width 44  align "center" }
+        { name "keys1"   parent "letters"  kind "repeat"  axis "horizontal"  gap 4 }
+        { name "key1"    parent "keys1"  kind "button"  text "@key1"  width 44  align "center" }
+        { name "keys2"   parent "letters"  kind "repeat"  axis "horizontal"  gap 4 }
+        { name "key2"    parent "keys2"  kind "button"  text "@key2"  width 44  align "center" }
+        { name "keys3"   parent "letters"  kind "repeat"  axis "horizontal"  gap 4 }
+        { name "key3"    parent "keys3"  kind "button"  text "@key3"  width 44  align "center" }
+        # Beside the letters and not under them, where a pad's right would climb back into the letters.
+        { name "edits"   parent "body"  kind "stack"  gap 8  padding 0 }
+        { name "shift"   parent "edits"  kind "button"  text "#rename.shift"  width 180 }
+        { name "space"   parent "edits"  kind "button"  text "#rename.space"  width 180 }
+        { name "erase"   parent "edits"  kind "button"  text "#rename.erase"  width 180 }
+        { name "done"    parent "edits"  kind "button"  text "#rename.done"  width 180 }
+        { name "under"   parent "panel"  kind "spacer"  height 12 }
+        { name "back"    parent "panel"  kind "button"  text "#menu.back"  width 240 }
+        { name "note"    parent "panel"  kind "label"  text "@note"  tone "warning" }
+        { name "hints"   parent "screen"  kind "label"  text "#rename.hints"  tone "dim"  anchor "bottom"  offset_y -16 }
+    ]
+}
+
+# A save made with other mods.
+foundry:ui_layout belfry:layouts.other_mods {
+    root  "screen"
+    strings belfry:strings
+    focus "back"
+    enter "fade"
+    nodes [
+        { name "screen"   kind "overlay"  fill "both"  padding 0 }
+        { name "panel"    parent "screen"  kind "stack"  fill "height"  width 860  anchor "top"  gap 4  align "stretch"  padding 20 }
+        { name "heading"  parent "panel"  kind "label"  text "#other.heading"  scale 1.75 }
+        { name "summary"  parent "panel"  kind "paragraph"  text "#other.summary"  tone "dim" }
+        { name "list"     parent "panel"  kind "stack"  fill "both"  gap 0  padding 0  align "stretch" }
+        { name "lines"    parent "list"  kind "repeat"  gap 0  align "stretch" }
+        { name "text"     parent "lines"  kind "label"  text "@text" }
+        { name "pages"    parent "panel"  kind "stack"  axis "horizontal"  gap 4  padding 0 }
+        { name "earlier"  parent "pages"  kind "button"  text "#list.earlier"  width 200 }
+        { name "later"    parent "pages"  kind "button"  text "#list.later"  width 200 }
+        { name "more"     parent "pages"  kind "label"  text "@more"  tone "dim" }
+        { name "folder"   parent "panel"  kind "paragraph"  text "@folder"  tone "warning" }
+        { name "note"     parent "panel"  kind "label"  text "@note"  tone "negative" }
+        { name "with_mods" parent "panel"  kind "button"  text "#other.with_mods" }
+        { name "load_anyway" parent "panel"  kind "button"  text "#other.load_anyway" }
+        { name "back"     parent "panel"  kind "button"  text "#menu.back" }
+    ]
+}
+
+# The save's mods are chosen, and wait for the next start.
+foundry:ui_layout belfry:layouts.next_start {
+    root  "screen"
+    strings belfry:strings
+    focus "quit_now"
+    enter "fade"
+    nodes [
+        { name "screen"   kind "overlay"  fill "both"  padding 0 }
+        { name "panel"    parent "screen"  kind "stack"  anchor "center"  width 720  gap 8  align "stretch" }
+        { name "heading"  parent "panel"  kind "label"  text "#next.heading"  scale 1.75 }
+        { name "words"    parent "panel"  kind "paragraph"  text "@words"  tone "dim" }
+        { name "quit_now" parent "panel"  kind "button"  text "#next.quit" }
+        { name "later"    parent "panel"  kind "button"  text "#next.later" }
+    ]
+}
+
+foundry:ui_layout belfry:layouts.mods {
+    root  "screen"
+    strings belfry:strings
+    focus "back"
+    enter "fade"
+    nodes [
+        { name "screen"    kind "overlay"  fill "both"  padding 0 }
+        { name "frame"     parent "screen"  kind "stack"  fill "both"  max_width 1160  anchor "top"  padding 16  gap 6  align "stretch" }
+        { name "heading"   parent "frame"  kind "label"  text "#menu.mods"  scale 1.75 }
+        { name "profiles"  parent "frame"  kind "stack"  axis "horizontal"  gap 4  padding 0  align "center" }
+        { name "profile_name" parent "profiles"  kind "label"  text "#mods.profile"  tone "dim" }
+        { name "profile"   parent "profiles"  kind "dropdown"  fill "width"  tooltip "#mods.profile_tip" }
+        { name "new"       parent "profiles"  kind "button"  text "#mods.new" }
+        { name "copy"      parent "profiles"  kind "button"  text "#mods.copy" }
+        { name "rename"    parent "profiles"  kind "button"  text "#mods.rename" }
+        { name "delete"    parent "profiles"  kind "button"  text "#mods.delete" }
+        { name "list"      parent "frame"  kind "stack"  fill "both"  gap 0  padding 0  align "stretch" }
+        { name "none"      parent "list"  kind "paragraph"  text "@none"  tone "dim" }
+        { name "rows"      parent "list"  kind "repeat"  gap 4  align "stretch" }
+        { name "row"       parent "rows"  kind "stack"  axis "horizontal"  gap 6  padding 0  align "center" }
+        { name "place"     parent "row"  kind "label"  text "@place"  tone "dim"  width 56 }
+        { name "enabled"   parent "row"  kind "checkbox"  text "@enabled_state"  width 150 }
+        { name "mod"       parent "row"  kind "button"  text "@mod_name"  fill "width"  weight 3 }
+        { name "mod_note"  parent "row"  kind "label"  text "@mod_note"  tone "warning"  fill "width"  weight 4 }
+        { name "more"      parent "list"  kind "label"  text "@more"  tone "dim" }
+        { name "status"    parent "frame"  kind "label"  text "@status"  tone "accent" }
+        { name "note"      parent "frame"  kind "label"  text "@note"  tone "negative" }
+        { name "buttons"   parent "frame"  kind "stack"  axis "horizontal"  gap 4  padding 0 }
+        { name "apply"     parent "buttons"  kind "button"  text "#mods.apply" }
+        { name "revert"    parent "buttons"  kind "button"  text "#mods.revert" }
+        { name "conflicts" parent "buttons"  kind "button"  text "@conflicts" }
+        { name "problems"  parent "buttons"  kind "button"  text "@problems" }
+        { name "back"      parent "buttons"  kind "button"  text "#menu.back" }
+    ]
+}
+
+# One mod: what it is, where it stands, and what it may do.
+foundry:ui_layout belfry:layouts.mod {
+    root  "screen"
+    strings belfry:strings
+    focus "back"
+    enter "fade"
+    nodes [
+        { name "screen"    kind "overlay"  fill "both"  padding 0 }
+        { name "frame"     parent "screen"  kind "stack"  fill "both"  max_width 1160  anchor "top"  padding 16  gap 6  align "stretch" }
+        { name "heading"   parent "frame"  kind "label"  text "@heading"  scale 1.75 }
+        { name "about"     parent "frame"  kind "label"  text "@about"  tone "dim" }
+        { name "body"      parent "frame"  kind "stack"  axis "horizontal"  fill "both"  gap 24  padding 0  align "stretch" }
+        { name "left"      parent "body"  kind "stack"  fill "both"  gap 6  padding 0  align "stretch" }
+        { name "summary"   parent "left"  kind "paragraph"  text "@summary" }
+        { name "enabled"   parent "left"  kind "checkbox"  text "@enabled_state" }
+        { name "place"     parent "left"  kind "label"  text "@place"  tone "dim" }
+        { name "order"     parent "left"  kind "stack"  axis "horizontal"  gap 4  padding 0 }
+        { name "earlier"   parent "order"  kind "button"  text "#mod.earlier"  fill "width" }
+        { name "later"     parent "order"  kind "button"  text "#mod.later"  fill "width" }
+        { name "overrides" parent "left"  kind "paragraph"  text "@overrides"  tone "dim" }
+        { name "problem"   parent "left"  kind "paragraph"  text "@problem"  tone "warning" }
+        { name "right"     parent "body"  kind "stack"  fill "both"  gap 4  padding 0  align "stretch" }
+        { name "may"       parent "right"  kind "label"  text "#mod.may"  tone "dim" }
+        { name "no_code"   parent "right"  kind "paragraph"  text "#mod.no_code"  tone "dim" }
+        { name "native"    parent "right"  kind "checkbox"  text "@native_state" }
+        { name "native_words" parent "right"  kind "paragraph"  text "#ask.native_detail"  tone "warning" }
+        { name "list"      parent "right"  kind "stack"  fill "both"  gap 0  padding 0  align "stretch" }
+        { name "grants"    parent "list"  kind "repeat"  gap 2  align "stretch" }
+        { name "grant"     parent "grants"  kind "checkbox"  text "@grant" }
+        { name "more"      parent "list"  kind "label"  text "@more"  tone "dim" }
+        { name "unknown"   parent "right"  kind "paragraph"  text "@unknown"  tone "dim" }
+        { name "note"      parent "frame"  kind "label"  text "@note"  tone "negative" }
+        { name "status"    parent "frame"  kind "label"  text "@status"  tone "accent" }
+        { name "back"      parent "frame"  kind "button"  text "#menu.back"  width 240 }
+    ]
+}
+
+# Conflicts and problems: lines, a page at a time.
+foundry:ui_layout belfry:layouts.report {
+    root  "screen"
+    strings belfry:strings
+    focus "back"
+    enter "fade"
+    nodes [
+        { name "screen"   kind "overlay"  fill "both"  padding 0 }
+        { name "panel"    parent "screen"  kind "stack"  fill "both"  max_width 1160  anchor "top"  gap 4  align "stretch"  padding 20 }
+        { name "heading"  parent "panel"  kind "label"  text "@heading"  scale 1.75 }
+        { name "list"     parent "panel"  kind "stack"  fill "both"  gap 0  padding 0  align "stretch" }
+        { name "none"     parent "list"  kind "label"  text "@none"  tone "dim" }
+        { name "lines"    parent "list"  kind "repeat"  gap 0  align "stretch" }
+        { name "text"     parent "lines"  kind "label"  text "@text" }
+        { name "pages"    parent "panel"  kind "stack"  axis "horizontal"  gap 4  padding 0 }
+        { name "earlier"  parent "pages"  kind "button"  text "#list.earlier"  width 200 }
+        { name "later"    parent "pages"  kind "button"  text "#list.later"  width 200 }
+        { name "more"     parent "pages"  kind "label"  text "@more"  tone "dim" }
+        { name "back"     parent "panel"  kind "button"  text "#menu.back"  width 240 }
+    ]
+}
+
+# What a mod may do, asked before any mod's code is opened: one question at a time, and the answer
+# that has the focus is never Allow.
+foundry:ui_layout belfry:layouts.question {
+    root  "screen"
+    strings belfry:strings
+    focus "refuse"
+    enter "fade"
+    nodes [
+        { name "screen"   kind "overlay"  fill "both"  padding 0 }
+        { name "panel"    parent "screen"  kind "stack"  anchor "center"  width 760  gap 8  align "stretch" }
+        { name "progress" parent "panel"  kind "label"  text "@progress"  tone "dim" }
+        { name "heading"  parent "panel"  kind "label"  text "@heading"  scale 1.5 }
+        { name "who"      parent "panel"  kind "label"  text "@who"  tone "dim" }
+        { name "ask"      parent "panel"  kind "paragraph"  text "@ask" }
+        { name "detail"   parent "panel"  kind "paragraph"  text "@detail"  tone "warning" }
+        { name "unknown"  parent "panel"  kind "paragraph"  text "@unknown"  tone "dim" }
+        { name "gap"      parent "panel"  kind "spacer"  height 6 }
+        { name "answers"  parent "panel"  kind "stack"  axis "horizontal"  gap 8  padding 0 }
+        { name "refuse"   parent "answers"  kind "button"  text "#ask.refuse"  fill "width" }
+        { name "allow"    parent "answers"  kind "button"  text "#ask.allow"  fill "width" }
+        { name "later"    parent "panel"  kind "paragraph"  text "#ask.change_later"  tone "dim" }
+        { name "note"     parent "panel"  kind "label"  text "@note"  tone "warning" }
+    ]
+}

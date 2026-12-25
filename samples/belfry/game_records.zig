@@ -203,6 +203,8 @@ pub const Sexton = struct {
     sight_angle: f32,
     /// The cosine of `sight_angle`, worked out once.
     sight_cosine: f32,
+    /// In sight this long before a sexton that was not looking for anybody gives chase.
+    notice_seconds: f32,
     lose_seconds: f32,
     catch_distance: f32,
     lamp: ContentId,
@@ -223,6 +225,7 @@ pub const Sexton = struct {
             .sight_range = try r.float("sight_range", 0, 200),
             .sight_angle = angle,
             .sight_cosine = @floatCast(core.math.trig.sinCos(angle)[1]),
+            .notice_seconds = try r.float("notice_seconds", 0, 60),
             .lose_seconds = try r.float("lose_seconds", 0, 600),
             .catch_distance = try r.float("catch_distance", 0, 10),
             .lamp = try r.optionalId("lamp"),

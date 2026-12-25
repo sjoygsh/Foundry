@@ -1,0 +1,158 @@
+# The belfry's controls (ADR-0087): every key and button it reads, as actions in two contexts. The
+# belfry enables `play` while a game is in play and `menu` otherwise. A mod changes a default by
+# overriding one action, and a player's own rebinding still wins over it (ADR-0088).
+
+foundry:input_context belfry:context.menu {
+    priority 20
+    blocks   true
+}
+
+foundry:input_context belfry:context.play {
+    priority 10
+}
+
+# +y is ahead, from where the camera looks.
+foundry:input_action belfry:action.play.move {
+    kind     "vector"
+    contexts [ belfry:context.play ]
+    bindings [
+        { source "key.w" axis "y" }
+        { source "key.s" axis "y" scale -1 }
+        { source "key.a" axis "x" scale -1 }
+        { source "key.d" axis "x" }
+        { source "pad.left_stick" deadzone 0.2 }
+    ]
+}
+
+# The captured mouse. Motion is the only source a delta has, so it is not offered for rebinding.
+foundry:input_action belfry:action.play.look {
+    kind       "delta"
+    contexts   [ belfry:context.play ]
+    bindings   [ { source "mouse.motion" } ]
+    rebindable false
+}
+
+# +x turns right and +y looks up.
+foundry:input_action belfry:action.play.look_stick {
+    kind     "vector"
+    contexts [ belfry:context.play ]
+    bindings [
+        { source "key.up" axis "y" }
+        { source "key.down" axis "y" scale -1 }
+        { source "key.left" axis "x" scale -1 }
+        { source "key.right" axis "x" }
+        { source "pad.right_stick" deadzone 0.2 }
+    ]
+}
+
+# Held.
+foundry:input_action belfry:action.play.run {
+    kind     "button"
+    contexts [ belfry:context.play ]
+    bindings [ { source "key.left_shift" } { source "pad.right_trigger" threshold 0.4 } ]
+}
+
+foundry:input_action belfry:action.play.jump {
+    kind     "button"
+    contexts [ belfry:context.play ]
+    bindings [ { source "key.space" } { source "pad.south" } ]
+}
+
+foundry:input_action belfry:action.play.use {
+    kind     "button"
+    contexts [ belfry:context.play ]
+    bindings [ { source "key.e" } { source "pad.west" } ]
+}
+
+# Let go of a ladder, a ledge or the block.
+foundry:input_action belfry:action.play.drop {
+    kind     "button"
+    contexts [ belfry:context.play ]
+    bindings [ { source "key.q" } { source "pad.east" } ]
+}
+
+# Pause in play, and back out of a menu. One action in both contexts, so the press that paused is not
+# read again in the pause menu. Not rebindable: it is the way out.
+foundry:input_action belfry:action.play.pause {
+    kind       "button"
+    contexts   [ belfry:context.play belfry:context.menu ]
+    bindings   [ { source "key.escape" } { source "pad.start" } ]
+    rebindable false
+}
+
+foundry:input_action belfry:action.menu.up {
+    kind     "button"
+    contexts [ belfry:context.menu ]
+    bindings [ { source "key.up" } { source "pad.dpad_up" } { source "pad.left_y" threshold 0.6 } ]
+}
+
+foundry:input_action belfry:action.menu.down {
+    kind     "button"
+    contexts [ belfry:context.menu ]
+    bindings [ { source "key.down" } { source "pad.dpad_down" } { source "pad.left_y" scale -1 threshold 0.6 } ]
+}
+
+foundry:input_action belfry:action.menu.left {
+    kind     "button"
+    contexts [ belfry:context.menu ]
+    bindings [ { source "key.left" } { source "pad.dpad_left" } { source "pad.left_x" scale -1 threshold 0.6 } ]
+}
+
+foundry:input_action belfry:action.menu.right {
+    kind     "button"
+    contexts [ belfry:context.menu ]
+    bindings [ { source "key.right" } { source "pad.dpad_right" } { source "pad.left_x" threshold 0.6 } ]
+}
+
+foundry:input_action belfry:action.menu.accept {
+    kind     "button"
+    contexts [ belfry:context.menu ]
+    bindings [ { source "key.enter" } { source "key.kp_enter" } { source "pad.south" } ]
+}
+
+foundry:input_action belfry:action.menu.back {
+    kind     "button"
+    contexts [ belfry:context.menu ]
+    bindings [ { source "key.backspace" } { source "pad.east" } ]
+}
+
+# The debug overlay, which declares no key of its own.
+foundry:input_action belfry:action.panels {
+    kind     "button"
+    contexts [ belfry:context.play belfry:context.menu ]
+    bindings [ { source "key.f1" } ]
+}
+
+# How far the view turns, and what the pad does when a sexton catches the keeper.
+@schema controls {
+    # Radians for one count of the captured mouse's motion, at sensitivity 1.
+    mouse_radians f32
+    # Radians a second at the stick's edge, at sensitivity 1.
+    stick_yaw f32  stick_pitch f32
+    caught_rumble_low f32  caught_rumble_high f32  caught_rumble_ms u32
+}
+controls belfry:controls.main {
+    mouse_radians 0.0025
+    stick_yaw 2.8  stick_pitch 1.9
+    caught_rumble_low 0.6  caught_rumble_high 0.9  caught_rumble_ms 450
+}
+
+# What the player's `settings.fset` may replace (ADR-0031), and the window sizes Options offers.
+@schema options {
+    window_width u32  window_height u32
+    master_volume f32  music_volume f32  effects_volume f32
+    look_sensitivity f32  invert_look bool
+    window_sizes [{ width u32 height u32 }]
+}
+options belfry:options.main {
+    window_width 1280  window_height 720
+    master_volume 0.8  music_volume 1  effects_volume 1
+    look_sensitivity 1  invert_look false
+    window_sizes [
+        { width 1024 height 640 }
+        { width 1280 height 720 }
+        { width 1600 height 900 }
+        { width 1920 height 1080 }
+        { width 2560 height 1440 }
+    ]
+}

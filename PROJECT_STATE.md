@@ -1,13 +1,22 @@
 # Foundry Project State
 
-**Last updated:** 2026-12-25
-**Current handoff: M50, the second 3D sample, has an accepted design ([`second3d.md`](docs/design/second3d.md), ADR-0114 to ADR-0117). Steps 1 to 8 of 16 are complete, and Step 9 is but for the owner's try.** The owner asked to go on quickly with subagents: Steps 10 to 12, the rest of the sample, are being drafted side by side from the local branch `belfry`, and land one at a time, each after the full bar. Stop at Step 9's exit, which needs the owner to try the game. M49 is complete, and everything up to tag `m49` is pushed; nothing of M50 is. The PC holds no Foundry checkout.
+**Last updated:** 2026-12-26
+**Current handoff: M50, the second 3D sample, has an accepted design ([`second3d.md`](docs/design/second3d.md), ADR-0114 to ADR-0117). Steps 1 to 11 of 16 are complete. Step 12, the mods, is next.** Step 12 is written on the local branch `belfry` and lands after its own full bar. Step 13 then owes the lost frames and the figures' p95. Publishing the pre-release in Step 15 needs the owner's separate yes, and they will not play the belfry again. M49 is complete, and everything up to tag `m49` is pushed; nothing of M50 is. The PC holds no Foundry checkout.
 
-**M50 Step 9, the game's rules (2026-12-25), but for the owner's try:**
+**M50 Steps 10 and 11, the belfry's sound, sea, menus and saves, and the owner's try that closes Step 9 (2026-12-26):**
+- **The belfry is played from its title to an ending** in a window on Metal, by keyboard, mouse or pad, in English and Polish, and saved, loaded and rebound on the way. The two steps land together, since the sound was joined to Step 11's host.
+- **The owner had it open for just under nine minutes:** far too hard, the figures flickering, no stutter, all else fine. A figure that stops no longer snaps out of its stride, and a sexton on its round needs 0.7 seconds to be sure of the keeper. They will not play it again.
+- **No tick reads sound, sea or particles:** the three endings have the same hashes without them.
+- **A release stages a file once when two of its records name it,** which `dist -Dapp=belfry` needed.
+- **Still open, for Step 13:** the winning script drew 97 of 100 refreshes on the M5, and `caught` 90, for the GPU's cost of shadows; and `caught` read the figures at 0.275 ms p95 against 0.25. Still to do in M50 too: hot reload of sound, sea and particles, and the rope's repeated constants.
+- **Every guard** counted in the Resolutions was broken, and all are caught.
+- **Bar (Mac):** `zig build test` 4,144/4,154 (10 skips), null 4,126/4,136 (10), and `-Drhi=metal` 4,159/4,180 (21). The rest of the bar passes.
+
+**M50 Step 9, the game's rules (2026-12-25):**
 - **Scripts reach all three endings on the real tower and replay exactly:** the bell rung in 2:40, caught in 0:20, drowned in 5:39.
 - **A game that saves and one that loads that save are the same at every later tick,** saved on the lift, a ladder, the curved wall, with a weight in hand, in a chase and while ringing.
 - **A save is checked in a world of its own first.** A wrong one is refused by name, and the running game is left as it was.
-- **Still open:** the owner's try, for length and feel. The lift's platform is a refuge a sexton does not reach.
+- **The owner's try came after,** with Steps 10 and 11. The lift's platform is a refuge a sexton does not reach.
 - **Every guard** listed in the Resolution was broken, and all are caught.
 - **Bar (Mac):** `zig build test` 4,099/4,109 (10 skips), null 4,081/4,091 (10), and `-Drhi=metal` 4,114/4,135 (21). The rest of the bar passes.
 

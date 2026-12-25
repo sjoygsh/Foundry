@@ -1,0 +1,153 @@
+# What moves in the air and on the water, and changes nothing (`water.zig`, `effects.zig`).
+
+# The sea: one sheet at the tide's height, inside the tower and out. Dark, and thin enough to see
+# the drowned yard through. Lengths and heights are metres, headings radians about +Y from +X, and
+# speeds metres a second. The waves are whole within `calm_from` of the tower and gone by `calm_to`,
+# where the sheet's squares are too wide to carry them.
+@schema water {
+    material id
+    extent f32  calm_from f32  calm_to f32
+    waves [{ length f32  heading f32  height f32  speed f32 }]
+}
+water belfry:water.main {
+    material belfry:materials.sea
+    extent 110  calm_from 18  calm_to 34
+    waves [
+        { length 6.1  heading 0.55  height 0.035  speed 1.5 }
+        { length 3.7  heading 2.1   height 0.02   speed 1.1 }
+        { length 2.6  heading 4.0   height 0.01   speed 0.9 }
+    ]
+}
+foundry:material belfry:materials.sea {
+    shading foundry:shading.lit  roughness 0.12
+    base_color { r 0.03  g 0.1  b 0.12  a 0.62 }
+    alpha_mode "blend"  double_sided true  casts_shadow false
+}
+
+# Particles are lit by the ambient light alone, so what they are seen by is written into them.
+foundry:material belfry:materials.spray {
+    shading foundry:shading.particle  base_color_texture belfry:effects.puff  alpha_mode "blend"
+    base_color { r 0.6  g 0.7  b 0.8  a 0.5 }  emissive { r 0.75  g 0.85  b 1 }  emissive_strength 9
+}
+foundry:material belfry:materials.foam {
+    shading foundry:shading.particle  base_color_texture belfry:effects.puff  alpha_mode "blend"
+    base_color { r 0.6  g 0.7  b 0.8  a 0.8 }  emissive { r 0.8  g 0.9  b 1 }  emissive_strength 8
+}
+foundry:material belfry:materials.drip {
+    shading foundry:shading.particle  base_color_texture belfry:effects.drop  alpha_mode "blend"
+    base_color { r 0.5  g 0.6  b 0.7  a 0.8 }  emissive { r 0.8  g 0.9  b 1 }  emissive_strength 7
+}
+foundry:material belfry:materials.spark {
+    shading foundry:shading.particle  base_color_texture belfry:effects.drop  alpha_mode "blend"
+    base_color { r 0  g 0  b 0  a 1 }  emissive { r 1  g 0.6  b 0.22 }  emissive_strength 900
+}
+foundry:material belfry:materials.dust {
+    shading foundry:shading.particle  base_color_texture belfry:effects.puff  alpha_mode "blend"
+    base_color { r 0.5  g 0.45  b 0.4  a 0.35 }  emissive { r 1  g 0.85  b 0.65 }  emissive_strength 3
+}
+foundry:material belfry:materials.sand {
+    shading foundry:shading.particle  base_color_texture belfry:effects.puff  alpha_mode "blend"
+    base_color { r 0.5  g 0.45  b 0.35  a 0.7 }  emissive { r 0.9  g 0.8  b 0.6 }  emissive_strength 4
+}
+
+foundry:particle_emitter belfry:effects.spray {
+    material belfry:materials.spray
+    capacity 160  rate 26  lifetime { min 0.8  max 1.5 }
+    shape { kind "box"  extent { x 13  y 0.05  z 0.2 } }
+    speed { min 1.6  max 3.6 }  acceleration { x 0  y -7  z 0 }  drag 0.5
+    size { min 0.25  max 0.6 }  size_over_life [ { t 0  value 0.4 } { t 1  value 1.8 } ]
+    color_over_life [ { t 0  color { r 1 g 1 b 1 a 0 } } { t 0.15  color { r 1 g 1 b 1 a 1 } } { t 1  color { r 1 g 1 b 1 a 0 } } ]
+    seed 1
+}
+foundry:particle_emitter belfry:effects.drip {
+    material belfry:materials.drip
+    capacity 8  rate 0.7  lifetime { min 1.02  max 1.08 }
+    speed { min 0  max 0.02 }  acceleration { x 0  y -9.81  z 0 }
+    size { min 0.025  max 0.04 }  facing "velocity"  stretch 0.02
+    seed 2
+}
+foundry:particle_emitter belfry:effects.lamp_spark {
+    material belfry:materials.spark
+    capacity 16  rate 1.6  lifetime { min 0.6  max 1.3 }
+    shape { kind "cone"  radius 0.04  angle 0.5 }
+    speed { min 0.15  max 0.4 }  acceleration { x 0  y 0.25  z 0 }  drag 0.8
+    size { min 0.008  max 0.016 }  color_over_life [ { t 0  color { r 1 g 1 b 1 a 1 } } { t 1  color { r 1 g 1 b 1 a 0 } } ]
+    additive 1  seed 3
+}
+foundry:particle_emitter belfry:effects.bell_dust {
+    material belfry:materials.dust
+    capacity 96  bursts [ { time 0  count 40 } ]  duration 1.5  loop false
+    lifetime { min 1.5  max 3 }  shape { kind "box"  extent { x 0.8  y 0.1  z 0.8 } }
+    speed { min 0  max 0.1 }  acceleration { x 0  y -0.6  z 0 }  drag 0.8
+    size { min 0.12  max 0.3 }  size_over_life [ { t 0  value 0.4 } { t 1  value 1.8 } ]
+    color_over_life [ { t 0  color { r 1 g 1 b 1 a 0 } } { t 0.15  color { r 1 g 1 b 1 a 1 } } { t 1  color { r 1 g 1 b 1 a 0 } } ]
+    seed 4
+}
+foundry:particle_emitter belfry:effects.lift_dust {
+    material belfry:materials.dust
+    capacity 64  bursts [ { time 0  count 24 } ]  duration 1  loop false
+    lifetime { min 0.8  max 1.6 }  shape { kind "box"  extent { x 0.8  y 0.05  z 0.8 } }
+    speed { min 0.05  max 0.35 }  drag 1
+    size { min 0.1  max 0.25 }  size_over_life [ { t 0  value 0.4 } { t 1  value 1.8 } ]
+    color_over_life [ { t 0  color { r 1 g 1 b 1 a 0 } } { t 0.15  color { r 1 g 1 b 1 a 1 } } { t 1  color { r 1 g 1 b 1 a 0 } } ]
+    seed 5
+}
+foundry:particle_emitter belfry:effects.splash {
+    material belfry:materials.foam
+    capacity 64  bursts [ { time 0  count 18 } ]  duration 0.5  loop false
+    lifetime { min 0.35  max 0.7 }  shape { kind "cone"  radius 0.2  angle 0.8 }
+    speed { min 0.8  max 2 }  acceleration { x 0  y -9.81  z 0 }
+    size { min 0.05  max 0.12 }  color_over_life [ { t 0  color { r 1 g 1 b 1 a 1 } } { t 1  color { r 1 g 1 b 1 a 0 } } ]
+    seed 6
+}
+foundry:particle_emitter belfry:effects.sand {
+    material belfry:materials.sand
+    capacity 48  bursts [ { time 0  count 16 } ]  duration 0.5  loop false
+    lifetime { min 0.3  max 0.6 }  shape { kind "cone"  radius 0.12  angle 0.9 }
+    speed { min 0.6  max 1.5 }  acceleration { x 0  y -9.81  z 0 }
+    size { min 0.03  max 0.07 }  color_over_life [ { t 0  color { r 1 g 1 b 1 a 1 } } { t 1  color { r 1 g 1 b 1 a 0 } } ]
+    seed 7
+}
+
+# Where they are. A `placed` emitter runs until the water is over it, or over `until`; one `afloat`
+# stands on the water, `position`'s y above it. One `on` an event starts where it happened, on the
+# water for a wade, or at `at` when the thing is somewhere else.
+@schema effect_set {
+    placed [{
+        emitter id
+        position { x f32 y f32 z f32 }
+        yaw f32 (default 0)
+        afloat bool (default false)
+        until f32 (optional)
+    }]
+    on [{ event string  emitter id  at { x f32 y f32 z f32 } (optional) }]
+    # A lamp's light wavers by this much of itself, about this many times a second.
+    flicker f32  flicker_rate f32
+    # The bell swings this far, in this long there and back, and takes this long to come to rest.
+    swing f32  swing_seconds f32  rest_seconds f32
+}
+effect_set belfry:effects.main {
+    placed [
+        { emitter belfry:effects.spray position { x 0 y 0.1 z 15 } afloat true until 2.6 }
+        { emitter belfry:effects.spray position { x 0 y 0.1 z -15 } afloat true until 2.6 }
+        { emitter belfry:effects.spray position { x 15 y 0.1 z 0 } yaw 1.570796 afloat true until 2.6 }
+        { emitter belfry:effects.spray position { x -15 y 0.1 z 0 } yaw 1.570796 afloat true until 2.6 }
+        { emitter belfry:effects.drip position { x -1.5 y 5.6 z -2.2 } until 0.1 }
+        { emitter belfry:effects.drip position { x 1.1 y 5.6 z 1.4 } until 0.1 }
+        { emitter belfry:effects.drip position { x -2.4 y 11.6 z 1.8 } until 6.1 }
+        { emitter belfry:effects.lamp_spark position { x 3.7 y 2.85 z 2 } }
+        { emitter belfry:effects.lamp_spark position { x 3.7 y 8.95 z 2.6 } }
+        { emitter belfry:effects.lamp_spark position { x 0 y 14.95 z 0.6 } }
+        { emitter belfry:effects.lamp_spark position { x 0 y 3.25 z 4.8 } }
+    ]
+    on [
+        { event "wade" emitter belfry:effects.splash }
+        { event "crab_scatter" emitter belfry:effects.sand }
+        { event "lift_start" emitter belfry:effects.lift_dust }
+        { event "lift_stop" emitter belfry:effects.lift_dust }
+        { event "haul" emitter belfry:effects.bell_dust at { x 0 y 22.4 z -0.4 } }
+        { event "won" emitter belfry:effects.bell_dust at { x 0 y 22.4 z -0.4 } }
+    ]
+    flicker 0.14  flicker_rate 5
+    swing 0.5  swing_seconds 2.4  rest_seconds 9
+}

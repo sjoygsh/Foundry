@@ -185,6 +185,7 @@ fn checkWorld(world: *scene.World, content: *const records.Records, other: bool)
         try within(s.stride, 0, 1000);
         try counter(s.mode_ticks);
         try counter(s.unseen_ticks);
+        try counter(s.noticed_ticks);
     }
     var all_crabs = world.queryOf(.{state.Crab});
     while (all_crabs.next()) |m| {

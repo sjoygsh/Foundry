@@ -1,0 +1,678 @@
+# Every word the belfry shows (ADR-0099): one domain, `belfry:strings`, in two languages. English is
+# the base every other language falls back to.
+#
+# Keys group by screen. The layouts name most by key (`#title.play`); the code formats those that
+# carry a value. A table overrides whole, so a mod that corrects one word carries every other, and a
+# new language is a table beside these. No word here names a key: which key it is depends on the
+# player, except in the hints, which name the defaults.
+
+foundry:string_table belfry:strings.en {
+    domain belfry:strings  locale "en"  base true
+    messages [
+        { key "title.heading"  text "Belfry" }
+        { key "title.goal"  text "Three weights, one bell. Ring it before the tide reaches you." }
+        { key "title.goal_detail"  text "Fit every weight to the hoist at the top, then haul on the rope. Keep out of the sextons' light." }
+        { key "title.continue"  text "Continue" }
+        { key "title.play"  text "New game" }
+        { key "title.quit"  text "Quit" }
+        { key "menu.load"  text "Load a save" }
+        { key "menu.saves"  text "Save or load" }
+        { key "menu.mods"  text "Mods" }
+        { key "menu.options"  text "Options" }
+        { key "menu.restart"  text "Start again" }
+        { key "menu.to_title"  text "Quit to title" }
+        { key "menu.back"  text "Back" }
+        { key "menu.hints"  text "Arrows or stick  Choose     Enter or A  Select     Esc or B  Back" }
+        { key "pause.heading"  text "Paused" }
+        { key "pause.resume"  text "Resume" }
+        { key "ended.won"  text "The bell rings." }
+        { key "ended.won_detail"  text "They hear it on the mainland. You are safe up here until the tide turns." }
+        { key "ended.caught"  text "A sexton caught you." }
+        { key "ended.caught_detail"  text "They saw you in the lamplight. Keep behind them, or outrun them." }
+        { key "ended.drowned"  text "The tide took you." }
+        { key "ended.drowned_detail"  text "The water rises in stages, and the low yard floods first." }
+        { key "ended.latest"  text "Load the latest save" }
+        { key "ended.restart"  text "Start from the beginning" }
+        { key "hud.count"  text "{fitted, integer} / {total, integer}" }
+        { key "hud.count_words"  text "{total, plural, one {{fitted} of # weight on the hoist} other {{fitted} of # weights on the hoist}}" }
+        { key "hud.goal"  text "{left, plural, one {Bring the last weight up to the hoist} other {Bring # weights up to the hoist}}" }
+        { key "hud.goal_rope"  text "Every weight is on. Haul on the bell rope." }
+        { key "hud.goal_detail"  text "The hoist is in the bell chamber, at the top of the tower." }
+        { key "hud.tide_soon"  text "{seconds, plural, one {The tide rises in # second} other {The tide rises in # seconds}}" }
+        { key "hud.tide_rising"  text "The tide is rising. Get higher." }
+        { key "hud.tide_deep"  text "The water is over your head!" }
+        { key "hud.way_out"  text "{key}  Pause" }
+        { key "hud.saving"  text "Saving..." }
+        { key "prompt.take"  text "Pick up the {thing}" }
+        { key "prompt.put_down"  text "Put it down" }
+        { key "prompt.fit"  text "Hang it on the hoist" }
+        { key "prompt.ladder"  text "Climb the ladder" }
+        { key "prompt.lift"  text "Send the lift" }
+        { key "prompt.rope"  text "Haul on the rope" }
+        { key "prompt.push"  text "Push the block" }
+        { key "prompt.let_go"  text "Let go" }
+        { key "weight.yard"  text "weight from the yard" }
+        { key "weight.loft"  text "weight from the loft" }
+        { key "weight.balcony"  text "weight from the balcony" }
+        { key "place.yard"  text "The yard" }
+        { key "place.ground"  text "The ground floor" }
+        { key "place.loft"  text "The loft" }
+        { key "place.lamp_room"  text "The lamp room" }
+        { key "place.balcony"  text "The balcony" }
+        { key "place.buttress"  text "The buttress" }
+        { key "place.chamber"  text "The bell chamber" }
+        { key "place.unknown"  text "Somewhere in the tower" }
+        { key "confirm.quit"  text "Quit the belfry?" }
+        { key "confirm.restart"  text "Start again? What you have not saved is lost." }
+        { key "confirm.to_title"  text "Quit to the title? What you have not saved is lost." }
+        { key "confirm.load"  text "Load this save? What you have not saved is lost." }
+        { key "confirm.overwrite"  text "Save over \"{name}\"? The old save is lost." }
+        { key "confirm.replace"  text "Replace the file this slot holds? It cannot be used, and it will be deleted." }
+        { key "confirm.delete_save"  text "Delete \"{name}\"? It cannot be brought back." }
+        { key "confirm.delete_profile"  text "Delete the profile \"{name}\"? Its mods stay installed." }
+        { key "confirm.leave_mods"  text "Leave without applying your changes?" }
+        { key "confirm.yes"  text "Yes" }
+        { key "confirm.no"  text "No" }
+        { key "options.audio"  text "Audio" }
+        { key "options.master_volume"  text "Master volume" }
+        { key "options.music_volume"  text "Music" }
+        { key "options.effects_volume"  text "Effects" }
+        { key "options.volume_value"  text "{value, percent}" }
+        { key "options.output"  text "Output" }
+        { key "options.system_default"  text "System default" }
+        { key "options.language"  text "Language" }
+        { key "options.language_tip"  text "The language of every word. System follows the machine's own languages." }
+        { key "options.language_system"  text "System" }
+        { key "options.look_sensitivity"  text "Look sensitivity" }
+        { key "options.sensitivity_value"  text "{value, number}×" }
+        { key "options.sensitivity_tip"  text "How far the view turns for the mouse or the stick." }
+        { key "options.invert_look"  text "Invert look" }
+        { key "options.invert_tip"  text "Looking up moves the view down, as a pilot's stick does." }
+        { key "options.on"  text "On" }
+        { key "options.off"  text "Off" }
+        { key "options.applies_at_once"  text "Changes apply at once and are saved." }
+        { key "options.hints"  text "Up/Down  Choose     Left/Right  Change     Esc  Back" }
+        { key "options.output_tip"  text "Where the belfry's sound plays. System default follows the machine's choice." }
+        { key "options.look"  text "Look" }
+        { key "options.display"  text "Display" }
+        { key "options.window_size"  text "Window size" }
+        { key "options.size"  text "{width, integer} × {height, integer}" }
+        { key "controls.heading"  text "Controls" }
+        { key "controls.keyboard"  text "Keyboard and mouse" }
+        { key "controls.pad"  text "Gamepad" }
+        { key "controls.unbound"  text "-" }
+        { key "controls.reset"  text "Reset to defaults" }
+        { key "controls.press_key"  text "Press a key or a mouse button" }
+        { key "controls.press_pad"  text "Press a gamepad button or move a stick" }
+        { key "controls.press_cancel"  text "Esc or Start cancels" }
+        { key "controls.sequence_up"  text "Forward or up" }
+        { key "controls.sequence_down"  text "Back or down" }
+        { key "controls.sequence_left"  text "Left" }
+        { key "controls.sequence_right"  text "Right" }
+        { key "controls.asking"  text "{prompt}: {direction}" }
+        { key "controls.conflict"  text "{source} is also bound to {action}" }
+        { key "controls.another_action"  text "another action" }
+        { key "controls.conflict_hint"  text "Enter swaps them     Esc keeps the old binding" }
+        { key "action.move"  text "Move" }
+        { key "action.look_stick"  text "Look" }
+        { key "action.run"  text "Run" }
+        { key "action.jump"  text "Jump" }
+        { key "action.use"  text "Use" }
+        { key "action.drop"  text "Let go" }
+        { key "action.menu_up"  text "Menu up" }
+        { key "action.menu_down"  text "Menu down" }
+        { key "action.menu_left"  text "Menu left" }
+        { key "action.menu_right"  text "Menu right" }
+        { key "action.menu_accept"  text "Menu select" }
+        { key "action.menu_back"  text "Menu back" }
+        { key "action.panels"  text "Debug panels" }
+        { key "saves.heading_save"  text "Save or load" }
+        { key "saves.heading_load"  text "Load a save" }
+        { key "saves.none"  text "Nothing has been saved yet." }
+        { key "saves.autosave"  text "Autosave" }
+        { key "saves.empty"  text "Empty slot" }
+        { key "saves.default_name"  text "{place} {number, integer}" }
+        { key "saves.unnamed"  text "Save {number, integer}" }
+        { key "saves.line"  text "{place}    {time}    {mods}" }
+        { key "saves.minutes"  text "{minutes, integer} min" }
+        { key "saves.hours"  text "{hours, integer} h {minutes, integer} min" }
+        { key "saves.no_mods"  text "No mods" }
+        { key "saves.mods"  text "{count, plural, one {# mod} other {# mods}}" }
+        { key "saves.mods_named"  text "Made with: {names}" }
+        { key "saves.and_more"  text "{names}, and {count, integer} more" }
+        { key "saves.saving"  text "Saving..." }
+        { key "saves.load"  text "Load" }
+        { key "saves.save_here"  text "Save here" }
+        { key "saves.rename"  text "Rename" }
+        { key "saves.delete"  text "Delete" }
+        { key "saves.saved"  text "Saved." }
+        { key "saves.deleted"  text "Deleted." }
+        { key "saves.full"  text "Every slot is full. Save over one, or delete one." }
+        { key "slot.cut_short"  text "This file is cut short." }
+        { key "slot.not_a_slot"  text "This file is not a save." }
+        { key "slot.damaged"  text "This save is damaged." }
+        { key "slot.newer_version"  text "A newer version of the belfry made this save." }
+        { key "slot.too_large"  text "This file is too large to be a save." }
+        { key "slot.save_damaged"  text "The game inside this save is damaged." }
+        { key "slot.not_a_file"  text "Something that is not a file is in this slot." }
+        { key "slot.unavailable"  text "This file could not be read." }
+        { key "save_error.read_only"  text "This run may not write saves." }
+        { key "save_error.disk_full"  text "The disk is full. The old save is as it was." }
+        { key "save_error.denied"  text "The saves folder may not be written to." }
+        { key "save_error.busy"  text "Too many saves are still being written. Try again." }
+        { key "save_error.name"  text "That name cannot be used." }
+        { key "save_error.unusable"  text "A file that cannot be used is in this slot. Delete it first." }
+        { key "save_error.absent"  text "That save is gone." }
+        { key "save_error.failed"  text "It could not be saved." }
+        { key "rename.heading_save"  text "Name this save" }
+        { key "rename.heading_profile"  text "Name this profile" }
+        { key "rename.shift"  text "Capitals" }
+        { key "rename.space"  text "Space" }
+        { key "rename.erase"  text "Erase" }
+        { key "rename.done"  text "Done" }
+        { key "rename.hints"  text "Type a name, or choose letters     Esc or B  Back" }
+        { key "rename.lower0"  text "1234567890" }
+        { key "rename.lower1"  text "qwertyuiop" }
+        { key "rename.lower2"  text "asdfghjkl" }
+        { key "rename.lower3"  text "zxcvbnm-'." }
+        { key "rename.upper0"  text "1234567890" }
+        { key "rename.upper1"  text "QWERTYUIOP" }
+        { key "rename.upper2"  text "ASDFGHJKL" }
+        { key "rename.upper3"  text "ZXCVBNM-'." }
+        { key "list.range"  text "{first, integer} to {last, integer} of {total, integer}" }
+        { key "list.earlier"  text "Earlier" }
+        { key "list.later"  text "Later" }
+        { key "other.heading"  text "This save was made with other mods" }
+        { key "other.summary"  text "Loaded as things are, what the missing mods added is left out. The save itself is not changed until you save over it." }
+        { key "other.missing"  text "{name} {version, integer}: not loaded now" }
+        { key "other.not_installed"  text "{name} {version, integer}: not installed" }
+        { key "other.added"  text "{name} {version, integer}: loaded now, and not in the save" }
+        { key "other.changed"  text "{name}: version {now, integer} now, {saved, integer} in the save" }
+        { key "other.carried"  text "{name} {version, integer}: off when it was saved, its progress kept" }
+        { key "other.reordered"  text "The mods load in another order." }
+        { key "other.unknown"  text "The save does not say which mods it was made with." }
+        { key "other.folder"  text "{count, plural, one {A missing mod belongs in this folder: {folder}} other {The # missing mods belong in this folder: {folder}}}" }
+        { key "other.with_mods"  text "Load with its mods, at the next start" }
+        { key "other.load_anyway"  text "Load anyway" }
+        { key "other.profile"  text "Save: {name}" }
+        { key "next.heading"  text "Ready for the next start" }
+        { key "next.words"  text "The profile \"{profile}\" has this save's mods. Mods change only when the belfry starts, so quit and open it again. It will ask what it must, and then open the save." }
+        { key "next.quit"  text "Quit now" }
+        { key "next.later"  text "Later" }
+        { key "mods.profile"  text "Profile" }
+        { key "mods.profile_tip"  text "A profile is a list of mods, their order, and what you allowed them." }
+        { key "mods.profile_unusable"  text "Profile {number, integer} (cannot be used)" }
+        { key "mods.new"  text "New" }
+        { key "mods.copy"  text "Copy" }
+        { key "mods.rename"  text "Rename" }
+        { key "mods.delete"  text "Delete" }
+        { key "mods.new_name"  text "Profile {number, integer}" }
+        { key "mods.copy_name"  text "{name} copy" }
+        { key "mods.none"  text "No mods are installed. Put them in this folder: {folder}" }
+        { key "mods.on"  text "On" }
+        { key "mods.off"  text "Off" }
+        { key "mods.place"  text "{place, integer}" }
+        { key "mods.no_place"  text "-" }
+        { key "mods.apply"  text "Apply" }
+        { key "mods.revert"  text "Undo changes" }
+        { key "mods.conflicts"  text "Conflicts: {count, integer}" }
+        { key "mods.problems"  text "Problems: {count, integer}" }
+        { key "mods.status_same"  text "These are the mods loaded now." }
+        { key "mods.status_next"  text "Applied. The mods change at the next start." }
+        { key "mods.status_changed"  text "Not applied yet. Changes count from the next start." }
+        { key "mods.wants_answer"  text "Has questions for you" }
+        { key "mods.winner"  text "{record}: {winner} is used, over {others}" }
+        { key "mods.conflicts_heading"  text "Conflicts" }
+        { key "mods.problems_heading"  text "Problems" }
+        { key "mods.no_conflicts"  text "No two mods change the same thing." }
+        { key "mods.no_problems"  text "Nothing is wrong." }
+        { key "mods.problem"  text "{name}: {reason}" }
+        { key "skip.not_installed"  text "on, and not installed" }
+        { key "skip.missing_dependency"  text "needs {other}, which is not installed" }
+        { key "skip.dependency_version"  text "needs another version of {other}" }
+        { key "skip.dependency_skipped"  text "needs {other}, which cannot load" }
+        { key "skip.cycle"  text "needs a mod that needs it" }
+        { key "skip.duplicate"  text "is in the mods folder twice, so neither loads" }
+        { key "skip.shadows_installed"  text "came with the belfry already, and that copy loads" }
+        { key "skip.other_mod"  text "another mod" }
+        { key "profile_problem.damaged"  text "is damaged" }
+        { key "profile_problem.other_build"  text "was made by another version" }
+        { key "profile_problem.refused"  text "holds more than a profile may" }
+        { key "profile_problem.unavailable"  text "could not be read" }
+        { key "mods_error.name"  text "That name cannot be used." }
+        { key "mods_error.full"  text "This profile has no room for more." }
+        { key "mods_error.too_many"  text "There is no room for another profile." }
+        { key "mods_error.in_use"  text "This profile is in use. Choose another first." }
+        { key "mods_error.unusable"  text "That profile cannot be used." }
+        { key "mods_error.failed"  text "It could not be written." }
+        { key "mod.about"  text "{id}    version {version, integer}    {license}" }
+        { key "mod.no_summary"  text "It says nothing about itself." }
+        { key "mod.place"  text "Loads {place, integer} of {total, integer}. A later mod wins." }
+        { key "mod.off"  text "Off, so it has no place in the order." }
+        { key "mod.earlier"  text "Move earlier" }
+        { key "mod.later"  text "Move later" }
+        { key "mod.overrides"  text "Wins {wins, integer}, loses {loses, integer} of the {provides, integer} things it holds." }
+        { key "mod.may"  text "What it may do" }
+        { key "mod.no_code"  text "It has no code, so there is nothing to allow." }
+        { key "mod.native_on"  text "Run its own program code: allowed" }
+        { key "mod.native_off"  text "Run its own program code: not allowed" }
+        { key "mod.grant_on"  text "{what}: allowed" }
+        { key "mod.grant_off"  text "{what}: not allowed" }
+        { key "mod.grant_unasked"  text "{what}: not asked yet" }
+        { key "mod.unknown"  text "It also wants, and will not get, what this version does not know: {names}" }
+        { key "ask.progress"  text "Question {number, integer} of {total, integer}" }
+        { key "ask.heading"  text "{name} asks" }
+        { key "ask.who"  text "{id}    version {version, integer}" }
+        { key "ask.native"  text "May this mod run its own program code?" }
+        { key "ask.native_detail"  text "It could then do anything your own programs can: read, change and delete your files, and use the network. Foundry does not check it. Allow it only if you trust who made it." }
+        { key "ask.grant"  text "May this mod do this: {what}?" }
+        { key "ask.refuse"  text "Don't allow" }
+        { key "ask.allow"  text "Allow" }
+        { key "ask.change_later"  text "Without it the mod still loads. You can change every answer under Mods." }
+        { key "ask.not_saved"  text "Your answers count now, but could not be written down." }
+        { key "grant.camera"  text "move the camera" }
+        { key "grant_detail.camera"  text "While it does, you see what it shows you." }
+        { key "grant.pointer"  text "take the mouse pointer" }
+        { key "grant_detail.pointer"  text "It can hide it, or hold it in the window." }
+        { key "grant.look"  text "change how the picture looks" }
+        { key "grant_detail.look"  text "The light, the colours and the sky." }
+        { key "grant.music"  text "choose the music" }
+        { key "grant_detail.music"  text "The belfry's own music stops meanwhile." }
+        { key "grant.mix"  text "change the volumes" }
+        { key "grant_detail.mix"  text "Those of the music and the effects, while it runs." }
+        { key "grant.shadows"  text "make lights that cast shadows" }
+        { key "grant_detail.shadows"  text "They can make the picture slower." }
+        { key "grant.input_contexts"  text "switch which controls work" }
+        { key "grant_detail.input_contexts"  text "It can turn the belfry's own controls off." }
+        { key "grant.bindings"  text "change your key bindings" }
+        { key "grant_detail.bindings"  text "The change stays after the mod is gone." }
+        { key "grant.rumble"  text "make the gamepad shake" }
+        { key "grant_detail.rumble"  text "Any gamepad that is connected." }
+        { key "grant.audio_outputs"  text "see and choose where sound plays" }
+        { key "grant_detail.audio_outputs"  text "The names of your devices often hold your own name." }
+        { key "grant.language"  text "change the language" }
+        { key "grant_detail.language"  text "It is changed for every screen." }
+        { key "source.mouse.left"  text "Left click" }
+        { key "source.mouse.right"  text "Right click" }
+        { key "source.mouse.middle"  text "Middle click" }
+        { key "source.mouse.back"  text "Mouse back" }
+        { key "source.mouse.forward"  text "Mouse forward" }
+        { key "source.mouse.wheel_up"  text "Wheel up" }
+        { key "source.mouse.wheel_down"  text "Wheel down" }
+        { key "source.mouse.wheel_left"  text "Wheel left" }
+        { key "source.mouse.wheel_right"  text "Wheel right" }
+        { key "source.pad.south"  text "South" }
+        { key "source.pad.east"  text "East" }
+        { key "source.pad.west"  text "West" }
+        { key "source.pad.north"  text "North" }
+        { key "source.pad.back"  text "Back" }
+        { key "source.pad.guide"  text "Guide" }
+        { key "source.pad.start"  text "Start" }
+        { key "source.pad.left_stick_press"  text "L3" }
+        { key "source.pad.right_stick_press"  text "R3" }
+        { key "source.pad.left_shoulder"  text "LB" }
+        { key "source.pad.right_shoulder"  text "RB" }
+        { key "source.pad.dpad_up"  text "D-pad up" }
+        { key "source.pad.dpad_down"  text "D-pad down" }
+        { key "source.pad.dpad_left"  text "D-pad left" }
+        { key "source.pad.dpad_right"  text "D-pad right" }
+        { key "source.pad.misc1"  text "Share" }
+        { key "source.pad.touchpad_press"  text "Touchpad" }
+        { key "source.pad.left_paddle1"  text "P1" }
+        { key "source.pad.left_paddle2"  text "P2" }
+        { key "source.pad.right_paddle1"  text "P3" }
+        { key "source.pad.right_paddle2"  text "P4" }
+        { key "source.pad.left_stick"  text "Left stick" }
+        { key "source.pad.right_stick"  text "Right stick" }
+        { key "source.pad.left_x"  text "Left stick X" }
+        { key "source.pad.left_y"  text "Left stick Y" }
+        { key "source.pad.right_x"  text "Right stick X" }
+        { key "source.pad.right_y"  text "Right stick Y" }
+        { key "source.pad.left_trigger"  text "LT" }
+        { key "source.pad.right_trigger"  text "RT" }
+        { key "face.a"  text "A" }
+        { key "face.b"  text "B" }
+        { key "face.x"  text "X" }
+        { key "face.y"  text "Y" }
+        { key "face.cross"  text "Cross" }
+        { key "face.circle"  text "Circle" }
+        { key "face.square"  text "Square" }
+        { key "face.triangle"  text "Triangle" }
+    ]
+}
+
+# Polish, every key, so nothing falls back.
+foundry:string_table belfry:strings.pl {
+    domain belfry:strings  locale "pl"
+    messages [
+        { key "title.heading"  text "Dzwonnica" }
+        { key "title.goal"  text "Trzy odważniki, jeden dzwon. Zadzwoń, zanim dosięgnie cię przypływ." }
+        { key "title.goal_detail"  text "Zawieś wszystkie odważniki na wciągarce na szczycie i pociągnij za linę. Unikaj światła kościelnych." }
+        { key "title.continue"  text "Kontynuuj" }
+        { key "title.play"  text "Nowa gra" }
+        { key "title.quit"  text "Wyjdź" }
+        { key "menu.load"  text "Wczytaj zapis" }
+        { key "menu.saves"  text "Zapisz lub wczytaj" }
+        { key "menu.mods"  text "Mody" }
+        { key "menu.options"  text "Opcje" }
+        { key "menu.restart"  text "Od nowa" }
+        { key "menu.to_title"  text "Wyjdź do menu" }
+        { key "menu.back"  text "Wstecz" }
+        { key "menu.hints"  text "Strzałki lub gałka  Wybór     Enter lub A  Zatwierdź     Esc lub B  Wstecz" }
+        { key "pause.heading"  text "Pauza" }
+        { key "pause.resume"  text "Wznów" }
+        { key "ended.won"  text "Dzwon bije." }
+        { key "ended.won_detail"  text "Słychać go na lądzie. Tu na górze możesz bezpiecznie przeczekać przypływ." }
+        { key "ended.caught"  text "Kościelny cię złapał." }
+        { key "ended.caught_detail"  text "Światło latarni cię zdradziło. Trzymaj się za plecami kościelnych albo uciekaj." }
+        { key "ended.drowned"  text "Porwał cię przypływ." }
+        { key "ended.drowned_detail"  text "Woda podnosi się etapami, a niskie podwórze zalewa najpierw." }
+        { key "ended.latest"  text "Wczytaj ostatni zapis" }
+        { key "ended.restart"  text "Zacznij od początku" }
+        { key "hud.count"  text "{fitted, integer} / {total, integer}" }
+        { key "hud.count_words"  text "{total, plural, one {Na wciągarce: {fitted} z # odważnika} few {Na wciągarce: {fitted} z # odważników} many {Na wciągarce: {fitted} z # odważników} other {Na wciągarce: {fitted} z # odważnika}}" }
+        { key "hud.goal"  text "{left, plural, one {Zanieś ostatni odważnik do wciągarki} few {Zanieś # odważniki do wciągarki} many {Zanieś # odważników do wciągarki} other {Zanieś # odważnika do wciągarki}}" }
+        { key "hud.goal_rope"  text "Wszystkie odważniki wiszą. Pociągnij za linę dzwonu." }
+        { key "hud.goal_detail"  text "Wciągarka jest w komorze dzwonu, na szczycie wieży." }
+        { key "hud.tide_soon"  text "{seconds, plural, one {Przypływ podniesie się za # sekundę} few {Przypływ podniesie się za # sekundy} many {Przypływ podniesie się za # sekund} other {Przypływ podniesie się za # sekundy}}" }
+        { key "hud.tide_rising"  text "Woda się podnosi. Wejdź wyżej." }
+        { key "hud.tide_deep"  text "Woda sięga nad głowę!" }
+        { key "hud.way_out"  text "{key}  Pauza" }
+        { key "hud.saving"  text "Zapisywanie..." }
+        { key "prompt.take"  text "Podnieś {thing}" }
+        { key "prompt.put_down"  text "Odłóż" }
+        { key "prompt.fit"  text "Zawieś na wciągarce" }
+        { key "prompt.ladder"  text "Wejdź na drabinę" }
+        { key "prompt.lift"  text "Uruchom windę" }
+        { key "prompt.rope"  text "Ciągnij linę" }
+        { key "prompt.push"  text "Pchaj blok" }
+        { key "prompt.let_go"  text "Puść" }
+        { key "weight.yard"  text "odważnik z podwórza" }
+        { key "weight.loft"  text "odważnik z poddasza" }
+        { key "weight.balcony"  text "odważnik z balkonu" }
+        { key "place.yard"  text "Podwórze" }
+        { key "place.ground"  text "Parter" }
+        { key "place.loft"  text "Poddasze" }
+        { key "place.lamp_room"  text "Izba lamp" }
+        { key "place.balcony"  text "Balkon" }
+        { key "place.buttress"  text "Przypora" }
+        { key "place.chamber"  text "Komora dzwonu" }
+        { key "place.unknown"  text "Gdzieś w wieży" }
+        { key "confirm.quit"  text "Opuścić dzwonnicę?" }
+        { key "confirm.restart"  text "Zacząć od nowa? Niezapisana gra przepadnie." }
+        { key "confirm.to_title"  text "Wyjść do menu? Niezapisana gra przepadnie." }
+        { key "confirm.load"  text "Wczytać ten zapis? Niezapisana gra przepadnie." }
+        { key "confirm.overwrite"  text "Zapisać w miejscu \"{name}\"? Stary zapis przepadnie." }
+        { key "confirm.replace"  text "Zastąpić plik w tym miejscu? Nie da się go użyć i zostanie usunięty." }
+        { key "confirm.delete_save"  text "Usunąć \"{name}\"? Tego nie da się cofnąć." }
+        { key "confirm.delete_profile"  text "Usunąć profil \"{name}\"? Jego mody pozostaną zainstalowane." }
+        { key "confirm.leave_mods"  text "Wyjść bez zastosowania zmian?" }
+        { key "confirm.yes"  text "Tak" }
+        { key "confirm.no"  text "Nie" }
+        { key "options.audio"  text "Dźwięk" }
+        { key "options.master_volume"  text "Głośność ogólna" }
+        { key "options.music_volume"  text "Muzyka" }
+        { key "options.effects_volume"  text "Efekty" }
+        { key "options.volume_value"  text "{value, percent}" }
+        { key "options.output"  text "Wyjście" }
+        { key "options.system_default"  text "Domyślne systemowe" }
+        { key "options.language"  text "Język" }
+        { key "options.language_tip"  text "Język wszystkich słów. System idzie za językami komputera." }
+        { key "options.language_system"  text "System" }
+        { key "options.look_sensitivity"  text "Czułość rozglądania" }
+        { key "options.sensitivity_value"  text "{value, number}×" }
+        { key "options.sensitivity_tip"  text "Jak daleko obraca się widok przy ruchu myszy lub gałki." }
+        { key "options.invert_look"  text "Odwróć oś pionową" }
+        { key "options.invert_tip"  text "Spojrzenie w górę obniża widok, jak drążek pilota." }
+        { key "options.on"  text "Wł." }
+        { key "options.off"  text "Wył." }
+        { key "options.applies_at_once"  text "Zmiany działają od razu i są zapisywane." }
+        { key "options.hints"  text "Góra/Dół  Wybór     Lewo/Prawo  Zmiana     Esc  Wstecz" }
+        { key "options.output_tip"  text "Gdzie gra dźwięk dzwonnicy. Domyślne systemowe idzie za wyborem komputera." }
+        { key "options.look"  text "Rozglądanie" }
+        { key "options.display"  text "Obraz" }
+        { key "options.window_size"  text "Rozmiar okna" }
+        { key "options.size"  text "{width, integer} × {height, integer}" }
+        { key "controls.heading"  text "Sterowanie" }
+        { key "controls.keyboard"  text "Klawiatura i mysz" }
+        { key "controls.pad"  text "Pad" }
+        { key "controls.unbound"  text "-" }
+        { key "controls.reset"  text "Przywróć domyślne" }
+        { key "controls.press_key"  text "Naciśnij klawisz lub przycisk myszy" }
+        { key "controls.press_pad"  text "Naciśnij przycisk pada lub wychyl gałkę" }
+        { key "controls.press_cancel"  text "Esc lub Start anuluje" }
+        { key "controls.sequence_up"  text "Naprzód lub w górę" }
+        { key "controls.sequence_down"  text "Wstecz lub w dół" }
+        { key "controls.sequence_left"  text "W lewo" }
+        { key "controls.sequence_right"  text "W prawo" }
+        { key "controls.asking"  text "{prompt}: {direction}" }
+        { key "controls.conflict"  text "{source} jest też przypisany do: {action}" }
+        { key "controls.another_action"  text "innej akcji" }
+        { key "controls.conflict_hint"  text "Enter zamienia     Esc zostawia stare przypisanie" }
+        { key "action.move"  text "Ruch" }
+        { key "action.look_stick"  text "Rozglądanie" }
+        { key "action.run"  text "Bieg" }
+        { key "action.jump"  text "Skok" }
+        { key "action.use"  text "Użyj" }
+        { key "action.drop"  text "Puść" }
+        { key "action.menu_up"  text "Menu w górę" }
+        { key "action.menu_down"  text "Menu w dół" }
+        { key "action.menu_left"  text "Menu w lewo" }
+        { key "action.menu_right"  text "Menu w prawo" }
+        { key "action.menu_accept"  text "Menu: zatwierdź" }
+        { key "action.menu_back"  text "Menu: wstecz" }
+        { key "action.panels"  text "Panele debugowania" }
+        { key "saves.heading_save"  text "Zapisz lub wczytaj" }
+        { key "saves.heading_load"  text "Wczytaj zapis" }
+        { key "saves.none"  text "Nie ma jeszcze żadnego zapisu." }
+        { key "saves.autosave"  text "Autozapis" }
+        { key "saves.empty"  text "Wolne miejsce" }
+        { key "saves.default_name"  text "{place} {number, integer}" }
+        { key "saves.unnamed"  text "Zapis {number, integer}" }
+        { key "saves.line"  text "{place}    {time}    {mods}" }
+        { key "saves.minutes"  text "{minutes, integer} min" }
+        { key "saves.hours"  text "{hours, integer} godz. {minutes, integer} min" }
+        { key "saves.no_mods"  text "Bez modów" }
+        { key "saves.mods"  text "{count, plural, one {# mod} few {# mody} many {# modów} other {# moda}}" }
+        { key "saves.mods_named"  text "Mody w zapisie: {names}" }
+        { key "saves.and_more"  text "{names} i jeszcze {count, integer}" }
+        { key "saves.saving"  text "Zapisywanie..." }
+        { key "saves.load"  text "Wczytaj" }
+        { key "saves.save_here"  text "Zapisz tutaj" }
+        { key "saves.rename"  text "Zmień nazwę" }
+        { key "saves.delete"  text "Usuń" }
+        { key "saves.saved"  text "Zapisano." }
+        { key "saves.deleted"  text "Usunięto." }
+        { key "saves.full"  text "Wszystkie miejsca są zajęte. Zapisz w miejscu innego albo któryś usuń." }
+        { key "slot.cut_short"  text "Ten plik jest ucięty." }
+        { key "slot.not_a_slot"  text "Ten plik nie jest zapisem." }
+        { key "slot.damaged"  text "Ten zapis jest uszkodzony." }
+        { key "slot.newer_version"  text "Ten zapis pochodzi z nowszej wersji dzwonnicy." }
+        { key "slot.too_large"  text "Ten plik jest za duży na zapis." }
+        { key "slot.save_damaged"  text "Gra w tym zapisie jest uszkodzona." }
+        { key "slot.not_a_file"  text "W tym miejscu jest coś, co nie jest plikiem." }
+        { key "slot.unavailable"  text "Nie udało się odczytać tego pliku." }
+        { key "save_error.read_only"  text "W tym uruchomieniu nie można zapisywać." }
+        { key "save_error.disk_full"  text "Dysk jest pełny. Stary zapis pozostał bez zmian." }
+        { key "save_error.denied"  text "Brak prawa zapisu w folderze zapisów." }
+        { key "save_error.busy"  text "Zbyt wiele zapisów wciąż trwa. Spróbuj ponownie." }
+        { key "save_error.name"  text "Tej nazwy nie można użyć." }
+        { key "save_error.unusable"  text "W tym miejscu jest plik, którego nie da się użyć. Najpierw go usuń." }
+        { key "save_error.absent"  text "Tego zapisu już nie ma." }
+        { key "save_error.failed"  text "Nie udało się zapisać." }
+        { key "rename.heading_save"  text "Nazwij zapis" }
+        { key "rename.heading_profile"  text "Nazwij profil" }
+        { key "rename.shift"  text "Wielkie litery" }
+        { key "rename.space"  text "Spacja" }
+        { key "rename.erase"  text "Usuń znak" }
+        { key "rename.done"  text "Gotowe" }
+        { key "rename.hints"  text "Wpisz nazwę albo wybierz litery     Esc lub B  Wstecz" }
+        { key "rename.lower0"  text "1234567890.'" }
+        { key "rename.lower1"  text "qwertyuiopęó" }
+        { key "rename.lower2"  text "asdfghjkląśł" }
+        { key "rename.lower3"  text "zxcvbnmżźćń-" }
+        { key "rename.upper0"  text "1234567890.'" }
+        { key "rename.upper1"  text "QWERTYUIOPĘÓ" }
+        { key "rename.upper2"  text "ASDFGHJKLĄŚŁ" }
+        { key "rename.upper3"  text "ZXCVBNMŻŹĆŃ-" }
+        { key "list.range"  text "{first, integer} do {last, integer} z {total, integer}" }
+        { key "list.earlier"  text "Wcześniejsze" }
+        { key "list.later"  text "Dalsze" }
+        { key "other.heading"  text "Ten zapis powstał z innymi modami" }
+        { key "other.summary"  text "Przy wczytaniu teraz zabraknie tego, co dodały brakujące mody. Sam zapis nie zmieni się, dopóki nie zapiszesz gry w jego miejscu." }
+        { key "other.missing"  text "{name} {version, integer}: teraz niewczytany" }
+        { key "other.not_installed"  text "{name} {version, integer}: niezainstalowany" }
+        { key "other.added"  text "{name} {version, integer}: wczytany teraz, a w zapisie go nie ma" }
+        { key "other.changed"  text "{name}: teraz wersja {now, integer}, w zapisie {saved, integer}" }
+        { key "other.carried"  text "{name} {version, integer}: wyłączony przy zapisie, jego postęp zachowano" }
+        { key "other.reordered"  text "Mody wczytują się w innej kolejności." }
+        { key "other.unknown"  text "Zapis nie mówi, z jakimi modami powstał." }
+        { key "other.folder"  text "{count, plural, one {Brakujący mod powinien być w folderze: {folder}} few {# brakujące mody powinny być w folderze: {folder}} many {# brakujących modów powinno być w folderze: {folder}} other {# brakującego moda powinno być w folderze: {folder}}}" }
+        { key "other.with_mods"  text "Wczytaj z jego modami przy następnym uruchomieniu" }
+        { key "other.load_anyway"  text "Wczytaj mimo to" }
+        { key "other.profile"  text "Zapis: {name}" }
+        { key "next.heading"  text "Gotowe na następne uruchomienie" }
+        { key "next.words"  text "Profil \"{profile}\" ma mody tego zapisu. Mody zmieniają się tylko przy uruchomieniu, więc wyjdź i otwórz dzwonnicę ponownie. Zapyta o to, o co musi, i otworzy zapis." }
+        { key "next.quit"  text "Wyjdź teraz" }
+        { key "next.later"  text "Później" }
+        { key "mods.profile"  text "Profil" }
+        { key "mods.profile_tip"  text "Profil to lista modów, ich kolejność i to, na co im pozwolono." }
+        { key "mods.profile_unusable"  text "Profil {number, integer} (nie do użycia)" }
+        { key "mods.new"  text "Nowy" }
+        { key "mods.copy"  text "Kopiuj" }
+        { key "mods.rename"  text "Zmień nazwę" }
+        { key "mods.delete"  text "Usuń" }
+        { key "mods.new_name"  text "Profil {number, integer}" }
+        { key "mods.copy_name"  text "{name} kopia" }
+        { key "mods.none"  text "Nie ma zainstalowanych modów. Umieść je w folderze: {folder}" }
+        { key "mods.on"  text "Włączony" }
+        { key "mods.off"  text "Wyłączony" }
+        { key "mods.place"  text "{place, integer}" }
+        { key "mods.no_place"  text "-" }
+        { key "mods.apply"  text "Zastosuj" }
+        { key "mods.revert"  text "Cofnij zmiany" }
+        { key "mods.conflicts"  text "Konflikty: {count, integer}" }
+        { key "mods.problems"  text "Problemy: {count, integer}" }
+        { key "mods.status_same"  text "To są mody wczytane teraz." }
+        { key "mods.status_next"  text "Zastosowano. Mody zmienią się przy następnym uruchomieniu." }
+        { key "mods.status_changed"  text "Jeszcze nie zastosowano. Zmiany działają od następnego uruchomienia." }
+        { key "mods.wants_answer"  text "Ma do ciebie pytania" }
+        { key "mods.winner"  text "{record}: działa {winner}, zamiast {others}" }
+        { key "mods.conflicts_heading"  text "Konflikty" }
+        { key "mods.problems_heading"  text "Problemy" }
+        { key "mods.no_conflicts"  text "Żadne dwa mody nie zmieniają tego samego." }
+        { key "mods.no_problems"  text "Wszystko w porządku." }
+        { key "mods.problem"  text "{name}: {reason}" }
+        { key "skip.not_installed"  text "włączony, a niezainstalowany" }
+        { key "skip.missing_dependency"  text "wymaga {other}, którego nie zainstalowano" }
+        { key "skip.dependency_version"  text "wymaga innej wersji {other}" }
+        { key "skip.dependency_skipped"  text "wymaga {other}, którego nie można wczytać" }
+        { key "skip.cycle"  text "wymaga moda, który wymaga jego" }
+        { key "skip.duplicate"  text "jest w folderze modów dwa razy, więc żaden się nie wczyta" }
+        { key "skip.shadows_installed"  text "jest już w dzwonnicy i to tamta kopia się wczyta" }
+        { key "skip.other_mod"  text "innego moda" }
+        { key "profile_problem.damaged"  text "jest uszkodzony" }
+        { key "profile_problem.other_build"  text "pochodzi z innej wersji" }
+        { key "profile_problem.refused"  text "zawiera więcej, niż może profil" }
+        { key "profile_problem.unavailable"  text "nie daje się odczytać" }
+        { key "mods_error.name"  text "Tej nazwy nie można użyć." }
+        { key "mods_error.full"  text "W tym profilu nie ma więcej miejsca." }
+        { key "mods_error.too_many"  text "Nie ma miejsca na kolejny profil." }
+        { key "mods_error.in_use"  text "Ten profil jest w użyciu. Najpierw wybierz inny." }
+        { key "mods_error.unusable"  text "Tego profilu nie można użyć." }
+        { key "mods_error.failed"  text "Nie udało się tego zapisać." }
+        { key "mod.about"  text "{id}    wersja {version, integer}    {license}" }
+        { key "mod.no_summary"  text "Nic o sobie nie mówi." }
+        { key "mod.place"  text "Wczytuje się jako {place, integer} z {total, integer}. Późniejszy mod wygrywa." }
+        { key "mod.off"  text "Wyłączony, więc nie ma miejsca w kolejności." }
+        { key "mod.earlier"  text "Przesuń wcześniej" }
+        { key "mod.later"  text "Przesuń dalej" }
+        { key "mod.overrides"  text "Wygrywa {wins, integer}, przegrywa {loses, integer} z {provides, integer} rzeczy, które zawiera." }
+        { key "mod.may"  text "Na co ma pozwolenie" }
+        { key "mod.no_code"  text "Nie ma kodu, więc nie ma na co pozwalać." }
+        { key "mod.native_on"  text "Własny kod programu: dozwolony" }
+        { key "mod.native_off"  text "Własny kod programu: niedozwolony" }
+        { key "mod.grant_on"  text "{what}: dozwolone" }
+        { key "mod.grant_off"  text "{what}: niedozwolone" }
+        { key "mod.grant_unasked"  text "{what}: jeszcze bez pytania" }
+        { key "mod.unknown"  text "Chce też tego, czego ta wersja nie zna i czego nie dostanie: {names}" }
+        { key "ask.progress"  text "Pytanie {number, integer} z {total, integer}" }
+        { key "ask.heading"  text "{name} pyta" }
+        { key "ask.who"  text "{id}    wersja {version, integer}" }
+        { key "ask.native"  text "Czy ten mod może uruchamiać własny kod programu?" }
+        { key "ask.native_detail"  text "Mógłby wtedy robić wszystko, co twoje programy: czytać, zmieniać i usuwać pliki oraz korzystać z sieci. Foundry tego nie sprawdza. Pozwól tylko, jeśli ufasz autorowi." }
+        { key "ask.grant"  text "Czy ten mod może to robić: {what}?" }
+        { key "ask.refuse"  text "Nie pozwalaj" }
+        { key "ask.allow"  text "Pozwól" }
+        { key "ask.change_later"  text "Bez tego mod i tak się wczyta. Każdą odpowiedź można zmienić w Modach." }
+        { key "ask.not_saved"  text "Odpowiedzi działają teraz, ale nie udało się ich zapisać." }
+        { key "grant.camera"  text "poruszać kamerą" }
+        { key "grant_detail.camera"  text "Wtedy widzisz to, co ci pokaże." }
+        { key "grant.pointer"  text "przejąć wskaźnik myszy" }
+        { key "grant_detail.pointer"  text "Może go ukryć albo zatrzymać w oknie." }
+        { key "grant.look"  text "zmieniać wygląd obrazu" }
+        { key "grant_detail.look"  text "Światło, kolory i niebo." }
+        { key "grant.music"  text "wybierać muzykę" }
+        { key "grant_detail.music"  text "Własna muzyka dzwonnicy wtedy milknie." }
+        { key "grant.mix"  text "zmieniać głośność" }
+        { key "grant_detail.mix"  text "Muzyki i efektów, dopóki działa." }
+        { key "grant.shadows"  text "tworzyć światła rzucające cień" }
+        { key "grant_detail.shadows"  text "Mogą spowolnić obraz." }
+        { key "grant.input_contexts"  text "przełączać działające sterowanie" }
+        { key "grant_detail.input_contexts"  text "Może wyłączyć własne sterowanie dzwonnicy." }
+        { key "grant.bindings"  text "zmieniać twoje przypisania klawiszy" }
+        { key "grant_detail.bindings"  text "Zmiana pozostaje, gdy moda już nie ma." }
+        { key "grant.rumble"  text "wprawiać pada w drgania" }
+        { key "grant_detail.rumble"  text "Każdego podłączonego pada." }
+        { key "grant.audio_outputs"  text "widzieć i wybierać wyjście dźwięku" }
+        { key "grant_detail.audio_outputs"  text "Nazwy urządzeń często zawierają twoje imię." }
+        { key "grant.language"  text "zmieniać język" }
+        { key "grant_detail.language"  text "Zmienia się na każdym ekranie." }
+        { key "source.mouse.left"  text "Lewy przycisk" }
+        { key "source.mouse.right"  text "Prawy przycisk" }
+        { key "source.mouse.middle"  text "Środkowy przycisk" }
+        { key "source.mouse.back"  text "Mysz wstecz" }
+        { key "source.mouse.forward"  text "Mysz naprzód" }
+        { key "source.mouse.wheel_up"  text "Kółko w górę" }
+        { key "source.mouse.wheel_down"  text "Kółko w dół" }
+        { key "source.mouse.wheel_left"  text "Kółko w lewo" }
+        { key "source.mouse.wheel_right"  text "Kółko w prawo" }
+        { key "source.pad.south"  text "Dolny" }
+        { key "source.pad.east"  text "Prawy" }
+        { key "source.pad.west"  text "Lewy" }
+        { key "source.pad.north"  text "Górny" }
+        { key "source.pad.back"  text "Back" }
+        { key "source.pad.guide"  text "Guide" }
+        { key "source.pad.start"  text "Start" }
+        { key "source.pad.left_stick_press"  text "L3" }
+        { key "source.pad.right_stick_press"  text "R3" }
+        { key "source.pad.left_shoulder"  text "LB" }
+        { key "source.pad.right_shoulder"  text "RB" }
+        { key "source.pad.dpad_up"  text "Krzyżak w górę" }
+        { key "source.pad.dpad_down"  text "Krzyżak w dół" }
+        { key "source.pad.dpad_left"  text "Krzyżak w lewo" }
+        { key "source.pad.dpad_right"  text "Krzyżak w prawo" }
+        { key "source.pad.misc1"  text "Share" }
+        { key "source.pad.touchpad_press"  text "Panel dotykowy" }
+        { key "source.pad.left_paddle1"  text "P1" }
+        { key "source.pad.left_paddle2"  text "P2" }
+        { key "source.pad.right_paddle1"  text "P3" }
+        { key "source.pad.right_paddle2"  text "P4" }
+        { key "source.pad.left_stick"  text "Lewa gałka" }
+        { key "source.pad.right_stick"  text "Prawa gałka" }
+        { key "source.pad.left_x"  text "Lewa gałka X" }
+        { key "source.pad.left_y"  text "Lewa gałka Y" }
+        { key "source.pad.right_x"  text "Prawa gałka X" }
+        { key "source.pad.right_y"  text "Prawa gałka Y" }
+        { key "source.pad.left_trigger"  text "LT" }
+        { key "source.pad.right_trigger"  text "RT" }
+        { key "face.a"  text "A" }
+        { key "face.b"  text "B" }
+        { key "face.x"  text "X" }
+        { key "face.y"  text "Y" }
+        { key "face.cross"  text "Krzyżyk" }
+        { key "face.circle"  text "Kółko" }
+        { key "face.square"  text "Kwadrat" }
+        { key "face.triangle"  text "Trójkąt" }
+    ]
+}

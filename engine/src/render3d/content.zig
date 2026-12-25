@@ -1432,8 +1432,7 @@ pub const Content = struct {
                 (!reads.occlusion and (desc.occlusion_strength != 1 or texture_ids[3] != null)) or
                 (!reads.emissive and (!std.mem.eql(f32, &desc.emissive, &.{ 0, 0, 0 }) or desc.emissive_strength != 1 or texture_ids[4] != null)) or
                 (!reads.base_color_texture and texture_ids[0] != null) or
-                (!reads.casts_shadow and !desc.casts_shadow) or
-                (desc.alpha_mode == .blend and desc.casts_shadow and reads.casts_shadow);
+                (!reads.casts_shadow and !desc.casts_shadow);
             if (ignored and !entry.reported_ignored) {
                 log.warn("material {f}: fields unread by its shading model are ignored", .{id});
                 entry.reported_ignored = true;

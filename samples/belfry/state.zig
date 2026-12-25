@@ -112,6 +112,8 @@ pub const Sexton = struct {
     /// Where the keeper was last seen, and the ticks since.
     seen_at: Vec3 = .zero,
     unseen_ticks: u32 = 0,
+    /// How long it has had the keeper in sight and not yet taken them for one.
+    noticed_ticks: u32 = 0,
     /// Ground covered since the last footstep.
     stride: f32 = 0,
 };

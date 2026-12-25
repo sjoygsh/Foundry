@@ -434,6 +434,29 @@ test "belfry block: where it is pushed to is in the world, and it is there after
     try t.expect(g.collision.body(g.blocks[0]).?.pose.position.eql(.init(5, 0.41, 4)));
 }
 
+test "belfry sexton: one on its round is a moment being sure, and a glimpse is forgotten" {
+    var b: Bench = undefined;
+    try b.init("");
+    defer b.deinit();
+    const g = &b.game;
+    g.records.sextons.items[0].notice_seconds = 0.5;
+    const s = g.things().sextons[0].?;
+    const chasing = @intFromEnum(state.SextonMode.chasing);
+    const hidden: Vec3 = .init(-7, 0.01, -9.3);
+    const seen: Vec3 = .init(-6.5, 0.01, -3);
+    try b.put(seen);
+    try b.wait(20);
+    try t.expect(s.mode != chasing and s.noticed_ticks == 20);
+    try b.put(hidden);
+    try b.wait(20);
+    try t.expectEqual(@as(u32, 0), s.noticed_ticks);
+    try b.put(seen);
+    try b.wait(30);
+    try t.expect(s.mode != chasing);
+    try b.wait(1);
+    try t.expectEqual(chasing, s.mode);
+}
+
 test "belfry sexton: it sees only near, ahead and in the clear, chases, loses, searches and goes back" {
     var b: Bench = undefined;
     try b.init("");

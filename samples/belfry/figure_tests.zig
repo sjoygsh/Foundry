@@ -80,7 +80,7 @@ const Stage = struct {
     }
 
     fn sexton(self: *Stage, s: state.Sexton, caught: bool) !void {
-        self.figure.driveSexton(&self.world, self.entity, &self.rigs, s, caught);
+        self.figure.driveSexton(&self.world, self.entity, &self.rigs, s, caught, dt);
         _ = try scene.animation.advance(&self.world, scene.animation.rigSource(&self.rigs), dt, .{});
         self.figure.presentSexton(&self.world, self.entity, &self.rigs, s, null, null, dt);
         try testing.expect(self.figure.skin().len == 19);
@@ -241,6 +241,31 @@ test "belfry: the keeper's state chooses what it plays" {
     }
 }
 
+test "belfry: a figure whose body stops in one tick does not snap out of its stride" {
+    if (comptime !options.available) return error.SkipZigTest;
+    // From several places in a stride, since in some a stop hardly shows.
+    for (0..6) |phase| {
+        var stage: Stage = undefined;
+        try stage.init(sexton_parts);
+        defer stage.deinit();
+        var s: state.Sexton = .{ .velocity = .init(1.2, 0, 0), .mode = @intFromEnum(state.SextonMode.walking) };
+        for (0..60 + phase * 9) |_| try stage.sexton(s, false);
+        s.velocity = .zero;
+        const rig = stage.rigs.get(stage.figure.rig).?;
+        var before = stage.figure.pose;
+        for (0..30) |_| {
+            try stage.sexton(s, false);
+            const count = stage.figure.joint_count;
+            for (0..count) |j| {
+                const from = anim.ik.modelOf(rig.skeleton, .{ .local = before[0..count] }, @intCast(j)).mulPoint(.zero);
+                const to = anim.ik.modelOf(rig.skeleton, .{ .local = stage.figure.pose[0..count] }, @intCast(j)).mulPoint(.zero);
+                try testing.expect(to.sub(from).length() < 0.12);
+            }
+            before = stage.figure.pose;
+        }
+    }
+}
+
 test "belfry: a sexton walks, searches where it lost the keeper, and catches" {
     if (comptime !options.available) return error.SkipZigTest;
     var stage: Stage = undefined;
@@ -253,7 +278,8 @@ test "belfry: a sexton walks, searches where it lost the keeper, and catches" {
     try stage.sexton(s, false);
     try stage.playing("move");
     s.velocity = .zero;
-    try stage.sexton(s, false);
+    // Its pose comes to rest a few ticks after it does.
+    for (0..8) |_| try stage.sexton(s, false);
     try stage.playing("search");
     try stage.sexton(s, true);
     try stage.playing("catch");

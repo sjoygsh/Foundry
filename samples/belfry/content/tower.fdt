@@ -113,7 +113,7 @@ sexton belfry:sexton.ground {
     pause 1.5
     radius 0.3  height 1.75
     speed 1.1  chase_speed 2.9
-    sight_range 7  sight_angle 0.7  lose_seconds 3
+    sight_range 7  sight_angle 0.7  notice_seconds 0.7  lose_seconds 3
     catch_distance 0.8
     lamp belfry:lights.sexton
 }
@@ -123,7 +123,7 @@ sexton belfry:sexton.loft {
     pause 2
     radius 0.3  height 1.75
     speed 1  chase_speed 2.7
-    sight_range 6  sight_angle 0.7  lose_seconds 3
+    sight_range 6  sight_angle 0.7  notice_seconds 0.7  lose_seconds 3
     catch_distance 0.8
     lamp belfry:lights.sexton
 }

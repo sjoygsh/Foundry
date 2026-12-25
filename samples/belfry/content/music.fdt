@@ -1,0 +1,50 @@
+# The belfry's music, written by `scripts/m50/make_sounds.py --music` at 80 beats a minute in 4/4:
+# a bar is three seconds, and each crossfade one bar, so a track's beats meet the next's. Tracks
+# stream; stingers stay resident, so they can land a tenth of a second after they are asked for.
+foundry:sound belfry:music.tracks.title { source "music/tracks/title.ogg" stream true bus belfry:bus.music priority 255 }
+foundry:sound belfry:music.tracks.calm_a { source "music/tracks/calm_a.ogg" stream true bus belfry:bus.music priority 255 }
+foundry:sound belfry:music.tracks.calm_b { source "music/tracks/calm_b.ogg" stream true bus belfry:bus.music priority 255 }
+foundry:sound belfry:music.tracks.pressed { source "music/tracks/pressed.ogg" stream true bus belfry:bus.music priority 255 }
+foundry:sound belfry:music.tracks.chased { source "music/tracks/chased.ogg" stream true bus belfry:bus.music priority 255 }
+foundry:sound belfry:music.stingers.fit { source "music/stingers/fit.ogg" bus belfry:bus.music priority 255 }
+foundry:sound belfry:music.stingers.seen { source "music/stingers/seen.ogg" bus belfry:bus.music priority 255 }
+foundry:sound belfry:music.stingers.won { source "music/stingers/won.ogg" bus belfry:bus.music priority 255 }
+foundry:sound belfry:music.stingers.lost { source "music/stingers/lost.ogg" bus belfry:bus.music priority 255 }
+
+foundry:music_playlist belfry:music.title {
+    tracks [ belfry:music.tracks.title ]
+    crossfade 3  tempo 80  beats_per_bar 4
+}
+foundry:music_playlist belfry:music.calm {
+    tracks [ belfry:music.tracks.calm_a  belfry:music.tracks.calm_b ]
+    order "shuffle"  crossfade 3  gain 0.75  tempo 80  beats_per_bar 4  resume true
+}
+foundry:music_playlist belfry:music.pressed {
+    tracks [ belfry:music.tracks.pressed ]
+    crossfade 3  gain 0.9  tempo 80  beats_per_bar 4
+}
+foundry:music_playlist belfry:music.chased {
+    tracks [ belfry:music.tracks.chased ]
+    crossfade 1.5  tempo 80  beats_per_bar 4
+}
+foundry:music_stinger belfry:music.fit { sound belfry:music.stingers.fit  quantize "beat"  duck 0.5  duck_fade 0.1 }
+foundry:music_stinger belfry:music.seen { sound belfry:music.stingers.seen  quantize "now"  duck 0.4  duck_fade 0.05 }
+foundry:music_stinger belfry:music.won { sound belfry:music.stingers.won  quantize "beat"  duck 1 }
+foundry:music_stinger belfry:music.lost { sound belfry:music.stingers.lost  quantize "now"  duck 1 }
+
+# Which plays when (`music.zig`). The tide presses once the water is within `press_distance` under
+# the keeper's feet or over them; a chase is any sexton's. Each lasts `hold` seconds past its end.
+@schema music_set {
+    title id  calm id  pressed id  chased id
+    fit id  seen id  won id  lost id
+    press_distance f32  hold f32
+    pause_gain f32  pause_fade f32
+    ending_fade f32
+}
+music_set belfry:music.main {
+    title belfry:music.title  calm belfry:music.calm  pressed belfry:music.pressed  chased belfry:music.chased
+    fit belfry:music.fit  seen belfry:music.seen  won belfry:music.won  lost belfry:music.lost
+    press_distance 0.4  hold 3
+    pause_gain 0.3  pause_fade 0.25
+    ending_fade 1
+}
