@@ -122,4 +122,6 @@ test {
     _ = @import("tree_tests.zig");
     _ = @import("hull_tests.zig");
     _ = @import("pairs_tests.zig");
+    _ = @import("ray_tests.zig");
+    _ = @import("push_tests.zig");
 }

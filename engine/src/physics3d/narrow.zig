@@ -167,9 +167,11 @@ fn advance(a: Convex, displacement: Vec3, b: Convex, target: f32, closed: bool) 
         }
     }
     var t: f32 = 0;
+    // How far inside the last step landed, which the next stops short by.
+    var over: f32 = 0;
     var iteration: u32 = 0;
     while (iteration < max_cast_iterations) : (iteration += 1) {
-        const gap = s.distance - target;
+        const gap = s.distance - target - over;
         if (gap <= cast_tolerance) break;
         const closing = -displacement.dot(s.normal);
         if (!(closing > 1e-12)) return null;
@@ -181,14 +183,22 @@ fn advance(a: Convex, displacement: Vec3, b: Convex, target: f32, closed: bool) 
         // from the last separated iterate rather than choosing the triangle's winding.
         if (b.core == .triangle and next.distance <= cast_tolerance and target == 0 and a.radius == 0)
             next.normal = b.surfaceNormal(s.normal, b.pose.position);
+        // A step ends on a plane the whole shape lies behind, so the next normal never opposes the
+        // last. One that does is a face's, reversed: on the face the two are only rounding apart,
+        // and that is all its sign was taken from.
+        if (target == 0 and a.radius == 0 and next.normal.dot(s.normal) < -0.1) next.normal = s.normal;
         // A step aimed exactly at the surface (a raycast's target is 0) lands on it only to
-        // rounding, sometimes a hair inside: that is the contact. Anything deeper is not a
-        // step convexity allows, and the last safe answer stands.
+        // rounding, sometimes a hair inside: that is the contact. A long step's rounding is more
+        // than a hair, so it is taken again that much shorter, until none is left to take and the
+        // last safe answer stands.
+        if (next.distance < -cast_tolerance) {
+            over -= next.distance;
+            continue;
+        }
+        over = 0;
         if (next.distance < 0) {
-            if (next.distance >= -cast_tolerance) {
-                t = next_t;
-                s = next;
-            }
+            t = next_t;
+            s = next;
             break;
         }
         t = next_t;

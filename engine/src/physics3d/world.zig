@@ -573,12 +573,12 @@ pub const World = struct {
     /// walkable against `up`, the character's own.
     pub fn controllerCast(self: *World, moving: Convex, displacement: Vec3, source: BodyHandle, also: BodyHandle, up: Vec3, walkable_y: f32) ?Hit {
         const actor = self.bodies.get(source) orelse return null;
-        return self.earliestPair(moving, displacement, narrow.contact_skin, .{ .mask = actor.mask, .ignore = source }, actor.layer, up, walkable_y, true, also);
+        return self.earliestPair(moving, displacement, narrow.contact_skin, .{ .mask = actor.mask, .ignore = source }, actor.layer, up, walkable_y, .slide, also);
     }
 
     pub fn controllerProbe(self: *World, moving: Convex, displacement: Vec3, source: BodyHandle, also: BodyHandle, up: Vec3, ground_y: ?f32) ?Hit {
         const actor = self.bodies.get(source) orelse return null;
-        return self.earliestPair(moving, displacement, narrow.contact_skin, .{ .mask = actor.mask, .ignore = source }, actor.layer, up, ground_y, false, also);
+        return self.earliestPair(moving, displacement, narrow.contact_skin, .{ .mask = actor.mask, .ignore = source }, actor.layer, up, ground_y, .probe, also);
     }
 
     /// Deepest contact without a bounded output buffer losing a later, deeper triangle.
@@ -786,7 +786,7 @@ pub const World = struct {
     /// The earliest hit over every admitted body. **Ties go to the lower handle** because the
     /// scan is in handle order and only a strictly earlier fraction replaces the best (§5.4).
     fn earliest(self: *World, moving: Convex, displacement: Vec3, target: f32, filter: Filter) ?Hit {
-        return self.earliestPair(moving, displacement, target, filter, null, self.up, null, false, .none);
+        return self.earliestPair(moving, displacement, target, filter, null, self.up, null, .query, .none);
     }
 
     /// A pushed body's cast (§8): symmetric, as a character's is, under its own filter, ignoring
@@ -795,12 +795,25 @@ pub const World = struct {
         const b = self.bodies.get(handle) orelse return null;
         var moving = self.convexOf(b.shape, b.pose);
         moving.scale = b.scale;
-        return self.earliestPair(moving, displacement, narrow.contact_skin, .{ .mask = b.mask, .ignore = handle }, b.layer, self.up, null, false, pusher);
+        return self.earliestPair(moving, displacement, narrow.contact_skin, .{ .mask = b.mask, .ignore = handle }, b.layer, self.up, null, .push, pusher);
     }
+
+    /// Whether a pushed shape clears the plane of the face it is near and moves along it, and so
+    /// never meets what is behind. The contact's own normal cannot say: a block rests a skin off its
+    /// floor, and over that gap the error GJK stops at tilts it by degrees. A wall is not mistaken
+    /// for a floor, since a face the push goes into at all is not along it.
+    fn slidesPast(moving: Convex, displacement: Vec3, face: Vec3, on_face: Vec3) bool {
+        if (displacement.dot(face) < -1e-6 * displacement.length()) return false;
+        return moving.support(face.neg()).sub(on_face).dot(face) > moving.radius;
+    }
+
+    /// Who casts: a plain query, a character's slide or its probe for ground, or a pushed body.
+    const Asked = enum { query, slide, probe, push };
 
     /// `ground_y` is the least of a face's normal along `up` that counts as walkable, and null
     /// where nothing walks, which leaves `up` unread.
-    fn earliestPair(self: *World, moving: Convex, displacement: Vec3, target: f32, filter: Filter, layer: ?u32, up: Vec3, ground_y: ?f32, sliding: bool, also: BodyHandle) ?Hit {
+    fn earliestPair(self: *World, moving: Convex, displacement: Vec3, target: f32, filter: Filter, layer: ?u32, up: Vec3, ground_y: ?f32, asked: Asked, also: BodyHandle) ?Hit {
+        const sliding = asked == .slide;
         const area = moving.bounds().sweptBy(displacement).expand(target);
         var best: ?Hit = null;
         var it = self.near(area);
@@ -814,6 +827,7 @@ pub const World = struct {
                 const c = narrow.cast(moving, displacement, other.convex, target) orelse continue;
                 if (layer != null and !c.started_inside and c.fraction == 0 and displacement.dot(c.normal) >= -1e-7) continue;
                 var face = other.convex.surfaceNormal(c.normal, c.point);
+                if (asked == .push and !c.started_inside and slidesPast(moving, displacement, face, c.point)) continue;
                 if (ground_y) |least| {
                     // A box corner belongs to several faces too, but unlike mesh faces
                     // they are represented by one convex candidate. Select a walkable face
