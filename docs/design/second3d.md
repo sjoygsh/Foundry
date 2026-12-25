@@ -852,3 +852,46 @@ and their own package, and no other. The outputs were deleted.
 **Tests:** the null suite passes 3,887 of 3,897, with 10 skipped. Eleven are new: nine for `app.Rebinding`, one that saves
 through an engine and its file, and one for the releases. The court's tests of the moved logic stayed where they were,
 since they run it through its screen. No pin or digest changed.
+
+## Resolution — Step 7: the package and the figures (2026-12-25)
+
+**What exists:** `samples/belfry` with its tower, records and dusk; a keeper of 17 clips and 3 blends, a sexton of 5 clips and
+1 blend, and a crab; and a host that draws them. `scripts/m50/make_tower.py` and `make_keeper.py` write every model and
+texture, and `--check` compares them byte for byte. `zig build belfry`, `belfry-test`, `check`, the install and
+`dist -Dapp=belfry` know the sample. `FOUNDRY_BELFRY_CLIPS=<ticks>` plays every clip by the door, one after another.
+
+**A shared base came first,** so that Steps 7 to 12 could be drafted side by side: `state.zig` (the saved components),
+`intent.zig` (one tick's input), `events.zig` (what a tick did) and `content/schemas.fdt`.
+
+**Where the design was sharpened:**
+
+- **The lift has stops,** one a floor. With only a bottom and a top, the weights in the loft and on the balcony could be put
+  aboard only as it passed.
+- **The sill ledge is at 3.1 m,** 1.9 above the block, as the stair's ledges are above each other. Lower, a jump might reach
+  it without the block.
+- **Climbing, shimmying, pulling up and hauling are placed, not played.** The height climbed or the distance along the edge
+  sets the clip's place, so a climber who stops, stops, and one who goes down plays it backward.
+- **Hands take turns.** Each holds for 0.6 of a lap and then moves on. A body at rest puts both on holds.
+- **A foot's contact height is 0.012 m.** At 0.03 a landing foot was held about 2 cm off the ground.
+- **What a figure saves is its `foundry:animator`.** Feet, gaze and hands settle again. The rate of turning needs the tick
+  before, so the rebuild §3.3 describes calls `Figure.forget` in the saver and the loader.
+- **`World.enableAnimation` comes before any entity and before a load.**
+- **The environment is kept dim.** It knows no walls, so a bright sky would light the inside of the tower too.
+
+**Checked:** a character turned at the rules' 6 radians a second goes from the yard to the balcony up the buttress, walking and
+running, on three lines, and is never off the ground. Palms are within 1 mm of rungs, an edge, a weight, the block and the
+rope, apart from the first ticks of a hold. A planted foot moves less than 0.5 mm a tick.
+
+**Guards broken, and each seen to fail (32):**
+
+- **Figures, 16:** the shimmy's phase; hands left between holds; a resting hand reaching on; a rung's spacing ignored; a ladder
+  with no rungs; hands kept past the pull-up; the block's top; the weight's radius; a wrong grip; a stair taken for a fall; the
+  yaw's rate not wrapped; `forget` doing nothing; the keeper's up ignored; `attach` writing over a save; an early contact; a wade
+  that never starts.
+- **Level and host, 16:** a list past its bound; `valid` not asked; a place outside the world; records out of order; a missing model
+  not counted; waiting counted as work; mussels that do not hold, or are not mapped; a late tide; a ledge record off its edge; the
+  up not turned; a shaft edge flush with the platform; the counterweight's slot and a hatch not cut; a wall across the loft; a
+  buttress foot of three facets.
+
+**Not yet known:** the frame's cost. A Debug run beside other builds read 20 ms against 16.67; §14.3's budgets are read at
+ReleaseSafe in Step 13, and Step 10 answers for them first. `render3d` warns about three glass materials' unread fields.

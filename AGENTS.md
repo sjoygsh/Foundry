@@ -237,6 +237,8 @@ FOUNDRY_SANDBOX_FRAMES=30 zig build run  -Dplatform=null -Drhi=null
 FOUNDRY_ROOM_FRAMES=30    zig build room -Dplatform=null -Drhi=null
 FOUNDRY_SANDBOX3D_FRAMES=30 zig build sandbox3d -Dplatform=null -Drhi=null
 FOUNDRY_COURT_FRAMES=30 zig build court -Dplatform=null -Drhi=null
+FOUNDRY_BELFRY_FRAMES=30 zig build belfry -Dplatform=null -Drhi=null
+python3 scripts/m50/make_tower.py --check
 zig build fdt-check
 ```
 
@@ -788,8 +790,8 @@ zig build dist -Dapp=room -Dplatform=sdl3 -Drhi=metal -Doptimize=ReleaseSafe \
 children that die without closing their session, so **expect stderr noise from a passing
 run** — a child that exits 3 on purpose is the test working.
 
-`-Dapp` is `room` (default), `sandbox`, `editor` or `court`. Each stages `core` and the content
-package of its own name, found by name; `zig build test` checks all four descriptions. `court`'s macOS staging is
+`-Dapp` is `room` (default), `sandbox`, `editor`, `court` or `belfry`. Each stages `core` and the content
+package of its own name, found by name; `zig build test` checks all five descriptions. `court`'s macOS staging is
 proven in M26 Step 5, as is its native Windows staging. Step 6 qualifies its Windows runtime.
 `-Drevision=<sha>` is recorded in the release's
 inventory and is `local` when unstated — the build runs no `git`. The staged tree is

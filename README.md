@@ -41,6 +41,7 @@ zig build run  -Drhi=metal        # the sandbox, in a window (macOS)
 zig build room -Drhi=metal        # the room, a small game
 zig build sandbox3d -Drhi=metal   # the 3D sandbox
 zig build court -Drhi=metal       # M26's court: light three beacons, pass the gate
+zig build belfry -Drhi=metal      # M50's bell tower in a rising tide (in progress)
 zig build test                    # about 2,070 headless tests
 ```
 

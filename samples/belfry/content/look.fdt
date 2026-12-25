@@ -1,0 +1,86 @@
+# How the belfry looks before anything moves: the dusk, the camera's response, the lamps, and the
+# record the host starts from.
+
+# The sun is nearly down, south-west over the sea: a bright band, and a sky already dark. What the
+# environment gives a room it gives through its walls too, so it is kept dim and the sun and the
+# lamps do the work.
+foundry:environment belfry:environments.dusk {
+    kind      "gradient"
+    zenith    { r 0.16  g 0.24  b 0.62  l 16 }
+    horizon   { r 1     g 0.5   b 0.24  l 62 }
+    ground    { r 0.12  g 0.13  b 0.17  l 5 }
+    sharpness 5
+    size      128
+}
+
+# The stair is dark and the chamber is open to the sky, so the exposure follows, quickly upward and
+# slowly down, as an eye does.
+foundry:tone belfry:tones.dusk {
+    curve "agx"
+    exposure { mode "auto" ev100 4.5 min_ev100 1.5 max_ev100 7.5 speed_up 3 speed_down 1 }
+    bloom { strength 0.05 radius 1.4 }
+    grade belfry:grades.dusk
+}
+foundry:color_grade belfry:grades.dusk { contrast 1.1 }
+
+foundry:light belfry:lights.sun {
+    kind "directional" color { r 1 g 0.56 b 0.28 } intensity 520 casts_shadow true
+}
+foundry:light belfry:lights.lamp {
+    kind "point" color { r 1 g 0.62 b 0.28 } intensity 600 range 12 casts_shadow true source_radius 0.05
+}
+# Over the door, in the open: it marks the way in and casts nothing.
+foundry:light belfry:lights.door {
+    kind "point" color { r 1 g 0.62 b 0.28 } intensity 300 range 9
+}
+# What a sexton carries.
+foundry:light belfry:lights.sexton {
+    kind "point" color { r 1 g 0.72 b 0.4 } intensity 350 range 8 casts_shadow true source_radius 0.04
+}
+
+@schema config {
+    title string
+    # Defaults a player's own settings may replace (ADR-0031).
+    window_width u32  window_height u32
+    master_volume f32  music_volume f32 (default 1)  effects_volume f32 (default 1)
+    clear_linear [f32]
+    level id
+    # What the frame is drawn at when no tone adapts it.
+    exposure_ev100 f32
+    ambient { r f32 g f32 b f32 }
+    environment id (optional)
+    tone id (optional)
+    shadow_distance f32 (default 45)
+    # `foundry:light` records placed by ID (ADR-0085). A direction is the way the light travels.
+    lights [{
+        light id
+        position { x f32 y f32 z f32 }
+        direction { x f32 (default 0) y f32 (default -1) z f32 (default 0) }
+    }]
+    # Props no rule names: the bell hangs from its position, a rope at the hoist's `rope`, and a
+    # lever at each of the lift's.
+    bell { model id  x f32 y f32 z f32 }
+    rope_model id
+    lever_model id
+}
+config belfry:config.main {
+    title "Belfry"
+    window_width 1280  window_height 720
+    master_volume 0.8
+    clear_linear [ 0.02 0.02 0.03 1 ]
+    level belfry:models.tower
+    exposure_ev100 4.5
+    ambient { r 0.15 g 0.15 b 0.2 }
+    environment belfry:environments.dusk
+    tone belfry:tones.dusk
+    lights [
+        { light belfry:lights.sun position { x 0 y 0 z 0 } direction { x 0.7 y -0.27 z -0.66 } }
+        { light belfry:lights.lamp position { x 3.4 y 2.7 z 2 } direction { } }
+        { light belfry:lights.lamp position { x 3.4 y 8.8 z 2.6 } direction { } }
+        { light belfry:lights.lamp position { x 0 y 14.5 z 0.6 } direction { } }
+        { light belfry:lights.door position { x 0 y 3.1 z 5.2 } direction { } }
+    ]
+    bell { model belfry:models.bell x 0 y 22.6 z -0.4 }
+    rope_model belfry:models.rope
+    lever_model belfry:models.lever
+}

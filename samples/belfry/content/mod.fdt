@@ -1,0 +1,7 @@
+foundry:mod belfry:content {
+    name "Belfry"
+    version 1
+    license "Apache-2.0"
+    summary "A bell tower in a rising tide: Foundry's third-person sample."
+    requires [ { id foundry:core } ]
+}

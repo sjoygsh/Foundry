@@ -1,0 +1,161 @@
+# The tower, the yard and what is in them. scripts/m50/make_tower.py makes the models; the places
+# below are the ones it built for, and `level_tests.zig` checks that the two agree. Metres, +Y up,
+# -Z ahead (north), and a facing of 0 looks along -Z.
+foundry:model_import belfry:models.tower {
+    source "models/tower.gltf"
+    collision true
+    # Ladders, brackets and guides are for hands and eyes; the bed of the sea is only seen.
+    collision_exclude [ "Fittings" "Seabed" ]
+    surfaces [
+        { material "Stone" surface belfry:surface.stone }
+        { material "Flags" surface belfry:surface.stone }
+        { material "Boards" surface belfry:surface.boards }
+        { material "Weed" surface belfry:surface.weed }
+        { material "Wet" surface belfry:surface.wet }
+        { material "Mussels" surface belfry:surface.mussels }
+        { material "Iron" surface belfry:surface.iron }
+    ]
+}
+foundry:model_import belfry:models.weight { source "models/weight.gltf" }
+foundry:model_import belfry:models.block { source "models/block.gltf" }
+foundry:model_import belfry:models.lift { source "models/lift.gltf" }
+foundry:model_import belfry:models.counterweight { source "models/counterweight.gltf" }
+foundry:model_import belfry:models.hoist { source "models/hoist.gltf" }
+foundry:model_import belfry:models.bell { source "models/bell.gltf" }
+foundry:model_import belfry:models.rope { source "models/rope.gltf" }
+foundry:model_import belfry:models.lever { source "models/lever.gltf" }
+
+rules belfry:rules.main {
+    spawn { x 3 y -0.99 z 12.75 }
+    radius 0.3  height 1.75
+    max_slope 0.785398  step_height 0.35  snap_distance 0.3
+    walk_speed 2.2  run_speed 4.6  carry_speed 1.4
+    gravity 14  jump_speed 4.6
+    accelerate 18  air_accelerate 5
+    turn_rate 10  up_rate 6
+    climb_speed 1.6  shimmy_speed 1  pull_up_seconds 0.8
+    ledge_reach 0.6
+    push_speed 0.9
+    reach 1.6  ring_seconds 3
+    head_height 1.6
+    collision [ belfry:models.tower.collision ]
+    navigation belfry:navigation
+    seed 1906
+}
+
+surface belfry:surface.stone { step belfry:sounds.step_stone  land belfry:sounds.land_stone }
+surface belfry:surface.wet { grip 0.18  step belfry:sounds.step_wet  land belfry:sounds.land_wet }
+surface belfry:surface.weed { speed 0.55  grip 0.7  step belfry:sounds.step_weed  land belfry:sounds.land_weed }
+surface belfry:surface.boards { speed 1.15  step belfry:sounds.step_boards  land belfry:sounds.land_boards }
+surface belfry:surface.mussels { speed 0.9  holds true  step belfry:sounds.step_mussels  land belfry:sounds.land_mussels }
+surface belfry:surface.iron { step belfry:sounds.step_iron  land belfry:sounds.land_iron }
+
+# Both ladders stand in the hatch they lead through and are climbed facing the floor above, so
+# that stepping off the top is a step ahead.
+ladder belfry:ladder.loft { foot { x -3.42 y 0 z 0.04 }  height 6  facing 0 }
+ladder belfry:ladder.chamber { foot { x -3.42 y 12 z 0.04 }  height 6  facing 0 }
+
+# The broken stair on the loft's north wall, each edge 1.9 above the last; from the third it is a
+# step to the lamp room. The fourth is under the sill window, 1.9 above the block pushed to it.
+ledge belfry:ledge.stair_a { from { x -2.6 y 7.9 z -1.3 }  to { x 0.6 y 7.9 z -1.3 } }
+ledge belfry:ledge.stair_b { from { x -2.6 y 9.8 z -2.2 }  to { x 0.6 y 9.8 z -2.2 } }
+ledge belfry:ledge.stair_c { from { x -2.6 y 11.7 z -3.1 }  to { x 0.6 y 11.7 z -3.1 } }
+ledge belfry:ledge.sill { from { x -5.3 y 3.1 z 1.6 }  to { x -5.3 y 3.1 z 3.4 } }
+
+weight belfry:weight.yard {
+    model belfry:models.weight  position { x -6 y -1 z 12.7 }
+    radius 0.25  height 0.6  name "weight.yard"
+}
+weight belfry:weight.loft {
+    model belfry:models.weight  position { x 1.8 y 6 z 3.2 }
+    radius 0.25  height 0.6  name "weight.loft"
+}
+weight belfry:weight.balcony {
+    model belfry:models.weight  position { x 5.2 y 12 z -2.6 }
+    radius 0.25  height 0.6  name "weight.balcony"
+}
+
+hoist belfry:hoist.main {
+    model belfry:models.hoist
+    position { x 0 y 18 z 2.6 }
+    places [ { x -0.75 y 0.7 z 0 } { x 0 y 0.7 z 0 } { x 0.75 y 0.7 z 0 } ]
+    rope { x 2 y 19.2 z 0.6 }
+}
+
+# Pushed east along the level strip until it meets the stone under the sill.
+block belfry:block.main {
+    model belfry:models.block
+    position { x -8 y 0.605 z 2.5 }
+    half_extents { x 0.6 y 0.6 z 0.6 }
+}
+
+# The platform's top is level with the ground floor at its lowest, and with the chamber at the top
+# of its rise. It passes the loft and the lamp room on the way.
+lift belfry:lift.main {
+    model belfry:models.lift
+    position { x 3.1 y -0.1 z -3.1 }
+    half_extents { x 0.8 y 0.1 z 0.8 }
+    rise 18
+    speed 1.2  accelerate 1.5
+    levers [
+        { x 1.85 y 1 z -1.6 } { x 1.85 y 7 z -1.6 }
+        { x 1.85 y 13 z -1.6 } { x 1.85 y 19 z -1.6 }
+    ]
+    counterweight_model belfry:models.counterweight
+    counterweight { x 1.875 y 18.6 z -3.4 }
+    stops [ 0 6 12 18 ]
+}
+
+sexton belfry:sexton.ground {
+    model belfry:models.sexton  set belfry:sexton.set  machine belfry:sexton.machine
+    waypoints [ { x -2.2 y 0 z 2.8 } { x 2.8 y 0 z 2.8 } { x 2.8 y 0 z -1 } { x -2.2 y 0 z -2.6 } ]
+    pause 1.5
+    radius 0.3  height 1.75
+    speed 1.1  chase_speed 2.9
+    sight_range 7  sight_angle 0.7  lose_seconds 3
+    catch_distance 0.8
+    lamp belfry:lights.sexton
+}
+sexton belfry:sexton.loft {
+    model belfry:models.sexton  set belfry:sexton.set  machine belfry:sexton.machine
+    waypoints [ { x -1.6 y 6 z 3 } { x 3 y 6 z 3 } { x 3 y 6 z -1 } { x -1.6 y 6 z -0.8 } ]
+    pause 2
+    radius 0.3  height 1.75
+    speed 1  chase_speed 2.7
+    sight_range 6  sight_angle 0.7  lose_seconds 3
+    catch_distance 0.8
+    lamp belfry:lights.sexton
+}
+
+crab belfry:crab.boardwalk {
+    model belfry:models.crab  position { x -2.4 y -0.6 z 9.5 }
+    roam 2.5  speed 0.6  scatter_speed 2.4  scare_distance 2.5
+}
+crab belfry:crab.pool {
+    model belfry:models.crab  position { x 7 y -0.4 z 8.5 }
+    roam 3  speed 0.6  scatter_speed 2.4  scare_distance 2.5
+}
+crab belfry:crab.weed {
+    model belfry:models.crab  position { x -9 y -1 z 11.5 }
+    roam 3  speed 0.5  scatter_speed 2.2  scare_distance 2.5
+}
+
+# The low south yard is awash by two minutes and the whole yard by four; the ground floor is waist
+# deep by six, and the loft is reached by nine. Then the lamp room, for whoever waits there.
+tide belfry:tide.main {
+    start -1.8
+    stages [
+        { at 70   level -0.6  seconds 50 }
+        { at 190  level 0.05  seconds 50 }
+        { at 310  level 1     seconds 50 }
+        { at 420  level 6.2   seconds 120 }
+        { at 620  level 12.2  seconds 140 }
+        { at 840  level 18.2  seconds 140 }
+    ]
+}
+
+# What the sextons walk on, and the crabs.
+foundry:nav_mesh belfry:navigation {
+    sources [ belfry:models.tower.collision ]
+    agent_radius 0.3  agent_height 1.75  agent_climb 0.3  agent_slope 0.785398
+}

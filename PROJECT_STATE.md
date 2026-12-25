@@ -1,7 +1,16 @@
 # Foundry Project State
 
 **Last updated:** 2026-12-25
-**Current handoff: M50, the second 3D sample, has an accepted design ([`second3d.md`](docs/design/second3d.md), ADR-0114 to ADR-0117). Steps 1 to 6 of 16 are complete.** The owner asked to go on quickly with subagents: Steps 7 to 12, the sample itself, are being drafted side by side from the local branch `belfry`, and land one at a time, each after the full bar. Stop at Step 9's exit, which needs the owner to try the game. M49 is complete, and everything up to tag `m49` is pushed; nothing of M50 is. The PC holds no Foundry checkout.
+**Current handoff: M50, the second 3D sample, has an accepted design ([`second3d.md`](docs/design/second3d.md), ADR-0114 to ADR-0117). Steps 1 to 7 of 16 are complete.** The owner asked to go on quickly with subagents: Steps 8 to 12, the rest of the sample, are being drafted side by side from the local branch `belfry`, and land one at a time, each after the full bar. Stop at Step 9's exit, which needs the owner to try the game. M49 is complete, and everything up to tag `m49` is pushed; nothing of M50 is. The PC holds no Foundry checkout.
+
+**M50 Step 7, the bell tower and its figures (2026-12-25):**
+- **`samples/belfry` draws on Metal:** the tower, its yard, buttress, lift and bell, with its records and its dusk.
+- **The keeper, the sexton and the crab are made,** and `FOUNDRY_BELFRY_CLIPS=<ticks>` plays all 26 clips and blends by the door. Palms land on rungs, edges, the weight, the block and the rope.
+- **Every model and texture comes from `scripts/m50/`,** and both generators' `--check` pass.
+- **The lift has a stop on each floor,** which the design's schema lacked.
+- **Not measured yet:** the frame at ReleaseSafe. A Debug run beside other builds read 20 ms.
+- **Thirty-two guards** were broken, and all are caught.
+- **Bar (Mac):** `zig build test` 4,037/4,047 (10 skips), null 4,019/4,029 (10), and `-Drhi=metal` 4,052/4,073 (21). The rest of the bar passes.
 
 **M50 Step 6, rebinding in `app`, releases by name, shorter PC suites (2026-12-25):**
 - **`app.Rebinding` hears a new key or button for an action,** refuses a clash and swaps when told to. The court's copy is gone, and its screen is still its own.

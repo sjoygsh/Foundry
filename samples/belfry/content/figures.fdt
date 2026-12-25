@@ -1,0 +1,180 @@
+# The belfry's figures (`docs/design/second3d.md` §3, §6): the keeper, the sextons and the crabs.
+# `scripts/m50/make_keeper.py` generates the models and their clips, and `figure.zig` plays them.
+
+foundry:model_import belfry:models.keeper { source "models/keeper.gltf" }
+foundry:model_import belfry:models.sexton { source "models/sexton.gltf" }
+foundry:model_import belfry:models.crab { source "models/crab.gltf" }
+
+# What the keeper's clips mean. The body moves the keeper, so a clip's travel only says how fast its
+# feet go. A blend's `x` is that speed. A lap of `climb` is two rungs, and of a shimmy half a metre.
+foundry:animation_set belfry:keeper.set {
+    model belfry:models.keeper
+    start "idle"
+    motion_joint "pelvis"
+    clips [
+        { name "walk" motion true events [
+            { at 0.0 event belfry:event.footfall }
+            { at 0.5 event belfry:event.footfall }
+        ] }
+        { name "run" motion true events [
+            { at 0.0 event belfry:event.footfall }
+            { at 0.5 event belfry:event.footfall }
+        ] }
+        { name "carry_walk" motion true events [
+            { at 0.0 event belfry:event.footfall }
+            { at 0.5 event belfry:event.footfall }
+        ] }
+        { name "push" motion true events [
+            { at 0.0 event belfry:event.footfall }
+            { at 0.5 event belfry:event.footfall }
+        ] }
+        { name "wade" motion true events [
+            { at 0.0 event belfry:event.footfall }
+            { at 0.5 event belfry:event.footfall }
+        ] }
+        { name "climb" events [
+            { at 0.0 event belfry:event.rung }
+            { at 0.5 event belfry:event.rung }
+        ] }
+        { name "jump" loop false }
+        { name "land" loop false events [ { at 0.0 event belfry:event.land } ] }
+        { name "pull_up" loop false }
+    ]
+    sync [
+        { clip "walk" group "feet" } { clip "run" group "feet" }
+        { clip "carry_walk" group "feet" } { clip "wade" group "feet" }
+    ]
+    rises [ { clip "climb" rise 0.6 } ]
+    legs [
+        { name "left" hip "hip.L" knee "knee.L" foot "foot.L" contact_height 0.012 }
+        { name "right" hip "hip.R" knee "knee.R" foot "foot.R" contact_height 0.012 }
+    ]
+    aims [ { name "head" joints [ { joint "neck" weight 0.4 } { joint "head" weight 0.6 } ] limit 1.0 } ]
+    blends [
+        { name "move" sync "feet" points [ { clip "idle" x 0 } { clip "walk" x 2.2 } { clip "run" x 4.6 } ] }
+        { name "carry" sync "feet" points [ { clip "carry_idle" x 0 } { clip "carry_walk" x 1.4 } ] }
+        { name "wading" sync "feet" points [ { clip "idle" x 0 } { clip "wade" x 1.1 } ] }
+    ]
+    # At rest a hand hangs with its palm to the thigh, so its fingers are down the wrist's own -Y.
+    arms [
+        { name "left" shoulder "shoulder.L" elbow "elbow.L" wrist "wrist.L"
+            grip { x 0.025 y -0.085 z 0 } fingers { x 0 y -1 z 0 } palm { x 1 y 0 z 0 } }
+        { name "right" shoulder "shoulder.R" elbow "elbow.R" wrist "wrist.R"
+            grip { x -0.025 y -0.085 z 0 } fingers { x 0 y -1 z 0 } palm { x -1 y 0 z 0 } }
+    ]
+}
+
+# What the keeper does with them. The game tells it eight things a tick, all of them from
+# `belfry:keeper_state` and the water:
+# - `speed`, metres a second over the ground, less than 0 when backing away from the block;
+# - `grounded`, 1 or 0, and `rise`, metres a second along the keeper's up;
+# - `mode`: 0 free, 1 a ladder, 2 hanging, 3 pulling up, 4 pushing, 5 hauling on the rope;
+# - `phase`: how far through a rung, a handhold, the pull or the haul, 0 to 1, where its clip is put;
+# - `side`: along an edge, metres a second, right is more than 0; on the ground, turning, radians a second;
+# - `load`, 1 with a weight in hand, and `wading`, 1 in water deep enough to slow a walk.
+foundry:animation_machine belfry:keeper.machine {
+    params [
+        { name "speed" } { name "grounded" default 1 } { name "rise" } { name "mode" }
+        { name "phase" } { name "side" } { name "load" } { name "wading" }
+    ]
+    layers [ { name "body" entry "move"
+        states [
+            { name "move" clip "move" speed_param "speed" }
+            { name "turn" clip "turn" }
+            { name "carry" clip "carry" speed_param "speed" }
+            { name "wade" clip "wading" speed_param "speed" }
+            { name "jump" clip "jump" }
+            { name "fall" clip "fall" }
+            { name "land" clip "land" }
+            { name "climb" clip "climb" seek_param "phase" }
+            { name "hang" clip "hang" }
+            { name "shimmy_left" clip "shimmy.l" seek_param "phase" }
+            { name "shimmy_right" clip "shimmy.r" seek_param "phase" }
+            { name "pull_up" clip "pull_up" seek_param "phase" }
+            { name "push" clip "push" speed_param "speed" }
+            { name "haul" clip "haul" seek_param "phase" }
+        ]
+        transitions [
+            { from "*" to "climb" fade 0.15 when [ { param "mode" is 1 } ] }
+            { from "*" to "shimmy_left" fade 0.15 when [ { param "mode" is 2 } { param "side" below -0.05 } ] }
+            { from "*" to "shimmy_right" fade 0.15 when [ { param "mode" is 2 } { param "side" at_least 0.05 } ] }
+            { from "*" to "hang" fade 0.2 when [ { param "mode" is 2 } { param "side" at_least -0.05 } { param "side" below 0.05 } ] }
+            { from "*" to "pull_up" fade 0.1 when [ { param "mode" is 3 } ] }
+            { from "*" to "push" fade 0.2 when [ { param "mode" is 4 } ] }
+            { from "*" to "haul" fade 0.2 when [ { param "mode" is 5 } ] }
+            { from "*" to "jump" fade 0.05 when [ { param "mode" is 0 } { param "grounded" is 0 } { param "rise" at_least 0.5 } ] }
+            { from "*" to "fall" fade 0.25 when [ { param "mode" is 0 } { param "grounded" is 0 } { param "rise" below 0.5 } ] }
+            { from "*" to "carry" fade 0.2 when [ { param "mode" is 0 } { param "grounded" is 1 } { param "load" is 1 } ] }
+            { from "*" to "wade" fade 0.3 when [ { param "mode" is 0 } { param "grounded" is 1 } { param "load" is 0 } { param "wading" is 1 } ] }
+            # From here the keeper is free, on dry ground, with empty hands.
+            { from "jump" to "land" fade 0.05 when [ { param "mode" is 0 } { param "grounded" is 1 } ] }
+            { from "fall" to "land" fade 0.05 when [ { param "mode" is 0 } { param "grounded" is 1 } ] }
+            { from "land" to "move" fade 0.15 when [ { param "speed" at_least 0.5 } ] }
+            { from "land" to "move" fade 0.15 when [ { quantity "finished" is 1 } ] }
+            { from "carry" to "move" fade 0.2 when [ { param "mode" is 0 } { param "load" is 0 } ] }
+            { from "wade" to "move" fade 0.3 when [ { param "mode" is 0 } { param "wading" is 0 } ] }
+            { from "climb" to "move" fade 0.2 when [ { param "mode" is 0 } ] }
+            { from "hang" to "move" fade 0.2 when [ { param "mode" is 0 } ] }
+            { from "shimmy_left" to "move" fade 0.2 when [ { param "mode" is 0 } ] }
+            { from "shimmy_right" to "move" fade 0.2 when [ { param "mode" is 0 } ] }
+            { from "pull_up" to "move" fade 0.15 when [ { param "mode" is 0 } ] }
+            { from "push" to "move" fade 0.2 when [ { param "mode" is 0 } ] }
+            { from "haul" to "move" fade 0.2 when [ { param "mode" is 0 } ] }
+            { from "move" to "turn" fade 0.15 when [ { param "speed" below 0.1 } { param "side" at_least 1 } ] }
+            { from "move" to "turn" fade 0.15 when [ { param "speed" below 0.1 } { param "side" below -1 } ] }
+            { from "turn" to "move" fade 0.15 when [ { param "speed" at_least 0.1 } ] }
+            { from "turn" to "move" fade 0.2 when [ { param "side" below 1 } { param "side" at_least -1 } ] }
+        ]
+    } ]
+    axes [ { blend "move" x "speed" } { blend "carry" x "speed" } { blend "wading" x "speed" } ]
+}
+
+foundry:animation_set belfry:sexton.set {
+    model belfry:models.sexton
+    start "idle"
+    motion_joint "pelvis"
+    clips [
+        { name "walk" motion true events [
+            { at 0.0 event belfry:event.footfall }
+            { at 0.5 event belfry:event.footfall }
+        ] }
+        { name "run" motion true events [
+            { at 0.0 event belfry:event.footfall }
+            { at 0.5 event belfry:event.footfall }
+        ] }
+        { name "catch" loop false }
+    ]
+    sync [ { clip "walk" group "feet" } { clip "run" group "feet" } ]
+    legs [
+        { name "left" hip "hip.L" knee "knee.L" foot "foot.L" contact_height 0.012 }
+        { name "right" hip "hip.R" knee "knee.R" foot "foot.R" contact_height 0.012 }
+    ]
+    aims [ { name "head" joints [ { joint "neck" weight 0.4 } { joint "head" weight 0.6 } ] limit 1.2 } ]
+    blends [
+        { name "move" sync "feet" points [ { clip "idle" x 0 } { clip "walk" x 1.2 } { clip "run" x 3.6 } ] }
+    ]
+    # Never reached with: its grip is the lamp's flame, which is where the game puts the light.
+    arms [ { name "lamp" shoulder "shoulder.R" elbow "elbow.R" wrist "wrist.R"
+        grip { x -0.18 y -0.085 z 0 } fingers { x 0 y -1 z 0 } palm { x -1 y 0 z 0 } } ]
+}
+
+# `speed` is metres a second, `searching` is 1 while it looks for a keeper it has lost, and `caught`
+# is 1 once it has them.
+foundry:animation_machine belfry:sexton.machine {
+    params [ { name "speed" } { name "searching" } { name "caught" } ]
+    layers [ { name "body" entry "move"
+        states [
+            { name "move" clip "move" speed_param "speed" }
+            { name "search" clip "search" }
+            { name "catch" clip "catch" }
+        ]
+        transitions [
+            { from "*" to "catch" fade 0.1 when [ { param "caught" is 1 } ] }
+            { from "catch" to "move" fade 0.2 when [ { param "caught" is 0 } ] }
+            { from "move" to "search" fade 0.4 when [ { param "searching" is 1 } { param "speed" below 0.1 } ] }
+            { from "search" to "move" fade 0.3 when [ { param "searching" is 0 } ] }
+            { from "search" to "move" fade 0.3 when [ { param "speed" at_least 0.1 } ] }
+        ]
+    } ]
+    axes [ { blend "move" x "speed" } ]
+}

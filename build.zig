@@ -288,7 +288,7 @@ const RhiBackend = enum {
 ///
 /// A sample rather than a game: Foundry ships no game (ADR-0017), and the release helpers
 /// have to be exercised by something in this repository or nothing here checks them.
-const DistApp = enum { room, sandbox, editor, court };
+const DistApp = enum { room, sandbox, editor, court, belfry };
 
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
@@ -303,7 +303,7 @@ pub fn build(b: *std.Build) void {
     // Which sample `zig build dist` stages, and what revision the release records. Both are
     // read here so that they appear in `zig build --help` beside everything else; neither
     // affects any other step.
-    const dist_app = b.option(DistApp, "app", "Which application `zig build dist` stages: room (default), sandbox, editor or court") orelse .room;
+    const dist_app = b.option(DistApp, "app", "Which application `zig build dist` stages: room (default), sandbox, editor, court or belfry") orelse .room;
     const revision = b.option([]const u8, "revision", "Source revision recorded in a staged release");
     const signing_identity = b.option([]const u8, "signing-identity", "Developer ID Application identity");
     const notary_profile = b.option([]const u8, "notary-profile", "notarytool Keychain profile name");
@@ -758,6 +758,15 @@ pub fn build(b: *std.Build) void {
     const court = b.addExecutable(.{ .name = "court", .root_module = court_mod });
     b.installArtifact(court);
 
+    // M50: the third-person sample, the first to give a mod's code a policy its player chose
+    // (`second3d.md` §9). It hosts native mods and scripts, so it is granted `abi`, and never `rhi`.
+    const belfry_mod = b.createModule(.{ .root_source_file = b.path("samples/belfry/main.zig"), .target = target, .optimize = optimize });
+    for ([_][]const u8{ "abi", "app", "asset", "audio", "anim", "core", "data", "debug", "input", "locale", "mod", "nav", "physics3d", "render2d", "render3d", "scene", "ui" }) |name| belfry_mod.addImport(name, modules.get(name).?);
+    belfry_mod.addImport("platform", platform_module);
+    belfry_mod.addImport("build_options", build_options_module);
+    const belfry = b.addExecutable(.{ .name = "belfry", .root_module = belfry_mod });
+    b.installArtifact(belfry);
+
     // `tools/editor` is two consumers with a hard seam between them (`editor.md` §3).
     // The host gets the engine modules it must compose. The client gets only a translation
     // of the installed public header, in a separate module, so an implementation import is
@@ -886,6 +895,7 @@ pub fn build(b: *std.Build) void {
         .{ .dir = "samples/room/content", .stem = "room", .dependencies = on_core },
         .{ .dir = "samples/sandbox3d/content", .stem = "sandbox3d", .dependencies = on_core },
         .{ .dir = "samples/court/content", .stem = "court", .dependencies = on_core },
+        .{ .dir = "samples/belfry/content", .stem = "belfry", .dependencies = on_core },
         .{ .dir = "tools/editor/content", .stem = "editor", .dependencies = on_core },
     };
 
@@ -913,6 +923,10 @@ pub fn build(b: *std.Build) void {
     court_test_options.addOption(bool, "available", target.query.isNative());
     if (core_compiled) |compiled| court_test_options.addOptionPath("core_package", compiled.fpk);
     court_mod.addOptions("court_test_options", court_test_options);
+    const belfry_test_options = b.addOptions();
+    belfry_test_options.addOption(bool, "available", target.query.isNative());
+    if (core_compiled) |compiled| belfry_test_options.addOptionPath("core_package", compiled.fpk);
+    belfry_mod.addOptions("belfry_test_options", belfry_test_options);
 
     // **Only when the build target can run here.** `fpack` is built for the target like
     // everything else, so a cross build produces a compiler this machine cannot execute.
@@ -938,6 +952,11 @@ pub fn build(b: *std.Build) void {
                 for ([_]std.Build.LazyPath{ b.path("samples/sandbox/testdata/mods/courier"), courier.generated }) |tree| {
                     b.getInstallStep().dependOn(&b.addInstallDirectory(.{ .source_dir = tree, .install_dir = .prefix, .install_subdir = "content/courier" }).step);
                 }
+            }
+            if (std.mem.eql(u8, pkg.stem, "belfry")) {
+                belfry_test_options.addOptionPath("package", compiled.fpk);
+                belfry_test_options.addOptionPath("generated", compiled.generated);
+                belfry_test_options.addOptionPath("sources", b.path(pkg.dir));
             }
             if (std.mem.eql(u8, pkg.stem, "court")) {
                 court_test_options.addOptionPath("package", compiled.fpk);
@@ -1175,6 +1194,10 @@ pub fn build(b: *std.Build) void {
     run_court.step.dependOn(b.getInstallStep());
     if (b.args) |args| run_court.addArgs(args);
     b.step("court", "Build and run the M26 court").dependOn(&run_court.step);
+    const run_belfry = b.addRunArtifact(belfry);
+    run_belfry.step.dependOn(b.getInstallStep());
+    if (b.args) |args| run_belfry.addArgs(args);
+    b.step("belfry", "Build and run the M50 bell tower").dependOn(&run_belfry.step);
 
     const run_fpack = b.addRunArtifact(fpack);
     run_fpack.step.dependOn(b.getInstallStep());
@@ -1261,11 +1284,12 @@ pub fn build(b: *std.Build) void {
                 .sandbox => "samples/sandbox/main.zig",
                 .editor => "tools/editor/main.zig",
                 .court => "samples/court/main.zig",
+                .belfry => "samples/belfry/main.zig",
             }),
             .target = target,
             .optimize = optimize,
         });
-        const release_imports: []const []const u8 = if (dist_app == .court) &.{
+        const release_imports: []const []const u8 = if (dist_app == .court or dist_app == .belfry) &.{
             "app",    "asset", "audio", "anim",      "core",     "data",     "debug", "input",
             "locale", "mod",   "nav",   "physics3d", "render2d", "render3d", "scene", "ui",
         } else &.{
@@ -1276,7 +1300,7 @@ pub fn build(b: *std.Build) void {
         release_mod.addImport("platform", platform_module);
         release_mod.addImport("build_options", bundle_options.createModule());
         // The room's mod screen is built through the public table, as the room's own module is.
-        if (dist_app == .room or dist_app == .editor) release_mod.addImport("abi", modules.get("abi").?);
+        if (dist_app == .room or dist_app == .editor or dist_app == .belfry) release_mod.addImport("abi", modules.get("abi").?);
         // The editor's client is the same header-only module the development build uses,
         // and `author` is its host's service; its bootstrap needs no bundle option.
         if (dist_app == .editor) {
@@ -1586,16 +1610,18 @@ pub fn build(b: *std.Build) void {
     check_step.dependOn(&room.step);
     check_step.dependOn(&sandbox3d.step);
     check_step.dependOn(&court.step);
+    check_step.dependOn(&belfry.step);
     check_step.dependOn(&editor.step);
 
     // The samples' own tests, since M14: what each keeps on disk, read the way it reads it —
     // above all, a file an earlier build wrote (`mod-management.md` §6).
-    for ([_]*std.Build.Module{ sandbox_mod, room_mod, sandbox3d_mod, court_mod }) |sample_mod| {
+    for ([_]*std.Build.Module{ sandbox_mod, room_mod, sandbox3d_mod, court_mod, belfry_mod }) |sample_mod| {
         const sample_tests = b.addTest(.{ .root_module = sample_mod });
         const run_sample_tests = b.addRunArtifact(sample_tests);
         test_step.dependOn(&run_sample_tests.step);
         if (sample_mod == sandbox_mod) b.step("sandbox-test", "Run the sandbox's own tests").dependOn(&run_sample_tests.step);
         if (sample_mod == court_mod) b.step("court-test", "Run the court's package and movement tests").dependOn(&run_sample_tests.step);
+        if (sample_mod == belfry_mod) b.step("belfry-test", "Run the bell tower's tests").dependOn(&run_sample_tests.step);
         if (sample_mod == sandbox3d_mod) {
             b.step("sandbox3d-test", "Run the 3D sample's content and workflow tests").dependOn(&run_sample_tests.step);
             const props_tests = b.addTest(.{ .root_module = sample_mod, .filters = &.{"props:"} });
@@ -2278,6 +2304,19 @@ fn distDescription(
             .product_name = "Foundry Court",
             .bundle_id = "dev.foundry.court",
             .product_version = "0.26.0",
+            .executable = executable,
+            .packages = packages,
+            .license_id = "Apache-2.0",
+            .license_file = b.path("LICENSE"),
+            .notice_file = b.path("NOTICE"),
+            .licenses_dir = "THIRD_PARTY_LICENSES",
+            .icon = b.path("brand/foundry.icns"),
+            .revision = revision,
+        },
+        .belfry => .{
+            .product_name = "Foundry Belfry",
+            .bundle_id = "dev.foundry.belfry",
+            .product_version = "0.50.0",
             .executable = executable,
             .packages = packages,
             .license_id = "Apache-2.0",

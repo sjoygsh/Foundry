@@ -1,0 +1,190 @@
+{
+ "asset": {
+  "version": "2.0",
+  "generator": "Foundry M50"
+ },
+ "scene": 0,
+ "scenes": [
+  {
+   "nodes": [
+    0
+   ]
+  }
+ ],
+ "nodes": [
+  {
+   "name": "Bell",
+   "mesh": 0
+  }
+ ],
+ "meshes": [
+  {
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 1,
+      "TEXCOORD_0": 2
+     },
+     "indices": 3,
+     "material": 0
+    },
+    {
+     "attributes": {
+      "POSITION": 4,
+      "NORMAL": 5,
+      "TEXCOORD_0": 6
+     },
+     "indices": 7,
+     "material": 1
+    }
+   ]
+  }
+ ],
+ "materials": [
+  {
+   "name": "Iron",
+   "pbrMetallicRoughness": {
+    "metallicFactor": 0.8,
+    "roughnessFactor": 0.5,
+    "baseColorFactor": [
+     0.13,
+     0.13,
+     0.14,
+     1
+    ]
+   }
+  },
+  {
+   "name": "Bronze",
+   "pbrMetallicRoughness": {
+    "metallicFactor": 0.9,
+    "roughnessFactor": 0.38,
+    "baseColorFactor": [
+     0.55,
+     0.36,
+     0.16,
+     1
+    ]
+   }
+  }
+ ],
+ "buffers": [
+  {
+   "uri": "bell.bin",
+   "byteLength": 17176
+  }
+ ],
+ "bufferViews": [
+  {
+   "buffer": 0,
+   "byteOffset": 0,
+   "byteLength": 1320
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 1320,
+   "byteLength": 1320
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 2640,
+   "byteLength": 880
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 3520,
+   "byteLength": 528
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 4048,
+   "byteLength": 4176
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 8224,
+   "byteLength": 4176
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 12400,
+   "byteLength": 2784
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 15184,
+   "byteLength": 1992
+  }
+ ],
+ "accessors": [
+  {
+   "bufferView": 0,
+   "componentType": 5126,
+   "count": 110,
+   "type": "VEC3",
+   "min": [
+    -0.14000000059604645,
+    -1.9800000190734863,
+    -0.13314791023731232
+   ],
+   "max": [
+    0.14000000059604645,
+    0.0,
+    0.13314791023731232
+   ]
+  },
+  {
+   "bufferView": 1,
+   "componentType": 5126,
+   "count": 110,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 2,
+   "componentType": 5126,
+   "count": 110,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 3,
+   "componentType": 5123,
+   "count": 264,
+   "type": "SCALAR"
+  },
+  {
+   "bufferView": 4,
+   "componentType": 5126,
+   "count": 348,
+   "type": "VEC3",
+   "min": [
+    -0.9800000190734863,
+    -1.850000023841858,
+    -0.9800000190734863
+   ],
+   "max": [
+    0.9800000190734863,
+    -0.44999998807907104,
+    0.9800000190734863
+   ]
+  },
+  {
+   "bufferView": 5,
+   "componentType": 5126,
+   "count": 348,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 6,
+   "componentType": 5126,
+   "count": 348,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 7,
+   "componentType": 5123,
+   "count": 996,
+   "type": "SCALAR"
+  }
+ ]
+}

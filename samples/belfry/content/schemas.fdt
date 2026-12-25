@@ -1,0 +1,141 @@
+# What the belfry's records say (`docs/design/second3d.md` §3.4). Lengths are metres, speeds metres
+# a second, times seconds, angles radians, and a facing is a yaw about +Y with 0 looking along -Z.
+# Every record of a kind is used, in ascending order of its content ID, so a mod may add one.
+
+@schema rules {
+    spawn { x f32 y f32 z f32 }
+    spawn_yaw f32 (default 0)
+    # The body.
+    radius f32  height f32
+    max_slope f32  step_height f32  snap_distance f32
+    walk_speed f32  run_speed f32  carry_speed f32
+    gravity f32  jump_speed f32
+    # How quickly the velocity follows the stick on a surface whose grip is 1, and in the air,
+    # metres a second squared.
+    accelerate f32  air_accelerate f32
+    # How quickly the body turns to the way it moves, radians a second.
+    turn_rate f32
+    # How quickly the keeper's own up turns, radians a second.
+    up_rate f32
+    # Ladders, ledges and the block.
+    climb_speed f32  shimmy_speed f32  pull_up_seconds f32
+    ledge_reach f32
+    push_speed f32
+    # How near a thing must be to be used, and the seconds of hauling that ring the bell.
+    reach f32  ring_seconds f32
+    # The head above the feet: water over it drowns.
+    head_height f32
+    # What is solid. The first is the level.
+    collision [id]
+    # What the sextons walk on.
+    navigation id (optional)
+    # Seeds everything left to chance.
+    seed u64 (default 1)
+}
+
+# What a surface underfoot does. Ground that names none is `speed 1 grip 1`.
+@schema surface {
+    speed f32 (default 1)
+    grip f32 (default 1)
+    # Whether the keeper's boots hold to it, so that their up turns toward its normal.
+    holds bool (default false)
+    step id (optional)  land id (optional)
+}
+
+# A keeper on a ladder stands `standoff` out from `foot`, on the side `facing` looks away from.
+@schema ladder {
+    foot { x f32 y f32 z f32 }
+    height f32
+    # The way a climber looks, toward the ladder.
+    facing f32
+    rung f32 (default 0.3)
+    width f32 (default 0.5)
+    standoff f32 (default 0.35)
+}
+
+# An edge that can be hung from. Any edge the queries find will do; a record marks where one is
+# meant, for the hint and the scripts.
+@schema ledge {
+    from { x f32 y f32 z f32 }
+    to { x f32 y f32 z f32 }
+}
+
+@schema weight {
+    model id
+    position { x f32 y f32 z f32 }
+    yaw f32 (default 0)
+    radius f32  height f32
+    # The string key that names it.
+    name string
+}
+
+# Where the weights go, and the rope that rings the bell once all of them are fitted.
+@schema hoist {
+    model id
+    position { x f32 y f32 z f32 }
+    # Where each fitted weight hangs, from `position`.
+    places [{ x f32 y f32 z f32 }]
+    rope { x f32 y f32 z f32 }
+}
+
+@schema block {
+    model id
+    position { x f32 y f32 z f32 }
+    half_extents { x f32 y f32 z f32 }
+}
+
+@schema lift {
+    model id
+    # The platform's middle at its lowest, and how far it rises.
+    position { x f32 y f32 z f32 }
+    half_extents { x f32 y f32 z f32 }
+    rise f32
+    speed f32  accelerate f32
+    # Where it can be sent from, besides standing on it.
+    levers [{ x f32 y f32 z f32 }]
+    # The counterweight goes the other way: where it is when the platform is at its lowest.
+    counterweight_model id (optional)
+    counterweight { x f32 y f32 z f32 } (optional)
+    # Where it stops, metres above its lowest, lowest first. None is the bottom and the top.
+    stops [f32] (optional)
+}
+
+@schema sexton {
+    model id  set id  machine id
+    waypoints [{ x f32 y f32 z f32 }]
+    pause f32
+    radius f32  height f32
+    speed f32  chase_speed f32
+    sight_range f32  sight_angle f32  lose_seconds f32
+    catch_distance f32
+    # The lamp it carries, a `foundry:light`, and how high.
+    lamp id (optional)
+    lamp_height f32 (default 1.2)
+}
+
+# Crabs scatter from anybody near.
+@schema crab {
+    model id
+    position { x f32 y f32 z f32 }
+    # How far it wanders from there.
+    roam f32
+    speed f32  scatter_speed f32  scare_distance f32
+}
+
+# The water rises from `start` in stages: each begins `at` seconds into the game, and takes
+# `seconds` to bring it to `level`. Stages are in order of `at`.
+@schema tide {
+    start f32
+    stages [{ at f32  level f32  seconds f32 }]
+}
+
+@schema camera {
+    # Where the boom starts, above the feet, and its length.
+    pivot_height f32  distance f32  shoulder f32 (default 0)
+    # The sphere cast along it, and the nearest it may come.
+    radius f32  nearest f32
+    # How quickly it lengthens again and follows, as the seconds to cover half the way.
+    lengthen_half_life f32  follow_half_life f32
+    pitch_min f32  pitch_max f32  start_pitch f32 (default -0.25)
+    fov f32
+}
