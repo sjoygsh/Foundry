@@ -511,23 +511,32 @@ box's or a hull's edge. `physics3d_character_feet` reads it too. The world's up 
 - **The feet move when a character turns,** since the lower sphere's centre is what stays. A game that keeps feet of its own
   reads them again after a turn.
 
-**A limit found, and older than this step.** The ground probe takes the first face it meets. Where the lower sphere touches a
-floor and a steep face that leans back from it, both are met at once, and the lower body handle wins. If that is the steep
-face, the character is told it is on nothing, though it is held. It happens at +Y: pressed against a box leaning back 0.2
-radians, a character is ungrounded if the box was added before the floor, and grounded if after. A corner meets it in the
-middle of a turn: 35 of the test's 1,590 ticks, all in corners, and the sphere never leaves the surface. Mending it would
-change answers at +Y, which ADR-0116 forbids, so it is left for the owner to decide. Until then `belfry` must not take a
-few ungrounded ticks in a corner for a fall.
+**A limit found, older than this step, and mended in it.** The ground probe took the first face it met. Where the lower
+sphere touched a floor and a steep face that leans back from it, both were met at once, and the lower body handle won. If that
+was the steep face, the character was told it was on nothing, though it was held. It happened at +Y, by the order two boxes
+were added, and in the middle of a turn: 35 of the corner walk's 1,590 ticks.
+- **Now, of the faces a ground probe meets at once, one that can be stood on wins,** whichever body or triangle it belongs
+  to. At once is within `cast_tolerance` of travel, 0.01 mm. The probes for ground, for a step's landing and for a snap all
+  follow it.
+- **A floor met any later is still behind the steep face,** and holds nobody: one 0.1 mm lower is not chosen.
+- **Nothing else changed.** Two walkable faces tie as they did. A slide, a pushed body and the public queries choose as
+  they did.
+- **This does change an answer at +Y,** the wrong one above. ADR-0116's fourth decision is about a character's own up,
+  and no pin or digest moved.
+- **The corner walk now has no ungrounded tick,** and `probe_tests.zig` presses a character into corners of six leans at
+  three speeds, as boxes and as a mesh, in both orders, with none either.
 
 **Guards broken, and each seen to fail:** the world's up used for a move, for walkable ground, for the ground probe, for a
 push, and for the face choice in a cast and in a probe; the world's up not copied; the capsule not turned; a pivot about
 the feet; no ground asked for; a ground kept when too steep, or when put elsewhere; the serial not synced; an owed carry
 spent; the carrier judged where it now is, or not at all; no overlap test; no one-sided test; no coordinate test; the same
 up rounded again; a long up, a NaN up and an up not normalised; an up stored before `Blocked`; the ABI's feet by the
-world's up.
+world's up. For the probe: the old rule; one body only; no tolerance, and one a hundred times wider; a steep face let displace
+a floor, and a floor not let displace a steep face; a slide given the probe's rule.
 
-**Tests:** 16 new ones in `character_up_tests.zig`, and the ABI's feet asked of a turned character in an existing one. The
-whole null suite: 3,892 pass and 10 are skipped, of 3,902.
+**Tests:** 16 new ones in `character_up_tests.zig` and 5 in `probe_tests.zig`, and the ABI's feet asked of a turned character in an
+existing one. The whole null suite: 3,897 pass and 10 are skipped, of 3,907.
+
 ## Resolution — Step 2: Hands that hold (2026-12-25)
 
 **What exists.** `foundry:animation_set` v4 has `arms`. A rig carries them as `anim.Arm`. `anim.Hands` holds each palm on
@@ -576,6 +585,7 @@ version, so their tests were made stronger.
 the feet and gazes. Added in review, since no milestone owned it.
 
 **Not here:** no sample's set has arms yet; the figure of Step 7 is the first.
+
 ## Resolution — Step 3: what a player allows is kept in the profile (2026-12-25)
 
 An answer survives a restart. A new version asks again. A profile made from a save's list carries no consent from it. There is

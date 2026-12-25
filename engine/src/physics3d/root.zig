@@ -113,6 +113,7 @@ test {
     _ = @import("character_tests.zig");
     _ = @import("up_tests.zig");
     _ = @import("character_up_tests.zig");
+    _ = @import("probe_tests.zig");
     _ = @import("scale_tests.zig");
     _ = @import("surface_tests.zig");
     _ = @import("platform_tests.zig");

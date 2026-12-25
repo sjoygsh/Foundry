@@ -126,9 +126,8 @@ fn roundTheRoom(meshed: bool) !u64 {
     for ([_]Vec3{ plus_x, down, minus_x, .up }) |up| try game.until(up);
     game.heading = game.heading.scale(-1);
     for ([_]Vec3{ minus_x, down, plus_x, .up }) |up| try game.until(up);
-    // A ground probe in a corner may meet the steep face first, as it may at +Y, so a few ticks of
-    // a turn say it is on nothing. None is on a face, and none lets the sphere go.
-    try t.expect(game.airborne * 20 < game.ticks);
+    // Whichever face a corner's probe meets first, one of the two holds it (`probe_tests.zig`).
+    try t.expectEqual(@as(u32, 0), game.airborne);
     return game.hash;
 }
 

@@ -552,7 +552,8 @@ pub const World = struct {
         return self.controllerCast(moving, displacement, source, .none, self.upOf(source), walkable_y);
     }
 
-    /// Downward ground/landing probes prefer a walkable face even on an overhanging edge.
+    /// Downward ground/landing probes prefer a walkable face, on an overhanging edge or among
+    /// several bodies met at once.
     pub fn characterProbe(self: *World, moving: Convex, displacement: Vec3, source: BodyHandle, ground_y: ?f32) ?Hit {
         return self.controllerProbe(moving, displacement, source, .none, self.upOf(source), ground_y);
     }
@@ -853,8 +854,13 @@ pub const World = struct {
                 }
                 if (best) |b| {
                     if (ground_y) |least| {
-                        const coincident = (!sliding or (c.normal.dot(up) >= least and b.normal.dot(up) >= least)) and b.body.eql(entry.id) and @abs(c.fraction - b.fraction) * displacement.length() <= narrow.cast_tolerance and
-                            c.point.sub(b.point).lengthSquared() <= narrow.cast_tolerance * narrow.cast_tolerance;
+                        const at_once = @abs(c.fraction - b.fraction) * displacement.length() <= narrow.cast_tolerance;
+                        // A probe asks what holds the shape, so of the faces it meets at once, on
+                        // one body or several, one that can be stood on is the answer
+                        // (`second3d.md`, Step 1). A face met any later is behind the first. A
+                        // slide asks what stops it, and chooses only at one point of one body.
+                        const coincident = at_once and (!sliding or (c.normal.dot(up) >= least and b.normal.dot(up) >= least and b.body.eql(entry.id) and
+                            c.point.sub(b.point).lengthSquared() <= narrow.cast_tolerance * narrow.cast_tolerance));
                         if (coincident and b.surface_normal.dot(up) >= least and face.dot(up) < least) continue;
                         if (!(coincident and b.surface_normal.dot(up) < least and face.dot(up) >= least) and !(c.fraction < b.fraction)) continue;
                     } else if (!(c.fraction < b.fraction)) continue;

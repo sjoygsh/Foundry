@@ -3,6 +3,12 @@
 **Last updated:** 2026-12-25
 **Current handoff: M50, the second 3D sample, has an accepted design ([`second3d.md`](docs/design/second3d.md), ADR-0114 to ADR-0117). Steps 1 to 6 are being drafted side by side, as the owner asked, and are committed one at a time. Stop before Step 7.** M49 is complete, and everything up to tag `m49` is pushed. The PC holds no Foundry checkout.
 
+**M50 Step 1's follow-up, a corner no longer hides the floor (2026-12-25):**
+- **Of the faces a ground probe meets at once, one that can be stood on wins.** Before, the lower body handle did, and a character held by a floor could be told it was on nothing, at +Y too.
+- **The corner walk has no ungrounded tick,** where 35 of 1,590 were. No pin moved.
+- **Seven guards** were broken, and all are caught.
+- **Bar (Mac):** `zig build test` 3,944/3,954 (10 skips), null 3,926/3,936 (10), and `-Drhi=metal` 3,959/3,980 (21). The rest of the bar passes.
+
 **M50 Step 3, what a player allows is kept in the profile (2026-12-25):**
 - **`foundry:profile` v2 remembers what a player allowed or refused each mod,** by package and version. A version 1 profile converts when it is read, and the first write keeps the old file.
 - **`ModSet.unanswered` lists what to ask before any mod's code is opened,** and `allowsNative` and `grantsFor` are what a host acts on. The screen is Step 12's.
