@@ -1,8 +1,9 @@
 //! Profiles on disk: a player's named, ordered selections, one file each.
 //!
-//! **A profile is a selection and nothing else** (ADR-0040): a display name, the packages
-//! enabled in the player's order, and the native consents given per package version.
-//! Settings stay global, and saves are the game's.
+//! **A profile is a selection and what the player allows it** (ADR-0040, ADR-0114): a display
+//! name, the packages enabled in the player's order, and, per package version, the native
+//! consents given and the grants allowed or refused. Settings stay global, and saves are the
+//! game's.
 //!
 //! **One file per profile**, at `<user data>/profiles/<key>.fset`, in the settings envelope
 //! under the engine's `foundry:profile` schema. It is the same format, validation and atomic
@@ -20,11 +21,15 @@
 //! or disagreeing with itself, is refused whole with a warning and left untouched: a
 //! selection that is partly understood is worse than none.
 //!
-//! **Writes merge by field**, as settings do (`mod-management.md` §6): name, enabled list
-//! and consents are separate fields, so an instance renaming a profile and another applying
-//! its selection keep both changes. A write never replaces a file another build wrote.
+//! **Writes merge by field**, as settings do (`mod-management.md` §6): name, enabled list,
+//! consents and grants are separate fields, so an instance renaming a profile and another
+//! applying its selection keep both changes. A write never replaces a file another build wrote.
 //!
-//! Design: `docs/design/mod-management.md` §5.
+//! **A version 1 file is converted when read**, and kept once beside the profile, as
+//! `<key>.fset.v1`, by the first write that replaces it. Its consents are carried and it has no
+//! grants, so every grant is asked about.
+//!
+//! Design: `docs/design/mod-management.md` §5, `docs/design/second3d.md` §9.
 
 const std = @import("std");
 const core = @import("core");
@@ -47,9 +52,14 @@ pub const max_profiles = 64;
 pub const max_enabled = 1024;
 pub const max_consents = 256;
 pub const max_name_bytes = 64;
+/// Package versions a profile may hold grants for, and names in each of an entry's two lists.
+/// The names are bounded well past what any build has, since a later one's are kept.
+pub const max_grants = 1024;
+pub const max_grant_names = 64;
+pub const max_grant_name_bytes = 64;
 
-/// What a profile file may hold. The list bound is the longer of the two lists; consents
-/// are held to theirs when a profile is validated.
+/// What a profile file may hold. The list bound is the longest list's; the others are
+/// held to theirs when a profile is validated.
 pub const limits: settings.Limits = .{
     .max_file_bytes = 256 << 10,
     .max_fields = 8,
@@ -64,21 +74,49 @@ const consent_fields = [_]data.Field{
 };
 const consent_type: data.FieldType = .{ .nested = &consent_fields };
 
+const name_type: data.FieldType = .string;
+const grant_fields = [_]data.Field{
+    .{ .name = "id", .type = .string },
+    .{ .name = "version", .type = .u32 },
+    .{ .name = "allowed", .type = .{ .list = &name_type }, .presence = .optional },
+    .{ .name = "refused", .type = .{ .list = &name_type }, .presence = .optional },
+};
+const grants_type: data.FieldType = .{ .nested = &grant_fields };
+
 /// `foundry:profile`, the engine's own. Its field names are on players' disks, so they are
 /// kept as carefully as a manifest's (`CLAUDE.md` §7).
 pub const schema: data.Schema = .{
     .id = data.SchemaId.parse("foundry:profile") catch unreachable,
-    .version = 1,
-    .fields = &.{
-        .{ .name = "name", .type = .string, .presence = .optional },
-        .{ .name = "enabled", .type = .{ .list = &.string }, .presence = .optional },
-        .{ .name = "consents", .type = .{ .list = &consent_type }, .presence = .optional },
-    },
+    .version = 2,
+    .fields = &(v1_fields ++ [_]data.Field{
+        .{ .name = "grants", .type = .{ .list = &grants_type }, .presence = .optional },
+    }),
 };
+
+/// Version 1 exactly as M14 shipped it: a selection and its consents.
+const v1_fields = [_]data.Field{
+    .{ .name = "name", .type = .string, .presence = .optional },
+    .{ .name = "enabled", .type = .{ .list = &.string }, .presence = .optional },
+    .{ .name = "consents", .type = .{ .list = &consent_type }, .presence = .optional },
+};
+
+/// The schema's history. **Every `Storage` this module opens is given it** (`storageFor`): a
+/// profile store without it takes each older profile for another build's, and starts the
+/// player from a fresh one.
+const migrations = [_]settings.Migration{.{
+    .from = .{ .id = schema.id, .version = 1, .fields = &v1_fields },
+    .convert = fromV1,
+}};
+
+/// Nothing was asked about grants in version 1, so nothing is answered.
+fn fromV1(_: Allocator, old: []const ?data.Value, new: []?data.Value) Allocator.Error!void {
+    @memcpy(new[0..old.len], old);
+}
 
 const name_field = 0;
 const enabled_field = 1;
 const consents_field = 2;
+const grants_field = 3;
 
 /// Permission to load one package's native library, given for one version of it.
 pub const Consent = struct {
@@ -91,12 +129,28 @@ pub const Consent = struct {
     }
 };
 
+/// What the player answered about one version of one package. **An entry means they were
+/// asked**, so one with two empty lists is an answer: its native code was refused, and it
+/// wanted nothing else.
+///
+/// Names, not numbers, because a name this build lacks is a later build's and has to be
+/// written back as it was found.
+pub const Grants = struct {
+    /// The package's content id, spelled.
+    id: []const u8,
+    version: u32,
+    allowed: []const []const u8 = &.{},
+    refused: []const []const u8 = &.{},
+};
+
 /// A profile's contents, borrowed.
 pub const Contents = struct {
     name: []const u8,
     /// Content-id spellings in the player's order, each once.
     enabled: []const []const u8 = &.{},
     consents: []const Consent = &.{},
+    /// One entry per package and version.
+    grants: []const Grants = &.{},
 };
 
 /// A profile read from disk, owning its strings.
@@ -223,7 +277,34 @@ pub fn validate(gpa: Allocator, contents: Contents) Allocator.Error!?[]const u8 
             if (earlier.eql(consent)) return "holds one consent twice";
         }
     }
+
+    if (contents.grants.len > max_grants) return "holds grants for more packages than a profile may";
+    var answered: std.AutoHashMapUnmanaged(struct { u64, u32 }, void) = .empty;
+    defer answered.deinit(gpa);
+    for (contents.grants) |entry| {
+        const id = data.contentId(entry.id) catch return "holds grants for something that is not a content id";
+        if ((try answered.getOrPut(gpa, .{ id.hash, entry.version })).found_existing) return "holds one package version's grants twice";
+        for ([_][]const []const u8{ entry.allowed, entry.refused }) |list| {
+            if (list.len > max_grant_names) return "names more grants for one package than a profile may";
+            for (list, 0..) |name, i| {
+                if (!validGrantName(name)) return "names a grant that is empty, too long, not UTF-8, or holds control characters";
+                if (holdsName(list[0..i], name)) return "names one grant twice";
+            }
+        }
+        for (entry.allowed) |name| if (holdsName(entry.refused, name)) return "both allows and refuses one grant";
+    }
     return null;
+}
+
+/// Whether a profile may hold `name` as a grant's. Not whether this build has that grant.
+fn validGrantName(name: []const u8) bool {
+    comptime std.debug.assert(max_grant_name_bytes == max_name_bytes);
+    return validName(name);
+}
+
+fn holdsName(list: []const []const u8, name: []const u8) bool {
+    for (list) |each| if (std.mem.eql(u8, each, name)) return true;
+    return false;
 }
 
 /// An application's profiles directory.
@@ -247,6 +328,14 @@ pub const Store = struct {
     pub fn deinit(self: *Store, gpa: Allocator) void {
         gpa.free(self.dir);
         self.* = undefined;
+    }
+
+    /// The one way either direction opens a file, so neither can be without the history.
+    fn storageFor(self: *Store, leaf: []const u8) settings.Storage.OpenError!settings.Storage {
+        var storage = try settings.Storage.open(self.os, self.dir, leaf);
+        storage.limits = limits;
+        storage.migrations = &migrations;
+        return storage;
     }
 
     /// Every profile file, readable or not, by key. A missing directory is the ordinary
@@ -293,8 +382,7 @@ pub const Store = struct {
     pub fn read(self: *Store, gpa: Allocator, key: u32) ReadError!Profile {
         var buf: [16]u8 = undefined;
         const leaf = leafOf(&buf, key) orelse return error.Absent;
-        var storage = settings.Storage.open(self.os, self.dir, leaf) catch return error.Unavailable;
-        storage.limits = limits;
+        var storage = self.storageFor(leaf) catch return error.Unavailable;
 
         var loaded = try storage.load(gpa, schema);
         defer loaded.deinit(gpa);
@@ -320,8 +408,8 @@ pub const Store = struct {
     /// Writes profile `key`, atomically, merged over the file as it is now: a field whose
     /// value in `contents` equals its value in `baseline`, what this process read, keeps
     /// the file's current value. With no `baseline`, the file becomes `contents`. Never
-    /// over a file another build wrote; a damaged one is copied aside first, as a settings
-    /// file is.
+    /// over a file another build wrote; a damaged one is copied aside first, and an older one
+    /// kept, as a settings file is.
     pub fn write(self: *Store, gpa: Allocator, key: u32, contents: Contents, baseline: ?Contents) WriteError!void {
         if (!self.persist) return error.ReadOnly;
         var buf: [16]u8 = undefined;
@@ -331,8 +419,7 @@ pub const Store = struct {
             return error.Refused;
         }
 
-        var storage = settings.Storage.open(self.os, self.dir, leaf) catch return error.WriteFailed;
-        storage.limits = limits;
+        var storage = self.storageFor(leaf) catch return error.WriteFailed;
 
         var arena: std.heap.ArenaAllocator = .init(gpa);
         defer arena.deinit();
@@ -397,6 +484,34 @@ fn decodeContents(arena: Allocator, fields: data.fpk.Fields, out: *Contents) All
         }
         out.consents = consents;
     }
+
+    if (fields.listAt(grants_field) catch return "has unreadable grants") |list| {
+        if (list.len > max_grants) return "holds grants for more packages than a profile may";
+        const grants = try arena.alloc(Grants, list.len);
+        for (grants, 0..) |*slot, i| {
+            const entry = (list.nestedAt(@intCast(i)) catch return "has unreadable grants") orelse
+                return "has unreadable grants";
+            const id = (entry.stringAt(0) catch return "has unreadable grants") orelse return "has unreadable grants";
+            const version = (entry.intAt(1) catch return "has unreadable grants") orelse return "has unreadable grants";
+            slot.* = .{
+                .id = try arena.dupe(u8, id),
+                .version = std.math.cast(u32, version) orelse return "has unreadable grants",
+            };
+            for ([_]u32{ 2, 3 }, [_]*[]const []const u8{ &slot.allowed, &slot.refused }) |field, into| {
+                const stored = (entry.listAt(field) catch return "has unreadable grants") orelse continue;
+                if (stored.len > max_grant_names) return "names more grants for one package than a profile may";
+                const names = try arena.alloc([]const u8, stored.len);
+                for (names, 0..) |*text, n| {
+                    const value = (stored.valueAt(arena, @intCast(n)) catch return "has unreadable grants") orelse
+                        return "has unreadable grants";
+                    if (value != .string) return "has unreadable grants";
+                    text.* = try arena.dupe(u8, value.string);
+                }
+                into.* = names;
+            }
+        }
+        out.grants = grants;
+    }
     return null;
 }
 
@@ -411,10 +526,24 @@ fn encodeContents(arena: Allocator, contents: Contents) Allocator.Error![schema.
         named[1] = .{ .name = "version", .value = .{ .int = consent.version } };
         v.* = .{ .nested = named };
     }
+    const grants = try arena.alloc(data.Value, contents.grants.len);
+    for (grants, contents.grants) |*v, entry| {
+        var named: std.ArrayList(data.NamedValue) = try .initCapacity(arena, grant_fields.len);
+        named.appendAssumeCapacity(.{ .name = "id", .value = .{ .string = entry.id } });
+        named.appendAssumeCapacity(.{ .name = "version", .value = .{ .int = entry.version } });
+        for ([_][]const u8{ "allowed", "refused" }, [_][]const []const u8{ entry.allowed, entry.refused }) |field, list| {
+            if (list.len == 0) continue;
+            const names = try arena.alloc(data.Value, list.len);
+            for (names, list) |*n, name| n.* = .{ .string = name };
+            named.appendAssumeCapacity(.{ .name = field, .value = .{ .list = names } });
+        }
+        v.* = .{ .nested = named.items };
+    }
     return .{
         .{ .string = contents.name },
         if (enabled.len == 0) null else .{ .list = enabled },
         if (consents.len == 0) null else .{ .list = consents },
+        if (grants.len == 0) null else .{ .list = grants },
     };
 }
 
@@ -548,22 +677,22 @@ test "hostile profiles are refused whole and left exactly as they were" {
         pair.* = .{ .{ .name = "id", .value = .{ .string = "n:native" } }, .{ .name = "version", .value = .{ .int = @intCast(i + 1) } } };
         v.* = .{ .nested = pair };
     }
-    const cases = [_]struct { leaf: []const u8, values: [3]?data.Value, problem: Problem }{
-        .{ .leaf = "1.fset", .values = .{ null, null, null }, .problem = .refused },
-        .{ .leaf = "2.fset", .values = .{ .{ .string = "" }, null, null }, .problem = .refused },
-        .{ .leaf = "3.fset", .values = .{ .{ .string = "\xff\xfe" }, null, null }, .problem = .refused },
-        .{ .leaf = "4.fset", .values = .{ .{ .string = "a\x07bell" }, null, null }, .problem = .refused },
-        .{ .leaf = "5.fset", .values = .{ .{ .string = "x" ** (max_name_bytes + 1) }, null, null }, .problem = .refused },
-        .{ .leaf = "6.fset", .values = .{ .{ .string = "P" }, .{ .list = &.{ .{ .string = "a:one" }, .{ .string = "a:one" } } }, null }, .problem = .refused },
-        .{ .leaf = "7.fset", .values = .{ .{ .string = "P" }, .{ .list = &.{.{ .string = "Not An Id" }} }, null }, .problem = .refused },
-        .{ .leaf = "8.fset", .values = .{ .{ .string = "P" }, null, .{ .list = &too_many } }, .problem = .refused },
+    const cases = [_]struct { leaf: []const u8, values: [4]?data.Value, problem: Problem }{
+        .{ .leaf = "1.fset", .values = .{ null, null, null, null }, .problem = .refused },
+        .{ .leaf = "2.fset", .values = .{ .{ .string = "" }, null, null, null }, .problem = .refused },
+        .{ .leaf = "3.fset", .values = .{ .{ .string = "\xff\xfe" }, null, null, null }, .problem = .refused },
+        .{ .leaf = "4.fset", .values = .{ .{ .string = "a\x07bell" }, null, null, null }, .problem = .refused },
+        .{ .leaf = "5.fset", .values = .{ .{ .string = "x" ** (max_name_bytes + 1) }, null, null, null }, .problem = .refused },
+        .{ .leaf = "6.fset", .values = .{ .{ .string = "P" }, .{ .list = &.{ .{ .string = "a:one" }, .{ .string = "a:one" } } }, null, null }, .problem = .refused },
+        .{ .leaf = "7.fset", .values = .{ .{ .string = "P" }, .{ .list = &.{.{ .string = "Not An Id" }} }, null, null }, .problem = .refused },
+        .{ .leaf = "8.fset", .values = .{ .{ .string = "P" }, null, .{ .list = &too_many }, null }, .problem = .refused },
     };
     for (cases) |case| try f.forge(case.leaf, &case.values);
 
     // A truncated file, a future version of the schema, and one past the size bound.
     var good: std.ArrayList(u8) = .empty;
     defer good.deinit(testing.allocator);
-    try settings.encode(testing.allocator, schema, &.{ .{ .string = "P" }, null, null }, limits, &good);
+    try settings.encode(testing.allocator, schema, &.{ .{ .string = "P" }, null, null, null }, limits, &good);
     try f.raw("9.fset", good.items[0 .. good.items.len - 3]);
     var future = try testing.allocator.dupe(u8, good.items);
     defer testing.allocator.free(future);
@@ -613,4 +742,125 @@ test "a run that may not write leaves the directory as it found it" {
     defer listing.deinit();
     try testing.expectEqual(@as(usize, 0), listing.entries.len);
     try testing.expect(!f.os.exists(f.store.dir));
+}
+
+test "a version 1 profile keeps its order and its consents, and its file until something is written" {
+    const fixture = @embedFile("testdata/profile-v1.fset");
+    var f = try Fixture.init(true);
+    defer f.deinit();
+    try f.raw("1.fset", fixture);
+
+    const enabled = [_][]const u8{ "rug:content", "gone:lamps", "night:content", "lamps:content" };
+    const consents = [_]Consent{
+        .{ .id = "night:content", .version = 1 },
+        .{ .id = "gone:lamps", .version = 7 },
+        .{ .id = "night:content", .version = 3 },
+    };
+    {
+        var profile = try f.store.read(testing.allocator, 1);
+        defer profile.deinit();
+        try testing.expectEqualStrings("Night run ✨", profile.contents.name);
+        try testing.expectEqualDeep(@as([]const []const u8, &enabled), profile.contents.enabled);
+        try testing.expectEqualDeep(@as([]const Consent, &consents), profile.contents.consents);
+        try testing.expectEqual(@as(usize, 0), profile.contents.grants.len);
+    }
+    // Listing and reading write nothing.
+    var listing = try f.store.list(testing.allocator);
+    defer listing.deinit();
+    try testing.expectEqual(@as(?Problem, null), listing.entries[0].problem);
+    const unread = try f.bytesOf("1.fset");
+    defer testing.allocator.free(unread);
+    try testing.expectEqualSlices(u8, fixture, unread);
+
+    // Two writes, each of one field: both land over the converted file, and the version 1
+    // file is kept once, whole, under a name that is no profile's.
+    const base: Contents = .{ .name = "Night run ✨", .enabled = &enabled, .consents = &consents };
+    var ours = base;
+    ours.grants = &.{.{ .id = "rug:content", .version = 1, .refused = &.{"camera"} }};
+    try f.store.write(testing.allocator, 1, ours, base);
+    var renamed = base;
+    renamed.name = "Later";
+    try f.store.write(testing.allocator, 1, renamed, base);
+
+    var profile = try f.store.read(testing.allocator, 1);
+    defer profile.deinit();
+    try testing.expectEqualStrings("Later", profile.contents.name);
+    try testing.expectEqualDeep(@as([]const []const u8, &enabled), profile.contents.enabled);
+    try testing.expectEqualDeep(@as([]const Consent, &consents), profile.contents.consents);
+    try testing.expectEqualDeep(ours.grants, profile.contents.grants);
+    const kept = try f.bytesOf("1.fset.v1");
+    defer testing.allocator.free(kept);
+    try testing.expectEqualSlices(u8, fixture, kept);
+    var after = try f.store.list(testing.allocator);
+    defer after.deinit();
+    try testing.expectEqual(@as(usize, 1), after.entries.len);
+}
+
+test "grants round trip by name, a name this build lacks included, and an empty entry is an answer" {
+    var f = try Fixture.init(true);
+    defer f.deinit();
+    const contents: Contents = .{ .name = "P", .grants = &.{
+        .{ .id = "n:native", .version = 3, .allowed = &.{ "teleport", "camera" }, .refused = &.{"rumble"} },
+        .{ .id = "n:native", .version = 2 },
+        .{ .id = "a:script", .version = 3, .refused = &.{ "mix", "time_travel" } },
+    } };
+    try f.store.write(testing.allocator, 1, contents, null);
+    var profile = try f.store.read(testing.allocator, 1);
+    defer profile.deinit();
+    try testing.expectEqualDeep(contents.grants, profile.contents.grants);
+}
+
+test "hostile grants are refused for what is wrong with them, and the file is left as it was" {
+    var f = try Fixture.init(true);
+    defer f.deinit();
+    const gpa = testing.allocator;
+
+    var crowd: [max_grants + 1]Grants = undefined;
+    for (&crowd, 0..) |*g, i| g.* = .{ .id = "n:native", .version = @intCast(i + 1) };
+    var name_bytes: [max_grant_names + 1][8]u8 = undefined;
+    var names: [max_grant_names + 1][]const u8 = undefined;
+    for (&names, &name_bytes, 0..) |*n, *b, i| n.* = std.fmt.bufPrint(b, "g{d}", .{i}) catch unreachable;
+
+    const cases = [_]struct { grants: []const Grants, why: []const u8 }{
+        .{ .grants = &.{.{ .id = "Not An Id", .version = 1 }}, .why = "not a content id" },
+        .{ .grants = &.{ .{ .id = "a:one", .version = 1 }, .{ .id = "a:one", .version = 1, .allowed = &.{"mix"} } }, .why = "version's grants twice" },
+        .{ .grants = &.{.{ .id = "a:one", .version = 1, .allowed = &.{ "mix", "mix" } }}, .why = "one grant twice" },
+        .{ .grants = &.{.{ .id = "a:one", .version = 1, .refused = &.{ "mix", "mix" } }}, .why = "one grant twice" },
+        .{ .grants = &.{.{ .id = "a:one", .version = 1, .allowed = &.{"mix"}, .refused = &.{ "look", "mix" } }}, .why = "both allows and refuses" },
+        .{ .grants = &.{.{ .id = "a:one", .version = 1, .allowed = &.{""} }}, .why = "a grant that is empty" },
+        .{ .grants = &.{.{ .id = "a:one", .version = 1, .refused = &.{"x" ** (max_grant_name_bytes + 1)} }}, .why = "too long" },
+        .{ .grants = &.{.{ .id = "a:one", .version = 1, .refused = &.{"be\x07ll"} }}, .why = "control characters" },
+        .{ .grants = &.{.{ .id = "a:one", .version = 1, .allowed = &names }}, .why = "more grants for one package" },
+        .{ .grants = &crowd, .why = "more packages than a profile may" },
+    };
+    for (cases) |case| {
+        const contents: Contents = .{ .name = "P", .grants = case.grants };
+        const why = (try validate(gpa, contents)).?;
+        testing.expect(std.mem.indexOf(u8, why, case.why) != null) catch |err| {
+            std.debug.print("'{s}' does not say '{s}'\n", .{ why, case.why });
+            return err;
+        };
+        // Neither written nor, when another program wrote it, read or changed.
+        try testing.expectError(error.Refused, f.store.write(gpa, 1, contents, null));
+        try testing.expectError(error.Absent, f.store.read(gpa, 1));
+
+        var arena: std.heap.ArenaAllocator = .init(gpa);
+        defer arena.deinit();
+        const values = try encodeContents(arena.allocator(), contents);
+        // Past the codec's own list bound a file cannot even be made; it is damaged there.
+        if (case.grants.len > limits.max_list_elements) continue;
+        try f.forge("2.fset", &values);
+        const before = try f.bytesOf("2.fset");
+        defer gpa.free(before);
+        try testing.expectError(error.Refused, f.store.read(gpa, 2));
+        const after = try f.bytesOf("2.fset");
+        defer gpa.free(after);
+        try testing.expectEqualSlices(u8, before, after);
+    }
+
+    // The most a profile may hold is one it can.
+    try f.store.write(gpa, 3, .{ .name = "P", .grants = crowd[0..max_grants] }, null);
+    var full = try f.store.read(gpa, 3);
+    defer full.deinit();
+    try testing.expectEqual(@as(usize, max_grants), full.contents.grants.len);
 }

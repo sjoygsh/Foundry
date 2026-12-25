@@ -3405,6 +3405,54 @@ test "an M9-era preferences file keeps its window, volume and mods through the m
     }
 }
 
+test "the room starts from a profile written before grants, and applying keeps that file aside" {
+    const gpa = std.testing.allocator;
+    const fixture = @embedFile("testdata/profile-v1.fset");
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const home = buf[0..try tmp.dir.realPath(std.testing.io, &buf)];
+    const env = [_]platform.os.EnvVar{
+        .{ .name = "HOME", .value = home },
+        .{ .name = "XDG_DATA_HOME", .value = home },
+        .{ .name = "APPDATA", .value = home },
+    };
+    var os = try platform.os.Os.init(gpa, .{ .env = &env, .app_name = app_name });
+    defer os.deinit();
+    const data_dir = try os.userDataDirAlloc(gpa);
+    defer gpa.free(data_dir);
+    const profile_dir = try platform.os.joinPath(gpa, &.{ data_dir, app.profiles.dir_name });
+    defer gpa.free(profile_dir);
+    try os.createDirPath(profile_dir);
+    const profile_path = try platform.os.joinPath(gpa, &.{ profile_dir, "1.fset" });
+    defer gpa.free(profile_path);
+    try os.writeFile(profile_path, fixture);
+
+    var diags: data.Diagnostics = .init(gpa, .default);
+    defer diags.deinit(gpa);
+    const want = [_][]const u8{ "rug:content", "gone:lamps", "night:content", "lamps:content" };
+    for (0..2) |_| {
+        var prefs = try Preferences.open(gpa, os, false, false);
+        defer prefs.deinit(gpa);
+        prefs.resolveFrom(null);
+        var mods = try app.ModSet.init(gpa, os, &.{}, .{ .required = &.{} }, &diags);
+        defer mods.deinit();
+        try prefs.attachProfiles(gpa, os, &mods);
+        try std.testing.expectEqual(@as(?u32, 1), prefs.profile);
+        try std.testing.expectEqualStrings("Night run ✨", mods.profileList()[0].name);
+        try std.testing.expectEqual(want.len, mods.pending().len);
+        for (want, mods.pending()) |name, id| try std.testing.expectEqualStrings(name, mods.spelling(id).?);
+        try std.testing.expect(mods.consented(core.ContentId.fromString("night:content"), 3));
+        try mods.apply();
+    }
+    const kept_path = try platform.os.joinPath(gpa, &.{ profile_dir, "1.fset.v1" });
+    defer gpa.free(kept_path);
+    const kept = try os.readFile(gpa, kept_path, 1 << 16);
+    defer gpa.free(kept);
+    try std.testing.expectEqualSlices(u8, fixture, kept);
+}
+
 test "the mod screen, through the public table, changes the player's list by a click and takes it back" {
     const gpa = std.testing.allocator;
 

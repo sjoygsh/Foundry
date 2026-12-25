@@ -576,3 +576,71 @@ version, so their tests were made stronger.
 the feet and gazes. Added in review, since no milestone owned it.
 
 **Not here:** no sample's set has arms yet; the figure of Step 7 is the first.
+## Resolution — Step 3: what a player allows is kept in the profile (2026-12-25)
+
+An answer survives a restart. A new version asks again. A profile made from a save's list carries no consent from it. There is
+no screen: Step 12 builds that over what is here.
+
+**Where it is.** `app/profiles.zig` has `foundry:profile` v2 and its migration. `app/mods.zig` has the questions and the
+answers. `mod.resolve.Entry` gains `wants_unknown`. Nothing is in the ABI, and `build.zig` is unchanged.
+
+**The file.** `grants` is a list of `{ id, version, allowed, refused }`, where the last two are lists of names. The bounds are
+1,024 entries and 64 names in each list, each name of 1 to 64 bytes. A file past a bound, with an entry or a name twice, or with a
+name in both lists is refused whole, says which, and stays as it was. v1 converts when it is read, for reading and writing
+alike, because one function opens the file for both. The first write keeps the old one as `<key>.fset.v1`.
+
+**Two times to answer:**
+- **On a mod screen,** `setConsent` and `setAnswer` are pending, and `apply` saves them, as every other edit.
+- **At a start,** between `ModSet.start` and the first library or script:
+  1. `unanswered` lists what to ask, from the selection as it was started.
+  2. `answerNow` settles one package, for this session.
+  3. `saveAnswers` writes only the answers, to the profile this session started from.
+  4. `allowsNative` and `grantsFor` are what the host acts on. `grantsFor` is the `mod.GrantSet` that its `PolicySource`
+     returns.
+
+  Answering and saving are two calls because they fail apart. A run that may not write still plays by its answers.
+
+**What the design had not settled:**
+- **A refusal of native code has to be remembered.** Consents record only a yes, so §9's "native code without consent" would
+  ask at every start. ADR-0114 says an entry means the player was asked. So an entry without a consent is a refusal, even when
+  both its lists are empty, and `setConsent(false)` now leaves one. The grants of a refused native mod are not asked about,
+  because its code does not run. `setAnswer` also marks the package as asked, so a mod screen must show consent beside the
+  grants.
+- **A name this build lacks is shown and is not asked about.** Were it a question, the only answer would be a refusal, and a
+  later build that has the grant would never ask. A mod that wants only unknown names raises no question. The mod screen finds
+  them in its manifest. One already in a profile is written back as it was.
+- **Some packages are not asked about:** a required one, whose policy is the host's; one with no code; and one with both
+  native and script code, which no loader runs.
+- **A package enabled by the environment is asked about,** and its answer is saved, though it is not in the profile's list.
+- **`grantsFor` gives only what the manifest wants,** whatever the profile says.
+- **"The current profile" is the pending selection, edits included,** as for `createProfile`'s copy. A consent the player
+  has just taken back is then not copied.
+- **"Installed" is the copy that would load.** Of two copies in the player's folder neither loads, so nothing is copied for it.
+- **A list that is not all content IDs, or enables more than 1,024 packages, is refused whole.** Nothing is written.
+- **Taking consent back always works,** even in a full profile with no room to remember it. The call says `SelectionFull`, and
+  the next start asks.
+- **An `apply` to the started profile drops answers not yet saved.** It is the player's later word.
+
+**A fault found on the way.** On a first run nothing has written "Default" yet. Making a profile, selecting it and applying it
+left the set believing that the new profile was the unwritten one: it was listed twice, and `savedIsFresh` was true, so a host
+would not have kept its key. "Load with its mods" on a first run does exactly this. `apply` now clears that state.
+
+**Left as it was:** deleting a profile leaves its `.v1` file. No list shows it.
+
+**Tests.** The v1 fixture was written by M49's code before any of this was. It starts a mod set and the room, with its order
+and its consents. Twelve tests are new: three in `profiles.zig`, eight in `mods.zig` and one in the room.
+`app-test` passes 177 of 177, and the whole null suite 3,888 of 3,898 with ten skipped.
+
+**Guards broken, each seen to fail:**
+- **The file:** opened without the migration; a migration that drops consents; each of the entry and name bounds; an entry
+  twice; a name twice; a name in both lists; a name that is no name.
+- **The selection:** comparing, copying, or copying from disk without answers; dropping unknown names; an answer both ways; the
+  bound on answers; taking consent back only when there is room.
+- **The start:** questions, or the native answer, read from pending edits; a refusal asked again; packages without one kind of
+  code asked about; a grant that is not wanted; an answer to a package that is not asked about.
+- **Saving:** to the pending profile; with the pending edits; over another instance's answers; after a later `apply`; an
+  answer copied into another profile's edits.
+- **A made profile:** another version's consent copied; two copies taken as installed; answers for packages not in the list.
+- **The first run:** the unwritten name kept after `apply`.
+
+Two of these passed at first: comparing without answers, and copying from disk without them. The tests now cover both.

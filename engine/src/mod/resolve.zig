@@ -126,6 +126,9 @@ pub const Entry = struct {
     /// What its manifest asks a host to grant (`public-api-v10.md` §3.3), for a host to show
     /// before it runs any code. It grants nothing.
     wants: grants_mod.GrantSet = .initEmpty(),
+    /// Names it wants that this build has no grant for, for a host to show as unknown. They
+    /// can be granted by nothing.
+    wants_unknown: []const []const u8 = &.{},
 };
 
 pub const Request = struct {
@@ -376,6 +379,8 @@ pub fn resolve(
             // It was placed, so each of these is a candidate too.
             name.* = try arena.dupe(u8, candidates[by_id.get(req.id.hash).?].manifest.id_name);
         }
+        const wants_unknown = try arena.alloc([]const u8, m.wants_unknown.len);
+        for (m.wants_unknown, wants_unknown) |name, *out_name| out_name.* = try arena.dupe(u8, name);
         try order.append(gpa, .{
             .id = m.id,
             .name = try arena.dupe(u8, m.id_name),
@@ -388,6 +393,7 @@ pub fn resolve(
             .script = m.script,
             .requires = requires,
             .wants = m.wants,
+            .wants_unknown = wants_unknown,
         });
         for (m.wants_unknown) |name| {
             try diags.addFmt(gpa, .warning, .whole(candidates[index].file), 0, "", "'{s}' wants '{s}', a grant this build does not have", .{ m.id_name, name });
@@ -1022,6 +1028,8 @@ test "what a manifest wants is carried in its entry, and a grant this build lack
     defer res.deinit();
     try testing.expectEqual(@as(usize, 1), res.order.len);
     try testing.expect(res.order[0].wants.eql(.initMany(&.{ .camera, .rumble })));
+    try testing.expectEqual(@as(usize, 1), res.order[0].wants_unknown.len);
+    try testing.expectEqualStrings("teleport", res.order[0].wants_unknown[0]);
     try testing.expectEqual(@as(usize, 1), h.diags.count());
 }
 
