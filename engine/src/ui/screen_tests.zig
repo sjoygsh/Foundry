@@ -13,6 +13,8 @@ const Input = @import("input.zig").Input;
 const Style = @import("style.zig").Style;
 const tree = @import("tree.zig");
 const Screen = @import("screen.zig").Screen;
+const draw = @import("draw.zig");
+const Skin = @import("skin.zig");
 const Node = tree.Node;
 
 fn testStyle() Style {
@@ -398,4 +400,100 @@ test "words wider than their box count as overflowing, and a paragraph that wrap
     // Named, and by how much: the button's words and padding against its 120 points.
     try testing.expectEqualStrings("cut", report.widest.?);
     try testing.expect(report.widest_by > 0);
+}
+
+var slot_nodes = [_]Node{
+    .{ .name = "rows", .kind = .repeat },
+    .{ .name = "row", .kind = .stack, .parent = 0 },
+    .{ .name = "shot", .kind = .image, .parent = 1, .icon = "place" },
+    .{ .name = "load", .kind = .image_button, .parent = 1, .image = "place", .width = .{ .points = 40 }, .height = .{ .points = 40 } },
+    .{ .name = "badge", .kind = .icon, .parent = 1, .icon = "place" },
+};
+
+const place: draw.Source = .{ .image = .of(0), .x = 8, .w = 8, .h = 8 };
+
+fn pictureOf(n: u32) draw.Source {
+    return .{ .image = .of(n), .w = 64, .h = 36 };
+}
+
+/// Every image drawn, in order.
+fn drawnImages(ctx: *const Context, out: []draw.Source) []const draw.Source {
+    var n: usize = 0;
+    for (ctx.list.items()) |c| switch (c) {
+        .image => |i| {
+            out[n] = i.source;
+            n += 1;
+        },
+        else => {},
+    };
+    return out[0..n];
+}
+
+test "each row of a repeat shows its own picture, and one given none shows the theme's" {
+    tree.link(&slot_nodes);
+    const layout: tree.Layout = .{ .nodes = &slot_nodes, .root = 0, .seed = Id.ofContent(.fromString("t:slots")) };
+    var ctx: Context = .init(testing.allocator, testStyle());
+    defer ctx.deinit();
+    const icons = [_]Skin.Icon{.{ .name = "place", .source = place }};
+    ctx.skin = .{ .icons = &icons };
+    var f: Frame = .init(&ctx);
+    defer f.deinit();
+
+    const Two = struct {
+        fn bind(_: @This(), s: *Screen) !void {
+            s.count("rows", 3);
+            try s.imageAt("shot", 0, pictureOf(1));
+            try s.imageAt("shot", 1, pictureOf(2));
+            try s.imageAt("load", 1, pictureOf(2));
+        }
+    };
+    var buffer: [16]draw.Source = undefined;
+    var s = try f.run(framed(away, .up, 1), &layout, Two{});
+    try testing.expectEqualSlices(draw.Source, &.{ pictureOf(1), place, place, pictureOf(2), pictureOf(2), place, place, place, place }, drawnImages(&ctx, &buffer));
+    try testing.expectEqual(@as(u32, 0), s.report().missing);
+    try testing.expectEqual(@as(u32, 0), s.report().unused);
+    // Every row is as large as the largest picture, and a button that shrinks its picture to
+    // its box cuts no words.
+    try testing.expectEqual(Vec2.init(64, 36), Vec2.init(s.rectOf("shot").?.w, s.rectOf("shot").?.h));
+    try testing.expectEqual(@as(u32, 0), s.report().overflowing);
+
+    // One for every row, and one row's own before it, with no theme to fall back to.
+    ctx.skin = null;
+    const All = struct {
+        fn bind(_: @This(), sc: *Screen) !void {
+            sc.count("rows", 2);
+            try sc.image("shot", pictureOf(3));
+            try sc.imageAt("shot", 1, pictureOf(4));
+        }
+    };
+    s = try f.run(framed(away, .up, 2), &layout, All{});
+    try testing.expectEqualSlices(draw.Source, &.{ pictureOf(3), pictureOf(4) }, drawnImages(&ctx, &buffer));
+    // The two buttons and the two icons, which nothing names now.
+    try testing.expectEqual(@as(u32, 4), s.report().missing);
+}
+
+test "a picture for no node, another kind of node, a row not drawn or nothing at all counts as unused" {
+    tree.link(&slot_nodes);
+    const layout: tree.Layout = .{ .nodes = &slot_nodes, .root = 0, .seed = Id.ofContent(.fromString("t:slots")) };
+    var ctx: Context = .init(testing.allocator, testStyle());
+    defer ctx.deinit();
+    const icons = [_]Skin.Icon{.{ .name = "place", .source = place }};
+    ctx.skin = .{ .icons = &icons };
+    var f: Frame = .init(&ctx);
+    defer f.deinit();
+    const Wrong = struct {
+        fn bind(_: @This(), s: *Screen) !void {
+            s.count("rows", 1);
+            try s.image("gone", pictureOf(1));
+            try s.image("badge", pictureOf(1));
+            try s.imageAt("rows", 0, pictureOf(1));
+            try s.imageAt("shot", 5, pictureOf(1));
+            try s.imageAt("shot", 0, .{ .image = .of(1), .w = 0, .h = 36 });
+        }
+    };
+    const s = try f.run(framed(away, .up, 1), &layout, Wrong{});
+    var buffer: [16]draw.Source = undefined;
+    try testing.expectEqualSlices(draw.Source, &.{ place, place, place }, drawnImages(&ctx, &buffer));
+    try testing.expectEqual(@as(u32, 5), s.report().unused);
+    try testing.expectEqual(@as(u32, 0), s.report().missing);
 }

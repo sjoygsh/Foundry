@@ -50,7 +50,9 @@ pub const Theme = struct {
     /// The window's pixels per point it was resolved at. A face's pixel size depends on it, so
     /// a host resolves again when the window's scale changes (`text.md` §8).
     pixel_scale: f32,
-    /// The walker's image table (`UiDrawOptions.images`). Its only entry is the atlas.
+    /// The walker's image table (`UiDrawOptions.images`). Its only entry is the atlas. To draw a
+    /// texture of its own beside it, a host gives the walker a table that starts with this one,
+    /// and numbers its own from 1.
     images: [1]render2d.TextureHandle,
     held: [2]asset.AssetHandle,
     /// The face, when the theme names one: what `useFallbacks` points at the chosen

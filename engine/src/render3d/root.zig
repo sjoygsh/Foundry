@@ -6,6 +6,8 @@
 //! Design: `docs/design/render3d.md` §6 and ADR-0054.
 
 pub const camera = @import("camera.zig");
+/// A small picture of a frame (`second3d.md` §8).
+pub const capture = @import("capture.zig");
 pub const content = @import("content.zig");
 pub const frustum = @import("frustum.zig");
 pub const geometry = @import("geometry.zig");
@@ -24,6 +26,9 @@ pub const uploads = @import("uploads.zig");
 
 pub const Camera = camera.Camera;
 pub const AlphaMode = renderer.AlphaMode;
+pub const Capture = capture.Capture;
+pub const CapturedPicture = capture.Picture;
+pub const NoPicture = capture.NoPicture;
 pub const Config = renderer.Config;
 pub const Content = content.Content;
 pub const ContentLimits = content.Limits;
@@ -84,6 +89,7 @@ pub const ShadingFeatures = renderer.ShadingFeatures;
 
 test {
     _ = camera;
+    _ = capture;
     _ = content;
     _ = frustum;
     _ = geometry;

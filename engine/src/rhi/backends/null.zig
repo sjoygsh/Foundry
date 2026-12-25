@@ -193,6 +193,18 @@ const RenderPipelineState = struct {
     depth_bias: pipeline.DepthBias,
 };
 
+/// How many passes, draws and copies a device has been asked to record.
+pub const Recorded = struct {
+    passes: u64 = 0,
+    draws: u64 = 0,
+    copies: u64 = 0,
+
+    /// What was recorded since `earlier`.
+    pub fn since(self: Recorded, earlier: Recorded) Recorded {
+        return .{ .passes = self.passes - earlier.passes, .draws = self.draws - earlier.draws, .copies = self.copies - earlier.copies };
+    }
+};
+
 /// What a destroyed resource leaves behind until the recordings that could use it finish.
 /// Every kind is retired, including kinds with nothing to free here, so that retention is
 /// observable the same way for all of them and the list matches the one Metal keeps.
@@ -248,6 +260,9 @@ pub const Device = struct {
     /// validated as well as its staging-copy branch, deterministically, on any host.
     unified_memory: bool = false,
     faults: Faults = .{},
+    /// Every pass, draw and copy ever recorded, submitted or not: how a test pins that a frame
+    /// records exactly what it did before a feature it does not use existed.
+    recorded: Recorded = .{},
 
     surface_texture: resource.TextureHandle = .none,
     surface_size: resource.Extent2D,
@@ -965,6 +980,7 @@ pub const CommandBuffer = struct {
 
     pub fn beginRenderPass(self: *CommandBuffer, desc: command.RenderPassDesc) interface.CommandError!*RenderPass {
         const dev = self.device;
+        dev.recorded.passes += 1;
 
         // Rule 8: Metal cannot nest encoders, so neither can the RHI.
         if (self.open_pass) {
@@ -1142,6 +1158,7 @@ pub const CommandBuffer = struct {
 
     pub fn copyBufferToBuffer(self: *CommandBuffer, copy: command.BufferCopy) interface.CommandError!void {
         const dev = self.device;
+        dev.recorded.copies += 1;
         if (self.open_pass) {
             dev.violate(.encoder_discipline, "copy recorded inside an open render pass", .{});
         }
@@ -1175,6 +1192,7 @@ pub const CommandBuffer = struct {
 
     pub fn copyBufferToTexture(self: *CommandBuffer, copy: command.BufferToTextureCopy) interface.CommandError!void {
         const dev = self.device;
+        dev.recorded.copies += 1;
         if (self.open_pass) {
             dev.violate(.encoder_discipline, "copy recorded inside an open render pass", .{});
         }
@@ -1245,6 +1263,7 @@ pub const CommandBuffer = struct {
     /// backend would trip over them.
     pub fn copyTextureToBuffer(self: *CommandBuffer, copy: command.TextureToBufferCopy) interface.CommandError!void {
         const dev = self.device;
+        dev.recorded.copies += 1;
         if (self.open_pass) {
             dev.violate(.encoder_discipline, "copy recorded inside an open render pass", .{});
         }
@@ -1546,6 +1565,7 @@ pub const RenderPass = struct {
     /// Rules 5, 6 and 7, all of which are only checkable at the moment of a draw.
     fn validateDraw(self: *RenderPass, indexed: bool) void {
         const dev = self.device;
+        dev.recorded.draws += 1;
 
         if (self.ended) {
             dev.violate(.encoder_discipline, "draw recorded into pass '{s}' after it ended", .{self.label});

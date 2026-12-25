@@ -45,7 +45,6 @@ const game = @import("game.zig");
 const draw = @import("draw.zig");
 const style_mod = @import("style.zig");
 const Index = tree.Index;
-const Node = tree.Node;
 
 /// A value a widget reads and writes in place.
 pub const Value = union(enum) {
@@ -65,7 +64,7 @@ pub const Report = struct {
     /// or a theme image the skin lacks. Counted per item drawn. Words the layout's builder
     /// could not find (`Layout.unresolved`) are added once a frame.
     missing: u32 = 0,
-    /// Bindings no node used: a word nothing names, or a value, count, visibility or
+    /// Bindings no node used: a word nothing names, or a value, picture, count, visibility or
     /// enablement for a node the layout lacks or one of another kind.
     unused: u32 = 0,
     /// Nodes whose words are wider than the box they were placed in, so the box cuts them: a
@@ -80,6 +79,7 @@ pub const Report = struct {
 
 const TextBinding = struct { name: []const u8, item: ?u32, text: []const u8, used: bool = false };
 const ValueBinding = struct { node: Index, item: ?u32, value: Value, used: bool = false };
+const ImageBinding = struct { node: Index, item: ?u32, source: draw.Source, used: bool = false };
 const Result = struct { clicked: bool = false, changed: bool = false, item: ?u32 = null };
 
 pub const Screen = struct {
@@ -88,6 +88,7 @@ pub const Screen = struct {
     arena: Allocator,
     texts: std.ArrayList(TextBinding) = .empty,
     values: std.ArrayList(ValueBinding) = .empty,
+    images: std.ArrayList(ImageBinding) = .empty,
     counts: []?u32,
     shown: []?bool,
     enabled: []?bool,
@@ -197,6 +198,31 @@ pub const Screen = struct {
         try self.values.append(self.arena, .{ .node = at, .item = if (i) |n| @intCast(n) else null, .value = value });
     }
 
+    /// Shows `source` in the `image` or `image_button` node `node`, in place of the theme's
+    /// image of its `image` or `icon` name. The picture is the caller's: `source` numbers an
+    /// entry of the table the walker is given, beside the theme's own (`app.UiTheme.images`).
+    /// It is measured and placed as the theme's images are. An empty source is not a picture:
+    /// it counts unused, and the theme's is shown.
+    pub fn image(self: *Screen, node: []const u8, source: draw.Source) Allocator.Error!void {
+        try self.bindImage(node, null, source);
+    }
+
+    /// `image` for item `i` of the repeat `node` is in, before any picture for all items, so
+    /// that each row shows its own. An item given none shows the theme's.
+    pub fn imageAt(self: *Screen, node: []const u8, i: usize, source: draw.Source) Allocator.Error!void {
+        try self.bindImage(node, @intCast(i), source);
+    }
+
+    fn bindImage(self: *Screen, node: []const u8, i: ?u32, source: draw.Source) Allocator.Error!void {
+        const at = self.layout.find(node) orelse return self.unbound();
+        const fits = switch (self.layout.nodes[at].kind) {
+            .image, .image_button => true,
+            else => false,
+        };
+        if (!fits or source.isEmpty()) return self.unbound();
+        try self.images.append(self.arena, .{ .node = at, .item = i, .source = source });
+    }
+
     /// How many items repeat `node` draws.
     pub fn count(self: *Screen, node: []const u8, items: usize) void {
         const at = self.layout.find(node) orelse return self.unbound();
@@ -288,6 +314,8 @@ pub const Screen = struct {
         box.place(l, self.leaves, ctx.style, entering.bounds, self.placed);
         for (l.nodes, self.leaves, self.placed) |n, leaf, p| {
             if (!p.visible or !cuts(n.kind)) continue;
+            // A button's image shrinks to its box: with no words beside it, nothing is cut.
+            if (n.kind == .image_button and n.text == .none) continue;
             // Half a unit of slack, for a width that is the sum of rounded parts.
             if (leaf.natural.x > p.rect.w + 0.5) {
                 self.overflowing += 1;
@@ -313,6 +341,9 @@ pub const Screen = struct {
             self.unused += 1;
         };
         for (self.values.items) |v| if (!v.used) {
+            self.unused += 1;
+        };
+        for (self.images.items) |b| if (!b.used) {
             self.unused += 1;
         };
     }
@@ -501,25 +532,39 @@ pub const Screen = struct {
                 break :blk .init(main, main);
             },
             .spacer => .zero,
-            .image, .icon => self.imageSize(n),
+            .image, .icon => self.imageSize(i, at_item),
             .image_button => blk: {
-                const image = self.imageSize(n);
+                const picture = self.imageSize(i, at_item);
                 const label = if (shown.len == 0) 0 else m.x + s.padding.x;
-                break :blk .init(image.x + label + s.padding.x * 2, @max(s.line_height, image.y + s.padding.y * 2));
+                break :blk .init(picture.x + label + s.padding.x * 2, @max(s.line_height, picture.y + s.padding.y * 2));
             },
             .stack, .grid, .overlay, .scroll, .repeat => unreachable,
         };
     }
 
-    /// A node's theme image, by its `image` or else its `icon` name.
-    fn sourceOf(self: *const Screen, n: *const Node) ?draw.Source {
+    /// The picture node `i` was given for item `at_item`, or else its theme image, by its
+    /// `image` or else its `icon` name.
+    fn sourceOf(self: *Screen, i: Index, at_item: ?u32, mark: bool) ?draw.Source {
+        var fallback: ?*ImageBinding = null;
+        for (self.images.items) |*b| if (b.node == i) {
+            if (b.item != null and at_item != null and b.item.? == at_item.?) {
+                if (mark) b.used = true;
+                return b.source;
+            }
+            if (b.item == null and fallback == null) fallback = b;
+        };
+        if (fallback) |b| {
+            if (mark) b.used = true;
+            return b.source;
+        }
+        const n = &self.layout.nodes[i];
         const skin = self.ctx.skin orelse return null;
         const name = n.image orelse n.icon orelse return null;
         return skin.icon(name);
     }
 
-    fn imageSize(self: *const Screen, n: *const Node) Vec2 {
-        const source = self.sourceOf(n) orelse return .zero;
+    fn imageSize(self: *Screen, i: Index, at_item: ?u32) Vec2 {
+        const source = self.sourceOf(i, at_item, false) orelse return .zero;
         const scale = if (self.ctx.skin) |skin| skin.patch_scale else 1;
         return .init(@as(f32, @floatFromInt(source.w)) * scale, @as(f32, @floatFromInt(source.h)) * scale);
     }
@@ -544,7 +589,7 @@ pub const Screen = struct {
                 defer ctx.style.text = saved_text;
                 try widget.paragraphIn(ctx, shown, widget.inset(rect, ctx.style.padding), n.text_align);
             },
-            .image, .icon => if (self.sourceOf(n)) |source| {
+            .image, .icon => if (self.sourceOf(i, at_item, true)) |source| {
                 try game.imageIn(ctx, source, rect, .white);
             } else {
                 self.missing += 1;
@@ -552,7 +597,7 @@ pub const Screen = struct {
             .spacer => {},
             .separator => try self.separatorIn(i, rect),
             .button => result.clicked = try widget.buttonIn(ctx, id, shown, rect),
-            .image_button => if (self.sourceOf(n)) |source| {
+            .image_button => if (self.sourceOf(i, at_item, true)) |source| {
                 result.clicked = try controls.imageButtonIn(ctx, id, source, shown, rect);
             } else {
                 self.missing += 1;

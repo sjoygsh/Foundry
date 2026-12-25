@@ -740,3 +740,62 @@ broken and seen to fail: the exact name, the kind, not following, the age, the f
 the three callers.
 
 **On Windows** the symlink and unwritable-folder tests are skipped, as their siblings are.
+
+## Resolution — Step 5: the picture (2026-12-25)
+
+A game can ask the renderer for a small picture of its next frame, and a screen's rows can each show their own. Nothing in the ABI, the layout
+record or the shaders changed.
+
+**What it gives:**
+- **`Renderer.requestCapture(size)`,** 16 to 1024 pixels a side. **`takeCapture(gpa)`** answers `idle`, `pending`, `picture` or `no_picture`.
+  A picture is an `asset.Image` in the caller's memory, opaque sRGB RGBA8 in tight rows, with its frame's number. `render2d.createTexture` takes it as it is.
+- **`ui.Screen.image(node, source)` and `imageAt(node, item, source)`,** for `image` and `image_button` nodes. A row given none shows the theme's icon.
+
+**What the step settled:**
+- **One request at a time.** A second is `CaptureInFlight` until the first is answered.
+- **The reduction is the bloom chain's downsample, without its firefly weighting,** halving while two texels are left for each of the picture's. The
+  frame's own chain could not be reused, since its first level carries that weighting. A frame's bloom is halved beside it.
+- **No new shader.** The picture is the tone shader in a second pipeline that writes `rgba8_unorm_srgb`. The crop is a viewport larger than the picture.
+- **The request waits for a frame that is drawn.** One refused acquisition does not lose it. The thirtieth `takeCapture` with no answer ends it, so the
+  renderer keeps §8's thirty frames and a game needs no count of its own. It should call once a frame.
+- **Four reasons for no picture:** `no_frame` (minimised, device lost, or no 3D drawn), `frame_failed`, `no_memory`, and `frame_shape`, for a
+  frame so long that its crop cannot be drawn. A picture that cannot be made never fails its frame.
+- **A resize loses nothing.** §8 did not say. A picture already drawn is in a buffer of its own, and one not yet drawn is of the new size.
+- **A picture is never an older one's bytes.** The frame's number is copied into the buffer after the rows, by the same command buffer, and checked when it
+  is read. The measurement of `tone.md` §5.1 has no such check. The null backend's copies move no bytes, so there a picture is black and unchecked.
+- **Alpha is set to 255 on the CPU,** because the tone pass hands on the clear colour's.
+- **Rows need no unpadding.** Every backend's copy already writes them tight.
+- **The walker needed no change.** A game gives it a table that starts with the theme's atlas and goes on with its own textures.
+- **A wordless image button no longer counts as cut words** when its picture is larger than its box, since the picture shrinks to fit.
+
+**The exit holds:**
+- **The reference** is the frame's HDR image read back at full size, then reduced, cropped and toned on the CPU by `tone.zig`. Four cases at 1x and 4x
+  agree within ±2/255 on Metal: a whole frame, a crop at the sides with a grade, a table, AgX and bloom, a crop above and below, and no reduction. The same
+  tests allow ±3/255 on Vulkan and run on the PC at Step 14.
+- **No frame waits.** With two frames in flight the picture comes two frames later. The null backend now counts passes, draws and copies: a plain frame is
+  2, 3 and 0 before, between and after pictures, and a 320 × 180 picture of 1280 × 720 adds 3 passes, 3 draws and 2 copies. The surface's bytes are the same.
+- **Two rows show two pictures** beside the theme's icon in a third, by draw list, and by readback on Metal within ±1/255.
+
+**Cost** (Metal on this Mac, offscreen, ReleaseSafe, 200 pictures at 2560 × 1440 with bloom, metering and 4x, load 2 to 3.5, eight runs, the first of them
+before the pipeline moved). The same work ran at two speeds, a plain frame too, so the machine's clock is the likely cause and both are given. The budget
+is 0.20 ms:
+
+| ms | Fast, 2 runs | Slow, 6 runs |
+| --- | --- | --- |
+| Prepare and record, plain: median / p95 | 0.07 / 0.11 | 0.42–0.69 / 0.63–0.88 |
+| Prepare and record, with a picture: median / p95 | 0.10 / 0.13–0.14 | 0.54–0.92 / 0.84–1.11 |
+| A picture's extra, between medians | 0.03 | 0.12–0.22 |
+| Taking it, in a later frame: median / p95 | 0.03 / 0.04 | 0.11–0.18 / 0.19–0.26 |
+| The first picture's extra, 12 fresh renderers a run: median / worst | 0.13–0.14 / 0.16–0.19 | 0.13–0.76 / 0.17–0.96 |
+
+**The picture's pipeline is made in `Renderer.init`.** Metal had it cached in these runs, so it cost a frame about 0.03 ms. A pipeline of the same shaders
+that Metal had never seen took 55 ms for one target format and 12 ms for another, and a player's first picture would have waited for that. `init` gains 0.01 to 0.12 ms
+when it is cached, and a compile like those when it is not. The targets and reductions are still made on the first request, and they are why a slow first picture is over budget.
+§14.3's reading inside the paced loop is still to come.
+
+**Twenty-six guards** were broken, and a test now catches each. Two first slipped through: the resize test used sizes that hid a stale binding, and
+nothing counted a leaked level. A third, an `errdefer`, guarded nothing and was removed.
+
+**Checks,** each once before the pipeline moved to `init`, all exit 0: the null suite (3891 of 3901 tests passed, 10 skipped), the Metal suite (3924 of 3945, 21 skipped), the
+Windows cross-check on null, and for Vulkan `vulkan-check` and `check` for Windows and Linux, and Windows again in ReleaseSafe. Those compile the Vulkan
+readbacks and do not run them. After the move, `render3d`'s 191 tests passed on null and on Metal.

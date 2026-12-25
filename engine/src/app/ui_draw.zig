@@ -197,7 +197,9 @@ pub const Options = struct {
     /// `solidRegion`, which runs when content changes.
     solid: ?render2d.Region = null,
     /// What each `ui.ImageRef` means: the texture at that index. The caller's table, built
-    /// with the numbers it gave the kernel; a theme builds one from its atlas (Step 5).
+    /// with the numbers it gave the kernel; a theme builds one from its atlas (Step 5). A game
+    /// with pictures of its own (`ui.Screen.imageAt`) gives a longer one, whose first entry is
+    /// still the theme's (`Theme.images`).
     ///
     /// A reference past the table's end, to a texture no longer loaded, or to a rectangle not
     /// wholly inside its texture draws nothing, without a word, because this runs every
@@ -890,4 +892,81 @@ test "an image number that names nothing, or a rectangle outside its texture, dr
     try draw(&list, &fx.renderer, fx.font, .screen, .{});
     try fx.endFrame();
     try testing.expectEqual(@as(u32, 0), fx.renderer.frameStats().sprites);
+}
+
+test "two rows of a screen show two pictures beside the theme's atlas, in the pictures' own colours" {
+    var fx = try Fixture.init();
+    defer fx.deinit();
+    const gpa = testing.allocator;
+
+    // Three textures of one sRGB colour each: the atlas, and two pictures as `takeCapture` gives
+    // them, made into textures with the default colour space.
+    const colors = [3][4]u8{ .{ 40, 200, 90, 255 }, .{ 200, 60, 20, 255 }, .{ 30, 70, 160, 255 } };
+    var table: [3]render2d.TextureHandle = undefined;
+    for (&table, colors) |*handle, color| {
+        var image = try asset.Image.alloc(gpa, 32, 18);
+        defer image.deinit(gpa);
+        for (0..32 * 18) |i| image.pixels[i * 4 ..][0..4].* = color;
+        handle.* = try fx.renderer.createTexture(image, .{ .label = "picture" });
+    }
+
+    var nodes = [_]ui.LayoutNode{
+        .{ .name = "rows", .kind = .repeat },
+        .{ .name = "shot", .kind = .image, .parent = 0, .icon = "place" },
+    };
+    ui.tree.link(&nodes);
+    const layout: ui.Layout = .{ .nodes = &nodes, .root = 0, .seed = ui.Id.root.child("slots") };
+    const icons = [_]ui.SkinIcon{.{ .name = "place", .source = .{ .image = .of(0), .w = 32, .h = 18 } }};
+    fx.ctx.skin = .{ .icons = &icons };
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    fx.ctx.begin(.at(.init(-1, -1), .up), .init(0, 0, 800, 600));
+    var screen = try ui.Screen.begin(&fx.ctx, &layout, arena.allocator());
+    screen.count("rows", 3);
+    try screen.imageAt("shot", 0, .{ .image = .of(1), .w = 32, .h = 18 });
+    try screen.imageAt("shot", 1, .{ .image = .of(2), .w = 32, .h = 18 });
+    try screen.run();
+    fx.ctx.end();
+
+    var centres: [3]core.math.Vec2 = undefined;
+    var n: usize = 0;
+    for (fx.ctx.list.items()) |c| switch (c) {
+        .image => |i| {
+            centres[n] = .init(i.bounds.x + i.bounds.w / 2, i.bounds.y + i.bounds.h / 2);
+            n += 1;
+        },
+        else => {},
+    };
+    try testing.expectEqual(@as(usize, 3), n);
+
+    // One pixel a point, so a point names its pixel.
+    const surface: render2d.Extent2D = .{ .width = 1280, .height = 720 };
+    try fx.renderer.begin(.{ .camera = .{ .viewport = .init(0, 0, @floatFromInt(surface.width), @floatFromInt(surface.height)) } });
+    try draw(&fx.ctx.list, &fx.renderer, fx.font, .screen, .{ .images = &table });
+    const frame = try fx.device.beginFrame();
+    const cmd = try fx.device.beginCommandBuffer();
+    try fx.renderer.prepare(cmd, frame);
+    const readback = try fx.device.createBuffer(.{ .size = @as(u64, surface.width) * surface.height * 4, .usage = .{ .copy_dst = true }, .memory = .readback });
+    defer fx.device.destroyBuffer(readback);
+    const pass = try cmd.beginRenderPass(.{ .color = &.{.{ .texture = frame.surface_texture, .load = .{ .clear = .{ .color = .{ 0, 0, 0, 1 } } }, .store = .store, .initial_state = .undefined, .final_state = .copy_src }} });
+    try fx.renderer.record(pass);
+    pass.end();
+    try cmd.copyTextureToBuffer(.{ .src = frame.surface_texture, .size = .{ .width = surface.width, .height = surface.height }, .dst = readback });
+    try cmd.textureBarrier(&.{.{ .texture = frame.surface_texture, .from = .copy_src, .to = .present }});
+    try cmd.submit();
+    try fx.device.endFrame();
+    fx.device.waitIdle();
+    try testing.expectEqual(@as(u32, 3), fx.renderer.frameStats().sprites);
+    if (rhi.backend == .null) return;
+    const bytes = try fx.device.mapBuffer(readback);
+    defer fx.device.unmapBuffer(readback);
+    // The first row's picture, the second's, and the theme's icon for the third.
+    for (centres, [_]usize{ 1, 2, 0 }) |c, which| {
+        const at = (@as(usize, @intFromFloat(c.y)) * surface.width + @as(usize, @intFromFloat(c.x))) * 4;
+        var read = bytes[at..][0..4].*;
+        const format = fx.device.capabilities().surface_format;
+        if (format == .bgra8_unorm or format == .bgra8_unorm_srgb) std.mem.swap(u8, &read[0], &read[2]);
+        // An sRGB texture drawn to an sRGB surface is itself again: decoded once, encoded once.
+        for (colors[which], read) |want, got| try testing.expect(@abs(@as(i16, want) - @as(i16, got)) <= 1);
+    }
 }

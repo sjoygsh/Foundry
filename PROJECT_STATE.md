@@ -1,7 +1,16 @@
 # Foundry Project State
 
 **Last updated:** 2026-12-25
-**Current handoff: M50, the second 3D sample, has an accepted design ([`second3d.md`](docs/design/second3d.md), ADR-0114 to ADR-0117). Steps 1 to 6 are being drafted side by side, as the owner asked, and are committed one at a time. Stop before Step 7.** M49 is complete, and everything up to tag `m49` is pushed. The PC holds no Foundry checkout.
+**Current handoff: M50, the second 3D sample, has an accepted design ([`second3d.md`](docs/design/second3d.md), ADR-0114 to ADR-0117). Steps 1 to 5 of 16 are complete. Stop before Step 6, as the owner asked.** Step 6 (`app.Rebinding`, releases by name, shorter PC suites) is written and reviewed on the local branch `worktree-agent-af4b5159ba71ba870` (`7fa9bb0`, `0f7d4e1`). It has not had the full bar, and it is not on `main`. M49 is complete, and everything up to tag `m49` is pushed; nothing of M50 is. The PC holds no Foundry checkout.
+
+**M50 Step 5, the picture (2026-12-25):**
+- **`Renderer.requestCapture` and `takeCapture` give a game a small picture of its next 3D frame,** some frames later, with no frame waiting. One that cannot be made says why.
+- **`ui.Screen.image` and `imageAt` show a picture in a node,** a different one in each row if wanted.
+- **The picture's pipeline is made in `Renderer.init`.** Left to the first picture, Metal could compile it in the middle of a frame, 12 to 55 ms.
+- **Still to settle, in the paced loop (§14.3):** at the Mac's slower clock a picture adds 0.12 to 0.22 ms against 0.20 ms, and the first one up to 0.96 ms. At full speed they add 0.03 and at most 0.19 ms.
+- **The Vulkan readbacks are only compiled here.** They run on the PC at Step 14.
+- **Twenty-six guards** were broken, and all are caught.
+- **Bar (Mac):** `zig build test` 3,997/4,007 (10 skips), null 3,979/3,989 (10), and `-Drhi=metal` 4,012/4,033 (21). The rest of the bar passes.
 
 **M50 Step 4, save slots (2026-12-25):**
 - **`app.Slots` keeps 64 saves, one `.fslot` file each:** a label, a place, the time played, the packages, a picture and an unchanged `.fsav`. Key 0 is the autosave.
