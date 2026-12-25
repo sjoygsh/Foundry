@@ -163,14 +163,8 @@ fn set(frame: *input.Frame, id: ContentId, kind: input.Kind, state: input.Action
 }
 
 /// Which half of a binding list a source belongs to: the Controls screen's two columns.
-pub const Column = enum { keyboard, pad };
-
-pub fn columnOf(source: input.Source) Column {
-    return switch (source) {
-        .pad_button, .pad_axis, .pad_stick => .pad,
-        else => .keyboard,
-    };
-}
+pub const Column = app.rebinding.Device;
+pub const columnOf = Column.of;
 
 /// The pad the player touched last, or the keyboard and mouse: what a prompt names.
 pub const LastDevice = struct {

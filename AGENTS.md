@@ -716,6 +716,19 @@ Run them when `anim`, `scene.animation`, `asset.Rigs`, a machine or either sampl
   - `vulkan-window-test` fails where RivaTuner Statistics Server runs, since it hooks the test. Close it,
     or start the test with `PROCESS_CREATION_MITIGATION_POLICY_EXTENSION_POINT_DISABLE_ALWAYS_ON`.
 
+**What a PC step runs since M50** (`second3d.md` §15): `scripts/m50/windows.ps1 -Mode suites`.
+- `release`: the suites that load real DLLs, at ReleaseSafe.
+- `vulkan-debug`: the whole of `zig build test`, and `vulkan-test`, under validation.
+- `courier`: `sandbox-net-proof`. `sandbox-net-matrix` is already part of `zig build test`.
+- **Not the null suite.** The Mac runs it on every commit, and all but eleven of its tests also run in
+  `vulkan-debug`. `-PhaseEnd` adds it as `null-debug`, once, at each phase's last milestone; M50's
+  Step 14 is the first. The Windows null `check` in the bar still compiles it.
+- Each part, in every mode, adds its seconds to `times.tsv` in the evidence directory. Step 14 keeps
+  that file for M51's design.
+- A new sample's desktop runs are added to the script's `$runs`, one line each.
+
+The scripts below are each milestone's own, kept as they were run. M49's `suites` still runs all four.
+
 On the Windows target, `scripts/m31/windows.ps1` runs M30's and M31's, with M31's court runs,
 `scripts/m32/windows.ps1` runs M32's, with both samples' navigation runs,
 `scripts/m33/windows.ps1` runs M33's, with the crowd, `marsh` and the warden's endings, and
@@ -775,7 +788,8 @@ zig build dist -Dapp=room -Dplatform=sdl3 -Drhi=metal -Doptimize=ReleaseSafe \
 children that die without closing their session, so **expect stderr noise from a passing
 run** — a child that exits 3 on purpose is the test working.
 
-`-Dapp` is `room` (default), `sandbox`, `editor` or `court`; `court`'s macOS staging is
+`-Dapp` is `room` (default), `sandbox`, `editor` or `court`. Each stages `core` and the content
+package of its own name, found by name; `zig build test` checks all four descriptions. `court`'s macOS staging is
 proven in M26 Step 5, as is its native Windows staging. Step 6 qualifies its Windows runtime.
 `-Drevision=<sha>` is recorded in the release's
 inventory and is `local` when unstated — the build runs no `git`. The staged tree is

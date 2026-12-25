@@ -799,3 +799,56 @@ nothing counted a leaked level. A third, an `errdefer`, guarded nothing and was 
 **Checks,** each once before the pipeline moved to `init`, all exit 0: the null suite (3891 of 3901 tests passed, 10 skipped), the Metal suite (3924 of 3945, 21 skipped), the
 Windows cross-check on null, and for Vulkan `vulkan-check` and `check` for Windows and Linux, and Windows again in ReleaseSafe. Those compile the Vulkan
 readbacks and do not run them. After the move, `render3d`'s 191 tests passed on null and on Metal.
+
+## Resolution — Step 6: rebinding in `app`, releases by name, shorter PC suites (2026-12-25)
+
+**`app.Rebinding`** (`engine/src/app/rebinding.zig`) hears a binding for one action on one device. A caller calls `begin`,
+then `feed`s each later frame's snapshot, and gets a `Change` or a clash. `swap` settles a clash and `cancel` leaves it.
+`clear` empties one device's half, `restore_defaults` drops everything, and `save` goes through `Engine.saveBindings`.
+It has no words, rows, focus or keys. The court's copy of the logic is gone; its screen, words and rows stay its own.
+
+**Where the code sharpened the design:**
+
+- **A clash is refused by `app` and swapped by the game.** §12 says "refusing a clash". The court asks and then swaps, and
+  its behaviour had to stay. So `feed` answers `.clash`, no change exists, and only `swap` makes one.
+- **One clash rule, two readings.** `input.Map.conflicts` was already shared. The loop over several bindings was not, and is
+  now `app.rebinding.clashes`, for the screen and the table's `input_binding_set`. The table still leaves out a source the
+  action reads already, and the court still asks about one. Both are as they were.
+- **The press that opened it is not heard because feeding starts on the next frame.** A key still down has no new press,
+  and an axis must leave rest again. `begin` says so.
+- **The caller says "cancel".** Its Back may be a key, a pad or a script. `begin` takes the cancelling actions, and their
+  sources are never bound: the first eight, in the order given, so the court names Pause first.
+- **An action that reads only motion is refused by `begin`.** No press can feed it, and the map would have ignored the
+  override. The court has no such row.
+- **A new press always has room.** With eight bindings on the other device, the court's copy dropped the new one without
+  a word. Now the last old one goes. The court's content never reaches this.
+- **`clear` is new**, since the court never had it. It leaves an override with nothing on that device. That is not the
+  table's `input_binding_clear`, which puts the defaults back.
+- **The court's log line** counts the engine's overrides after the save, not the set it asked for. A refused and an
+  unsaved change now share one warning.
+
+**Releases.** Every description now comes from one function, `distDescription`, which finds `core` and the application's
+own name by stem. `build.zig` makes all four on every configuration and passes their packages to
+`tools/distribution/apps_test.zig`, which is in `zig build test` and `distribution-test`. The install loop's
+"index 0 is `core`" is found by name too.
+
+**The PC.** `scripts/m50/windows.ps1` has M49's three modes. `suites` is `release`, `vulkan-debug` and `courier`, whose
+matrix `zig build test` already runs. `-PhaseEnd` adds `null-debug`. Each part, failed or passed, adds a line to
+`times.tsv`. `desktop` holds six runs of the existing samples, with a marked place for `belfry`'s. **It has not been run or
+parsed:** this Mac has no PowerShell, so it was read by eye. Its `-setup` and `-launch` scripts are Step 14's.
+
+**Guards broken, and each seen to fail:**
+
+- `app.Rebinding`: a cancelling source heard; motion-only actions listened for; one action named twice in a clash; `clear`
+  taking the other device; every swap giving back the first source; the defaults ignored; a clash not refused; the new
+  press dropped from a full action; a pad heard for a key, and a key for a pad (its test was added in review).
+- The table: a source already read counted as a clash; a clash accepted.
+- The court: its Back not cancelling a capture.
+- The releases: the editor's old index put back. The test names it: `dist -Dapp=editor stages …sandbox3d…`.
+
+**Staged once each on the Mac**, ReleaseSafe on Metal: the editor, the room, the sandbox and the court each held `core.fpk`
+and their own package, and no other. The outputs were deleted.
+
+**Tests:** the null suite passes 3,887 of 3,897, with 10 skipped. Eleven are new: nine for `app.Rebinding`, one that saves
+through an engine and its file, and one for the releases. The court's tests of the moved logic stayed where they were,
+since they run it through its screen. No pin or digest changed.

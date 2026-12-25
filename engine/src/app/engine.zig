@@ -4253,6 +4253,35 @@ test "saveBindings writes the file and applies it, and the next engine starts wi
     try testing.expectEqual(@as(usize, 0), engine.bindings().slice().len);
 }
 
+test "a rebinding is saved in the bindings file, applies, and its defaults go back" {
+    const rebinding = @import("rebinding.zig");
+    const gpa = testing.allocator;
+    var fx = try ContentFixture.init(input_source);
+    defer fx.deinit();
+    var user: UserData = .{ .tmp = undefined };
+    try user.init();
+    defer user.deinit();
+    const engine = try inputEngine(&fx, .{ .env = &user.env, .app_name = "rebinding-test" });
+    defer engine.deinit();
+
+    var r: rebinding.Rebinding = .{};
+    try testing.expect(r.begin(engine.inputMap(), jump_action, .keyboard, &.{}));
+    try engine.platform.pushEvent(.{ .key_down = .{ .key = .j } });
+    engine.beginFrame();
+    const change = r.feed(&engine.input, engine.inputMap()).change;
+    engine.endFrame();
+    try testing.expectEqual(BindingsSaved.written, try rebinding.save(gpa, engine, &change));
+    try testing.expect(engine.inputMap().action(jump_action).?.bindings()[0].source.eql(.{ .key = .j }));
+    {
+        const next = try inputEngine(&fx, .{ .env = &user.env, .app_name = "rebinding-test" });
+        defer next.deinit();
+        try testing.expect(next.inputMap().action(jump_action).?.bindings()[0].source.eql(.{ .key = .j }));
+    }
+    try testing.expectEqual(BindingsSaved.written, try rebinding.save(gpa, engine, &rebinding.restore_defaults));
+    try testing.expect(engine.inputMap().action(jump_action).?.bindings()[0].source.eql(.{ .key = .space }));
+    try testing.expectEqual(@as(usize, 0), engine.bindings().slice().len);
+}
+
 test "a read-only run applies its bindings and leaves the file, which keeps actions the content lacks" {
     var fx = try ContentFixture.init(input_source);
     defer fx.deinit();

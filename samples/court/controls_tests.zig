@@ -2,6 +2,7 @@
 //! the walk's reading of them, the guard, a script's hands, the Controls screen's captures,
 //! conflicts and reset, the prompt's label, the rumble record, and `southpaw`.
 const std = @import("std");
+const app = @import("app");
 const core = @import("core");
 const data = @import("data");
 const input = @import("input");
@@ -385,12 +386,12 @@ test "court: Controls captures, asks about a conflict and swaps, takes four for 
     _ = step(&c, .{ .down = true }, &none, map);
     try testing.expectEqual(@as(u8, 2), c.focus);
     _ = step(&c, .{ .accept = true }, &none, map);
-    try testing.expectEqual(rebinding.Mode.capturing, c.mode);
+    try testing.expectEqual(app.Rebinding.State.listening, c.hearing.state);
     // Escape is Pause's, so it cancels and is never bound.
     var s: platform.InputSnapshot = .{};
     press(&s, .escape);
     _ = step(&c, .{ .back = true }, &s, map);
-    try testing.expectEqual(rebinding.Mode.browse, c.mode);
+    try testing.expectEqual(app.Rebinding.State.idle, c.hearing.state);
     // F is free: Jump's keyboard binding becomes F, and its pad binding stays.
     _ = step(&c, .{ .accept = true }, &none, map);
     s = .{};
@@ -408,8 +409,8 @@ test "court: Controls captures, asks about a conflict and swaps, takes four for 
     press(&s, .e);
     r = step(&c, .{}, &s, map);
     try testing.expect(r.change == null);
-    try testing.expectEqual(rebinding.Mode.conflict, c.mode);
-    try testing.expect(c.conflicts()[0].eql(ids.use));
+    try testing.expectEqual(app.Rebinding.State.clash, c.hearing.state);
+    try testing.expect(c.hearing.clashing()[0].eql(ids.use));
     r = step(&c, .{ .accept = true }, &none, map);
     const swapped = r.change.?;
     try testing.expectEqual(@as(usize, 2), swapped.slice().len);
@@ -419,14 +420,14 @@ test "court: Controls captures, asks about a conflict and swaps, takes four for 
     // Back in a conflict keeps the old bindings.
     _ = step(&c, .{ .accept = true }, &none, map);
     _ = step(&c, .{}, &s, map);
-    try testing.expectEqual(rebinding.Mode.conflict, c.mode);
+    try testing.expectEqual(app.Rebinding.State.clash, c.hearing.state);
     try testing.expect(step(&c, .{ .back = true }, &none, map).change == null);
 
     // Move on the keyboard takes four keys, forward, back, left and right.
     c.focus = 0;
     _ = step(&c, .{ .accept = true }, &none, map);
     for ([_]platform.Key{ .i, .k, .j, .l }, 0..) |k, n| {
-        try testing.expectEqual(@as(?usize, n), c.asking());
+        try testing.expectEqual(@as(?app.rebinding.Direction, @enumFromInt(n)), c.hearing.asking());
         s = .{};
         press(&s, k);
         r = step(&c, .{}, &s, map);
@@ -445,7 +446,7 @@ test "court: Controls captures, asks about a conflict and swaps, takes four for 
     s.gamepads[0].axes[@intFromEnum(platform.GamepadAxis.right_x)] = 0.9;
     r = step(&c, .{}, &s, map);
     // The right stick is Look's: asked, and swapped for the left.
-    try testing.expectEqual(rebinding.Mode.conflict, c.mode);
+    try testing.expectEqual(app.Rebinding.State.clash, c.hearing.state);
     r = step(&c, .{ .accept = true }, &none, map);
     const sticks = r.change.?;
     try testing.expect(sticks.slice()[0].bindings()[4].source.eql(source("pad.right_stick")));
@@ -457,12 +458,12 @@ test "court: Controls captures, asks about a conflict and swaps, takes four for 
     var mine: input.Overrides = .empty;
     defer mine.deinit(gpa);
     try mine.set(gpa, ids.panels, &.{.{ .source = source("key.f2") }});
-    var next = try rebinding.overridesWith(gpa, &mine, &sticks);
+    var next = try sticks.over(gpa, &mine);
     defer next.deinit(gpa);
     try testing.expectEqual(@as(usize, 3), next.slice().len);
     c.focus = rebinding.reset_row;
     r = step(&c, .{ .accept = true }, &none, map);
-    var cleared = try rebinding.overridesWith(gpa, &next, &r.change.?);
+    var cleared = try r.change.?.over(gpa, &next);
     defer cleared.deinit(gpa);
     try testing.expectEqual(@as(usize, 0), cleared.slice().len);
     // Back closes the screen.

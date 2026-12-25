@@ -724,7 +724,7 @@ fn run(gpa: std.mem.Allocator, env: []const platform.os.EnvVar, options: Options
         for (layout_diags.items.items) |d| log.warn("{s}", .{d.message});
         // The kernel's intents: a person's menu actions, or a script's presses. While Controls
         // listens for a binding, the keys are the capture's and the kernel takes none.
-        const listening = showing == .controls and bindings_screen.mode != .browse;
+        const listening = showing == .controls and bindings_screen.hearing.state != .idle;
         const menu_nav: ui.Nav = if (listening) .{} else if (script_driver != null) controls.keysNav(frame.keys) else controls.menuNav(actions_now, &engine.input, &guard);
         // Motion steps by the frame's own time; a script's by none, so its replay stays exact.
         const frame_ns = engine.os.monotonicNanos();
@@ -1064,17 +1064,12 @@ fn measureLevelMesh(gpa: std.mem.Allocator, engine: *app.Engine, walk: *const wa
 
 /// The Controls screen's choice, made the player's bindings: written to `bindings.fset` and in
 /// force from the next frame (ADR-0088).
-fn saveControls(gpa: std.mem.Allocator, engine: *app.Engine, change: *const rebinding.Change) void {
-    var next = rebinding.overridesWith(gpa, engine.bindings(), change) catch |err| {
-        log.warn("controls: the new bindings were refused ({t})", .{err});
+fn saveControls(gpa: std.mem.Allocator, engine: *app.Engine, change: *const app.rebinding.Change) void {
+    const saved = app.rebinding.save(gpa, engine, change) catch |err| {
+        log.warn("controls: the new bindings were refused, or not saved ({t})", .{err});
         return;
     };
-    defer next.deinit(gpa);
-    const saved = engine.saveBindings(&next) catch |err| {
-        log.warn("controls: the bindings were not saved ({t})", .{err});
-        return;
-    };
-    log.info("controls: {d} action(s) rebound, bindings {t}", .{ next.slice().len, saved });
+    log.info("controls: {d} action(s) rebound, bindings {t}", .{ engine.bindings().slice().len, saved });
 }
 
 fn capture(engine: *app.Engine, want: bool) void {

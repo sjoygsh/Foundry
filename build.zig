@@ -920,13 +920,13 @@ pub fn build(b: *std.Build) void {
     // so does not reach this; cross-*installing* is not a workflow Foundry has yet. When it
     // is one, the answer is a host-targeted `fpack`, not a weaker check here.
     if (target.query.isNative()) {
-        for (content_packages, 0..) |pkg, index| {
+        for (content_packages) |pkg| {
             // The same call `release.stage` makes, so the development install and a staged
             // release cannot compile content differently (`distribution.md` §8). The base
             // package is the one already compiled above, because the samples are compiled
             // against its output and compiling it twice would be two answers to one
             // question.
-            const compiled = if (index == 0) core_compiled.? else release.compilePackage(b, fpack, pkg);
+            const compiled = if (std.mem.eql(u8, pkg.stem, core_package.stem)) core_compiled.? else release.compilePackage(b, fpack, pkg);
             // M49's networking mod (`lua-3d.md` §12), installed and never selected.
             if (std.mem.eql(u8, pkg.stem, "sandbox")) {
                 const courier = release.compilePackage(b, fpack, .{
@@ -1297,82 +1297,7 @@ pub fn build(b: *std.Build) void {
             .root_module = release_mod,
         });
 
-        const description: release.Description = switch (dist_app) {
-            .court => .{
-                .product_name = "Foundry Court",
-                .bundle_id = "dev.foundry.court",
-                .product_version = "0.26.0",
-                .executable = release_executable,
-                .packages = &.{ content_packages[0], content_packages[4] },
-                .license_id = "Apache-2.0",
-                .license_file = b.path("LICENSE"),
-                .notice_file = b.path("NOTICE"),
-                .licenses_dir = "THIRD_PARTY_LICENSES",
-                .icon = b.path("brand/foundry.icns"),
-                .revision = revision,
-            },
-            // The room is the default because it is the sample M9's exit criterion names: a
-            // small game rather than a page of frame statistics (`distribution.md` §1).
-            .room => .{
-                .product_name = "Foundry Room",
-                .bundle_id = "dev.foundry.room",
-                .product_version = "0.17.1",
-                .executable = release_executable,
-                .packages = &.{ content_packages[0], content_packages[2] },
-                .license_id = "Apache-2.0",
-                .license_file = b.path("LICENSE"),
-                .notice_file = b.path("NOTICE"),
-                .licenses_dir = "THIRD_PARTY_LICENSES",
-                // The samples are Foundry's own artifacts, so they wear Foundry's mark. A
-                // game supplies its own here; the engine never supplies one for it.
-                .icon = b.path("brand/foundry.icns"),
-                // The window icon is an asset of the sample's own kind, which the stager
-                // cannot resolve by itself and requires by name (`distribution.md` §8).
-                .extra_files = &.{.{ .staged = "content/room/icon.png", .source = b.path("samples/room/content/icon.png") }},
-                .revision = revision,
-            },
-            // The second artifact, and not for symmetry: it is the one that carries scripts,
-            // so it is what proves a release retains runtime `.lua` and that the room's does
-            // not accidentally ship any (§2, §8).
-            .sandbox => .{
-                .product_name = "Foundry Sandbox",
-                .bundle_id = "dev.foundry.sandbox",
-                .product_version = "0.17.1",
-                .executable = release_executable,
-                .packages = &.{ content_packages[0], content_packages[1] },
-                // The samples are Foundry's, so Foundry's license is the application's and
-                // its packages declare the same one. A game states its own here, and records
-                // Foundry as an entry in its own licenses directory (ADR-0017).
-                .license_id = "Apache-2.0",
-                .license_file = b.path("LICENSE"),
-                .notice_file = b.path("NOTICE"),
-                .licenses_dir = "THIRD_PARTY_LICENSES",
-                .icon = b.path("brand/foundry.icns"),
-                .extra_files = &.{.{ .staged = "content/sandbox/icon.png", .source = b.path("samples/sandbox/content/icon.png") }},
-                .revision = revision,
-            },
-            // **A tool, not a player's program** (`docs/modding/editor.md`). Loose on every
-            // system — `bin/` beside `content/` — because it is run from a terminal or by
-            // double-clicking the executable, and its default workspace sits beside both.
-            .editor => .{
-                .product_name = "Foundry Editor",
-                .bundle_id = "dev.foundry.editor",
-                .product_version = "0.17.2",
-                .executable = release_executable,
-                .packages = &.{ content_packages[0], content_packages[3] },
-                .license_id = "Apache-2.0",
-                .license_file = b.path("LICENSE"),
-                .notice_file = b.path("NOTICE"),
-                .licenses_dir = "THIRD_PARTY_LICENSES",
-                // The header a native mod or an outside authoring client compiles against,
-                // from the same build as the editor beside it.
-                .extra_files = &.{
-                    .{ .staged = "include/foundry.h", .source = b.path("engine/src/abi/foundry.h") },
-                    .{ .staged = "README.txt", .source = b.path("tools/editor/RELEASE_README.txt") },
-                },
-                .revision = revision,
-            },
-        };
+        const description = distDescription(b, dist_app, &content_packages, release_executable, revision);
         const tools: release.Tools = .{
             .fpack = fpack,
             .fstage = fstage.getEmittedBin(),
@@ -1949,8 +1874,33 @@ pub fn build(b: *std.Build) void {
     check_step.dependOn(&fstage_tests.step);
     const run_fstage_tests = b.addRunArtifact(fstage_tests);
     test_step.dependOn(&run_fstage_tests.step);
-    b.step("distribution-test", "Run release staging and macOS artifact policy tests")
-        .dependOn(&run_fstage_tests.step);
+    const distribution_test_step = b.step("distribution-test", "Run release staging and macOS artifact policy tests");
+    distribution_test_step.dependOn(&run_fstage_tests.step);
+
+    // Which packages each application's release holds, read from the descriptions themselves
+    // rather than from what they were built from (`second3d.md` §12). `fpack` stands in for the
+    // executable, which this does not look at.
+    const dist_apps = b.addOptions();
+    dist_apps.addOption([]const []const u8, "names", std.meta.fieldNames(DistApp));
+    const dist_packages = b.allocator.alloc([]const u8, std.enums.values(DistApp).len) catch @panic("OOM");
+    for (std.enums.values(DistApp), dist_packages) |app, *line| {
+        line.* = "";
+        for (distDescription(b, app, &content_packages, fpack, revision).packages) |package| {
+            line.* = b.fmt("{s}{s}={s};", .{ line.*, package.stem, package.dir });
+        }
+    }
+    dist_apps.addOption([]const []const u8, "packages", dist_packages);
+    const dist_apps_mod = b.createModule(.{
+        .root_source_file = b.path("tools/distribution/apps_test.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    dist_apps_mod.addOptions("dist_apps", dist_apps);
+    const dist_apps_tests = b.addTest(.{ .name = "dist-apps", .root_module = dist_apps_mod });
+    check_step.dependOn(&dist_apps_tests.step);
+    const run_dist_apps_tests = b.addRunArtifact(dist_apps_tests);
+    test_step.dependOn(&run_dist_apps_tests.step);
+    distribution_test_step.dependOn(&run_dist_apps_tests.step);
 
     // Integration tests (CLAUDE.md §4.5): what no single module can test alone, because
     // testing it means standing above two of them. `render2d` registering a texture loader
@@ -2303,6 +2253,107 @@ fn vulkanShaderStageDefines(
     agreement.addFileArg(compiled);
     agreement.addArg(profile);
     return agreement.addOutputFileArg(b.fmt("{s}.spv", .{name}));
+}
+
+/// What `dist` stages for `app`: its name, its identity and its files.
+///
+/// **Its packages are `core` and the one its own name spells**, looked up by stem. They were indices
+/// into the list until M50, and the editor staged `sandbox3d`'s content once that was added before it.
+/// Built for every `DistApp` on every configuration, so `tools/distribution/apps_test.zig` can check
+/// each one, whatever `-Dapp` says.
+fn distDescription(
+    b: *std.Build,
+    app: DistApp,
+    content_packages: []const release.Package,
+    executable: *std.Build.Step.Compile,
+    revision: ?[]const u8,
+) release.Description {
+    const packages = b.allocator.alloc(release.Package, 2) catch @panic("OOM");
+    for ([_][]const u8{ "core", @tagName(app) }, packages) |stem, *package| {
+        package.* = release.packageNamed(content_packages, stem) orelse
+            std.debug.panic("no content package is called '{s}'", .{stem});
+    }
+    return switch (app) {
+        .court => .{
+            .product_name = "Foundry Court",
+            .bundle_id = "dev.foundry.court",
+            .product_version = "0.26.0",
+            .executable = executable,
+            .packages = packages,
+            .license_id = "Apache-2.0",
+            .license_file = b.path("LICENSE"),
+            .notice_file = b.path("NOTICE"),
+            .licenses_dir = "THIRD_PARTY_LICENSES",
+            .icon = b.path("brand/foundry.icns"),
+            .revision = revision,
+        },
+        // The room is the default because it is the sample M9's exit criterion names: a
+        // small game rather than a page of frame statistics (`distribution.md` §1).
+        .room => .{
+            .product_name = "Foundry Room",
+            .bundle_id = "dev.foundry.room",
+            .product_version = "0.17.1",
+            .executable = executable,
+            .packages = packages,
+            .license_id = "Apache-2.0",
+            .license_file = b.path("LICENSE"),
+            .notice_file = b.path("NOTICE"),
+            .licenses_dir = "THIRD_PARTY_LICENSES",
+            // The samples are Foundry's own artifacts, so they wear Foundry's mark. A
+            // game supplies its own here; the engine never supplies one for it.
+            .icon = b.path("brand/foundry.icns"),
+            // The window icon is an asset of the sample's own kind, which the stager
+            // cannot resolve by itself and requires by name (`distribution.md` §8).
+            .extra_files = extraFiles(b, &.{.{ .staged = "content/room/icon.png", .source = b.path("samples/room/content/icon.png") }}),
+            .revision = revision,
+        },
+        // The second artifact, and not for symmetry: it is the one that carries scripts,
+        // so it is what proves a release retains runtime `.lua` and that the room's does
+        // not accidentally ship any (§2, §8).
+        .sandbox => .{
+            .product_name = "Foundry Sandbox",
+            .bundle_id = "dev.foundry.sandbox",
+            .product_version = "0.17.1",
+            .executable = executable,
+            .packages = packages,
+            // The samples are Foundry's, so Foundry's license is the application's and
+            // its packages declare the same one. A game states its own here, and records
+            // Foundry as an entry in its own licenses directory (ADR-0017).
+            .license_id = "Apache-2.0",
+            .license_file = b.path("LICENSE"),
+            .notice_file = b.path("NOTICE"),
+            .licenses_dir = "THIRD_PARTY_LICENSES",
+            .icon = b.path("brand/foundry.icns"),
+            .extra_files = extraFiles(b, &.{.{ .staged = "content/sandbox/icon.png", .source = b.path("samples/sandbox/content/icon.png") }}),
+            .revision = revision,
+        },
+        // **A tool, not a player's program** (`docs/modding/editor.md`). Loose on every
+        // system — `bin/` beside `content/` — because it is run from a terminal or by
+        // double-clicking the executable, and its default workspace sits beside both.
+        .editor => .{
+            .product_name = "Foundry Editor",
+            .bundle_id = "dev.foundry.editor",
+            .product_version = "0.17.2",
+            .executable = executable,
+            .packages = packages,
+            .license_id = "Apache-2.0",
+            .license_file = b.path("LICENSE"),
+            .notice_file = b.path("NOTICE"),
+            .licenses_dir = "THIRD_PARTY_LICENSES",
+            // The header a native mod or an outside authoring client compiles against,
+            // from the same build as the editor beside it.
+            .extra_files = extraFiles(b, &.{
+                .{ .staged = "include/foundry.h", .source = b.path("engine/src/abi/foundry.h") },
+                .{ .staged = "README.txt", .source = b.path("tools/editor/RELEASE_README.txt") },
+            }),
+            .revision = revision,
+        },
+    };
+}
+
+/// `files` where the build keeps them: a description outlives the function that made it.
+fn extraFiles(b: *std.Build, files: []const release.ExtraFile) []const release.ExtraFile {
+    return b.allocator.dupe(release.ExtraFile, files) catch @panic("OOM");
 }
 
 /// Why this build cannot stage a release, or null if it can.

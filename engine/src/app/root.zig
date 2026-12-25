@@ -26,6 +26,10 @@ pub const diagnostics = @import("diagnostics.zig");
 /// action, merged by action, never content. `Engine` reads it after content loads and writes
 /// it through `saveBindings`.
 pub const input_bindings = @import("input_bindings.zig");
+/// The logic of a controls screen, with none of the screen (`second3d.md` §12): hear a press,
+/// refuse a clash and say with what, swap, clear, put the defaults back, and save.
+pub const rebinding = @import("rebinding.zig");
+pub const Rebinding = rebinding.Rebinding;
 /// What the public table publishes input from: the frame and tick views, the map, the enabled
 /// contexts and the overrides, borrowed (`input.md` §10, ADR-0090).
 pub const InputSources = @import("input_sources.zig").InputSources;
@@ -123,6 +127,7 @@ test {
     _ = log_sink;
     _ = diagnostics;
     _ = input_bindings;
+    _ = rebinding;
     _ = @import("input_sources.zig");
     _ = mods;
     _ = @import("nav_recipe.zig");

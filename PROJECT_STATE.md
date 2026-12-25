@@ -1,7 +1,14 @@
 # Foundry Project State
 
 **Last updated:** 2026-12-25
-**Current handoff: M50, the second 3D sample, has an accepted design ([`second3d.md`](docs/design/second3d.md), ADR-0114 to ADR-0117). Steps 1 to 5 of 16 are complete. Stop before Step 6, as the owner asked.** Step 6 (`app.Rebinding`, releases by name, shorter PC suites) is written and reviewed on the local branch `worktree-agent-af4b5159ba71ba870` (`7fa9bb0`, `0f7d4e1`). It has not had the full bar, and it is not on `main`. M49 is complete, and everything up to tag `m49` is pushed; nothing of M50 is. The PC holds no Foundry checkout.
+**Current handoff: M50, the second 3D sample, has an accepted design ([`second3d.md`](docs/design/second3d.md), ADR-0114 to ADR-0117). Steps 1 to 6 of 16 are complete.** The owner asked to go on quickly with subagents: Steps 7 to 12, the sample itself, are being drafted side by side from the local branch `belfry`, and land one at a time, each after the full bar. Stop at Step 9's exit, which needs the owner to try the game. M49 is complete, and everything up to tag `m49` is pushed; nothing of M50 is. The PC holds no Foundry checkout.
+
+**M50 Step 6, rebinding in `app`, releases by name, shorter PC suites (2026-12-25):**
+- **`app.Rebinding` hears a new key or button for an action,** refuses a clash and swaps when told to. The court's copy is gone, and its screen is still its own.
+- **Each release stages its own content.** `dist -Dapp=editor` had been staging `sandbox3d`'s. Packages are found by name, and a test checks every application's.
+- **`scripts/m50/windows.ps1` leaves the null suite out** unless `-PhaseEnd` is given, and writes each part's time. It has never been run or parsed, since the Mac has no PowerShell.
+- **Fourteen guards** were broken, and all are caught.
+- **Bar (Mac):** `zig build test` 4,008/4,018 (10 skips), null 3,990/4,000 (10), and `-Drhi=metal` 4,023/4,044 (21). The rest of the bar passes.
 
 **M50 Step 5, the picture (2026-12-25):**
 - **`Renderer.requestCapture` and `takeCapture` give a game a small picture of its next 3D frame,** some frames later, with no frame waiting. One that cannot be made says why.

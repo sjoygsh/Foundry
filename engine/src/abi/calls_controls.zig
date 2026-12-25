@@ -9,6 +9,7 @@
 //! outputs are this machine's, so both are refused there (I9).
 
 const std = @import("std");
+const app = @import("app");
 const input = @import("input");
 const platform = @import("platform");
 const data = @import("data");
@@ -90,15 +91,20 @@ pub fn Of(comptime H: type) type {
                 one.* = bindingOf(bindings.?[i]) orelse return .invalid_argument;
                 if (!r.action.kind.accepts(one.source.class())) return .invalid_argument;
             }
+            // One it reads already is no new conflict, whoever let it be.
+            var fresh: [max_bindings]input.Binding = undefined;
+            var fresh_len: usize = 0;
             for (wanted[0..count]) |one| {
-                // One it reads already is no new conflict, whoever let it be.
                 const had = for (r.action.bindings()) |b| {
                     if (b.source.eql(one.source)) break true;
                 } else false;
                 if (had) continue;
-                var first: [1]ContentId = undefined;
-                const clash = r.src.map.conflicts(one.source, action, &first);
-                if (clash.len == 0) continue;
+                fresh[fresh_len] = one;
+                fresh_len += 1;
+            }
+            var first: [1]ContentId = undefined;
+            const clash = app.rebinding.clashes(r.src.map, action, fresh[0..fresh_len], &first);
+            if (clash.len != 0) {
                 if (out) |dst| dst.* = .{ .conflict = clash[0] };
                 return .already_exists;
             }

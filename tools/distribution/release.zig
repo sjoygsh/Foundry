@@ -52,6 +52,13 @@ pub const Package = struct {
     notice: ?std.Build.LazyPath = null,
 };
 
+/// The package called `stem`, or null. **A release names its packages, never their places in a
+/// list**: a list grows in the middle, and an index then stages another application's content.
+pub fn packageNamed(packages: []const Package, stem: []const u8) ?Package {
+    for (packages) |package| if (std.mem.eql(u8, package.stem, stem)) return package;
+    return null;
+}
+
 /// A runtime file no package can name: a native library, or an asset for a loader the
 /// engine does not define (`distribution.md` §8).
 pub const ExtraFile = struct {
