@@ -14,7 +14,8 @@
 //! A channel playing a blend prints where the blend sits and each clip it mixes there, and a figure
 //! whose game added its feet and gaze prints each leg's offset, contact and lock, the pelvis's drop,
 //! and each aim chain's weight (`animation-ik.md` §10). Watching a contact flicker, or an offset
-//! settle on a step, is what those are for.
+//! settle on a step, is what those are for. A figure whose game added its hands prints each arm's
+//! weight, and whether what it holds is out of reach (`second3d.md` §6).
 //!
 //! Joints drawn in the world are a view, and M111's preview owns those.
 
@@ -103,7 +104,7 @@ fn channels(view: *View, layer: *const anim.report.LayerRow, indent: []const u8)
     }
 }
 
-/// A figure's feet and gaze, if its game added them.
+/// A figure's feet, gaze and hands, if its game added them.
 fn ik(view: *View, row: *const anim.report.Row) !void {
     if (row.feet) {
         try view.line("  pelvis {d:.3} m", .{row.pelvis});
@@ -113,6 +114,9 @@ fn ik(view: *View, row: *const anim.report.Row) !void {
     }
     for (row.aims[0..@min(row.aim_count, row.aims.len)]) |*aim| {
         try view.line("  aim {s}  weight {d:.2}{s}", .{ aim.label(), aim.weight, if (aim.beyond) "  past its limit" else "" });
+    }
+    for (row.arms[0..@min(row.arm_count, row.arms.len)]) |*arm| {
+        try view.line("  arm {s}  weight {d:.2}{s}", .{ arm.label(), arm.weight, if (arm.beyond) "  out of reach" else "" });
     }
 }
 
@@ -262,7 +266,7 @@ test "a figure a machine steers prints its layers, states and parameters by name
     }) |text| try testing.expect(overlay.findText(&h.ctx, text));
 }
 
-test "a blend prints its place and its clips, and a figure's feet and gaze print by name" {
+test "a blend prints its place and its clips, and a figure's feet, gaze and hands print by name" {
     var h: Harness = undefined;
     h.init();
     defer h.deinit();
@@ -295,6 +299,12 @@ test "a blend prints its place and its clips, and a figure's feet and gaze print
     row.aims[0] = name(anim.report.AimRow, "head");
     row.aims[0].weight = 0.25;
     row.aims[0].beyond = true;
+    row.arm_count = 2;
+    row.arms[0] = name(anim.report.ArmRow, "left");
+    row.arms[0].weight = 1;
+    row.arms[1] = name(anim.report.ArmRow, "right");
+    row.arms[1].weight = 0.5;
+    row.arms[1].beyond = true;
 
     const strafer = &report.rows[1];
     strafer.* = name(anim.report.Row, "strafer");
@@ -313,11 +323,13 @@ test "a blend prints its place and its clips, and a figure's feet and gaze print
         "  leg left  offset -0.120 m  contact 1.00  lock 0.50",
         "  leg right  offset 0.000 m  contact 0.00  lock 0.00",
         "  aim head  weight 0.25  past its limit",
+        "  arm left  weight 1.00",
+        "  arm right  weight 0.50  out of reach",
         "    at -0.50, 1.00",
     }) |text| try testing.expect(overlay.findText(&h.ctx, text));
 }
 
-test "a figure with no feet or gaze added prints none" {
+test "a figure with no feet, gaze or hands added prints none" {
     var h: Harness = undefined;
     h.init();
     defer h.deinit();
@@ -326,6 +338,7 @@ test "a figure with no feet or gaze added prints none" {
     try h.describe(&report);
     try testing.expect(!overlay.findText(&h.ctx, "pelvis"));
     try testing.expect(!overlay.findText(&h.ctx, "aim "));
+    try testing.expect(!overlay.findText(&h.ctx, "arm "));
 }
 
 test "a still player prints no move, and a tick that lost nothing warns of nothing" {
@@ -390,6 +403,8 @@ test "players past the rows are counted, and counts out of range read no further
         for (&row.legs) |*leg| leg.name_len = 200;
         row.aim_count = 200;
         for (&row.aims) |*aim| aim.name_len = 200;
+        row.arm_count = 200;
+        for (&row.arms) |*arm| arm.name_len = 200;
     }
     try h.describe(&report);
     try testing.expect(overlay.findText(&h.ctx, "and 3 more"));

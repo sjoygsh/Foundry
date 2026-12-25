@@ -3,6 +3,12 @@
 **Last updated:** 2026-12-25
 **Current handoff: M50, the second 3D sample, has an accepted design ([`second3d.md`](docs/design/second3d.md), ADR-0114 to ADR-0117). Steps 1 to 6 are being drafted side by side, as the owner asked, and are committed one at a time. Stop before Step 7.** M49 is complete, and everything up to tag `m49` is pushed. The PC holds no Foundry checkout.
 
+**M50 Step 2, hands that hold (2026-12-25):**
+- **`anim.Hands` holds world points a game finds,** after feet and aims, from the `arms` of `foundry:animation_set` v4. It is presentation only and is never saved.
+- **The animation panel shows each hand,** by `Report.addHands`.
+- **Twenty-five guards** were broken, and all are caught.
+- **Bar (Mac):** `zig build test` 3,927/3,937 (10 skips), null 3,909/3,919 (10), and `-Drhi=metal` 3,942/3,963 (21). The rest of the bar passes.
+
 **M50 Step 1, a character's own up (2026-12-25):**
 - **A character walks from a floor up a wall, under the ceiling and home,** by `World.setCharacterUp`. Only the game turns it, and a turn that would overlap something is refused.
 - **Nothing at +Y changed.** No pin was edited.

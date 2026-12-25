@@ -528,3 +528,51 @@ world's up.
 
 **Tests:** 16 new ones in `character_up_tests.zig`, and the ABI's feet asked of a turned character in an existing one. The
 whole null suite: 3,892 pass and 10 are skipped, of 3,902.
+## Resolution — Step 2: Hands that hold (2026-12-25)
+
+**What exists.** `foundry:animation_set` v4 has `arms`. A rig carries them as `anim.Arm`. `anim.Hands` holds each palm on
+an `anim.Hold`: a world point or none, a rotation or none, and how firmly. `scene.animation.Corrections` has `hands`, a
+`Grasp`, and `Figure.correct` runs it last. It knows no rung and no ledge. Nothing is saved, and nothing reads a clock.
+
+**Pinned:**
+- A set holds at most four arms, as it does legs. The refusals are `TooManyArms`, `DuplicateArm`, `InvalidGrip`,
+  `NotAChain` and `UnknownJoint`.
+- A hand fades on or off in 0.2 s, a third less than a gaze's 0.3 s. A climber changes rungs faster than a head turns.
+- A held hand sweeps to a new point at 4 m/s, and turns at 10 rad/s, both relative to the figure.
+
+**What the design had not settled:**
+- **A weight is not enough to stop a jump.** With the weight at 1, the next rung would take the palm there in one tick. So
+  the point held is swept, as `Aim`'s is. A point that moves slower than 4 m/s against the figure is followed exactly.
+- **What is held is kept in model space, not world space** as `Aim` and a foot's lock are. The sweep's speed is then
+  against the figure, so a fast lift leaves no hand behind, and a body that is moved while a hand lets go takes the hand
+  with it.
+- **A rotation needs axes.** A wrist's own axes face any way in a file, and a game knows only which way the palm and the
+  fingers should go. An arm may say `fingers` and `palm` in the wrist's frame, +Y and −Z unless given. A `Hold`'s rotation
+  is then `Quat.lookRotation(palm, fingers)`, the same on every figure.
+- **With no rotation, the hand keeps facing as the clip has it in the model,** and does not turn with the forearm. The
+  grip's offset is then known before the solve, so one closed-form solve lands the palm.
+- **Too close is out of reach as well.** An arm of two unequal bones cannot fold to nothing, so the palm would miss.
+- **A straight arm has no elbow direction.** It bends down and back. `Feet`'s pole moved into `ik.poleOf` and takes that
+  fallback as an argument. A knee's is still forward, and its poses are unchanged.
+- **A point so far that its distance overflows** was never swept to, so the hand never let go. A test found it. Such a point
+  is now no point.
+
+**Unchanged:** no pin and no pose hash was edited. A figure with no hands, with hands given nothing, or whose weight is 0 has
+the same bytes as before. A set compiled against version 3 reads with no arms.
+
+**Guards broken, each seen to fail and restored (24):** the grip offset by the clip's rotation; no letting go past reach, or
+too close; the point, the turn or the weight not eased; the elbow ignoring the clip; a straight arm bending up; the wrist
+inheriting; the grip unscaled; the hand's frame dropped; the overflowing point kept; no bone-length guard; an arm at no
+weight solved; a broken state used; the rig's count, duplicate, chain and grip checks; hands before gazes; the set's count,
+duplicate and grip checks; and `arms` marked as version 3's. Two of these passed at first, an arm at no weight and the
+version, so their tests were made stronger.
+
+**Tests:** 17 new: 11 in `anim`, 4 in `asset`, 1 in `scene` and 1 in `engine/tests/animation_rigs.zig`.
+
+**Time,** by a throwaway in a tight loop at ReleaseSafe on the Mac, 19 joints, 20,000 ticks: feet, a gaze and both hands take
+5.9 µs p95, of which the hands are 2.9 µs. The budget is 50 µs. Step 13 reads it in the paced loop.
+
+**The animation panel shows hands.** `Report.addHands` adds each arm's weight and whether its point is out of reach, beside
+the feet and gazes. Added in review, since no milestone owned it.
+
+**Not here:** no sample's set has arms yet; the figure of Step 7 is the first.

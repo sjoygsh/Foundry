@@ -51,8 +51,6 @@ pub const lock_in: f32 = 0.05;
 pub const lock_out: f32 = 0.1;
 /// How far a held foot may be from where the clip wants it before it lets go, in metres.
 pub const lock_reach: f32 = 0.25;
-/// How far ahead of the knee a leg's pole is, along its bend.
-pub const pole_reach: f32 = 0.5;
 
 /// A leg as a set says it (§6).
 pub const Leg = struct {
@@ -295,7 +293,7 @@ pub const Feet = struct {
 
             const now = ik.positionOf(ik.modelOf(rig.skeleton, pose, leg.chain.end));
             if (target.sub(now).length() >= 1e-5) {
-                ik.twoBone(rig.skeleton, pose, leg.chain, target, poleOf(rig.skeleton, pose, leg.chain), 1);
+                ik.twoBone(rig.skeleton, pose, leg.chain, target, ik.poleOf(rig.skeleton, pose, leg.chain, Vec3.forward), 1);
             }
             tilt(rig.skeleton, pose, leg.chain.end, normals[l], contact);
         }
@@ -332,24 +330,6 @@ fn dropPelvis(rig: Rig, pose: Pose, legs: []const Leg, by: f32) void {
     const pelvis = pelvisOf(rig, legs) orelse return;
     const into = rig.skeleton.root.inverse() orelse return;
     pose.local[pelvis].translation = pose.local[pelvis].translation.add(into.mulDirection(.init(0, by, 0)));
-}
-
-/// The knee pushed `pole_reach` along its bend: across the line from the hip to the foot, toward
-/// the knee, or forward when the leg is straight.
-fn poleOf(skeleton: Skeleton, pose: Pose, chain: ik.TwoBone) Vec3 {
-    const hip = ik.positionOf(ik.modelOf(skeleton, pose, chain.root));
-    const knee = ik.positionOf(ik.modelOf(skeleton, pose, chain.middle));
-    const foot = ik.positionOf(ik.modelOf(skeleton, pose, chain.end));
-    const line = foot.sub(hip);
-    const length = line.length();
-    var bend = Vec3.forward;
-    if (length > 1e-6) {
-        const along = line.scale(1 / length);
-        const off = knee.sub(hip);
-        const across = off.sub(along.scale(off.dot(along)));
-        if (across.length() > 1e-5) bend = across.normalize();
-    }
-    return knee.add(bend.scale(pole_reach));
 }
 
 fn updateLock(state: *LegState, to_world: Mat4, to_model: Mat4, placed: Vec3, contact: f32, dt: f32, enabled: bool) void {

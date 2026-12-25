@@ -274,10 +274,42 @@ transform, since that is where the figure stands.
 rays, and `render3d_instance_feet` bends the legs. `render3d_instance_aim` turns a chain, such as a head, toward a
 point. No system can read what they did.
 
+**Hands are content for now, and not a call.** A set can name a figure's arms (below), and a game holds things with them.
+No table version has a call for it yet, so a mod can give its own figure arms but cannot tell them what to hold. M115 adds
+that, or an earlier milestone that adds a table version.
+
 **After a load** the world holds the save's entities, and a saved animator plays on by itself. Keep your entity's handle
 in your package's own storage ([`design/saves.md`](../design/saves.md) §7): a save keeps handles exactly, so it names your
 entity again. Then call `render3d_instance_follow` with it. Meshes and crowds are never saved, so build them again. This
 example keeps nothing, and is for a game that is not loaded.
+
+## A figure's arms
+
+Version 4 of `foundry:animation_set` names the arms a game may hold things with: a rung, a ledge, a rope, a handle. A set
+written before it means what it did, and a figure with no arms is still a figure. A figure whose fingers run along each
+wrist's −Y, as the sandbox's walker's do when its arms hang, would say:
+
+```
+arms [
+    { name "left" shoulder "shoulder.L" elbow "elbow.L" wrist "wrist.L" grip { x 0 y -0.08 z -0.02 } fingers { x 0 y -1 z 0 } }
+    { name "right" shoulder "shoulder.R" elbow "elbow.R" wrist "wrist.R" grip { x 0 y -0.08 z -0.02 } fingers { x 0 y -1 z 0 } }
+]
+```
+
+* **The joints** are a shoulder, an elbow whose parents lead up to the shoulder, and a wrist whose parent is the elbow.
+* **`grip`** is where the palm is from the wrist, in the wrist joint's own frame. The palm is what lands on the point.
+* **`fingers` and `palm`** are the way the fingers point and the way the palm faces, in the same frame: `{ x 0 y 1 z 0 }`
+  and `{ x 0 y 0 z -1 }` unless given. They matter only when a game turns the hand. They must be two different
+  directions, and `palm` wins where they are not at a right angle.
+* A set has at most four arms.
+
+`fpack` refuses an arm named twice, a fifth arm, and a `palm` or `fingers` that is zero or the same way as the other. A joint
+the skeleton lacks, or three that are not a chain, is named when the figure's rig is built.
+
+**The clip does most of the work.** The arms correct centimetres: author a climb whose hands come near the rungs, with the
+elbows bent the way you want them, because the correction keeps that bend. A hand fades on and off its point over 0.2 s,
+moves to a new one at up to 4 m/s, and lets go of a point the arm cannot reach. Like feet and gaze, it changes only the
+picture.
 
 ## The same in Lua
 

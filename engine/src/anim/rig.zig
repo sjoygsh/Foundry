@@ -10,6 +10,7 @@ const blend_mod = @import("blend.zig");
 const clip_mod = @import("clip.zig");
 const feet_mod = @import("feet.zig");
 const gaze_mod = @import("gaze.zig");
+const hands_mod = @import("hands.zig");
 const motion = @import("motion.zig");
 const player = @import("player.zig");
 const skeleton_mod = @import("skeleton.zig");
@@ -134,8 +135,10 @@ pub const Rig = struct {
     /// A figure's legs and aim chains (`animation-ik.md` §4, §5).
     legs: []const feet_mod.Leg = &.{},
     aims: []const gaze_mod.RigAim = &.{},
+    /// Its arms, for `Hands` (`second3d.md` §6).
+    arms: []const hands_mod.Arm = &.{},
 
-    pub const ValidateError = Skeleton.ValidateError || Clip.ValidateError || blend_mod.ValidateError || feet_mod.LegError || gaze_mod.AimError || error{
+    pub const ValidateError = Skeleton.ValidateError || Clip.ValidateError || blend_mod.ValidateError || feet_mod.LegError || gaze_mod.AimError || hands_mod.ArmError || error{
         NoClips,
         TooManyClips,
         UnnamedClip,
@@ -198,6 +201,7 @@ pub const Rig = struct {
         }
         try feet_mod.validateLegs(rig);
         try gaze_mod.validateAims(rig);
+        try hands_mod.validateArms(rig);
         if (rig.find(rig.start) == null) return error.UnknownStart;
         if (rig.find(rig.start).?.additive) return error.AdditiveStart;
         try rig.validateMasks();

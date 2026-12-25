@@ -877,6 +877,9 @@ test "a version 3 set and a version 2 machine build a rig with a blend, a leg an
     try testing.expectEqual(@as(f32, 1), look.chain.limit);
     try testing.expectEqual(core.math.Vec3.forward, look.chain.forward);
 
+    // Version 4's arms are none.
+    try testing.expectEqual(@as(usize, 0), rig.arms.len);
+
     // Contacts, read from the foot's heights: down all of `idle`, and in `walk` within 3 cm of its
     // lowest, across the lap's end, from sample 58 of 64 to sample 7.
     const idle = rig.find(anim.clipName("idle")).?;
@@ -918,6 +921,60 @@ test "every version 3 refusal that needs the model is named, and leaves nothing 
     try s.expectRefused(error.BlendNameCollision, head ++ "blends [ { name \"idle\" points [ { clip \"walk\" x 0 } { clip \"walk\" x 1 } ] } ] }");
     try s.expectRefused(error.UnknownBlendClip, head ++ "blends [ { name \"b\" points [ { clip \"idle\" x 0 } { clip \"run\" x 1 } ] } ] }");
     try s.expectRefused(error.UnknownClip, head ++ "start \"nothing\" blends [ { name \"b\" points [ { clip \"idle\" x 0 } { clip \"walk\" x 1 } ] } ] }");
+    try testing.expectEqual(@as(u32, 0), s.rigs.entries.count());
+    _ = s.assets.evictUnused(gpa);
+    try testing.expectEqual(@as(u32, 0), s.assets.count());
+}
+
+const v4_set =
+    \\foundry:animation_set demo:set {
+    \\    model demo:hero
+    \\    start "walk"
+    \\    arms [
+    \\        { name "left" shoulder "pelvis" elbow "knee" wrist "foot" grip { x 0 y 0.1 z 0 } }
+    \\        { name "right" shoulder "pelvis" elbow "knee" wrist "foot" grip { x 0 y 0 z 0.05 } fingers { x 0 y 0 z 1 } palm { x 0 y -1 z 0 } }
+    \\    ]
+    \\}
+;
+
+test "a version 4 set builds a rig with arms, and one that names a wrong joint is refused by name" {
+    const s = try Stack.init();
+    defer s.deinit();
+    try writeLegged(s);
+    try s.set(v4_set);
+    try s.build();
+    const handle = try s.rigs.acquire(id("demo:set"));
+    const rig = s.rigs.get(handle).?;
+    try rig.validate();
+    try testing.expectEqual(@as(usize, 2), rig.arms.len);
+    const left = rig.arms[0];
+    try testing.expectEqual(anim.clipName("left"), left.name);
+    try testing.expectEqualStrings("left", left.label);
+    try testing.expectEqual(anim.TwoBone{ .root = 0, .middle = 1, .end = 2 }, left.chain);
+    try testing.expectEqual(core.math.Vec3.init(0, 0.1, 0), left.grip);
+    try testing.expectEqual(core.math.Quat.identity, left.frame);
+    const right = rig.arms[1];
+    try testing.expectEqualStrings("right", right.label);
+    try testing.expect(right.frame.rotate(.forward).sub(.init(0, -1, 0)).length() < 1e-6);
+    try testing.expect(right.frame.rotate(.up).sub(.init(0, 0, 1)).length() < 1e-6);
+    s.rigs.release(handle);
+
+    var fail: usize = 0;
+    while (true) : (fail += 1) {
+        var failing = testing.FailingAllocator.init(gpa, .{ .fail_index = fail });
+        var rigs = Rigs.init(failing.allocator(), &s.assets);
+        defer rigs.deinit();
+        rigs.release(rigs.acquire(id("demo:set")) catch |err| {
+            try testing.expectEqual(error.OutOfMemory, err);
+            continue;
+        });
+        break;
+    }
+
+    const head = "foundry:animation_set demo:set { model demo:hero arms [ { name \"a\" grip { x 0 y 0 z 0 } ";
+    try s.expectRefused(error.UnknownJoint, head ++ "shoulder \"pelvis\" elbow \"knee\" wrist \"palm\" } ] }");
+    try s.expectRefused(error.NotAChain, head ++ "shoulder \"knee\" elbow \"pelvis\" wrist \"foot\" } ] }");
+    try s.expectRefused(error.NotAChain, head ++ "shoulder \"head\" elbow \"knee\" wrist \"foot\" } ] }");
     try testing.expectEqual(@as(u32, 0), s.rigs.entries.count());
     _ = s.assets.evictUnused(gpa);
     try testing.expectEqual(@as(u32, 0), s.assets.count());

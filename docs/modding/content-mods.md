@@ -868,15 +868,18 @@ blends [
   binding is refused, since the blend would never move. A state with `speed_param` divides by the
   blend's own ground speed where it is placed, so its feet keep pace.
 
+Version 4 of the set adds `arms`, for a game whose figures hold things: [`figures.md`](figures.md) has them.
+
 **What the game does each tick**, in this order:
 1. it sets the parameters and ticks the machine;
 2. it moves the body;
 3. it evaluates the pose;
 4. it casts a ray down from each foot into its own world and places the feet on what they hit;
 5. it turns the aim chain toward what the figure looks at;
-6. it skins.
+6. it puts the hands on what they hold, if the figure has arms and the game has something for them;
+7. it skins.
 
-Feet and gaze are presentation: never saved, and they never move the body. `fpack` refuses a
+Feet, gaze and hands are presentation: never saved, and they never move the body. `fpack` refuses a
 duplicate leg, aim or blend, a range passed, a point twice at one place, or points that are not a
 line or a grid. A joint, clip or blend the model does not have is named when the rig is built. Run
 the sandbox and press K to drop a crate on the pacer's square. Watch the strafer circle on its

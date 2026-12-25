@@ -9,13 +9,15 @@
 //!
 //! **M36 adds three things** (`animation-ik.md` §10). A channel playing a blend lists its place and
 //! the clips it mixes there. `addFeet` and `addAim` add a figure's legs and gaze to the row added
-//! last, since the game holds its `Feet` and `Aim` and passes them.
+//! last, since the game holds its `Feet` and `Aim` and passes them. M50's `addHands` does the same
+//! for its `Hands` (`second3d.md` §6).
 
 const std = @import("std");
 
 const blend_mod = @import("blend.zig");
 const feet_mod = @import("feet.zig");
 const gaze_mod = @import("gaze.zig");
+const hands_mod = @import("hands.zig");
 const machine_mod = @import("machine.zig");
 const motion_mod = @import("motion.zig");
 const player_mod = @import("player.zig");
@@ -25,6 +27,7 @@ const stack_mod = @import("stack.zig");
 const Machine = machine_mod.Machine;
 const Aim = gaze_mod.Aim;
 const Feet = feet_mod.Feet;
+const Hands = hands_mod.Hands;
 const Mode = stack_mod.Mode;
 const Positions = blend_mod.Positions;
 const Motion = motion_mod.Motion;
@@ -100,6 +103,19 @@ pub const AimRow = struct {
     }
 };
 
+/// One arm of a figure's `Hands`, this tick.
+pub const ArmRow = struct {
+    name: [max_label]u8 = undefined,
+    name_len: u8 = 0,
+    weight: f32 = 0,
+    /// Whether what it holds is out of the arm's reach, so it is letting go.
+    beyond: bool = false,
+
+    pub fn label(row: *const ArmRow) []const u8 {
+        return row.name[0..@min(row.name_len, max_label)];
+    }
+};
+
 /// One layer of a figure: what the machine calls it and its state, and its player's channels. A
 /// bare player's row has one, with no names.
 pub const LayerRow = struct {
@@ -163,6 +179,9 @@ pub const Row = struct {
     /// `addAim`'s, one a chain added.
     aims: [gaze_mod.max_aims]AimRow = @splat(.{}),
     aim_count: u8 = 0,
+    /// `addHands`'s, one an arm of the rig.
+    arms: [hands_mod.max_arms]ArmRow = @splat(.{}),
+    arm_count: u8 = 0,
 
     pub fn label(row: *const Row) []const u8 {
         return row.name[0..@min(row.name_len, max_label)];
@@ -181,8 +200,8 @@ pub const Report = struct {
     transitions: u32 = 0,
     reentered: u32 = 0,
     params_dropped: u32 = 0,
-    /// Whether the last `add` or `addStack` was given a row, so `addFeet` and `addAim` never write
-    /// into another figure's.
+    /// Whether the last `add` or `addStack` was given a row, so `addFeet`, `addAim` and `addHands`
+    /// never write into another figure's.
     open: bool = false,
 
     /// Adds one player's tick. `label` is a game's name for it, cut short if it is long.
@@ -248,6 +267,18 @@ pub const Report = struct {
         row.aim_count += 1;
         out.* = .{ .weight = aim.weight, .beyond = aim.beyond };
         out.name_len = copy(&out.name, rig.aims[chain].label);
+    }
+
+    /// Adds what every arm of `rig` holds to the row added last: its weight, and whether its point is
+    /// out of reach.
+    pub fn addHands(self: *Report, rig: Rig, hands: *const Hands) void {
+        const row = self.last() orelse return;
+        const count = @min(rig.arms.len, hands_mod.max_arms);
+        for (rig.arms[0..count], hands.arms[0..count], row.arms[0..count]) |arm, state, *out| {
+            out.* = .{ .weight = state.weight, .beyond = state.beyond };
+            out.name_len = copy(&out.name, arm.label);
+        }
+        row.arm_count = @intCast(count);
     }
 
     fn last(self: *Report) ?*Row {

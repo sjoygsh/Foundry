@@ -32,6 +32,7 @@ pub const clip = @import("clip.zig");
 pub const ik = @import("ik.zig");
 pub const feet = @import("feet.zig");
 pub const gaze = @import("gaze.zig");
+pub const hands = @import("hands.zig");
 pub const machine = @import("machine.zig");
 pub const motion = @import("motion.zig");
 pub const player = @import("player.zig");
@@ -84,12 +85,16 @@ pub const AimJoint = ik.AimJoint;
 pub const TwoBone = ik.TwoBone;
 
 pub const Aim = gaze.Aim;
+pub const Arm = hands.Arm;
 pub const Contact = feet.Contact;
 pub const Feet = feet.Feet;
 pub const Ground = feet.Ground;
+pub const Hands = hands.Hands;
+pub const Hold = hands.Hold;
 pub const Leg = feet.Leg;
 pub const Probe = feet.Probe;
 pub const RigAim = gaze.RigAim;
+pub const max_arms = hands.max_arms;
 pub const max_legs = feet.max_legs;
 pub const max_aim_joints = ik.max_aim_joints;
 
@@ -141,6 +146,7 @@ test {
     _ = ik;
     _ = feet;
     _ = gaze;
+    _ = hands;
     _ = machine;
     _ = motion;
     _ = player;
@@ -154,6 +160,7 @@ test {
     _ = @import("direction_tests.zig");
     _ = @import("ik_tests.zig");
     _ = @import("feet_tests.zig");
+    _ = @import("hands_tests.zig");
     _ = @import("machine_tests.zig");
     _ = @import("stack_tests.zig");
     _ = @import("player_tests.zig");

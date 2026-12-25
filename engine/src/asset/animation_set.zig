@@ -48,6 +48,20 @@
 //!     blends [ { name "move" points [ { clip "idle" x 0 } { clip "stride" x 1.0 } { clip "run" x 1.86 } ] } ]
 //! ```
 //!
+//! **Version 4** (`second3d.md` §6) adds one, a figure's arms:
+//!
+//! ```fdt
+//!     arms [ {
+//!         name "left" shoulder "shoulder.L" elbow "elbow.L" wrist "wrist.L"
+//!         grip { x 0 y 0.08 z -0.02 }
+//!         fingers { x 0 y 1 z 0 } palm { x 0 y 0 z -1 }
+//!     } ]
+//! ```
+//!
+//! `grip` is where the palm is from the wrist. `fingers` and `palm` are the ways those point, all in
+//! the wrist's own frame, and as shown unless given: a file's joints face any way, and a game that
+//! turns a hand should not have to know which.
+//!
 //! **Every name here is on authors' disks** (CLAUDE.md §7).
 
 const std = @import("std");
@@ -134,6 +148,16 @@ const aim_type: FieldType = .{ .nested = &.{
     .{ .name = "limit", .type = .f32, .presence = .{ .default = .{ .float = 1.2 } } },
 } };
 
+const arm_type: FieldType = .{ .nested = &.{
+    .{ .name = "name", .type = .string },
+    .{ .name = "shoulder", .type = .string },
+    .{ .name = "elbow", .type = .string },
+    .{ .name = "wrist", .type = .string },
+    .{ .name = "grip", .type = vec3_type },
+    .{ .name = "fingers", .type = vec3_type, .presence = .optional },
+    .{ .name = "palm", .type = vec3_type, .presence = .optional },
+} };
+
 const point_type: FieldType = .{ .nested = &.{
     .{ .name = "clip", .type = .string },
     .{ .name = "x", .type = .f32 },
@@ -148,7 +172,7 @@ const blend_type: FieldType = .{ .nested = &.{
 
 pub const schema: Schema = .{
     .id = SchemaId.fromStringUnchecked(name),
-    .version = 3,
+    .version = 4,
     .fields = &.{
         .{ .name = "model", .type = .id },
         .{ .name = "start", .type = .string, .presence = .optional },
@@ -161,6 +185,7 @@ pub const schema: Schema = .{
         .{ .name = "legs", .type = .{ .list = &leg_type }, .presence = .optional, .since = 3 },
         .{ .name = "aims", .type = .{ .list = &aim_type }, .presence = .optional, .since = 3 },
         .{ .name = "blends", .type = .{ .list = &blend_type }, .presence = .optional, .since = 3 },
+        .{ .name = "arms", .type = .{ .list = &arm_type }, .presence = .optional, .since = 4 },
     },
 };
 
@@ -168,8 +193,11 @@ pub const schema: Schema = .{
 pub const schema_v1: Schema = .{ .id = schema.id, .version = 1, .fields = schema.fields[0..4] };
 /// Version 2, as M35 compiled it.
 pub const schema_v2: Schema = .{ .id = schema.id, .version = 2, .fields = schema.fields[0..8] };
+/// Version 3, as M36 compiled it.
+pub const schema_v3: Schema = .{ .id = schema.id, .version = 3, .fields = schema.fields[0..11] };
 
-/// Legs, aim chains and blends one set may hold, and joints one chain may turn.
+/// Legs, arms, aim chains and blends one set may hold, and joints one chain may turn.
+pub const max_arms: usize = anim.max_arms;
 pub const max_legs: usize = anim.max_legs;
 pub const max_aims: usize = anim.gaze.max_aims;
 pub const max_aim_joints: usize = anim.ik.max_aim_joints;
@@ -232,6 +260,10 @@ pub const Refusal = error{
     NotAGrid,
     BlendOfOneShot,
     BlendOfAdditive,
+    // Version 4.
+    TooManyArms,
+    DuplicateArm,
+    InvalidGrip,
 };
 
 pub const DecodeError = Refusal || data.fpk.ReadError;
@@ -280,6 +312,9 @@ pub fn describe(err: DecodeError) []const u8 {
         error.NotAGrid => "has a blend of two axes whose points are not a full grid, one at each pair of x and y",
         error.BlendOfOneShot => "blends a clip that does not loop; a blend plays laps",
         error.BlendOfAdditive => "blends an additive clip; a blend is a base pose",
+        error.TooManyArms => "has more arms than a set may hold, 4",
+        error.DuplicateArm => "names one arm twice",
+        error.InvalidGrip => "has an arm whose grip is not finite, or whose fingers and palm are not two directions that differ",
         else => "is malformed",
     };
 }
@@ -435,20 +470,48 @@ pub fn aims(fields: Fields) DecodeError!?List {
 pub fn aimAt(list: List, index: u32) DecodeError!Aim {
     const fields = (try list.nestedAt(index)) orelse return error.EmptyName;
     const joints = (try fields.listAt(indexOf(fields, "joints") orelse return error.NotAChain)) orelse return error.NotAChain;
-    var forward = core.math.Vec3.forward;
-    if (indexOf(fields, "forward")) |at| {
-        if (try fields.nestedAt(at)) |vector| forward = .init(
-            try floatOr(vector, "x", 0),
-            try floatOr(vector, "y", 0),
-            try floatOr(vector, "z", 0),
-        );
-    }
+    const forward = (try vectorAt(fields, "forward")) orelse core.math.Vec3.forward;
     return .{ .name = try requiredName(fields, "name"), .joints = joints, .forward = forward, .limit = try floatOr(fields, "limit", 1.2) };
 }
 
 pub fn aimJointAt(list: List, index: u32) DecodeError!AimJoint {
     const fields = (try list.nestedAt(index)) orelse return error.EmptyName;
     return .{ .joint = try requiredName(fields, "joint"), .weight = try floatOr(fields, "weight", 1) };
+}
+
+/// `frame` is `anim.hands.gripFrame` of the arm's `fingers` and `palm`.
+pub const Arm = struct {
+    name: []const u8,
+    shoulder: []const u8,
+    elbow: []const u8,
+    wrist: []const u8,
+    grip: core.math.Vec3,
+    frame: core.math.Quat,
+};
+
+pub fn arms(fields: Fields) DecodeError!?List {
+    return fields.listAt(indexOf(fields, "arms") orelse return null);
+}
+
+pub fn armAt(list: List, index: u32) DecodeError!Arm {
+    const fields = (try list.nestedAt(index)) orelse return error.EmptyName;
+    const grip = (try vectorAt(fields, "grip")) orelse return error.InvalidGrip;
+    if (!grip.isFinite()) return error.InvalidGrip;
+    const fingers = (try vectorAt(fields, "fingers")) orelse core.math.Vec3.up;
+    const palm = (try vectorAt(fields, "palm")) orelse core.math.Vec3.forward;
+    return .{
+        .name = try requiredName(fields, "name"),
+        .shoulder = try requiredName(fields, "shoulder"),
+        .elbow = try requiredName(fields, "elbow"),
+        .wrist = try requiredName(fields, "wrist"),
+        .grip = grip,
+        .frame = anim.hands.gripFrame(fingers, palm) orelse return error.InvalidGrip,
+    };
+}
+
+fn vectorAt(fields: Fields, field: []const u8) DecodeError!?core.math.Vec3 {
+    const vector = (try fields.nestedAt(indexOf(fields, field) orelse return null)) orelse return null;
+    return .init(try floatOr(vector, "x", 0), try floatOr(vector, "y", 0), try floatOr(vector, "z", 0));
 }
 
 pub fn blends(fields: Fields) DecodeError!?List {
@@ -508,6 +571,7 @@ pub fn check(fields: Fields) DecodeError!void {
     try checkClips(fields);
     try checkVersion2(fields);
     try checkVersion3(fields);
+    try checkVersion4(fields);
 }
 
 /// Written so a NaN is outside.
@@ -561,6 +625,17 @@ fn checkVersion3(fields: Fields) DecodeError!void {
             if (additive) |a| for (0..a.len) |k| {
                 if (std.mem.eql(u8, (try additiveAt(a, @intCast(k))).clip, point.clip)) return error.BlendOfAdditive;
             };
+        }
+    }
+}
+
+fn checkVersion4(fields: Fields) DecodeError!void {
+    const list = (try arms(fields)) orelse return;
+    if (list.len > max_arms) return error.TooManyArms;
+    for (0..list.len) |i| {
+        const arm = try armAt(list, @intCast(i));
+        for (0..i) |earlier| {
+            if (std.mem.eql(u8, (try armAt(list, @intCast(earlier))).name, arm.name)) return error.DuplicateArm;
         }
     }
 }
@@ -1013,4 +1088,113 @@ test "version 3 is additive: a set compiled against version 2 reads under it, wi
     try testing.expect((try aims(fields)) == null);
     try testing.expect((try blends(fields)) == null);
     try testing.expectEqualStrings("g", (try syncAt((try syncs(fields)).?, 0)).group);
+}
+
+test "version 4: arms read with their defaults, their hands' frames made from two directions" {
+    var c: Compiled = undefined;
+    try c.init(
+        \\foundry:animation_set t:set {
+        \\    model t:model
+        \\    arms [
+        \\        { name "left" shoulder "shoulder.L" elbow "elbow.L" wrist "wrist.L" grip { x 0 y 0.08 z -0.02 } }
+        \\        { name "right" shoulder "shoulder.R" elbow "elbow.R" wrist "wrist.R" grip { x 0 y -0.08 z 0 }
+        \\          fingers { x 0 y -2 z 0 } palm { x 1 y -0.5 z 0 } }
+        \\    ]
+        \\}
+    );
+    defer c.deinit();
+    const fields = c.fields();
+    try check(fields);
+    const list = (try arms(fields)).?;
+    const left = try armAt(list, 0);
+    try testing.expectEqualStrings("left", left.name);
+    try testing.expectEqualStrings("shoulder.L", left.shoulder);
+    try testing.expectEqualStrings("elbow.L", left.elbow);
+    try testing.expectEqualStrings("wrist.L", left.wrist);
+    try testing.expectEqual(core.math.Vec3.init(0, 0.08, -0.02), left.grip);
+    try testing.expectEqual(core.math.Quat.identity, left.frame);
+    // The palm is kept, and the fingers are as near theirs as a right angle allows.
+    const right = try armAt(list, 1);
+    const palm = core.math.Vec3.init(1, -0.5, 0).normalize();
+    try testing.expect(right.frame.rotate(core.math.Vec3.forward).sub(palm).length() < 1e-6);
+    try testing.expect(right.frame.rotate(core.math.Vec3.up).y < -0.8);
+}
+
+test "version 4: every refusal is named, at its boundary" {
+    const head = "foundry:animation_set t:set { model t:m ";
+    const joints = "shoulder \"s\" elbow \"e\" wrist \"w\" ";
+    const grip = "grip { x 0 y 0 z 0 } ";
+    const arm = "{ name \"a\" " ++ joints ++ grip ++ "}";
+    const cases = [_]struct { DecodeError, []const u8 }{
+        .{ error.DuplicateArm, "arms [ " ++ arm ++ " " ++ arm ++ " ] }" },
+        .{ error.EmptyName, "arms [ { name \"\" " ++ joints ++ grip ++ "} ] }" },
+        .{ error.EmptyName, "arms [ { name \"a\" shoulder \"s\" elbow \"\" wrist \"w\" " ++ grip ++ "} ] }" },
+        .{ error.InvalidGrip, "arms [ { name \"a\" " ++ joints ++ grip ++ "fingers { x 0 y 0 z 0 } } ] }" },
+        .{ error.InvalidGrip, "arms [ { name \"a\" " ++ joints ++ grip ++ "palm { x 0 y 0 z 0 } } ] }" },
+        .{ error.InvalidGrip, "arms [ { name \"a\" " ++ joints ++ grip ++ "palm { x 0 y 3 z 0 } } ] }" },
+    };
+    for (cases) |case| {
+        var text: std.ArrayList(u8) = .empty;
+        defer text.deinit(gpa);
+        try text.appendSlice(gpa, head);
+        try text.appendSlice(gpa, case[1]);
+        try expectRefused(case[0], text.items);
+    }
+
+    for ([_]usize{ max_arms, max_arms + 1 }) |count| {
+        var text: std.ArrayList(u8) = .empty;
+        defer text.deinit(gpa);
+        try text.appendSlice(gpa, head ++ "arms [");
+        for (0..count) |i| try text.print(gpa, " {{ name \"a{d}\" " ++ joints ++ "grip {{ x 0 y 0 z 0 }} }}", .{i});
+        try text.appendSlice(gpa, " ] }");
+        if (count > max_arms) {
+            try expectRefused(error.TooManyArms, text.items);
+        } else {
+            var c: Compiled = undefined;
+            try c.init(text.items);
+            defer c.deinit();
+            try check(c.fields());
+        }
+    }
+}
+
+test "version 4: a compiled grip that is not finite is refused" {
+    var c: Compiled = undefined;
+    try c.init("foundry:animation_set t:set { model t:m arms [ { name \"a\" shoulder \"s\" elbow \"e\" wrist \"w\" grip { x 0.123 y 0 z 0 } } ] }");
+    defer c.deinit();
+    try check(c.fields());
+    // Text can't say it, so a hostile package is made by hand: the number's own bytes, replaced.
+    const said: [4]u8 = @bitCast(@as(f32, 0.123));
+    const at = std.mem.indexOf(u8, c.bytes.items, &said).?;
+    for ([_]f32{ std.math.nan(f32), std.math.inf(f32) }) |bad| {
+        const bytes: [4]u8 = @bitCast(bad);
+        @memcpy(c.bytes.items[at..][0..4], &bytes);
+        try testing.expectError(error.InvalidGrip, check(c.fields()));
+    }
+}
+
+test "version 4 is additive: a set compiled against version 3 reads under it, with no arms" {
+    var registry: Registry = .init(gpa, .default);
+    defer registry.deinit(gpa);
+    _ = try registry.register(gpa, schema_v3);
+    for (schema.fields[schema_v3.fields.len..]) |field| try testing.expectEqual(@as(u32, 4), field.since);
+    var package = try data.Package.init(gpa, "t:content", 1, .default);
+    defer package.deinit(gpa);
+    var diags: data.Diagnostics = .init(gpa, .default);
+    defer diags.deinit(gpa);
+    var doc = try data.parser.parse(gpa, "t.fdt", "foundry:animation_set t:set { model t:model legs [ { name \"l\" hip \"h\" knee \"k\" foot \"f\" } ] }", .{ .namespace = "t" }, &diags);
+    defer doc.deinit(gpa);
+    try package.addDocument(gpa, &doc, &registry, &diags);
+    var bytes: std.ArrayList(u8) = .empty;
+    defer bytes.deinit(gpa);
+    try data.fpk.write(gpa, &package, &registry, &bytes);
+
+    try registerAll(gpa, &registry);
+    var store: data.Store = .init(gpa, .default);
+    defer store.deinit(gpa);
+    _ = try store.add(gpa, "t.fpk", bytes.items, &registry, &diags);
+    const fields = store.lookup(ContentId.fromString("t:set")).?.fields;
+    try check(fields);
+    try testing.expect((try arms(fields)) == null);
+    try testing.expectEqualStrings("k", (try legAt((try legs(fields)).?, 0)).knee);
 }

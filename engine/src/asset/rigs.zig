@@ -18,7 +18,8 @@
 //!
 //! **Version 3's legs, aim chains and blends** (`animation-ik.md` §6) are built here as well. A blend
 //! is an entry of the rig's clips. A leg's `sole` is read from the rest pose, and every looping clip's
-//! contacts from its foot heights, once, when the rig is built: a tick reads neither.
+//! contacts from its foot heights, once, when the rig is built: a tick reads neither. Version 4's arms
+//! (`second3d.md` §6) are joints found by name, like the rest.
 
 const std = @import("std");
 const anim = @import("anim");
@@ -93,6 +94,9 @@ const Built = struct {
     aim_joints: []anim.AimJoint = &.{},
     part_labels: []u8 = &.{},
     contacts: []anim.Contact = &.{},
+    /// Version 4's: arms and their names.
+    arms: []anim.Arm = &.{},
+    arm_labels: []u8 = &.{},
     rig: anim.Rig = undefined,
 
     fn release(self: *Built, gpa: Allocator, assets: *Registry) void {
@@ -113,6 +117,8 @@ const Built = struct {
         gpa.free(self.aim_joints);
         gpa.free(self.part_labels);
         gpa.free(self.contacts);
+        gpa.free(self.arms);
+        gpa.free(self.arm_labels);
         self.* = .{};
     }
 };
@@ -416,6 +422,7 @@ pub const Rigs = struct {
         try anim_skeleton.validate();
         try self.applyVersion2(&built, fields, anim_skeleton, skeleton);
         try self.applyVersion3(&built, fields, anim_skeleton, skeleton);
+        try self.applyVersion4(&built, fields, skeleton);
         built.rig = .{
             .skeleton = anim_skeleton,
             .clips = built.clips,
@@ -424,6 +431,7 @@ pub const Rigs = struct {
             .masks = built.masks,
             .legs = built.legs,
             .aims = built.aims,
+            .arms = built.arms,
         };
         try built.rig.validate();
         try self.readContacts(&built);
@@ -479,6 +487,33 @@ pub const Rigs = struct {
             next_label += label.len;
             @memcpy(label, aim.name);
             out.* = .{ .name = anim.clipName(aim.name), .chain = .{ .joints = joints, .forward = aim.forward, .limit = aim.limit }, .label = label };
+        }
+    }
+
+    /// Version 4's arms, their joints found by name.
+    fn applyVersion4(self: *Rigs, built: *Built, fields: data.fpk.Fields, skeleton: *const skeleton_mod.Skeleton) BuildError!void {
+        const list = (try set_mod.arms(fields)) orelse return;
+        var label_bytes: usize = 0;
+        for (0..list.len) |i| label_bytes += (try set_mod.armAt(list, @intCast(i))).name.len;
+        built.arm_labels = try self.gpa.alloc(u8, label_bytes);
+        built.arms = try self.gpa.alloc(anim.Arm, list.len);
+        var next_label: usize = 0;
+        for (built.arms, 0..) |*out, i| {
+            const arm = try set_mod.armAt(list, @intCast(i));
+            const label = built.arm_labels[next_label..][0..arm.name.len];
+            next_label += label.len;
+            @memcpy(label, arm.name);
+            out.* = .{
+                .name = anim.clipName(arm.name),
+                .chain = .{
+                    .root = try jointNamed(skeleton, arm.shoulder),
+                    .middle = try jointNamed(skeleton, arm.elbow),
+                    .end = try jointNamed(skeleton, arm.wrist),
+                },
+                .grip = arm.grip,
+                .frame = arm.frame,
+                .label = label,
+            };
         }
     }
 

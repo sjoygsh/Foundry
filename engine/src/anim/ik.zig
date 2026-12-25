@@ -33,6 +33,9 @@ const no_parent = skeleton_mod.no_parent;
 pub const min_reach: f32 = 1e-3;
 pub const straight_margin: f32 = 1e-4;
 
+/// How far ahead of the middle joint a pole is, along its bend, in metres.
+pub const pole_reach: f32 = 0.5;
+
 /// A root, a middle and an end: a hip, a knee and a foot.
 pub const TwoBone = struct {
     root: u16,
@@ -199,6 +202,40 @@ pub fn turnJoint(skeleton: Skeleton, pose: Pose, joint: u16, turn: Quat) void {
     pose.local[joint].rotation = local(parent, turn).mul(pose.local[joint].rotation).normalize();
 }
 
+/// Turns `joint` so its model rotation is `rotation`, whatever its parents'.
+pub fn setModelRotation(skeleton: Skeleton, pose: Pose, joint: u16, rotation: Quat) void {
+    pose.local[joint].rotation = parentRotation(skeleton, pose, joint).conjugate().mul(rotation).normalize();
+}
+
+/// `from` turned toward `to`, the shorter way, by at most `radians`.
+pub fn turnToward(from: Quat, to: Quat, radians: f32) Quat {
+    var turn = to.mul(from.conjugate());
+    if (turn.w < 0) turn = turn.neg();
+    const limit = limits(@max(0, @min(radians, std.math.pi)));
+    if (turn.w >= limit.half_cos) return to;
+    const axis = direction(.init(turn.x, turn.y, turn.z), Vec3.up);
+    const part: Quat = .{ .x = axis.x * limit.half_sin, .y = axis.y * limit.half_sin, .z = axis.z * limit.half_sin, .w = limit.half_cos };
+    return part.mul(from).normalize();
+}
+
+/// A pole that keeps `chain` bending as `pose` has it: the middle pushed `pole_reach` along its bend,
+/// across the line from the root to the end, or along `straight` when the chain is straight.
+pub fn poleOf(skeleton: Skeleton, pose: Pose, chain: TwoBone, straight: Vec3) Vec3 {
+    const root = positionOf(modelOf(skeleton, pose, chain.root));
+    const middle = positionOf(modelOf(skeleton, pose, chain.middle));
+    const end = positionOf(modelOf(skeleton, pose, chain.end));
+    const line = end.sub(root);
+    const length = line.length();
+    var bend = straight;
+    if (length > 1e-6) {
+        const along = line.scale(1 / length);
+        const off = middle.sub(root);
+        const across = off.sub(along.scale(off.dot(along)));
+        if (across.length() > 1e-5) bend = across.normalize();
+    }
+    return middle.add(bend.scale(pole_reach));
+}
+
 /// `limit`'s cosine, and the half-angle sine and cosine of a turn by it.
 const Limit = struct { cos: f32, half_sin: f32, half_cos: f32 };
 
@@ -241,7 +278,7 @@ pub fn modelOf(skeleton: Skeleton, pose: Pose, joint: u16) Mat4 {
 }
 
 /// A joint's model rotation: the root's, then every local rotation down to it.
-fn modelRotation(skeleton: Skeleton, pose: Pose, joint: u16) Quat {
+pub fn modelRotation(skeleton: Skeleton, pose: Pose, joint: u16) Quat {
     return parentRotation(skeleton, pose, joint).mul(pose.local[joint].rotation).normalize();
 }
 

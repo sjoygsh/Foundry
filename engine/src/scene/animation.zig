@@ -485,13 +485,22 @@ pub const Gaze = struct {
     wanted: f32 = 1,
 };
 
+/// Hands to hold what the game found for them (`second3d.md` §6).
+pub const Grasp = struct {
+    /// The figure's own, stepped here.
+    state: *anim.Hands,
+    /// One for each of the rig's arms, in its order. An arm past the end lets go.
+    holds: []const anim.Hold,
+};
+
 /// What the world does to a pose, once a tick. The feet come first and then each gaze in order, so
-/// a figure looks from where it stands (§14).
+/// a figure looks from where it stands (§14). The hands come last, since both move the shoulders.
 pub const Corrections = struct {
     to_world: core.math.Mat4 = .identity,
     dt: f32 = 0,
     feet: ?Footing = null,
     gazes: []const Gaze = &.{},
+    hands: ?Grasp = null,
 };
 
 /// A stack and what it plays by: what a pose comes from. The one way from an animator to a palette
@@ -528,7 +537,7 @@ pub const Figure = struct {
         return pose;
     }
 
-    /// Stands `pose` on its ground and turns its chains. Once a tick: it steps their states.
+    /// Stands `pose` on its ground, turns its chains and holds what its hands hold. Once a tick: it steps their states.
     pub fn correct(figure: Figure, pose: anim.Pose, corrections: Corrections) void {
         const rig = figure.rig.*;
         const to_world = corrections.to_world;
@@ -542,6 +551,7 @@ pub const Figure = struct {
             feet.state.place(rig, pose, to_world, grounds[0..probes.len], contacts, corrections.dt, .{ .lock = feet.lock });
         };
         for (corrections.gazes) |gaze| gaze.state.apply(rig, gaze.chain, pose, to_world, gaze.target, gaze.wanted, corrections.dt);
+        if (corrections.hands) |hands| hands.state.reach(rig, pose, to_world, hands.holds, corrections.dt);
     }
 
     /// `evaluate`, `correct` and the palette, whose length is the joint count. Null for a buffer too
@@ -1611,4 +1621,78 @@ test "a figure is resolved whole or not at all, and presents its pose or nothing
     try testing.expectEqual(anim.Aim{}, aim);
     try testing.expectEqual(@as(?usize, 1), gazer.present(corrections, &scratch, &shown, &palette));
     try testing.expect(aim.aimed);
+}
+
+// A figure with a leg, a chest that turns to look, and an arm that hangs from it.
+const reacher_parents = [_]u16{ anim.no_parent, 0, 1, 2, 0, 4, 5, 6 };
+const reacher_rest = [_]Transform{
+    .{ .translation = .init(0, 0.9, 0) }, // pelvis
+    .{ .translation = .init(-0.1, 0, 0) }, // hip
+    .{ .translation = .init(0, -0.4, -0.06) }, // knee
+    .{ .translation = .init(0, -0.4, 0.06) }, // foot
+    .{ .translation = .init(0, 0.45, 0) }, // chest
+    .{ .translation = .init(0.25, 0, 0) }, // shoulder
+    .{ .translation = .init(0.05, -0.22, -0.2) }, // elbow
+    .{ .translation = .init(0, 0.05, -0.245) }, // wrist
+};
+const reacher_binds: [reacher_rest.len]Mat4 = @splat(Mat4.identity);
+const reacher_clips = [_]anim.RigClip{.{ .name = 1, .clip = .{ .duration = 1, .tracks = &.{} }, .contacts = &.{.{ .leg = 0, .from = 0, .to = 1 }} }};
+const reacher_rig: anim.Rig = .{
+    .skeleton = .{ .parents = &reacher_parents, .rest = &reacher_rest, .inverse_bind = &reacher_binds },
+    .clips = &reacher_clips,
+    .start = 1,
+    .legs = &.{.{ .name = 1, .chain = .{ .root = 1, .middle = 2, .end = 3 }, .sole = 0.1 }},
+    .aims = &.{.{ .name = 1, .chain = .{ .joints = &.{.{ .joint = 4, .share = 1 }} } }},
+    .arms = &.{.{ .name = 1, .chain = .{ .root = 5, .middle = 6, .end = 7 }, .grip = .init(0, 0.02, -0.08) }},
+};
+
+fn hollow(_: ?*anyopaque, _: usize, probe: anim.Probe) anim.Ground {
+    return .{ .hit = true, .point = .init(probe.origin.x, -0.12, probe.origin.z) };
+}
+
+test "hands are applied last: a palm holds its point though the feet drop the pelvis and a gaze turns the chest" {
+    try reacher_rig.validate();
+    var entity_stack: anim.Stack = .{};
+    try entity_stack.players[0].play(reacher_rig, 1, .{});
+    const figure: Figure = .{ .rig = &reacher_rig, .stack = &entity_stack };
+    const to_world = Mat4.trs(.init(4, 0, 1), core.math.Quat.fromAxisAngle(.up, 0.6), .one);
+    const point = to_world.mulPoint(.init(0.15, 1.25, -0.35));
+    const rotation = core.math.Quat.fromAxisAngle(.up, 0.9);
+    const joints = reacher_rest.len;
+    var scratch: [joints]Transform = undefined;
+    var with: [joints]Transform = undefined;
+    var without: [joints]Transform = undefined;
+    var palette: [joints]Mat4 = undefined;
+
+    var feet: [3]anim.Feet = @splat(.{});
+    var aims: [3]anim.Aim = @splat(.{});
+    var hands: anim.Hands = .{};
+    var idle: anim.Hands = .{};
+    for (0..60) |i| {
+        const target = to_world.mulPoint(.init(1.5 * @sin(@as(f32, @floatFromInt(i)) * 0.1), 1.35, -2));
+        var corrections: Corrections = .{ .to_world = to_world, .dt = tick };
+        for (&feet, &aims, 0..) |*f, *a, run| {
+            corrections.feet = .{ .state = f, .ctx = null, .ground = &hollow };
+            corrections.gazes = &.{.{ .chain = 0, .state = a, .target = target }};
+            corrections.hands = switch (run) {
+                0 => null,
+                // Given nothing to hold, or no entry at all, is as not given.
+                1 => .{ .state = &idle, .holds = if (i % 2 == 0) &.{} else &.{.{}} },
+                else => .{ .state = &hands, .holds = &.{.{ .point = point, .rotation = rotation }} },
+            };
+            const out = if (run == 2) &with else &scratch;
+            var spare: [joints]Transform = undefined;
+            try testing.expectEqual(@as(?usize, joints), figure.present(corrections, &spare, out, &palette));
+            if (run == 0) without = scratch;
+            if (run == 1) try testing.expectEqualSlices(u8, std.mem.asBytes(&without), std.mem.asBytes(&scratch));
+        }
+        if (i < 15) continue;
+        try testing.expect(feet[2].pelvis < -0.1 and aims[2].weight > 0);
+        const wrist = anim.ik.modelOf(reacher_rig.skeleton, .{ .local = &with }, 7);
+        const palm = to_world.mulPoint(wrist.mulPoint(reacher_rig.arms[0].grip));
+        try testing.expect(palm.sub(point).length() < 1e-3);
+        // The feet and the gaze are what they were without it.
+        for (0..5) |joint| try testing.expectEqual(without[joint], with[joint]);
+    }
+    try testing.expectEqual(@as(f32, 0), idle.arms[0].weight);
 }
