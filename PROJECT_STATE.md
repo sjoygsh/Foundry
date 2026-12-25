@@ -1,7 +1,15 @@
 # Foundry Project State
 
 **Last updated:** 2026-12-26
-**Current handoff: M50, the second 3D sample, has an accepted design ([`second3d.md`](docs/design/second3d.md), ADR-0114 to ADR-0117). Steps 1 to 12 of 16 are complete. Step 13, Metal from a relocated install, is next.** It owes the lost frames, the figures' p95 and the frame with three mods running. Publishing the pre-release in Step 15 needs the owner's separate yes, and they will not play the belfry again. M49 is complete, and everything up to tag `m49` is pushed; nothing of M50 is. The PC holds no Foundry checkout.
+**Current handoff: M50, the second 3D sample, has an accepted design ([`second3d.md`](docs/design/second3d.md), ADR-0114 to ADR-0117). Steps 1 to 12 of 16 are complete. Step 13, Metal from a relocated install, has been run and is not closed.** Two things are left: `drowned` drew 93 of 100 refreshes, for a reason not known, and a save's picture costs 0.42 to 0.60 ms against 0.20. Work stopped here at the owner's word. Publishing the pre-release in Step 15 needs the owner's separate yes, and they will not play the belfry again. M49 is complete, and everything up to tag `m49` is pushed; nothing of M50 is. The PC holds no Foundry checkout.
+
+**M50 Step 13, the belfry on Metal from a relocated install (2026-12-26), not closed:**
+- **The packaged application plays every script correctly** from a read-only copy in a window. All five mod starts pass, from the test staging.
+- **Frames are still lost, at times.** `win` drew 9,624 frames for 9,627 ticks and `caught` 1,256 for 1,259, but `drowned` 18,909 for 20,365. Turning shadows down gained `caught` nothing, so no setting changed.
+- **Missed too:** a save's picture, above. The other budgets of §14.3 hold, but the keeper's feet, aims and hands were timed only with the whole pose, 0.06 ms against 0.05.
+- **Still to do in M50:** hot reload of sound, music, sea and particles; the rope's repeated constants; the Mods screen does not say whether a mod runs code; Pause by keyboard while typing in a mod's field; `belfry.body` has a budget line and no timer; and why `win` ends four ticks later in a window than headless.
+- **Step 15's play needs a person:** the owner will not play again.
+- **No code changed,** so Step 12's bar stands.
 
 **M50 Step 12, the belfry's mods (2026-12-26):**
 - **Three mods run together with only what the player allowed:** `neap` (content), `wisp` (Lua) and `gull` (C99). No mod's code is opened before every question has its answer.

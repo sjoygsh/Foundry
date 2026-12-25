@@ -1090,3 +1090,42 @@ exactly what was allowed; turn them off; open the save without them, which offer
 and the host marked open before the answers.
 
 **Checked besides:** `dist -Dapp=belfry` stages a signed application, and the build without Lua compiles. **Not measured yet:** the frame with the three running.
+
+## Resolution — Step 13: Metal, from a relocated install (2026-12-26), not closed
+
+**What ran:** `dist -Dapp=belfry` at ReleaseSafe, its application copied to a folder with spaces in its name, made read-only and started from `/`; its signature holds there. Each script played in
+a window on the M5, muted, one at a time. The three mods ran from `zig build belfry-mods`, since a release holds none. No engine or game code changed in this step.
+
+| Script | Frames for ticks | Skipped | Frame work, p95 | Tick, p95 | All figures, p95 |
+| --- | --- | --- | --- | --- | --- |
+| `win` | 9,624 for 9,627 | 0 | 6.10 ms | 0.234 ms | 0.191 ms |
+| `caught` | 1,256 for 1,259 | 0 | 6.11 ms | 0.202 ms | 0.192 ms |
+| `drowned` | 18,909 for 20,365 | 0 | 6.06 ms | 0.198 ms | 0.183 ms |
+| `menus` | 744 for 746 | 0 | 5.69 ms | 0.112 ms | 0.132 ms |
+| `saves` | 1,398 for 1,402 | 0 | 6.12 ms | 0.207 ms | 0.187 ms |
+| `mods_play`, three mods running | 371 for 381 | 0 | 6.37 ms | 0.201 ms | 0.171 ms |
+
+The first `caught` after installing drew 1,245 for 1,259. The other four `mods_` starts pass too.
+
+**Frames are still lost, and why is not known.** `drowned` drew 93 of 100 refreshes, though its CPU work was as short as the others'. "Skipped" counts only frames the engine gave up, so it reads 0
+there too, and is not enough to judge this step by. In 330 of its frames no tick ran, so its frames came unevenly. It ran once, last, while the Mac was in use.
+
+**Shadows are not shown to be the cause.** Steps 10 and 11 read `win` at 97 of 100 and `caught` at 90, and laid it on the GPU's cost of shadows. With the same settings both now draw every
+refresh but three. `caught` with shadows off, local tiles at 512, cascades at 1,024, two cascades, or one sample a pixel drew no more, so nothing was turned down. Next: `drowned` again on an idle Mac,
+with the time of each late frame written down, and what else the Mac was doing.
+
+**§14.3's budgets on the M5.** The body, one figure and the picture were timed by clocks in a build thrown away afterwards:
+
+| What | Budget | Read |
+| --- | --- | --- |
+| Frame work, p95, no skipped frame | 16.67 ms | 6.4 ms at most; **`drowned` lost 7 refreshes in 100** |
+| The keeper's move, p95 | 0.25 ms | 0.064 to 0.071 ms |
+| Feet, aims and hands for one figure, p95 | 0.05 ms | a sexton's whole pose 0.045 to 0.047 ms, the keeper's 0.057 to 0.061; the corrections are a part of it, not timed alone |
+| The tick that takes a save | 8 ms | 2.34 ms |
+| **A frame that makes a picture, extra CPU** | **0.20 ms** | **0.42 to 0.60 ms: missed** |
+
+**The picture misses its budget.** Its targets are made in 0.28 to 0.37 ms, it records in 0.14 to 0.24, and a later frame reads it back in 0.19 to 0.42. It happens
+once a save. Keeping the targets between saves would remove most of the first. Either that is done or the owner changes the budget, before M50 closes.
+
+**Two smaller readings.** `win`'s audio is 0.1004 ms p95 against the host's own 0.10. And `win` in this window ended at tick 9,616 with hash `fdbd92d6a0132961`, where the headless run ends at
+9,612 with `ad31aaa7e6b097c9`; its twin matched it on every tick, and why the two runs differ was not looked into. `caught` has the headless hash.
