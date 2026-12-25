@@ -75,6 +75,10 @@ pub const FileError = error{
     /// for an exclusive create it is not a problem: it is the answer the caller asked the
     /// question to get, and it is not logged.
     AlreadyExists,
+    /// The volume, or the user's share of it, is full. Its own member because the remedy is
+    /// the player's and nobody else's: "free some space" can be said, "it failed" cannot be
+    /// acted on.
+    DiskFull,
     OutOfMemory,
     /// Anything else the OS reported. Logged at the site with the underlying cause.
     IoFailed,
@@ -225,7 +229,36 @@ pub const Options = struct {
 
 /// The decoration `Os.tempName` wraps a destination name in: a leading dot, `.tmp-`, and
 /// sixteen hex digits.
-const temp_decoration = 1 + 5 + 16;
+const temp_marker = ".tmp-";
+const temp_digits = 16;
+const temp_decoration = 1 + temp_marker.len + temp_digits;
+
+/// The one place a temporary's name is spelled. `isTempName` asks it too, so what a sweep
+/// removes cannot drift from what a replacement makes.
+fn formatTempName(buf: []u8, leaf: []const u8, stamp: u64) error{NoSpaceLeft}![]const u8 {
+    return std.fmt.bufPrint(buf, ".{s}" ++ temp_marker ++ "{x:0>16}", .{ leaf, stamp });
+}
+
+/// Whether `name` is exactly one `formatTempName` makes: taken apart, built again, and the
+/// same.
+fn isTempName(name: []const u8) bool {
+    if (name.len <= temp_decoration or name.len > temp_name_max) return false;
+    const stamp = std.fmt.parseInt(u64, name[name.len - temp_digits ..], 16) catch return false;
+    const leaf = name[1 .. name.len - temp_marker.len - temp_digits];
+    var buf: [temp_name_max]u8 = undefined;
+    const again = formatTempName(&buf, leaf, stamp) catch return false;
+    return std.mem.eql(u8, name, again);
+}
+
+/// How old a temporary must be before `sweepTemporaries`' callers take it for one a crash
+/// left. A replacement lives for milliseconds, so a day is far past any that is still
+/// running, and past most clocks being wrong.
+pub const abandoned_after_ns: u64 = 24 * std.time.ns_per_hour;
+
+/// What one sweep may do: names looked at, and files removed. Whatever is left waits for the
+/// next.
+const sweep_max_looked = 4096;
+const sweep_max_removed = 64;
 
 /// Effectively every filesystem in use limits one path component to 255 bytes, and a
 /// replacement that cannot name its own temporary file has to say so rather than build a
@@ -250,7 +283,8 @@ pub const Os = struct {
     /// Distinguishes the temporary files this process's replacements create. Neither
     /// randomness nor security: exclusive creation is what makes a name ours, and this
     /// only has to stop two replacements in one process from choosing the same one.
-    temp_sequence: u64 = 0,
+    /// Atomic because a background task replaces files too (`app.saves`).
+    temp_sequence: std.atomic.Value(u64) = .init(0),
 
     /// Heap-allocated because `std.Io.Threaded` publishes its own address inside the
     /// `Io` it hands out; an `Os` that moved after init would leave that dangling.
@@ -294,9 +328,10 @@ pub const Os = struct {
     }
 
     /// Starts the background pool, on this `Os`'s `Io`, which still never leaves this module
-    /// (`docs/design/background.md` §4). A background task may call `readFileConfined` and
-    /// `statFileConfined` and nothing else here: both keep no state between calls but the
-    /// `Io`, which is safe to share.
+    /// (`docs/design/background.md` §4). A background task may call `readFileConfined`,
+    /// `readFilePrefixConfined`, `statFileConfined`, `replaceFileConfined` and `createDirPath`,
+    /// and nothing else here: they keep no state between calls but the `Io`, which is safe to
+    /// share, and a counter for temporary names, which is atomic.
     pub fn startBackground(
         self: *Os,
         gpa: Allocator,
@@ -418,6 +453,39 @@ pub const Os = struct {
         var reader = file.reader(the_io, &.{});
         const bytes = reader.interface.allocRemaining(gpa, .limited(max_bytes)) catch |err|
             return mapConfinedError(err, "read", relative);
+        return .{ .bytes = bytes, .info = infoFromStat(st) };
+    }
+
+    /// The first `max_bytes` of a confined file, or all of a shorter one, under the same
+    /// no-symlink rules as `readFileConfined`.
+    ///
+    /// For a format that says at its front what the rest is, so a list of large files costs a
+    /// list of small reads. A longer file is the ordinary case and not an error: `info.size`
+    /// is the whole file's, from the same open object, so a caller can tell that a file was
+    /// cut short without reading to its end. Nothing past the prefix is read, and nothing
+    /// larger than it is allocated.
+    pub fn readFilePrefixConfined(
+        self: *Os,
+        gpa: Allocator,
+        root: []const u8,
+        relative: []const u8,
+        max_bytes: usize,
+    ) FileError!FileRead {
+        const the_io = self.io();
+        var file = try self.openFileConfined(root, relative);
+        defer file.close(the_io);
+
+        const st = file.stat(the_io) catch |err| return mapConfinedError(err, "stat", relative);
+        if (st.kind != .file) return error.WrongFileKind;
+
+        const buffer = try gpa.alloc(u8, @intCast(@min(st.size, max_bytes)));
+        errdefer gpa.free(buffer);
+        var reader = file.reader(the_io, &.{});
+        const len = reader.interface.readSliceShort(buffer) catch |err|
+            return mapConfinedError(err, "read", relative);
+        // Shorter than the stat said: the file shrank in between. What was read is returned,
+        // and it disagrees with `info.size`, which is the caller's sign.
+        const bytes = if (len == buffer.len) buffer else try gpa.realloc(buffer, len);
         return .{ .bytes = bytes, .info = infoFromStat(st) };
     }
 
@@ -687,8 +755,12 @@ pub const Os = struct {
 
         var buffer: [4096]u8 = undefined;
         var writer = file.writer(the_io, &buffer);
-        writer.interface.writeAll(bytes) catch |err| return mapFileError(err, "write", what);
-        writer.interface.flush() catch |err| return mapFileError(err, "flush", what);
+        // The interface says only `WriteFailed`; the file's writer kept why, and a full disk
+        // is a reason a player can act on.
+        writer.interface.writeAll(bytes) catch |err|
+            return mapFileError(writer.err orelse err, "write", what);
+        writer.interface.flush() catch |err|
+            return mapFileError(writer.err orelse err, "flush", what);
         // Before the rename, not after. A rename publishes whatever the file contains, so
         // syncing afterwards would be publishing bytes and then hoping.
         file.sync(the_io) catch |err| return mapFileError(err, "sync", what);
@@ -701,15 +773,73 @@ pub const Os = struct {
     /// a crash between creation and rename can produce — says what it belonged to.
     fn tempName(self: *Os, buf: []u8, leaf: []const u8) FileError![]const u8 {
         if (leaf.len > max_replaceable_name) return error.InvalidPath;
-        self.temp_sequence +%= 1;
+        const sequence = self.temp_sequence.fetchAdd(1, .monotonic) +% 1;
         // Deliberately not random. Uniqueness within a process comes from the counter and
         // between processes from the clock, and exclusive creation is what actually
         // guarantees the name is ours — so this only has to make a collision rare, without
         // threading a generator through the filesystem to do it (CLAUDE.md §7).
         const stamp = @as(u64, @bitCast(self.wallClockNanos())) ^
-            (self.temp_sequence *% 0x9e3779b97f4a7c15);
-        return std.fmt.bufPrint(buf, ".{s}.tmp-{x:0>16}", .{ leaf, stamp }) catch
-            return error.InvalidPath;
+            (sequence *% 0x9e3779b97f4a7c15);
+        return formatTempName(buf, leaf, stamp) catch return error.InvalidPath;
+    }
+
+    /// Removes the temporary files that replacements in one directory left when their process
+    /// died between creating and renaming, and returns how many. `relative_dir` may be empty,
+    /// for `root` itself.
+    ///
+    /// Only an ordinary file, directly in that directory, whose name is exactly one a
+    /// replacement makes and which was last written more than `older_than_ns` ago by the wall
+    /// clock. A younger one may be another process's write in progress. One from the future
+    /// has no age anybody can trust, and is kept. A link is not followed and not removed.
+    ///
+    /// Bounded, best effort, and never an error: nothing waits on this having worked. For a
+    /// caller that keeps files there and may write; a run that must leave them as it found
+    /// them does not call it.
+    pub fn sweepTemporaries(self: *Os, root: []const u8, relative_dir: []const u8, older_than_ns: u64) u32 {
+        const the_io = self.io();
+        var dir = self.openDirConfined(root, relative_dir) catch |err| {
+            // No directory yet is the ordinary first run.
+            if (err != error.FileNotFound) log.warn("could not look in '{s}' for leftover files ({t})", .{ relative_dir, err });
+            return 0;
+        };
+        defer dir.close(the_io);
+
+        // Chosen first and removed after, because removing while iterating may skip names.
+        var names: [sweep_max_removed][temp_name_max]u8 = undefined;
+        var lens: [sweep_max_removed]u8 = undefined;
+        var count: usize = 0;
+        const now: i128 = self.wallClockNanos();
+        var it = dir.iterate();
+        var looked: u32 = 0;
+        while (looked < sweep_max_looked and count < names.len) : (looked += 1) {
+            const entry = (it.next(the_io) catch |err| {
+                log.warn("could not list '{s}' for leftover files ({t})", .{ relative_dir, err });
+                break;
+            }) orelse break;
+            if (!isTempName(entry.name)) continue;
+            const st = dir.statFile(the_io, entry.name, .{ .follow_symlinks = false }) catch |err| {
+                if (err != error.FileNotFound) log.warn("could not look at leftover '{s}' ({t})", .{ entry.name, err });
+                continue;
+            };
+            if (st.kind != .file) continue;
+            // Negative for a file from the future, and never past the bound.
+            if (now - st.mtime.nanoseconds <= older_than_ns) continue;
+            @memcpy(names[count][0..entry.name.len], entry.name);
+            lens[count] = @intCast(entry.name.len);
+            count += 1;
+        }
+
+        var removed: u32 = 0;
+        for (names[0..count], lens[0..count]) |*name, len| {
+            dir.deleteFile(the_io, name[0..len]) catch |err| {
+                // Another copy of the program may be sweeping too.
+                if (err != error.FileNotFound) log.warn("could not remove leftover '{s}' ({t})", .{ name[0..len], err });
+                continue;
+            };
+            removed += 1;
+        }
+        if (removed != 0) log.info("removed {d} file(s) an interrupted write left in '{s}'", .{ removed, relative_dir });
+        return removed;
     }
 
     /// Whether something exists at `path`. Says nothing about what kind of thing.
@@ -874,25 +1004,31 @@ pub const Os = struct {
         return .{ .entries = try entries.toOwnedSlice(arena_gpa), .arena = arena };
     }
 
+    /// Opens a directory below `root` for iterating, or `root` itself for an empty `relative`.
+    /// The caller closes it.
+    fn openDirConfined(self: *Os, root: []const u8, relative: []const u8) FileError!std.Io.Dir {
+        const the_io = self.io();
+        if (relative.len == 0 or std.mem.eql(u8, relative, ".")) {
+            return (if (isAbsolute(root))
+                std.Io.Dir.openDirAbsolute(the_io, root, .{ .iterate = true })
+            else
+                std.Io.Dir.cwd().openDir(the_io, root, .{ .iterate = true })) catch |err|
+                return mapConfinedError(err, "open root for", relative);
+        }
+        var parent = try self.openParentConfined(root, relative);
+        defer parent.dir.close(the_io);
+        return parent.dir.openDir(the_io, parent.leaf, .{
+            .follow_symlinks = false,
+            .iterate = true,
+        }) catch |err| return mapConfinedError(err, "open directory", relative);
+    }
+
     /// Lists a directory under a granted root without following any component below that
     /// root. The root itself is the host capability and may be a symlink; `relative` may be
     /// empty to list that root.
     pub fn listDirConfined(self: *Os, gpa: Allocator, root: []const u8, relative: []const u8) FileError!DirListing {
         const the_io = self.io();
-        var dir = if (relative.len == 0 or std.mem.eql(u8, relative, "."))
-            (if (isAbsolute(root))
-                std.Io.Dir.openDirAbsolute(the_io, root, .{ .iterate = true })
-            else
-                std.Io.Dir.cwd().openDir(the_io, root, .{ .iterate = true })) catch |err|
-                return mapConfinedError(err, "open root for", relative)
-        else blk: {
-            var parent = try self.openParentConfined(root, relative);
-            defer parent.dir.close(the_io);
-            break :blk parent.dir.openDir(the_io, parent.leaf, .{
-                .follow_symlinks = false,
-                .iterate = true,
-            }) catch |err| return mapConfinedError(err, "open directory", relative);
-        };
+        var dir = try self.openDirConfined(root, relative);
         defer dir.close(the_io);
 
         var arena: std.heap.ArenaAllocator = .init(gpa);
@@ -1113,6 +1249,7 @@ fn mapFileError(err: anyerror, comptime verb: []const u8, path: []const u8) File
         error.IsDir, error.NotDir => error.WrongFileKind,
         error.NameTooLong, error.BadPathName, error.InvalidUtf8, error.InvalidWtf8 => error.InvalidPath,
         error.StreamTooLong, error.FileTooBig => error.FileTooLarge,
+        error.NoSpaceLeft, error.DiskQuota => error.DiskFull,
         else => {
             log.warn("failed to " ++ verb ++ " '{s}': {t}", .{ path, err });
             return error.IoFailed;
@@ -1364,6 +1501,74 @@ test "confined reads on a background thread agree with the main thread's, while 
     }
 }
 
+test "a confined prefix read returns the front, the whole file's size, and allocates no more" {
+    var os = try testOs(&.{});
+    defer os.deinit();
+
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const dir = try tmpPath(&tmp, &buf);
+    _ = try os.replaceFileConfined(dir, "long.bin", "header" ++ "x" ** 5000, 1 << 20);
+    _ = try os.replaceFileConfined(dir, "empty.bin", "", 1 << 20);
+
+    // A fixed buffer of the prefix's size: reading or allocating more would fail.
+    var room: [6]u8 = undefined;
+    var fixed: std.heap.FixedBufferAllocator = .init(&room);
+    const front = try os.readFilePrefixConfined(fixed.allocator(), dir, "long.bin", 6);
+    try testing.expectEqualStrings("header", front.bytes);
+    try testing.expectEqual(@as(u64, 5006), front.info.size);
+
+    // A prefix past the end is the whole file, and an empty file is empty.
+    const whole = try os.readFilePrefixConfined(testing.allocator, dir, "long.bin", 1 << 20);
+    defer testing.allocator.free(whole.bytes);
+    try testing.expectEqual(@as(usize, 5006), whole.bytes.len);
+    const empty = try os.readFilePrefixConfined(testing.allocator, dir, "empty.bin", 16);
+    defer testing.allocator.free(empty.bytes);
+    try testing.expectEqual(@as(usize, 0), empty.bytes.len);
+
+    try testing.expectError(error.FileNotFound, os.readFilePrefixConfined(testing.allocator, dir, "absent.bin", 6));
+    try testing.expectError(error.InvalidPath, os.readFilePrefixConfined(testing.allocator, dir, "../long.bin", 6));
+    try os.createDirPathConfined(dir, "folder");
+    try testing.expectError(error.WrongFileKind, os.readFilePrefixConfined(testing.allocator, dir, "folder", 6));
+}
+
+test "a replacement the system stops part way says why, and leaves the previous file alone" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+
+    var os = try testOs(&.{});
+    defer os.deinit();
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const dir = try tmpPath(&tmp, &buf);
+    _ = try os.replaceFileConfined(dir, "settings.fset", "original", 1024);
+
+    // No test can fill a disk, so the process's own file size limit stands in: the write
+    // itself fails part way through, which is where a full disk fails too. Exceeding it also
+    // raises a signal, ignored for as long as the limit is down.
+    const posix = std.posix;
+    const ignore: posix.Sigaction = .{ .handler = .{ .handler = posix.SIG.IGN }, .mask = posix.sigemptyset(), .flags = 0 };
+    var before: posix.Sigaction = undefined;
+    posix.sigaction(.XFSZ, &ignore, &before);
+    defer posix.sigaction(.XFSZ, &before, null);
+    const limit = try posix.getrlimit(.FSIZE);
+    try posix.setrlimit(.FSIZE, .{ .cur = 16 << 10, .max = limit.max });
+    const result = os.replaceFileConfined(dir, "settings.fset", "x" ** (64 << 10), 1 << 20);
+    try posix.setrlimit(.FSIZE, limit);
+    try testing.expectError(error.FileTooLarge, result);
+
+    const read = try os.readFileConfined(testing.allocator, dir, "settings.fset", 1024);
+    defer testing.allocator.free(read.bytes);
+    try testing.expectEqualStrings("original", read.bytes);
+    try testing.expectEqual(@as(usize, 1), try countEntries(os, dir));
+}
+
+test "a full disk and a spent quota have a name of their own" {
+    try testing.expectEqual(@as(FileError, error.DiskFull), mapFileError(error.NoSpaceLeft, "write", "x"));
+    try testing.expectEqual(@as(FileError, error.DiskFull), mapConfinedError(error.DiskQuota, "write", "x"));
+}
+
 test "a confined read rejects final and intermediate symlinks" {
     if (builtin.os.tag == .windows) return error.SkipZigTest;
 
@@ -1402,6 +1607,8 @@ test "a confined read rejects final and intermediate symlinks" {
         os.readFileConfined(testing.allocator, root, "linked/secret.lua", 1024),
     );
     try testing.expectError(error.InvalidPath, os.statFileConfined(root, "final.lua"));
+    try testing.expectError(error.InvalidPath, os.readFilePrefixConfined(testing.allocator, root, "final.lua", 4));
+    try testing.expectError(error.InvalidPath, os.readFilePrefixConfined(testing.allocator, root, "linked/secret.lua", 4));
 }
 
 test "listing a directory finds what was written into it" {
@@ -1788,6 +1995,130 @@ test "temporary names differ between replacements in one process" {
     try testing.expect(!std.mem.eql(u8, a, b));
     try testing.expect(std.mem.startsWith(u8, a, ".settings.fset.tmp-"));
     try testing.expect(a.len <= temp_name_max);
+}
+
+/// Writes a file last changed `age_ns` ago, or that far in the future when negative.
+fn writeAged(os: *Os, dir: std.Io.Dir, name: []const u8, age_ns: i64) !void {
+    var file = try dir.createFile(testing.io, name, .{});
+    defer file.close(testing.io);
+    try file.writeStreamingAll(testing.io, "half a fi");
+    try file.setTimestamps(testing.io, .{ .modify_timestamp = .{ .new = .{ .nanoseconds = os.wallClockNanos() - age_ns } } });
+}
+
+const two_days_ns: i64 = 2 * 24 * std.time.ns_per_hour;
+
+test "a sweep removes an old temporary and nothing else" {
+    var os = try testOs(&.{});
+    defer os.deinit();
+    var tmp = testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const dir = try tmpPath(&tmp, &buf);
+    try os.createDirPathConfined(dir, "saves/.deep.tmp-0123456789abcdef");
+    var saves = try tmp.dir.openDir(testing.io, "saves", .{});
+    defer saves.close(testing.io);
+
+    // A name the replacement's own code made, so the two are seen to agree.
+    var name_buf: [temp_name_max]u8 = undefined;
+    const real = try os.tempName(&name_buf, "1.fslot");
+    try writeAged(os, saves, real, two_days_ns);
+
+    // Everything else, each wrong in one way.
+    const kept = [_]struct { []const u8, i64 }{
+        .{ ".2.fslot.tmp-0123456789abcdef", @divExact(two_days_ns, 4) },
+        .{ ".3.fslot.tmp-0123456789abcdef", -two_days_ns },
+        .{ "1.fslot", two_days_ns },
+        .{ ".tmp-notes", two_days_ns },
+        .{ ".1.fslot.tmp-xyz", two_days_ns },
+        .{ ".1.fslot.tmp-0123456789abcde", two_days_ns },
+        .{ ".1.fslot.tmp-00123456789abcdef", two_days_ns },
+        .{ ".1.fslot.tmp-0123456789ABCDEF", two_days_ns },
+        .{ ".1.fslot.tmp-+123456789abcdef", two_days_ns },
+        .{ ".1.fslot.tmp-0123456789abcdef.bak", two_days_ns },
+        .{ "1.fslot.tmp-0123456789abcdef", two_days_ns },
+        .{ "x1.fslot.tmp-0123456789abcdef", two_days_ns },
+        .{ ".1.fslot.tmq-0123456789abcdef", two_days_ns },
+        .{ "..tmp-0123456789abcdef"[1..], two_days_ns },
+    };
+    for (kept) |k| try writeAged(os, saves, k[0], k[1]);
+    // The same name one folder up is another folder's business.
+    try writeAged(os, tmp.dir, ".1.fslot.tmp-0123456789abcdef", two_days_ns);
+
+    try testing.expectEqual(@as(u32, 1), os.sweepTemporaries(dir, "saves", abandoned_after_ns));
+    try testing.expectError(error.FileNotFound, saves.statFile(testing.io, real, .{}));
+    for (kept) |k| _ = try saves.statFile(testing.io, k[0], .{});
+    try testing.expectEqual(kept.len + 1, try countEntriesIn(os, dir, "saves"));
+    try testing.expectEqual(@as(u32, 1), os.sweepTemporaries(dir, "", abandoned_after_ns));
+    try testing.expectEqual(kept.len + 1, try countEntriesIn(os, dir, "saves"));
+}
+
+fn countEntriesIn(os: *Os, root: []const u8, relative: []const u8) !usize {
+    var listing = try os.listDirConfined(testing.allocator, root, relative);
+    defer listing.deinit();
+    return listing.entries.len;
+}
+
+test "a sweep never follows or removes a link, and never enters a linked folder" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    var os = try testOs(&.{});
+    defer os.deinit();
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const dir = try tmpPath(&tmp, &buf);
+    try os.createDirPathConfined(dir, "saves");
+    try os.createDirPathConfined(dir, "elsewhere");
+    try writeAged(os, tmp.dir, "elsewhere/.1.fslot.tmp-0123456789abcdef", two_days_ns);
+    // The link is as old as what it points at, so only being a link keeps it.
+    const link = "saves/.1.fslot.tmp-0123456789abcdef";
+    try tmp.dir.symLink(testing.io, "../elsewhere/.1.fslot.tmp-0123456789abcdef", link, .{});
+    try tmp.dir.setTimestamps(testing.io, link, .{
+        .follow_symlinks = false,
+        .modify_timestamp = .{ .new = .{ .nanoseconds = os.wallClockNanos() - two_days_ns } },
+    });
+    try tmp.dir.symLink(testing.io, "elsewhere", "linked", .{ .is_directory = true });
+
+    try testing.expectEqual(@as(u32, 0), os.sweepTemporaries(dir, "saves", abandoned_after_ns));
+    try testing.expectEqual(@as(u32, 0), os.sweepTemporaries(dir, "linked", abandoned_after_ns));
+    try testing.expectEqual(@as(usize, 1), try countEntriesIn(os, dir, "saves"));
+    try testing.expectEqual(@as(usize, 1), try countEntriesIn(os, dir, "elsewhere"));
+}
+
+test "a sweep of a folder that is absent or cannot be read is not an error" {
+    var os = try testOs(&.{});
+    defer os.deinit();
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const dir = try tmpPath(&tmp, &buf);
+    try testing.expectEqual(@as(u32, 0), os.sweepTemporaries(dir, "saves", abandoned_after_ns));
+    if (builtin.os.tag == .windows) return;
+
+    try os.createDirPathConfined(dir, "saves");
+    try writeAged(os, tmp.dir, "saves/.1.fslot.tmp-0123456789abcdef", two_days_ns);
+    const writable: std.Io.File.Permissions = @enumFromInt(0o755);
+    // Closed altogether, then readable with nothing removable.
+    for ([_]std.Io.File.Permissions{ @enumFromInt(0o000), @enumFromInt(0o555) }) |permissions| {
+        try tmp.dir.setFilePermissions(testing.io, "saves", permissions, .{});
+        defer tmp.dir.setFilePermissions(testing.io, "saves", writable, .{}) catch {};
+        try testing.expectEqual(@as(u32, 0), os.sweepTemporaries(dir, "saves", abandoned_after_ns));
+    }
+    try testing.expectEqual(@as(u32, 1), os.sweepTemporaries(dir, "saves", abandoned_after_ns));
+}
+
+test "one sweep removes a bounded number, and the next goes on" {
+    var os = try testOs(&.{});
+    defer os.deinit();
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const dir = try tmpPath(&tmp, &buf);
+    for (0..sweep_max_removed + 3) |_| {
+        var name_buf: [temp_name_max]u8 = undefined;
+        try writeAged(os, tmp.dir, try os.tempName(&name_buf, "a"), two_days_ns);
+    }
+    try testing.expectEqual(@as(u32, sweep_max_removed), os.sweepTemporaries(dir, "", abandoned_after_ns));
+    try testing.expectEqual(@as(u32, 3), os.sweepTemporaries(dir, "", abandoned_after_ns));
 }
 
 test "a replacement into a directory it may not write leaves the old file alone" {

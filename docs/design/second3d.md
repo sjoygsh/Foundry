@@ -654,3 +654,89 @@ and its consents. Twelve tests are new: three in `profiles.zig`, eight in `mods.
 - **The first run:** the unwritten name kept after `apply`.
 
 Two of these passed at first: comparing without answers, and copying from disk without them. The tests now cover both.
+
+## Resolution — Step 4: save slots (2026-12-25)
+
+A game can now write a save with a label, a place, the time played, its packages and a picture, list 64 of them without
+reading one, and be told by name why a slot cannot be used. A write runs on the background pool. No ABI, renderer or
+screen changed, and `.fsav` stays at version 2.
+
+**What was added.**
+- `Os.readFilePrefixConfined`: the front of a file and the whole file's size, from one open handle. It never allocates
+  more than the front.
+- `scene.save.readPackages`, returning `SavedPackages`: the packages a save names, with no world built. `readWith` and it
+  now share one check of the header and sections, and one reader of the package set. A save it refuses, a load refuses.
+- `app.saves`, with `Slots` (also `app.Slots`): `list`, `read`, `readPicture`, `begin`, `poll`, `update`, `write`,
+  `rename`, `remove`, `finishWrites`, and `Listing.freeKey`.
+
+**The file, version 1.** `<user data>/saves/<key>.fslot`, little-endian, packed. A test pins its bytes.
+
+| At | Field | Type |
+| --- | --- | --- |
+| 0 | `FSLT` | 4 bytes |
+| 4 | format version, 1 | u32 |
+| 8 | header size; the picture starts there | u32 |
+| 12 | flags, zero | u32 |
+| 16 | FNV-1a of the header from byte 24 to its end | u64 |
+| 24 | FNV-1a of the save | u64 |
+| 32 | saved at, UTC nanoseconds since 1970 | i64 |
+| 40 | ticks played | u64 |
+| 48 | save length, never zero | u64 |
+| 56 | picture length, width × height × 4 or zero | u32 |
+| 60, 64 | picture width, height | u32 each |
+| 68 | package count | u32 |
+| 72, 76 | label length, place length | u32 each |
+| 80 | label, then place, then the packages | |
+
+A package is its ID (u64), version (u32), flags (u32: 1 native, 2 loaded), name length (u32) and name. The picture and
+then the save follow, and the file ends exactly there. **Limits:** 64 slots, a label of 128 bytes, a place of 255, 2,048
+packages, a picture of 1,024 pixels a side, a save of 64 MiB, eight writes at once.
+
+**Where the code sharpened or contradicted the design.**
+- **A list cannot know that a save fails its hash.** §7 asks for both that and a list that reads no save. So `read` finds
+  it, `Slots` remembers which file it was, and later lists name it `save_damaged`. That memory lasts for one run.
+- **The header has a hash too.** Without it, a changed label or time would have been shown as true. The picture has none:
+  a damaged picture is a wrong picture. Hashes find damage, not malice.
+- **The autosave is key 0,** and counts as one of the 64. A key was chosen over a mark in the file, because a copied file
+  would then make two autosaves, and finding it would mean reading. `freeKey` starts at 1.
+- **A write over an unusable slot is refused,** as `Unusable`. The game asks the player and calls `remove` first. This
+  includes a symlink or a folder with a slot's name, which is listed as `not_a_file` so its number does not look free.
+  Damage nobody has read yet cannot be refused this way.
+- **The `saves` folder itself may be a link,** as the profiles folder may. Nothing below it is followed.
+- **The header keeps `loaded` beside `native`.** A `.fsav` also lists absent mods whose storage it keeps, and a row that
+  showed those as used would be wrong.
+- **A full disk had no name.** `FileError` gains `DiskFull`. A failed write also lost its cause inside `std`'s writer, so a
+  full disk would have been `IoFailed` even so. `writeSynced` now asks the file's writer.
+- **`Os` was not ready to write from two threads.** The counter behind its temporary names is now atomic, and
+  `startBackground` lists what a task may call.
+- **Order for one slot is kept by `Slots`, not by the pool.** The next write to a slot starts when the one before it is
+  over, at a `poll`, `list` or `update`. A game that keeps no ticket calls `update` once a frame.
+- **Reading, renaming and removing wait for that slot's writes.** `deinit` finishes every write, and runs on the caller
+  any that never started. It must come before the engine's.
+- **`rename` reads the file once and writes it once, on the calling thread.** It keeps the time it was saved.
+
+**Allocator.** `Slots` takes one that is safe from any thread when its writes run on others: `Engine.taskAllocator()`.
+
+**Tests.** 25 in `app`, 3 in `scene`, 3 in `platform`, and one `platform` symlink test extended. A good file is cut at every
+length of its header and picture and at samples of its save, and every header byte is changed three ways. The list of 64
+runs over 64 MiB saves that are nearly all holes, and bounds what was allocated. On the Mac, a real 2 MB disk was also
+filled by hand once: `DiskFull`, with the old slot whole.
+
+**Guards broken, each seen to fail a test:** the length check, the header hash, the save hash, the newer version, the flags,
+the header and save bounds, the header used up exactly, a list that reads whole files, a write over an unusable slot and
+over a known bad save, order for one slot, the wait at shutdown, a finished write hidden behind a refused start, a running write hidden from the list, `DiskFull`'s name,
+the autosave's key offered, the writer's cause dropped, the prefix's bound, the flags check shared by `.fsav`'s readers,
+and package names left borrowing the save's bytes.
+
+**What a crash leaves is removed.** A crash in the middle of a write can leave a hidden `.<key>.fslot.tmp-…` file, as every
+atomic replacement can. `Os.sweepTemporaries` removes one that is more than a day old, by the wall clock. It takes only an
+ordinary file, directly in the folder it is given, whose name is exactly one a replacement makes: both use one function
+for the name. It keeps a younger file, which may be another copy's write in progress, and one dated in the future. It
+follows and removes no link. It looks at 4,096 names and removes 64 files at most, and a failure is a line in the log.
+`Slots`, the profile store and `settings.File` each call it once when they open, and only when they may write. The settings
+call covers `bindings.fset` too, which is in the same folder. It is in `File.open` and not `Storage.open`, since every read
+of a profile opens a `Storage`, and a `Storage` does not know whether it may write. Seven tests cover it, and each guard was
+broken and seen to fail: the exact name, the kind, not following, the age, the future, the bound, and `persist` at each of
+the three callers.
+
+**On Windows** the symlink and unwritable-folder tests are skipped, as their siblings are.

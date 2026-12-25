@@ -3,6 +3,14 @@
 **Last updated:** 2026-12-25
 **Current handoff: M50, the second 3D sample, has an accepted design ([`second3d.md`](docs/design/second3d.md), ADR-0114 to ADR-0117). Steps 1 to 6 are being drafted side by side, as the owner asked, and are committed one at a time. Stop before Step 7.** M49 is complete, and everything up to tag `m49` is pushed. The PC holds no Foundry checkout.
 
+**M50 Step 4, save slots (2026-12-25):**
+- **`app.Slots` keeps 64 saves, one `.fslot` file each:** a label, a place, the time played, the packages, a picture and an unchanged `.fsav`. Key 0 is the autosave.
+- **A list reads only each file's front,** and says by name why a slot cannot be used. A damaged slot is never deleted or written over by the engine.
+- **A write runs on the background pool.** `scene.save.readPackages` reads a save's package set with no world, and a full disk is now `DiskFull`.
+- **`Os.sweepTemporaries` removes what a crash in the middle of a write left,** after a day, for saves, profiles and settings.
+- **Thirty-one guards** were broken, and all are caught.
+- **Bar (Mac):** `zig build test` 3,982/3,992 (10 skips), null 3,964/3,974 (10), and `-Drhi=metal` 3,997/4,018 (21). The rest of the bar passes.
+
 **M50 Step 1's follow-up, a corner no longer hides the floor (2026-12-25):**
 - **Of the faces a ground probe meets at once, one that can be stood on wins.** Before, the lower body handle did, and a character held by a floor could be told it was on nothing, at +Y too.
 - **The corner walk has no ungrounded tick,** where 35 of 1,590 were. No pin moved.

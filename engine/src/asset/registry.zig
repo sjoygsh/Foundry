@@ -1513,7 +1513,7 @@ pub const Registry = struct {
             error.InvalidPath => error.SourceRejected,
             // `AlreadyExists` cannot arrive from a read; it is listed because the set is
             // exhaustive and an unlisted member would be a compile error the day one can.
-            error.AlreadyExists, error.AccessDenied, error.FileTooLarge, error.IoFailed => {
+            error.AlreadyExists, error.AccessDenied, error.FileTooLarge, error.DiskFull, error.IoFailed => {
                 log.warn("'{s}': its source could not be read ({s})", .{ record.name, @errorName(err) });
                 return error.LoadFailed;
             },
@@ -1527,7 +1527,7 @@ pub const Registry = struct {
             error.OutOfMemory => error.OutOfMemory,
             error.FileNotFound, error.WrongFileKind => error.SourceMissing,
             error.InvalidPath => error.SourceRejected,
-            error.AlreadyExists, error.AccessDenied, error.FileTooLarge, error.IoFailed => error.LoadFailed,
+            error.AlreadyExists, error.AccessDenied, error.FileTooLarge, error.DiskFull, error.IoFailed => error.LoadFailed,
         };
     }
 

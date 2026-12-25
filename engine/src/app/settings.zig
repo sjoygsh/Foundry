@@ -955,6 +955,10 @@ pub const File = struct {
         };
         storage.limits = options.limits;
         storage.migrations = options.migrations;
+        // What a crash in the middle of a write left behind. Here and not in `Storage.open`,
+        // which every read of a profile goes through and which does not know whether it may
+        // write. The player's bindings are in the same directory, so this covers them.
+        if (options.persist) _ = os.sweepTemporaries(dir, "", platform.os.abandoned_after_ns);
 
         var loaded = try storage.load(gpa, schema);
         errdefer loaded.deinit(gpa);
@@ -1570,6 +1574,41 @@ const StorageFixture = struct {
         return read.bytes;
     }
 };
+
+test "opening the settings file removes a temporary a crash left, unless it may not write" {
+    const gpa = testing.allocator;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const home = buf[0..try tmp.dir.realPath(testing.io, &buf)];
+    // Whichever of these the system asks, the answer is below the temporary directory.
+    const os = try platform.Os.init(gpa, .{ .app_name = "foundry-settings-test", .env = &.{
+        .{ .name = "HOME", .value = home },
+        .{ .name = "XDG_DATA_HOME", .value = home },
+        .{ .name = "APPDATA", .value = home },
+    } });
+    defer os.deinit();
+    const dir = try os.userDataDirAlloc(gpa);
+    defer gpa.free(dir);
+    try testing.expect(std.mem.startsWith(u8, dir, home));
+    try os.createDirPath(dir);
+
+    const old = ".settings.fset.tmp-0123456789abcdef";
+    const path = try platform.os.joinPath(gpa, &.{ dir, old });
+    defer gpa.free(path);
+    try os.writeFile(path, "half a se");
+    var file = try std.Io.Dir.openFileAbsolute(testing.io, path, .{ .mode = .read_write });
+    const then = os.wallClockNanos() - 2 * @as(i64, platform.os.abandoned_after_ns);
+    try file.setTimestamps(testing.io, .{ .modify_timestamp = .{ .new = .{ .nanoseconds = then } } });
+    file.close(testing.io);
+
+    var reader = try File.open(gpa, os, testSchema(), .{ .persist = false });
+    reader.deinit(gpa);
+    try testing.expect(os.exists(path));
+    var writer = try File.open(gpa, os, testSchema(), .{});
+    writer.deinit(gpa);
+    try testing.expect(!os.exists(path));
+}
 
 test "preferences survive a process that is no longer running" {
     const gpa = testing.allocator;

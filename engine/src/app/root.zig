@@ -41,6 +41,9 @@ pub const mods = @import("mods.zig");
 /// A player's named, ordered selections, one file each (ADR-0040). What `mods` restores from
 /// and applies to.
 pub const profiles = @import("profiles.zig");
+/// A player's save slots, one `.fslot` file each: a label, a picture and a save this layer
+/// never looks inside (ADR-0115). Opt-in, like settings.
+pub const saves = @import("saves.zig");
 pub const settings = @import("settings.zig");
 pub const ui_draw = @import("ui_draw.zig");
 pub const ui_nav = @import("ui_nav.zig");
@@ -62,6 +65,7 @@ pub const resolveUiLayout = ui_layout.resolve;
 pub const NavRecipe = @import("nav_recipe.zig").NavRecipe;
 
 pub const ModSet = mods.ModSet;
+pub const Slots = saves.Slots;
 pub const Engine = engine.Engine;
 pub const EngineOf = engine.EngineOf;
 pub const Config = engine.Config;
@@ -123,6 +127,7 @@ test {
     _ = mods;
     _ = @import("nav_recipe.zig");
     _ = profiles;
+    _ = saves;
     _ = settings;
     _ = ui_draw;
     _ = ui_nav;

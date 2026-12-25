@@ -315,13 +315,15 @@ pub const Store = struct {
     /// False for a run that must leave a player's files as it found them.
     persist: bool,
 
-    /// `root` is the application's user-data directory, which must be absolute.
+    /// `root` is the application's user-data directory, which must be absolute. A store that
+    /// may write removes the temporaries a crash left more than a day ago.
     pub fn open(gpa: Allocator, os: *Os, root: []const u8, persist: bool) (Allocator.Error || error{RootNotAbsolute})!Store {
         if (!platform.os.isAbsolute(root)) return error.RootNotAbsolute;
         const dir = platform.os.joinPath(gpa, &.{ root, dir_name }) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
             else => return error.RootNotAbsolute,
         };
+        if (persist) _ = os.sweepTemporaries(dir, "", platform.os.abandoned_after_ns);
         return .{ .os = os, .dir = dir, .persist = persist };
     }
 
@@ -731,6 +733,24 @@ test "hostile profiles are refused whole and left exactly as they were" {
     // And the store will not write what it would refuse to read.
     try testing.expectError(error.Refused, f.store.write(testing.allocator, 12, .{ .name = "" }, null));
     try testing.expectError(error.Refused, f.store.write(testing.allocator, 12, .{ .name = "P", .enabled = &.{ "a:one", "a:one" } }, null));
+}
+
+test "opening the store removes a temporary a crash left, unless it may not write" {
+    var f = try Fixture.init(true);
+    defer f.deinit();
+    const old = ".1.fset.tmp-0123456789abcdef";
+    try f.raw(old, "half a pro");
+    var file = try f.tmp.dir.openFile(testing.io, dir_name ++ "/" ++ old, .{ .mode = .read_write });
+    const then = f.os.wallClockNanos() - 2 * @as(i64, platform.os.abandoned_after_ns);
+    try file.setTimestamps(testing.io, .{ .modify_timestamp = .{ .new = .{ .nanoseconds = then } } });
+    file.close(testing.io);
+
+    var reader = try Store.open(testing.allocator, f.os, f.root, false);
+    reader.deinit(testing.allocator);
+    testing.allocator.free(try f.bytesOf(old));
+    var writer = try Store.open(testing.allocator, f.os, f.root, true);
+    writer.deinit(testing.allocator);
+    try testing.expectError(error.FileNotFound, f.bytesOf(old));
 }
 
 test "a run that may not write leaves the directory as it found it" {

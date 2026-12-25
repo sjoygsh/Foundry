@@ -650,31 +650,17 @@ fn readInto(
     into: Into,
 ) ReadError!Summary {
     if (into == .fresh and world.entities.capacity() != 0) return error.WorldNotEmpty;
-    if (bytes.len < header_size_v1) return error.NotASave;
-    if (!std.mem.eql(u8, bytes[0..4], magic)) return error.NotASave;
-    const version = std.mem.readInt(u32, bytes[4..8], .little);
-    if (version != 1 and version != format_version) return error.SaveUnsupportedVersion;
-    if (version >= 2 and bytes.len < header_size) return error.SaveCorrupt;
-    if (std.mem.readInt(u32, bytes[8..12], .little) != 0) return error.SaveUnsupportedFlags;
-
-    const type_count = std.mem.readInt(u32, bytes[12..16], .little);
-    const slot_count = std.mem.readInt(u32, bytes[16..20], .little);
-    const free_count = std.mem.readInt(u32, bytes[20..24], .little);
-
-    const types_section = sectionAt(bytes, 24) orelse return error.SaveCorrupt;
-    const slots_section = sectionAt(bytes, 32) orelse return error.SaveCorrupt;
-    const free_section = sectionAt(bytes, 40) orelse return error.SaveCorrupt;
-    const owners_section = sectionAt(bytes, 48) orelse return error.SaveCorrupt;
-    const fields_section = sectionAt(bytes, 56) orelse return error.SaveCorrupt;
-    const strings_section = sectionAt(bytes, 64) orelse return error.SaveCorrupt;
-
-    if (!std.unicode.utf8ValidateSlice(strings_section)) return error.SaveCorrupt;
-
-    // Counts are believed only once the bytes to hold them have been found.
-    if (@as(u64, type_count) * type_entry_size > types_section.len) return error.SaveCorrupt;
-    if (@as(u64, slot_count) * slot_entry_size != slots_section.len) return error.SaveCorrupt;
-    if (@as(u64, free_count) * 4 != free_section.len) return error.SaveCorrupt;
-    if (free_count > slot_count) return error.SaveCorrupt;
+    const file = try Sections.open(bytes);
+    const version = file.version;
+    const type_count = file.type_count;
+    const slot_count = file.slot_count;
+    const free_count = file.free_count;
+    const types_section = file.types;
+    const slots_section = file.slots;
+    const free_section = file.free;
+    const owners_section = file.owners;
+    const fields_section = file.fields;
+    const strings_section = file.strings;
     if (slot_count > world.limits.max_entities) return error.SaveCorrupt;
     if (type_count > world.limits.max_component_types) return error.SaveCorrupt;
 
@@ -702,7 +688,7 @@ fn readInto(
         .strings = strings_section,
         .max_list_elements = limits.max_list_elements,
     };
-    const decls = types_section[type_count * type_entry_size ..];
+    const decls = file.decls();
 
     // Blocks converted by a migration chain, laid against this build's schemas. Its
     // buffers settle only once every type is planned, so pass two takes the view.
@@ -805,6 +791,98 @@ fn readInto(
         sv.skipped = list;
     }
     return summary;
+}
+
+/// A file's header and its sections, checked before anything in them is believed. What every
+/// reader starts from, so a file cannot be a save to one of them and not to another.
+const Sections = struct {
+    version: u32,
+    type_count: u32,
+    slot_count: u32,
+    free_count: u32,
+    types: []const u8,
+    slots: []const u8,
+    free: []const u8,
+    owners: []const u8,
+    fields: []const u8,
+    strings: []const u8,
+
+    fn open(bytes: []const u8) ReadError!Sections {
+        if (bytes.len < header_size_v1) return error.NotASave;
+        if (!std.mem.eql(u8, bytes[0..4], magic)) return error.NotASave;
+        const version = std.mem.readInt(u32, bytes[4..8], .little);
+        if (version != 1 and version != format_version) return error.SaveUnsupportedVersion;
+        if (version >= 2 and bytes.len < header_size) return error.SaveCorrupt;
+        if (std.mem.readInt(u32, bytes[8..12], .little) != 0) return error.SaveUnsupportedFlags;
+
+        const self: Sections = .{
+            .version = version,
+            .type_count = std.mem.readInt(u32, bytes[12..16], .little),
+            .slot_count = std.mem.readInt(u32, bytes[16..20], .little),
+            .free_count = std.mem.readInt(u32, bytes[20..24], .little),
+            .types = sectionAt(bytes, 24) orelse return error.SaveCorrupt,
+            .slots = sectionAt(bytes, 32) orelse return error.SaveCorrupt,
+            .free = sectionAt(bytes, 40) orelse return error.SaveCorrupt,
+            .owners = sectionAt(bytes, 48) orelse return error.SaveCorrupt,
+            .fields = sectionAt(bytes, 56) orelse return error.SaveCorrupt,
+            .strings = sectionAt(bytes, 64) orelse return error.SaveCorrupt,
+        };
+        if (!std.unicode.utf8ValidateSlice(self.strings)) return error.SaveCorrupt;
+
+        // Counts are believed only once the bytes to hold them have been found.
+        if (@as(u64, self.type_count) * type_entry_size > self.types.len) return error.SaveCorrupt;
+        if (@as(u64, self.slot_count) * slot_entry_size != self.slots.len) return error.SaveCorrupt;
+        if (@as(u64, self.free_count) * 4 != self.free.len) return error.SaveCorrupt;
+        if (self.free_count > self.slot_count) return error.SaveCorrupt;
+        return self;
+    }
+
+    /// The field declarations, which follow the type entries.
+    fn decls(self: Sections) []const u8 {
+        return self.types[self.type_count * type_entry_size ..];
+    }
+};
+
+/// Which packages a save names, owned by its own arena so it outlives the bytes.
+pub const SavedPackages = struct {
+    arena: std.heap.ArenaAllocator,
+    format_version: u32,
+    /// Null when the save does not say: version 1, or a writer that gave none.
+    packages: ?[]const Package,
+
+    pub fn deinit(self: *SavedPackages) void {
+        self.arena.deinit();
+        self.* = undefined;
+    }
+};
+
+/// The package set of a save, without building a world (`second3d.md` §7): what a game asks
+/// before it offers to load one, and all it needs to turn on the packages a save was made with.
+///
+/// Everything read is validated by the code `readWith` runs, the packages' storage included,
+/// so whatever this refuses a load refuses under the same name. It does not look at entities
+/// or components: an answer says what the save was made with, not that it will load.
+pub fn readPackages(gpa: Allocator, bytes: []const u8, limits: data.Limits) ReadError!SavedPackages {
+    const file = try Sections.open(bytes);
+    var out: SavedPackages = .{ .arena = .init(gpa), .format_version = file.version, .packages = null };
+    errdefer out.arena.deinit();
+    if (file.version < 2) return out;
+
+    // Storage is decoded only to be checked, so it stays in an arena of its own.
+    var scratch: core.Arena = .init(gpa);
+    defer scratch.deinit();
+    const found = try readExtras(scratch.allocator(), bytes, file.decls(), .{
+        .fields = file.fields,
+        .strings = file.strings,
+        .max_list_elements = limits.max_list_elements,
+    }, limits);
+    const packages = found.packages orelse return out;
+
+    const keep = out.arena.allocator();
+    const copied = try keep.dupe(Package, packages);
+    for (copied) |*p| p.name = try keep.dupe(u8, p.name);
+    out.packages = copied;
+    return out;
 }
 
 const Found = struct {
@@ -2302,4 +2380,103 @@ test "converters attach to a type once, and never to a handle the world does not
     try testing.expectEqual(@as(usize, 1), world.componentInfo(meter).?.upgrades.len);
     try testing.expect(world.componentInfo(meter).?.upgrades[0].convert == &meterUpgrade);
     try testing.expectError(error.InvalidHandle, world.setUpgrades(.{ .index = 99, .generation = 1 }, &first));
+}
+
+// -- the package set alone (`second3d.md` §7) -------------------------------------------
+
+test "a save's packages are read without a world, and outlive the bytes" {
+    const gpa = testing.allocator;
+    const f = try Fixture.init(gpa);
+    defer f.deinit();
+    _ = try populate(f);
+
+    var packages = try testPackages();
+    packages[1].loaded = false;
+    const storage = [_]Storage{try testStorage("orbiter:content", 7, "round")};
+    var bytes = try saveWithExtras(f, .{ .packages = &packages, .storage = &storage });
+    defer bytes.deinit(gpa);
+
+    var named = try readPackages(gpa, bytes.items, .default);
+    defer named.deinit();
+    @memset(bytes.items, 0xaa);
+    try testing.expectEqual(@as(u32, 2), named.format_version);
+    try testing.expectEqual(packages.len, named.packages.?.len);
+    for (packages, named.packages.?) |want, got| try testing.expectEqualDeep(want, got);
+
+    // A save that does not say is not a save made with nothing.
+    var silent = try saveOf(f);
+    defer silent.deinit(gpa);
+    var v1 = try downgrade(gpa, silent.items);
+    defer v1.deinit(gpa);
+    for ([_][]const u8{ silent.items, v1.items }, [_]u32{ 2, 1 }) |file, version| {
+        var unknown = try readPackages(gpa, file, .default);
+        defer unknown.deinit();
+        try testing.expectEqual(version, unknown.format_version);
+        try testing.expect(unknown.packages == null);
+    }
+
+    try testing.expectError(error.NotASave, readPackages(gpa, "FPAK", .default));
+    std.mem.writeInt(u32, silent.items[4..8], format_version + 1, .little);
+    try testing.expectError(error.SaveUnsupportedVersion, readPackages(gpa, silent.items, .default));
+}
+
+test "a save's packages read alone are what a load reads, whatever byte is changed or cut" {
+    const gpa = testing.allocator;
+    const f = try Fixture.init(gpa);
+    defer f.deinit();
+    _ = try populate(f);
+
+    const packages = try testPackages();
+    const storage = [_]Storage{try testStorage("orbiter:content", 3, "spin")};
+    var bytes = try saveWithExtras(f, .{ .packages = &packages, .storage = &storage });
+    defer bytes.deinit(gpa);
+
+    const check = struct {
+        fn check(a: Allocator, file: []const u8) !void {
+            const g = try Fixture.init(a);
+            defer g.deinit();
+            var saved: Saved = .init(a);
+            defer saved.deinit();
+            const loads = if (g.world.loadWith(file, .default, &saved)) |_| true else |_| false;
+            var named = readPackages(a, file, .default) catch {
+                // Whatever this refuses, a load refuses.
+                try testing.expect(!loads);
+                return;
+            };
+            defer named.deinit();
+            if (loads) try testing.expectEqualDeep(saved.packages, named.packages);
+        }
+    }.check;
+
+    for (0..bytes.items.len) |i| {
+        try check(gpa, bytes.items[0..i]);
+        for ([_]u8{ 0x00, 0x01, 0x7f, 0xff }) |patch| {
+            const original = bytes.items[i];
+            defer bytes.items[i] = original;
+            bytes.items[i] = patch;
+            try check(gpa, bytes.items);
+        }
+    }
+}
+
+test "a package set or storage that disagrees with itself is refused by the same names" {
+    const gpa = testing.allocator;
+    const f = try Fixture.init(gpa);
+    defer f.deinit();
+
+    const good = try testPackages();
+    const twice = [_]Package{ good[0], good[0] };
+    var misspelled = good;
+    misspelled[1].id = good[2].id;
+    const stray = [_]Storage{try testStorage("nobody:here", 1, "")};
+    const cases = [_]struct { extras: Extras, want: ReadError }{
+        .{ .extras = .{ .packages = &twice }, .want = error.SavePackageListedTwice },
+        .{ .extras = .{ .packages = &misspelled }, .want = error.SavePackageIdMismatch },
+        .{ .extras = .{ .packages = &good, .storage = &stray }, .want = error.SaveStorageUnlisted },
+    };
+    for (cases) |case| {
+        var bytes = try writeCareless(f, case.extras);
+        defer bytes.deinit(gpa);
+        try testing.expectError(case.want, readPackages(gpa, bytes.items, .default));
+    }
 }
