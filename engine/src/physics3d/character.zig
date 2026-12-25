@@ -1,8 +1,8 @@
 //! Capsule characters (`collision3d.md` §7). Caller owns velocity, gravity and time.
 //!
-//! **Everything vertical is along the world's `up`** (`collision-extras.md` §3): walkable,
-//! horizontal, a step's rise, a snap, a ceiling, and the axis the capsule stands along. +Y unless
-//! the world was given another.
+//! **Everything vertical is along the character's own `up`** (`second3d.md` §4, ADR-0116):
+//! walkable, horizontal, a step's rise, a snap, a ceiling, and the axis the capsule stands along.
+//! It is the world's when the character is added, and only the game turns it (`setUp`).
 const std = @import("std");
 const core = @import("core");
 const world = @import("world.zig");
@@ -58,6 +58,11 @@ pub const Character = struct {
     /// The ground body's `serial` when this character last took its motion, or first stood on
     /// it: a newer one is a move the character has not been carried by (§7).
     ground_serial: u32 = 0,
+    /// The way this character stands, unit. Copied from its world when it is added, and turned by
+    /// `World.setCharacterUp` alone.
+    up: Vec3 = Vec3.up,
+    /// The rotation from +Y to `up`, which stands the capsule along it.
+    up_rotation: Quat = .identity,
 };
 /// What a move pushed last (§8): the body, a character's own where it was a character, and how
 /// far it went.
@@ -85,30 +90,34 @@ pub const CharacterMove = struct {
 };
 pub const AddCharacterError = error{ OutOfMemory, InvalidCharacter, InvalidPose };
 pub const MoveCharacterError = error{InvalidMove};
+/// What `setUp` refuses: an up that is not a unit direction, a capsule turned out of the world's
+/// coordinates, or one turned into something.
+pub const SetCharacterUpError = error{ InvalidUp, InvalidPose, Blocked };
 
-fn centre(w: *const World, c: CharacterConfig, feet: Vec3) Vec3 {
-    return feet.add(w.up.scale(c.height * 0.5));
+fn centre(c: Character, feet: Vec3) Vec3 {
+    return feet.add(c.up.scale(c.config.height * 0.5));
 }
 fn feetOf(w: *World, c: Character) Vec3 {
-    return w.body(c.body).?.pose.position.sub(w.up.scale(c.config.height * 0.5));
+    return w.body(c.body).?.pose.position.sub(c.up.scale(c.config.height * 0.5));
 }
-/// The capsule's pose with its feet at `feet`, standing along the world's up.
-fn poseAt(w: *const World, c: CharacterConfig, feet: Vec3) shape.Pose {
-    return .{ .position = centre(w, c, feet), .rotation = w.up_rotation };
+/// The capsule's pose with its feet at `feet`, standing along its up.
+fn poseAt(c: Character, feet: Vec3) shape.Pose {
+    return .{ .position = centre(c, feet), .rotation = c.up_rotation };
 }
-fn convex(w: *const World, c: Character, feet: Vec3) shape.Convex {
-    return .{ .core = .{ .segment = c.config.height * 0.5 - c.config.radius }, .radius = c.config.radius, .pose = poseAt(w, c.config, feet) };
+fn convex(c: Character, feet: Vec3) shape.Convex {
+    return .{ .core = .{ .segment = c.config.height * 0.5 - c.config.radius }, .radius = c.config.radius, .pose = poseAt(c, feet) };
 }
-fn validFeet(w: *const World, c: CharacterConfig, feet: Vec3) bool {
-    return shape.positionValid(feet) and shape.positionValid(centre(w, c, feet));
+fn validFeet(c: Character, feet: Vec3) bool {
+    return shape.positionValid(feet) and shape.positionValid(centre(c, feet));
 }
 
 pub fn add(w: *World, gpa: Allocator, config: CharacterConfig, feet: Vec3, user: u64) AddCharacterError!CharacterHandle {
     if (!config.valid()) return error.InvalidCharacter;
-    if (!validFeet(w, config, feet)) return error.InvalidPose;
-    const body = w.addBody(gpa, .{
+    var c: Character = .{ .body = .none, .config = config, .up = w.up, .up_rotation = w.up_rotation };
+    if (!validFeet(c, feet)) return error.InvalidPose;
+    c.body = w.addBody(gpa, .{
         .shape = .{ .capsule = .{ .radius = config.radius, .half_height = config.height * 0.5 - config.radius } },
-        .pose = poseAt(w, config, feet),
+        .pose = poseAt(c, feet),
         .kind = .kinematic,
         .layer = config.layer,
         .mask = config.mask,
@@ -118,8 +127,8 @@ pub fn add(w: *World, gpa: Allocator, config: CharacterConfig, feet: Vec3, user:
         error.InvalidPose => error.InvalidPose,
         error.OutOfMemory => error.OutOfMemory,
     };
-    errdefer _ = w.removeBody(gpa, body);
-    return w.characters.add(gpa, .{ .body = body, .config = config });
+    errdefer _ = w.removeBody(gpa, c.body);
+    return w.characters.add(gpa, c);
 }
 pub fn remove(w: *World, gpa: Allocator, handle: CharacterHandle) bool {
     const c = w.characters.get(handle) orelse return false;
@@ -130,10 +139,69 @@ pub fn setFeet(w: *World, gpa: Allocator, handle: CharacterHandle, feet: Vec3) e
     _ = gpa; // Unused, as World.setPose's is: the broadphase reserves when a body is added.
     const c = w.characters.get(handle) orelse return false;
     if (w.body(c.body) == null) return false;
-    if (!validFeet(w, c.config, feet)) return error.InvalidPose;
-    w.place(c.body, poseAt(w, c.config, feet));
+    if (!validFeet(c.*, feet)) return error.InvalidPose;
+    w.place(c.body, poseAt(c.*, feet));
     c.ground = null;
     return true;
+}
+
+/// Turns the way a character stands (`second3d.md` §4). The capsule pivots about its lower sphere's
+/// centre, since in an inside corner that sphere already touches both faces: only the upper part
+/// moves, and the feet go round with it. `up` must be unit, to `Quat`'s tolerance. False for a
+/// stale handle, and a character that already stands along `up` is left exactly as it is.
+///
+/// `Blocked`, with nothing changed, when the turned capsule overlaps something. What it swept past
+/// on the way is not asked, so a game turns it a bounded angle at a time.
+///
+/// The ground is settled again at once, so the next move steps and snaps as any other does: what it
+/// stood on if that is still walkable, or else asked for. A carry still owed is kept for that move.
+pub fn setUp(w: *World, handle: CharacterHandle, up: Vec3) SetCharacterUpError!bool {
+    const unit = try world.unitUp(up);
+    const stored = w.characters.get(handle) orelse return false;
+    const standing = w.body(stored.body) orelse return false;
+    // Turning by nothing must not round the pose, or a game that asks each tick would drift.
+    if (unit.eql(stored.up) or up.eql(stored.up)) return true;
+    var c = stored.*;
+    const reach = c.config.height * 0.5 - c.config.radius;
+    const pivot = standing.pose.position.sub(c.up.scale(reach));
+    c.up = unit;
+    c.up_rotation = world.rotationTo(unit);
+    const feet = pivot.sub(unit.scale(c.config.radius));
+    if (!validFeet(c, feet)) return error.InvalidPose;
+    const turned = convex(c, feet);
+    // A carrier that has moved since is judged where the character last stood on it: from where it
+    // now is, a rising lift would block every turn and a sinking one would lose its rider.
+    const owed: BodyHandle = if (owesCarry(w, c)) c.ground.?.body else .none;
+    if (!owed.isNone() and w.overlapsWhereItWas(owed, turned)) return error.Blocked;
+    if (w.controllerContact(turned, c.body, owed) != null) return error.Blocked;
+    // A one-sided face the pivot is in front of is not a way through for the rest of the capsule.
+    if (w.controllerContactFrom(turned, pivot, c.body, owed) != null) return error.Blocked;
+    if (!standsOn(w, c, owed)) {
+        c.ground = ground(w, c, feet, .none);
+        // Another face of a carrier still owes the carry, as in `moveWith`.
+        if (c.ground) |g| if (!g.body.eql(owed)) {
+            c.ground_serial = w.body(g.body).?.serial;
+        };
+    }
+    w.place(c.body, poseAt(c, feet));
+    stored.* = c;
+    return true;
+}
+
+/// Whether what `c` stood on still carries it now that it has turned. The lower sphere has not
+/// moved, so a ground that has not moved either, or owes a carry, need only be walkable still.
+fn standsOn(w: *World, c: Character, owed: BodyHandle) bool {
+    const g = c.ground orelse return false;
+    if (g.surface_normal.dot(c.up) < @cos(c.config.max_slope)) return false;
+    const b = w.body(g.body) orelse return false;
+    return b.serial == c.ground_serial or !owed.isNone();
+}
+
+/// Whether the ground has moved, not merely been put elsewhere, since `c` was last carried by it.
+fn owesCarry(w: *World, c: Character) bool {
+    const g = c.ground orelse return false;
+    const b = w.body(g.body) orelse return false;
+    return b.serial != c.ground_serial and !std.meta.eql(b.motion.from, b.motion.to);
 }
 
 /// Whether a hit's face may be stood on, against `up`.
@@ -148,15 +216,15 @@ pub const Options = struct {
     ignore: BodyHandle = .none,
 };
 fn cast(w: *World, c: Character, feet: Vec3, by: Vec3, also: BodyHandle) ?Hit {
-    return w.controllerCast(convex(w, c, feet), by, c.body, also, @cos(c.config.max_slope));
+    return w.controllerCast(convex(c, feet), by, c.body, also, c.up, @cos(c.config.max_slope));
 }
 fn ground(w: *World, c: Character, feet: Vec3, also: BodyHandle) ?Ground {
-    const h = groundCast(w, c, feet, w.up.scale(-2 * narrow.contact_skin), also) orelse return null;
-    if (!walkable(c.config, w.up, h)) return null;
+    const h = groundCast(w, c, feet, c.up.scale(-2 * narrow.contact_skin), also) orelse return null;
+    if (!walkable(c.config, c.up, h)) return null;
     return .{ .surface_normal = h.surface_normal, .body = h.body, .user = h.user, .triangle = h.triangle, .surface = h.surface };
 }
 fn groundCast(w: *World, c: Character, feet: Vec3, by: Vec3, also: BodyHandle) ?Hit {
-    return w.controllerProbe(convex(w, c, feet), by, c.body, also, @cos(c.config.max_slope));
+    return w.controllerProbe(convex(c, feet), by, c.body, also, c.up, @cos(c.config.max_slope));
 }
 
 /// Where the carrier's last motion takes `feet` (§7): about the old origin by the motion's turn
@@ -178,16 +246,17 @@ fn carry(motion: Motion, up: Vec3, feet: Vec3) struct { feet: Vec3, yaw: f32 } {
 }
 
 /// The character whose capsule is `body`, if one is.
-fn characterOf(w: *World, body: BodyHandle) ?CharacterHandle {
+pub fn characterOf(w: *World, body: BodyHandle) ?CharacterHandle {
     var it = w.characters.iterator();
     while (it.next()) |entry| if (entry.value.body.eql(body)) return entry.id;
     return null;
 }
 
 /// Pushes what `h` hit, if it is pushable (§8), by the horizontal part of `remaining` into it,
-/// times its ratio. Returns what it pushed, or null for something that is not pushable.
-fn push(w: *World, pusher: BodyHandle, h: Hit, remaining: Vec3) ?Pushed {
-    const up = w.up;
+/// times its ratio. Horizontal is `up`'s, the pusher's; a pushed character then moves under its own
+/// up, so its walls, steps and slopes are the ones it would meet itself. Returns what it pushed, or
+/// null for something that is not pushable.
+fn push(w: *World, pusher: BodyHandle, up: Vec3, h: Hit, remaining: Vec3) ?Pushed {
     const flat = horizontal(h.normal, up);
     if (flat.lengthSquared() < 1e-12) return null;
     const into = flat.normalize().scale(-1);
@@ -236,7 +305,7 @@ pub fn moveWith(w: *World, handle: CharacterHandle, displacement: Vec3, hits: []
     const stored = w.characters.get(handle) orelse return null;
     if (w.body(stored.body) == null) return null;
     const c = stored.*;
-    const up = w.up;
+    const up = c.up;
     // f64 avoids overflow turning a finite, huge displacement or limit into infinity.
     const dx: f64 = displacement.x;
     const dy: f64 = displacement.y;
@@ -244,7 +313,7 @@ pub fn moveWith(w: *World, handle: CharacterHandle, displacement: Vec3, hits: []
     const limit: f64 = c.config.max_move;
     if (!displacement.isFinite() or dx * dx + dy * dy + dz * dz > limit * limit) return error.InvalidMove;
     const original = feetOf(w, c);
-    if (!validFeet(w, c.config, original.add(displacement))) return error.InvalidMove;
+    if (!validFeet(c, original.add(displacement))) return error.InvalidMove;
     w.counted(.move);
     var r: CharacterMove = .{ .feet = original };
     var iteration: u32 = 0;
@@ -262,24 +331,24 @@ pub fn moveWith(w: *World, handle: CharacterHandle, displacement: Vec3, hits: []
             r.feet = r.feet.add(remaining.scale(h.fraction));
             remaining = project(remaining.scale(1 - h.fraction), h.normal);
         }
-        if (!validFeet(w, c.config, r.feet)) return error.InvalidMove;
+        if (!validFeet(c, r.feet)) return error.InvalidMove;
         r.carried = r.feet.sub(original);
         r.carried_yaw = carried.yaw;
     };
     // A scan that finds nothing is the answer; only running out of iterations needs another.
     var clear = false;
     while (iteration < max_depenetration_iterations) : (iteration += 1) {
-        const contact = w.controllerContact(convex(w, c, r.feet), c.body, also) orelse {
+        const contact = w.controllerContact(convex(c, r.feet), c.body, also) orelse {
             clear = true;
             break;
         };
         r.feet = r.feet.add(contact.normal.scale(contact.depth + narrow.contact_skin));
-        if (!validFeet(w, c.config, r.feet)) return error.InvalidMove;
+        if (!validFeet(c, r.feet)) return error.InvalidMove;
         r.depenetrated = true;
     }
     // The ground under the final feet, kept when the snap check already asked for it.
     var probed: ??Ground = null;
-    if (!clear and w.controllerContact(convex(w, c, r.feet), c.body, also) != null) {
+    if (!clear and w.controllerContact(convex(c, r.feet), c.body, also) != null) {
         r.stuck = true;
     } else {
         const start = r.feet;
@@ -294,7 +363,7 @@ pub fn moveWith(w: *World, handle: CharacterHandle, displacement: Vec3, hits: []
             record(&r, hits, h);
             // A pushable thing is pushed first, once a move, and the slide is cast again
             // against it where it now is (§8).
-            if (options.push and !h.body.eql(pushed_once)) if (push(w, c.body, h, remaining.scale(1 - h.fraction))) |p| {
+            if (options.push and !h.body.eql(pushed_once)) if (push(w, c.body, up, h, remaining.scale(1 - h.fraction))) |p| {
                 pushed_once = h.body;
                 r.pushed = p;
                 r.feet = r.feet.add(remaining.scale(h.fraction));
@@ -364,10 +433,10 @@ pub fn moveWith(w: *World, handle: CharacterHandle, displacement: Vec3, hits: []
             }
         }
     }
-    if (!validFeet(w, c.config, r.feet)) return error.InvalidMove;
+    if (!validFeet(c, r.feet)) return error.InvalidMove;
     r.ground = if (r.stuck) null else probed orelse ground(w, c, r.feet, also);
     r.grounded = r.ground != null;
-    w.place(c.body, poseAt(w, c.config, r.feet));
+    w.place(c.body, poseAt(c, r.feet));
     // A carry taken, or new ground, is up to date with its body's serial. A pushed character
     // that stays on its ground keeps the carry it is owed for its own move.
     if (r.ground) |g| {

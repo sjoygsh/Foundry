@@ -499,7 +499,7 @@ pub fn Of(comptime H: type) type {
             const w = h.collision3d orelse return .unavailable;
             const c = w.character(character.unwrap(physics.CharacterHandle)) orelse return .invalid_handle;
             const b = w.body(c.body) orelse return .invalid_handle;
-            dst.* = @bitCast(b.pose.position.sub(w.up.scale(c.config.height * 0.5)));
+            dst.* = @bitCast(b.pose.position.sub(c.up.scale(c.config.height * 0.5)));
             return .ok;
         }
         pub fn physics3dCharacterBody(character: d3.Character, out: ?*d3.Body3D) callconv(.c) Result {

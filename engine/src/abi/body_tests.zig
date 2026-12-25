@@ -481,6 +481,12 @@ test "a mod learns which way is up, its feet follow, and a system may not read t
     try expectEqual(R.ok, v10.physics3d_character_feet(mine, &feet));
     try testing.expectApproxEqAbs(@as(f32, 3), feet.x, 1e-5);
     try testing.expectApproxEqAbs(@as(f32, 4), feet.y, 1e-5);
+    // They are along the character's own up, which its host may turn (M50 Step 1): about the lower
+    // sphere's centre, so from (3, 4, 5) by a radius along each.
+    try testing.expect(try f.world.setCharacterUp(mine.unwrap(physics.CharacterHandle), .init(0, 0, 1)));
+    try expectEqual(R.ok, v10.physics3d_character_feet(mine, &feet));
+    try testing.expectApproxEqAbs(3 + walker.config.radius, feet.x, 1e-5);
+    try testing.expectApproxEqAbs(5 - walker.config.radius, feet.z, 1e-5);
 
     _ = f.world.takeCounters();
     var hit: b.Hit = .{};

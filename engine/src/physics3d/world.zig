@@ -144,8 +144,8 @@ pub const World = struct {
     hulls: core.HandlePool(Hulls, Hull) = .empty,
     meshes: core.HandlePool(Meshes, mesh_mod.Mesh) = .empty,
     triangle_scratch: []u32 = &.{},
-    /// The controller's up (`collision-extras.md` §3): what walkable, horizontal, a step and a
-    /// ceiling are measured against, and what a character's capsule stands along. +Y unless set.
+    /// The up a character is given when it is added (`collision-extras.md` §3, `second3d.md` §4).
+    /// +Y unless set. Each character then has its own, which `setCharacterUp` turns.
     /// Gravity stays the game's, and rendering's +Y (ADR-0048) is untouched.
     up: Vec3 = Vec3.up,
     /// The rotation from +Y to `up`, which stands a capsule along it.
@@ -207,12 +207,12 @@ pub const World = struct {
         if (part.triangle != none_triangle) self.counters.triangles_tested +%= 1;
     }
 
-    /// Sets the controller's up. Only while the world holds no character, since a capsule is
-    /// stood along the up it was made with. `up` must be unit, to `Quat`'s tolerance.
+    /// Sets the up characters are added with. Only while the world holds no character, so that a
+    /// world's up is the one every character in it began with. `up` must be unit, to `Quat`'s tolerance.
     pub fn setUp(self: *World, up: Vec3) SetUpError!void {
-        if (!up.isFinite() or @abs(up.length() - 1) > core.math.Quat.unit_tolerance) return error.InvalidUp;
+        const unit = try unitUp(up);
         if (self.characters.count() != 0) return error.CharactersPresent;
-        self.up = up.normalize();
+        self.up = unit;
         self.up_rotation = rotationTo(self.up);
     }
 
@@ -445,7 +445,18 @@ pub const World = struct {
         const b = self.bodies.get(handle) orelse return false;
         var query = self.convexOf(other.shape, other.pose);
         query.scale = other.scale;
-        var candidates = self.candidate(handle, b.*, query.bounds(), .{}) orelse return false;
+        return self.overlapsConvex(handle, b.*, query);
+    }
+
+    /// Whether `query` overlaps the body `handle` where its last motion began (`second3d.md` §4).
+    pub fn overlapsWhereItWas(self: *World, handle: BodyHandle, query: Convex) bool {
+        var b = (self.bodies.get(handle) orelse return false).*;
+        b.pose = b.motion.from;
+        return self.overlapsConvex(handle, b, query);
+    }
+
+    fn overlapsConvex(self: *World, handle: BodyHandle, b: Body, query: Convex) bool {
+        var candidates = self.candidate(handle, b, query.bounds(), .{}) orelse return false;
         while (candidates.next()) |part| {
             if (!part.admits(query.pose.position, .zero)) continue;
             self.tested(query, part);
@@ -528,6 +539,7 @@ pub const World = struct {
     pub const addCharacter = character_mod.add;
     pub const removeCharacter = character_mod.remove;
     pub const setCharacterFeet = character_mod.setFeet;
+    pub const setCharacterUp = character_mod.setUp;
     pub const moveCharacter = character_mod.move;
 
     pub fn character(self: *World, handle: character_mod.CharacterHandle) ?*const character_mod.Character {
@@ -537,33 +549,46 @@ pub const World = struct {
     /// Controller-only query: pairs are symmetric, unlike public one-sided queries. A resting
     /// skin contact does not block tangential/away motion. No public query semantics change.
     pub fn characterCast(self: *World, moving: Convex, displacement: Vec3, source: BodyHandle, walkable_y: f32) ?Hit {
-        return self.controllerCast(moving, displacement, source, .none, walkable_y);
+        return self.controllerCast(moving, displacement, source, .none, self.upOf(source), walkable_y);
     }
 
     /// Downward ground/landing probes prefer a walkable face even on an overhanging edge.
     pub fn characterProbe(self: *World, moving: Convex, displacement: Vec3, source: BodyHandle, ground_y: ?f32) ?Hit {
-        return self.controllerProbe(moving, displacement, source, .none, ground_y);
+        return self.controllerProbe(moving, displacement, source, .none, self.upOf(source), ground_y);
     }
 
     pub fn characterContact(self: *World, query: Convex, source: BodyHandle) ?Contact {
         return self.controllerContact(query, source, .none);
     }
 
-    /// `characterCast`, also ignoring `also`: the body carrying the character, or the one moving
-    /// it (`collision-extras.md` §7). `.none` ignores nothing more.
-    pub fn controllerCast(self: *World, moving: Convex, displacement: Vec3, source: BodyHandle, also: BodyHandle, walkable_y: f32) ?Hit {
-        const actor = self.bodies.get(source) orelse return null;
-        return self.earliestPair(moving, displacement, narrow.contact_skin, .{ .mask = actor.mask, .ignore = source }, actor.layer, walkable_y, true, also);
+    /// The up of the character whose capsule is `source`, or the world's for any other body.
+    fn upOf(self: *World, source: BodyHandle) Vec3 {
+        const handle = character_mod.characterOf(self, source) orelse return self.up;
+        return self.characters.get(handle).?.up;
     }
 
-    pub fn controllerProbe(self: *World, moving: Convex, displacement: Vec3, source: BodyHandle, also: BodyHandle, ground_y: ?f32) ?Hit {
+    /// `characterCast`, also ignoring `also`: the body carrying the character, or the one moving
+    /// it (`collision-extras.md` §7). `.none` ignores nothing more. A face is
+    /// walkable against `up`, the character's own.
+    pub fn controllerCast(self: *World, moving: Convex, displacement: Vec3, source: BodyHandle, also: BodyHandle, up: Vec3, walkable_y: f32) ?Hit {
         const actor = self.bodies.get(source) orelse return null;
-        return self.earliestPair(moving, displacement, narrow.contact_skin, .{ .mask = actor.mask, .ignore = source }, actor.layer, ground_y, false, also);
+        return self.earliestPair(moving, displacement, narrow.contact_skin, .{ .mask = actor.mask, .ignore = source }, actor.layer, up, walkable_y, true, also);
+    }
+
+    pub fn controllerProbe(self: *World, moving: Convex, displacement: Vec3, source: BodyHandle, also: BodyHandle, up: Vec3, ground_y: ?f32) ?Hit {
+        const actor = self.bodies.get(source) orelse return null;
+        return self.earliestPair(moving, displacement, narrow.contact_skin, .{ .mask = actor.mask, .ignore = source }, actor.layer, up, ground_y, false, also);
     }
 
     /// Deepest contact without a bounded output buffer losing a later, deeper triangle.
     /// Equal depths keep handle-then-triangle order, just like all other queries.
     pub fn controllerContact(self: *World, query: Convex, source: BodyHandle, also: BodyHandle) ?Contact {
+        return self.controllerContactFrom(query, query.pose.position, source, also);
+    }
+
+    /// `controllerContact`, with one-sided triangles judged from `seen_from` instead of the query's
+    /// own centre.
+    pub fn controllerContactFrom(self: *World, query: Convex, seen_from: Vec3, source: BodyHandle, also: BodyHandle) ?Contact {
         const actor = self.bodies.get(source) orelse return null;
         var best: ?Contact = null;
         var it = self.near(query.bounds());
@@ -572,7 +597,7 @@ pub const World = struct {
             if (entry.id.eql(also)) continue;
             var candidates = self.candidate(entry.id, entry.value.*, query.bounds(), .{ .mask = actor.mask, .ignore = source }) orelse continue;
             while (candidates.next()) |other| {
-                if (!other.admits(query.pose.position, .zero)) continue;
+                if (!other.admits(seen_from, .zero)) continue;
                 self.tested(query, other);
                 const s = other.separation(query);
                 if (s.distance >= 0) continue;
@@ -760,7 +785,7 @@ pub const World = struct {
     /// The earliest hit over every admitted body. **Ties go to the lower handle** because the
     /// scan is in handle order and only a strictly earlier fraction replaces the best (§5.4).
     fn earliest(self: *World, moving: Convex, displacement: Vec3, target: f32, filter: Filter) ?Hit {
-        return self.earliestPair(moving, displacement, target, filter, null, null, false, .none);
+        return self.earliestPair(moving, displacement, target, filter, null, self.up, null, false, .none);
     }
 
     /// A pushed body's cast (§8): symmetric, as a character's is, under its own filter, ignoring
@@ -769,10 +794,12 @@ pub const World = struct {
         const b = self.bodies.get(handle) orelse return null;
         var moving = self.convexOf(b.shape, b.pose);
         moving.scale = b.scale;
-        return self.earliestPair(moving, displacement, narrow.contact_skin, .{ .mask = b.mask, .ignore = handle }, b.layer, null, false, pusher);
+        return self.earliestPair(moving, displacement, narrow.contact_skin, .{ .mask = b.mask, .ignore = handle }, b.layer, self.up, null, false, pusher);
     }
 
-    fn earliestPair(self: *World, moving: Convex, displacement: Vec3, target: f32, filter: Filter, layer: ?u32, ground_y: ?f32, sliding: bool, also: BodyHandle) ?Hit {
+    /// `ground_y` is the least of a face's normal along `up` that counts as walkable, and null
+    /// where nothing walks, which leaves `up` unread.
+    fn earliestPair(self: *World, moving: Convex, displacement: Vec3, target: f32, filter: Filter, layer: ?u32, up: Vec3, ground_y: ?f32, sliding: bool, also: BodyHandle) ?Hit {
         const area = moving.bounds().sweptBy(displacement).expand(target);
         var best: ?Hit = null;
         var it = self.near(area);
@@ -786,11 +813,11 @@ pub const World = struct {
                 const c = narrow.cast(moving, displacement, other.convex, target) orelse continue;
                 if (layer != null and !c.started_inside and c.fraction == 0 and displacement.dot(c.normal) >= -1e-7) continue;
                 var face = other.convex.surfaceNormal(c.normal, c.point);
-                if (ground_y) |up| {
+                if (ground_y) |least| {
                     // A box corner belongs to several faces too, but unlike mesh faces
                     // they are represented by one convex candidate. Select a walkable face
                     // only when the witness actually lies on it, not a later hidden floor.
-                    if (other.convex.core == .box and (!sliding or c.normal.dot(self.up) >= up)) {
+                    if (other.convex.core == .box and (!sliding or c.normal.dot(up) >= least)) {
                         const local = other.convex.pose.inverseDirection(c.point.sub(other.convex.pose.position));
                         const he = other.convex.core.box;
                         const coordinates = [_]f32{ local.x, local.y, local.z };
@@ -804,7 +831,7 @@ pub const World = struct {
                                 else => .init(0, 0, sign),
                             };
                             const possible = other.convex.pose.applyDirection(local_face);
-                            if (possible.dot(self.up) >= up and possible.dot(c.normal) >= -1e-6) {
+                            if (possible.dot(up) >= least and possible.dot(c.normal) >= -1e-6) {
                                 face = possible;
                                 break;
                             }
@@ -812,12 +839,12 @@ pub const World = struct {
                     }
                     // A hull's rim belongs to several faces as a box's does, and the same rule
                     // picks among them (`collision-scale.md` §6).
-                    if (other.convex.faces.len != 0 and (!sliding or c.normal.dot(self.up) >= up)) {
+                    if (other.convex.faces.len != 0 and (!sliding or c.normal.dot(up) >= least)) {
                         const highest = other.convex.highestFace(c.point);
                         for (0..other.convex.faces.len) |i| {
                             const possible = other.convex.face(i, c.point);
                             if (possible.height < highest - shape_mod.face_tolerance) continue;
-                            if (possible.normal.dot(self.up) >= up and possible.normal.dot(c.normal) >= -1e-6) {
+                            if (possible.normal.dot(up) >= least and possible.normal.dot(c.normal) >= -1e-6) {
                                 face = possible.normal;
                                 break;
                             }
@@ -825,11 +852,11 @@ pub const World = struct {
                     }
                 }
                 if (best) |b| {
-                    if (ground_y) |up| {
-                        const coincident = (!sliding or (c.normal.dot(self.up) >= up and b.normal.dot(self.up) >= up)) and b.body.eql(entry.id) and @abs(c.fraction - b.fraction) * displacement.length() <= narrow.cast_tolerance and
+                    if (ground_y) |least| {
+                        const coincident = (!sliding or (c.normal.dot(up) >= least and b.normal.dot(up) >= least)) and b.body.eql(entry.id) and @abs(c.fraction - b.fraction) * displacement.length() <= narrow.cast_tolerance and
                             c.point.sub(b.point).lengthSquared() <= narrow.cast_tolerance * narrow.cast_tolerance;
-                        if (coincident and b.surface_normal.dot(self.up) >= up and face.dot(self.up) < up) continue;
-                        if (!(coincident and b.surface_normal.dot(self.up) < up and face.dot(self.up) >= up) and !(c.fraction < b.fraction)) continue;
+                        if (coincident and b.surface_normal.dot(up) >= least and face.dot(up) < least) continue;
+                        if (!(coincident and b.surface_normal.dot(up) < least and face.dot(up) >= least) and !(c.fraction < b.fraction)) continue;
                     } else if (!(c.fraction < b.fraction)) continue;
                 }
                 best = .{
@@ -1035,6 +1062,12 @@ fn reachOf(c: Convex) f32 {
         .triangle => |pts| @max(pts[0].length(), @max(pts[1].length(), pts[2].length())),
     };
     return core_reach + c.radius;
+}
+
+/// An up from outside, refused unless it is a unit direction to `Quat`'s tolerance, and normalised.
+pub fn unitUp(up: Vec3) error{InvalidUp}!Vec3 {
+    if (!up.isFinite() or @abs(up.length() - 1) > core.math.Quat.unit_tolerance) return error.InvalidUp;
+    return up.normalize();
 }
 
 /// The shortest rotation taking +Y to unit `to`, by the half-way quaternion: no trigonometry, so

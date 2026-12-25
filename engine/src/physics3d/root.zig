@@ -45,6 +45,7 @@ pub const Pushed = character.Pushed;
 pub const Ground = character.Ground;
 pub const AddCharacterError = character.AddCharacterError;
 pub const MoveCharacterError = character.MoveCharacterError;
+pub const SetCharacterUpError = character.SetCharacterUpError;
 pub const max_slide_iterations = character.max_slide_iterations;
 pub const max_depenetration_iterations = character.max_depenetration_iterations;
 
@@ -111,6 +112,7 @@ test {
     _ = @import("mesh_tests.zig");
     _ = @import("character_tests.zig");
     _ = @import("up_tests.zig");
+    _ = @import("character_up_tests.zig");
     _ = @import("scale_tests.zig");
     _ = @import("surface_tests.zig");
     _ = @import("platform_tests.zig");

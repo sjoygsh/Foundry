@@ -3,6 +3,13 @@
 **Last updated:** 2026-12-25
 **Current handoff: M50, the second 3D sample, has an accepted design ([`second3d.md`](docs/design/second3d.md), ADR-0114 to ADR-0117). Steps 1 to 6 are being drafted side by side, as the owner asked, and are committed one at a time. Stop before Step 7.** M49 is complete, and everything up to tag `m49` is pushed. The PC holds no Foundry checkout.
 
+**M50 Step 1, a character's own up (2026-12-25):**
+- **A character walks from a floor up a wall, under the ceiling and home,** by `World.setCharacterUp`. Only the game turns it, and a turn that would overlap something is refused.
+- **Nothing at +Y changed.** No pin was edited.
+- **Found, and being mended:** where a floor and a steep face that leans back are touched at once, the ground probe could report no ground. It is older than this step.
+- **Twenty-five guards** were broken, and all are caught.
+- **Bar (Mac):** `zig build test` 3,910/3,920 (10 skips), null 3,892/3,902 (10), and `-Drhi=metal` 3,925/3,946 (21). These also pass: `zig fmt`, all four `check` variants, the four samples' thirty-frame runs, `fdt-check`, and `abi-v10-test` on Metal.
+
 **M50's design (2026-12-25), accepted the same day:**
 - **`samples/belfry`,** a third-person game slice in one bell tower with a rising tide, in sixteen steps. It ends in a published pre-release, which needs its own yes from the owner.
 - **Engine work is only what earlier designs left to M50:** a character's own up, hands, save slots with pictures, and what a player allows a mod.

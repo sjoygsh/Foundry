@@ -483,3 +483,48 @@ Every choice is recommended as written.
 | 17 | Sixteen steps, the first six drafted side by side; a step that is too big is split, not the milestone | §16 |
 
 Nothing blocks Step 1 once these are accepted.
+
+## Resolution — Step 1: a character's own up (2026-12-25)
+
+A character walks from a floor up a wall, under the ceiling, down the other wall and home, and then all of it backwards, on
+boxes and on a mesh. Two runs give the same bytes.
+
+**Where it is.** `Character.up` and `Character.up_rotation`, copied from the world by `addCharacter`.
+`World.setCharacterUp(handle, up)` turns them, and `SetCharacterUpError` names what it refuses. Every use of the world's up in
+the controller is now the character's: moves, carries, pushes, steps, snaps, ceilings, and the choice among the faces of a
+box's or a hull's edge. `physics3d_character_feet` reads it too. The world's up is only what a new character is given.
+
+**At +Y nothing moved.** The court's digests, sandbox3d's pins and `up_tests.zig` pass unedited.
+
+**What the step settled:**
+- **It takes no allocator,** like `setPush`. A stale handle is false, but an up that is no direction is refused first.
+- **The up a character already has changes nothing, not even by rounding.** A game may then ask every tick without its
+  character drifting.
+- **What it stood on stays its ground while that is still walkable.** The lower sphere has not moved, so nothing need be
+  asked. The ground is probed when the old one is too steep under the new up, was put elsewhere, or was never there.
+- **A turn between a lift's move and its rider's keeps the carry owed.** The lift is judged where the rider last stood on
+  it. Judged where it now is, a rising lift would block every turn, and a sinking one would lose its rider.
+- **A one-sided wall blocks a turn from its front.** The controller judges such a face from the capsule's centre, and a
+  turn can swing the centre behind it. So a turn is judged from the lower sphere's centre as well.
+- **Only the end of a turn is tested,** as §4 says. One large turn can pass something thin, so a game turns by a bounded
+  angle. The test's game turns 6 degrees a tick.
+- **The feet move when a character turns,** since the lower sphere's centre is what stays. A game that keeps feet of its own
+  reads them again after a turn.
+
+**A limit found, and older than this step.** The ground probe takes the first face it meets. Where the lower sphere touches a
+floor and a steep face that leans back from it, both are met at once, and the lower body handle wins. If that is the steep
+face, the character is told it is on nothing, though it is held. It happens at +Y: pressed against a box leaning back 0.2
+radians, a character is ungrounded if the box was added before the floor, and grounded if after. A corner meets it in the
+middle of a turn: 35 of the test's 1,590 ticks, all in corners, and the sphere never leaves the surface. Mending it would
+change answers at +Y, which ADR-0116 forbids, so it is left for the owner to decide. Until then `belfry` must not take a
+few ungrounded ticks in a corner for a fall.
+
+**Guards broken, and each seen to fail:** the world's up used for a move, for walkable ground, for the ground probe, for a
+push, and for the face choice in a cast and in a probe; the world's up not copied; the capsule not turned; a pivot about
+the feet; no ground asked for; a ground kept when too steep, or when put elsewhere; the serial not synced; an owed carry
+spent; the carrier judged where it now is, or not at all; no overlap test; no one-sided test; no coordinate test; the same
+up rounded again; a long up, a NaN up and an up not normalised; an up stored before `Blocked`; the ABI's feet by the
+world's up.
+
+**Tests:** 16 new ones in `character_up_tests.zig`, and the ABI's feet asked of a turned character in an existing one. The
+whole null suite: 3,892 pass and 10 are skipped, of 3,902.
