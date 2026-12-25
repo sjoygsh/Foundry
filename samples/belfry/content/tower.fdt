@@ -82,10 +82,11 @@ hoist belfry:hoist.main {
     rope { x 2 y 19.2 z 0.6 }
 }
 
-# Pushed east along the level strip until it meets the stone under the sill.
+# Pushed east along the level strip until it meets the stone under the sill. It is 8 mm off the
+# ground, clear of the 5 mm skin a sweep keeps.
 block belfry:block.main {
     model belfry:models.block
-    position { x -8 y 0.605 z 2.5 }
+    position { x -8 y 0.608 z 2.5 }
     half_extents { x 0.6 y 0.6 z 0.6 }
 }
 

@@ -31,6 +31,8 @@
     navigation id (optional)
     # Seeds everything left to chance.
     seed u64 (default 1)
+    # The ground a footstep covers, and a pushed block between its scrapes.
+    stride f32 (default 0.75)
 }
 
 # What a surface underfoot does. Ground that names none is `speed 1 grip 1`.

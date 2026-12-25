@@ -1,7 +1,15 @@
 # Foundry Project State
 
 **Last updated:** 2026-12-25
-**Current handoff: M50, the second 3D sample, has an accepted design ([`second3d.md`](docs/design/second3d.md), ADR-0114 to ADR-0117). Steps 1 to 7 of 16 are complete.** The owner asked to go on quickly with subagents: Steps 8 to 12, the rest of the sample, are being drafted side by side from the local branch `belfry`, and land one at a time, each after the full bar. Stop at Step 9's exit, which needs the owner to try the game. M49 is complete, and everything up to tag `m49` is pushed; nothing of M50 is. The PC holds no Foundry checkout.
+**Current handoff: M50, the second 3D sample, has an accepted design ([`second3d.md`](docs/design/second3d.md), ADR-0114 to ADR-0117). Steps 1 to 8 of 16 are complete.** The owner asked to go on quickly with subagents: Steps 9 to 12, the rest of the sample, are being drafted side by side from the local branch `belfry`, and land one at a time, each after the full bar. Stop at Step 9's exit, which needs the owner to try the game. M49 is complete, and everything up to tag `m49` is pushed; nothing of M50 is. The PC holds no Foundry checkout.
+
+**M50 Step 8, the keeper's body and camera (2026-12-25):**
+- **The keeper does every verb on the real tower:** the block, both ladders, the ledges, the rope, the lift, and the curved wall up to the balcony. A scripted tour replays exactly, and a twin rebuilt at every tick stays the same.
+- **The camera is a boom over the shoulder,** which a wall shortens at once. No tick reads it.
+- **Two older faults in `physics3d` are mended,** in a commit of their own, and no pin moved: a ray onto a box or a hull could answer a reversed normal, miss, or hit at no distance; and a pushed body could stick at the contact skin above a floor.
+- **Every guard** listed in the Resolution was broken, and all are caught.
+- **Nobody has played it.** That is Step 9's.
+- **Bar (Mac):** `zig build test` 4,070/4,080 (10 skips), null 4,052/4,062 (10), and `-Drhi=metal` 4,085/4,106 (21). The rest of the bar passes.
 
 **M50 Step 7, the bell tower and its figures (2026-12-25):**
 - **`samples/belfry` draws on Metal:** the tower, its yard, buttress, lift and bell, with its records and its dusk.

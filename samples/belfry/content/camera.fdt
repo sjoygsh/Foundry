@@ -1,0 +1,15 @@
+# The camera behind the keeper (`docs/design/second3d.md` §16, Step 8). Metres, seconds, radians.
+belfry:camera belfry:camera.main {
+    # Between the shoulders and the crown, so that the boom starts inside the keeper's own capsule.
+    pivot_height 1.4
+    distance 3.4
+    shoulder 0.35
+    radius 0.2
+    nearest 0.6
+    lengthen_half_life 0.25
+    follow_half_life 0.05
+    pitch_min -1.2
+    pitch_max 0.9
+    start_pitch -0.25
+    fov 1.05
+}

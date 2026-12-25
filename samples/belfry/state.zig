@@ -57,6 +57,9 @@ pub const Keeper = struct {
     carrying: u32 = 0,
     /// Ground covered since the last footstep.
     stride: f32 = 0,
+    /// Whether the keeper let go of a ladder or a ledge and has not landed since. Until then
+    /// only `use` takes hold again, or a stick still held toward the wall would undo the drop.
+    let_go: bool = false,
 };
 
 pub const Place = enum(u32) { lying = 0, carried = 1, hoisted = 2 };

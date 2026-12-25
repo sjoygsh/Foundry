@@ -895,3 +895,48 @@ rope, apart from the first ticks of a hold. A planted foot moves less than 0.5 m
 
 **Not yet known:** the frame's cost. A Debug run beside other builds read 20 ms against 16.67; §14.3's budgets are read at
 ReleaseSafe in Step 13, and Step 10 answers for them first. `render3d` warns about three glass materials' unread fields.
+
+## Resolution — Step 8: the body and the camera (2026-12-25)
+
+**What exists:** `body.zig` walks, runs, jumps, slides, leans to a wall that holds, climbs, hangs, shimmies, pulls up, pushes and
+hauls. `camera.zig` is the boom. A scripted tour does every verb on the compiled tower: the block pushed and climbed, the sill
+taken, both ladders, the three stair ledges, the rope, the lift ridden down 18 m, and the buttress to the balcony. It replays
+exactly, and a twin rebuilt at every tick stays the same.
+
+**What the step settled:**
+
+- **Everything a later tick reads is in `state.Keeper`.** `Body.rebuild` finds the rest again. It stands the character up well
+  above the level and then puts it down, since turned on the spot it could be refused where it had been standing.
+- **Steering takes the shortest turn from +Y to the keeper's up,** so ahead goes up the wall and no heading jumps.
+- **Jumping off the wall falls along the world's down.** Ladders and ledges are taken only when upright.
+- **After letting go, only `use` takes hold again before landing.** A stick still held would undo it.
+- **A ledge too low to hang from is pulled up on at once.** A held stick pulls up after `pull_up_seconds`, and a jump at once.
+- **The edge of anything that moves is refused as a hold,** but for the block. A hold is saved as a place, and a place does not
+  say where a moving edge will be.
+- **Too near a wall, the camera goes over the keeper's head.** If there is no room even there, the keeper is not drawn.
+- **`Keeper.let_go` and the rules' `stride`** were added to the shared base.
+- **The lengths and seconds of the shimmy and the haul stay in code,** beside the clips they mirror.
+- **The block rests 8 mm up in the tower,** clear of the contact skin.
+
+**Two older faults in `physics3d`, mended here** (in a commit of their own, and no pin moved):
+
+- **A ray onto a box or a hull** could answer the face's normal reversed, miss, or hit at no distance, when its last step landed on
+  the face only to rounding. A normal that opposes the last step's is now not believed, and a step that lands too deep is taken
+  again, shorter. 120,000 rays are held to an exact answer.
+- **A pushed body could stick for good** while resting at the contact skin above a floor, whose normal there was read 2.2 degrees
+  off. A push now passes a contact whose face it runs along, if the body lies wholly clear of that face's plane. A push into a
+  wall still stops, down to a thousandth of a radian.
+
+**Guards broken, and each seen to fail:**
+
+- **Moving:** a jump in the air, or with a weight; a surface's speed and grip; a wall taking the speed into it; the push's speed;
+  pushing with a weight; the rope before the weights are fitted, and from too far.
+- **Up:** `holds`; the turn's bound; an up kept when blocked; the velocity turned with it; the world's down in the air.
+- **Holds:** letting go; taking hold with a weight; a ladder's facing, width, reach and top, a crossing that is blocked; no room on a
+  ledge; the wait before pulling up; the low ledge; a weak stick; the leading hand; the shimmy's velocity; a moving edge.
+- **Rebuilding:** its check, the up and the ground.
+- **The camera:** its first cast; shortening at once and lengthening slowly; going over the head; angles the short way round.
+- **Records:** bounds, order, and `nearest` against `distance`.
+- **The engine:** the reversed normal, and the shorter step; the push along a face, and its two conditions.
+
+**Not yet known:** how it feels, which is Step 9's play. The tour sets `carrying` by itself; picking up is the rules'.

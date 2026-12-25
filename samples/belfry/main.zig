@@ -337,4 +337,11 @@ test {
     _ = @import("level.zig");
     _ = @import("parade.zig");
     _ = @import("level_tests.zig");
+    _ = @import("body_records.zig");
+    _ = @import("body.zig");
+    _ = @import("climb.zig");
+    _ = @import("camera.zig");
+    _ = @import("body_tests.zig");
+    _ = @import("camera_tests.zig");
+    _ = @import("tower_tour_tests.zig");
 }
