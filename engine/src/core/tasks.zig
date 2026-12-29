@@ -38,6 +38,9 @@ const Allocator = std.mem.Allocator;
 pub const Task = struct {
     context: *anyopaque,
     call: *const fn (context: *anyopaque) void,
+    /// It has a deadline, as a stream's next frames do, so it is taken before everything queued that has none.
+    /// It interrupts nothing that runs, and says nothing about results: only when they come.
+    urgent: bool = false,
 };
 
 /// Set once, by the executor, after its task has returned.

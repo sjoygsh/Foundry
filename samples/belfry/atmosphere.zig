@@ -69,6 +69,21 @@ pub const Atmosphere = struct {
         };
     }
 
+    /// The records again. What a mod made in the particles, or holds of the music, stays: both are the same
+    /// objects as before. What did not change is not started over, but for what an event had put in the air.
+    pub fn contentChanged(self: *Atmosphere, gpa: std.mem.Allocator, engine: *app.Engine, level: *const level_mod.Level, view: *const View) !void {
+        const store = &engine.store;
+        self.sounds.contentChanged(level.lifts.slice());
+        self.music.contentChanged(store);
+        if (self.mixer != null) {
+            const fresh: sounds_mod.Shelf = .init(gpa, &engine.assets, store, if (self.music.music != null) &self.music.set.stingers() else &.{});
+            self.shelf.deinit(&engine.assets);
+            self.shelf = fresh;
+        }
+        try self.water.contentChanged(gpa, store);
+        try self.effects.contentChanged(store, view);
+    }
+
     /// Before the renderer, its content and the engine go.
     pub fn deinit(self: *Atmosphere, gpa: std.mem.Allocator, engine: *app.Engine) void {
         self.effects.deinit();

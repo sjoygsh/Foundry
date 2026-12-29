@@ -173,6 +173,19 @@ pub const Water = struct {
         return renderer.createMesh(try sheet.mesh(), "belfry sea");
     }
 
+    /// The sea again from its records, its waves going on from where they were. One the records can no longer make
+    /// leaves the one there is.
+    pub fn contentChanged(self: *Water, gpa: Allocator, store: *const data.Store) Allocator.Error!void {
+        var fresh: Water = try .init(gpa, self.renderer, self.content, store);
+        if (fresh.mesh.isNone() and !self.mesh.isNone()) return fresh.deinit(gpa);
+        if (self.sheet) |*old| if (fresh.sheet) |*new| {
+            new.phases = old.phases;
+        };
+        fresh.failures = self.failures;
+        self.deinit(gpa);
+        self.* = fresh;
+    }
+
     pub fn deinit(self: *Water, gpa: Allocator) void {
         if (!self.mesh.isNone()) self.renderer.destroyMesh(self.mesh);
         if (!self.material.isNone()) self.content.releaseMaterial(self.material);

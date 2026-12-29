@@ -233,7 +233,7 @@ behind a 30 ms PNG. That is exactly the stall M27 removes. So `platform.Backgrou
 fixed set of threads, in its own file, `platform/background.zig`. Like `workers.zig`, it is the
 only file that names `std.Thread` and `std.Io`'s synchronization for its pool.
 
-- **Its queue is bounded and first in, first out.** `start` refuses with `error.Full` beyond its
+- **Its queue is bounded and first in, first out** (since M50, behind any task marked `urgent`, as a stream's refill is). `start` refuses with `error.Full` beyond its
   capacity, and the graph retries at its next poll. Starting allocates nothing.
 - **Size:** `app.Config.background_workers: ?u16`. Null is the engine's default, and `0` makes
   `engine.tasks()` the inline executor. **Until Step 9 measures otherwise, the default is two**,

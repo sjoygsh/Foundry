@@ -334,7 +334,7 @@ foundry:ui_layout belfry:layouts.mod {
         { name "problem"   parent "left"  kind "paragraph"  text "@problem"  tone "warning" }
         { name "right"     parent "body"  kind "stack"  fill "both"  gap 4  padding 0  align "stretch" }
         { name "may"       parent "right"  kind "label"  text "#mod.may"  tone "dim" }
-        { name "no_code"   parent "right"  kind "paragraph"  text "#mod.no_code"  tone "dim" }
+        { name "code"      parent "right"  kind "paragraph"  text "@code"  tone "dim" }
         { name "native"    parent "right"  kind "checkbox"  text "@native_state" }
         { name "native_words" parent "right"  kind "paragraph"  text "#ask.native_detail"  tone "warning" }
         { name "list"      parent "right"  kind "stack"  fill "both"  gap 0  padding 0  align "stretch" }

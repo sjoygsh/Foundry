@@ -469,6 +469,12 @@ fn haulHeight(at: f32) f32 {
     return haul_top + (haul_low - haul_top) * down;
 }
 
+/// How far down the rope is from where a pull begins, so that it goes with the hands on it.
+pub fn haulDrop(k: state.Keeper, dt: f32) f32 {
+    if (k.mode != @intFromEnum(state.Mode.ring)) return 0;
+    return haul_top - haulHeight(haulPhase(k, dt));
+}
+
 const Handover = struct {
     /// How far along the hand is, in the same metres as `at`, less its middle place.
     at: f32,

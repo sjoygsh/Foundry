@@ -359,6 +359,9 @@ pub fn run(gpa: Allocator, env: []const platform.os.EnvVar, options: Options) !v
     defer host.arena_of_script.deinit();
     host.window_sizes = try prefs_mod.windowSizes(host.arena.allocator(), &engine.store);
     host.setVolumes();
+    // The first picture is where its targets and its pipeline are made, which costs several times a later one's: it
+    // is taken here, of the first frame, and thrown away, so that no save pays for it.
+    if (slots != null) host.warming = if (renderer.requestCapture(save_picture)) |_| true else |_| false;
     // Nothing of a mod's runs until every question has an answer.
     if (host.mods) |set| host.asking = try menus.startQuestions(set);
     if (!host.asking) try host.begin();
@@ -409,6 +412,8 @@ pub fn run(gpa: Allocator, env: []const platform.os.EnvVar, options: Options) !v
     if (air) |*a| a.report();
     if (script) |s| try host.verdict(s);
 }
+
+const save_picture: render3d.Extent2D = .{ .width = save_screen.picture_width, .height = save_screen.picture_height };
 
 /// What `run` made, for the frames. Borrowed, but for what a frame keeps to itself.
 const Host = struct {
@@ -476,6 +481,11 @@ const Host = struct {
     typed: [16]platform.event.TextInput = undefined,
     typed_len: usize = 0,
     last_ns: u64 = 0,
+    /// The last frame's whole length, and the buffers of music that have run short so far.
+    gap_ns: u64 = 0,
+    short: u32 = 0,
+    /// The picture nobody asked for is on its way.
+    warming: bool = false,
 
     asking: bool = false,
     /// The questions are answered, and there is a game.
@@ -534,13 +544,14 @@ const Host = struct {
         const now = engine.os.monotonicNanos();
         // A script's frames take a tick each, so that two runs of one draw the same.
         const seconds: f32 = if (self.byScript() or self.last_ns == 0) self.dt else @min(0.1, @as(f32, @floatFromInt(now -| self.last_ns)) / 1e9);
+        self.gap_ns = if (self.last_ns == 0) 0 else now -| self.last_ns;
         self.last_ns = now;
 
         // -- the screens --
         const actions = engine.actionFrame();
         // A mod's text field takes the keys while somebody types in it. A script's window may have the focus
         // while a person types elsewhere, and hears none of it.
-        engine.setInputBlocked(.{ .keyboard = self.byScript() or (self.modsTurn() and self.mods_ui.wantsKeyboard()) });
+        engine.setInputBlocked(.{ .keyboard = controls.keyboardTaken(self.byScript(), self.modsTurn() and self.mods_ui.wantsKeyboard(), &engine.input) });
         self.guard.update(actions);
         self.device.note(&engine.input);
         if (actions.state(controls.ids.panels).pressed or engine.input.wasPressed(.f1)) self.panels.open = !self.panels.open;
@@ -558,7 +569,11 @@ const Host = struct {
             try self.tick(&step);
         }
         if (self.autosave) try self.takeAutosave();
-        if (self.slots) |slots| if (self.saver.wantsPicture() or self.saver.busy()) {
+        if (self.warming) {
+            var taken = self.renderer.takeCapture(self.gpa);
+            if (taken == .picture) taken.picture.image.deinit(self.gpa);
+            self.warming = taken == .pending;
+        } else if (self.slots) |slots| if (self.saver.wantsPicture() or self.saver.busy()) {
             var taken = self.renderer.takeCapture(self.gpa);
             defer if (taken == .picture) taken.picture.image.deinit(self.gpa);
             self.saver.update(slots, taken);
@@ -616,6 +631,12 @@ const Host = struct {
         self.look.* = .init(self.content, self.settings);
         try self.rigs.contentChanged();
         if (self.begun) try self.readGame();
+        // After the level, whose lifts the sounds follow.
+        if (self.air) |air| {
+            var seen: Seen = .of(&self.play.after);
+            try air.contentChanged(self.gpa, engine, self.level, &seen.view());
+            self.setVolumes();
+        }
     }
 
     /// The game from the store, at its beginning and wherever content changes.
@@ -900,6 +921,10 @@ const Host = struct {
         self.noticeJump(air);
         var seen: Seen = .of(&self.play.after);
         air.listen(&self.play.game.collision, game_mod.level_layer, self.looking, &seen.view(), seconds);
+        if (air.mixer) |m| if (m.underruns() != self.short) {
+            log.info("the music ran short of {d} buffer(s) by frame {d}, which came {d} ms after the one before", .{ m.underruns() - self.short, engine.frame_index, self.gap_ns / 1_000_000 });
+            self.short = m.underruns();
+        };
         // The null device has no thread: a frame's worth is mixed here, so that voices end.
         if (comptime platform.backend == .null) if (air.mixer) |m| {
             _ = engine.platform.stepAudio(m.device, 48_000 / 60) catch |err| log.warn("the null device did not step ({t})", .{err});
@@ -925,7 +950,7 @@ const Host = struct {
             .ticks_played = self.play.after.rules.tick,
             .packages = self.packages,
         }, bytes.items);
-        self.renderer.requestCapture(.{ .width = save_screen.picture_width, .height = save_screen.picture_height }) catch |err| {
+        self.renderer.requestCapture(save_picture) catch |err| {
             log.info("this save has no picture ({t})", .{err});
         };
     }

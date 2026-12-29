@@ -1481,13 +1481,14 @@ pub fn MixerOf(comptime P: type) type {
             return null;
         }
 
-        /// Starts a decode task for a stream below half full (`music.md` §6.2). One at a
-        /// time: a stream with a task in flight waits for its `Done`.
+        /// Starts a decode task for a stream less than three quarters full (`music.md` §6.2), so
+        /// that a frame which takes most of a second still finds music. One at a time: a stream
+        /// with a task in flight waits for its `Done`. Urgent, since it alone has a deadline.
         fn refill(self: *Self, st: *Stream) void {
             if (st.in_flight or st.ended or st.retired) return;
-            if (st.feed.level() >= st.feed.capacity / 2) return;
+            if (st.feed.level() >= st.feed.capacity / 4 * 3) return;
             st.done = .{};
-            self.tasks.start(.{ .context = st, .call = Stream.fill }, &st.done) catch return;
+            self.tasks.start(.{ .context = st, .call = Stream.fill, .urgent = true }, &st.done) catch return;
             st.in_flight = true;
         }
 

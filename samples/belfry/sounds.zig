@@ -232,6 +232,30 @@ pub fn SoundsOf(comptime M: type) type {
             return self;
         }
 
+        /// After a reload. Loops go on, unless the set now names other sounds for them.
+        pub fn contentChanged(self: *Self, lifts: []const level_mod.Lift) void {
+            self.lift_records = lifts;
+            const fresh = settings_mod.lookup(SoundSet, self.store, "belfry:sound_set", .fromString("belfry:sounds.main")) catch null;
+            if (fresh) |set| {
+                const old = self.set;
+                self.set = set;
+                if (old) |o| if (!o.sea.eql(set.sea) or !o.wind.eql(set.wind) or !o.wading.eql(set.wading) or !o.lift.eql(set.lift)) self.silence();
+            } else log.warn("belfry:sounds.main is no longer usable; keeping what it said", .{});
+            self.spaces = settings_mod.readAll(Space, max_spaces, self.store, "belfry:space");
+            const mixer = self.mixer orelse return;
+            const old = self.mix;
+            self.mix = null;
+            self.muffle_slot = null;
+            // A tree of the same root is given its new values, and is built again only if its shape changed.
+            const now = settings_mod.lookup(Mix, self.store, "belfry:mix_set", .fromString("belfry:mix.main")) catch null;
+            if (old != null and now != null and old.?.master.eql(now.?.master)) {
+                mixer.contentChanged() catch |err| log.warn("the mix did not follow its records ({t}); it plays on as it was", .{err});
+                self.adopt(now.?);
+            } else self.useMix();
+            // Said again to the filter, which the records have just set to what it is unpaused.
+            self.muffled = false;
+        }
+
         /// Without its buses the belfry mixes flat, and says so once.
         fn useMix(self: *Self) void {
             const m = settings_mod.lookup(Mix, self.store, "belfry:mix_set", .fromString("belfry:mix.main")) catch {
@@ -243,6 +267,11 @@ pub fn SoundsOf(comptime M: type) type {
                 log.warn("the mix {f} is refused ({t}); the belfry mixes with no buses", .{ m.master, err });
                 return;
             };
+            self.adopt(m);
+        }
+
+        /// A mix the mixer has, and where its muffle is.
+        fn adopt(self: *Self, m: Mix) void {
             self.mix = m;
             const bus_record = self.store.lookup(m.effects) orelse return;
             const muffle = self.store.lookup(m.muffle) orelse return;

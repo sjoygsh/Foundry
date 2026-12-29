@@ -221,6 +221,8 @@ foundry:string_table belfry:strings.en {
         { key "mods.status_next"  text "Applied. The mods change at the next start." }
         { key "mods.status_changed"  text "Not applied yet. Changes count from the next start." }
         { key "mods.wants_answer"  text "Has questions for you" }
+        { key "mods.runs_script"  text "Runs a script" }
+        { key "mods.runs_program"  text "Runs its own program code" }
         { key "mods.winner"  text "{record}: {winner} is used, over {others}" }
         { key "mods.conflicts_heading"  text "Conflicts" }
         { key "mods.problems_heading"  text "Problems" }
@@ -254,6 +256,7 @@ foundry:string_table belfry:strings.en {
         { key "mod.overrides"  text "Wins {wins, integer}, loses {loses, integer} of the {provides, integer} things it holds." }
         { key "mod.may"  text "What it may do" }
         { key "mod.no_code"  text "It has no code, so there is nothing to allow." }
+        { key "mod.script"  text "It runs a script, which can do only what you allow here." }
         { key "mod.native_on"  text "Run its own program code: allowed" }
         { key "mod.native_off"  text "Run its own program code: not allowed" }
         { key "mod.grant_on"  text "{what}: allowed" }
@@ -557,6 +560,8 @@ foundry:string_table belfry:strings.pl {
         { key "mods.status_next"  text "Zastosowano. Mody zmienią się przy następnym uruchomieniu." }
         { key "mods.status_changed"  text "Jeszcze nie zastosowano. Zmiany działają od następnego uruchomienia." }
         { key "mods.wants_answer"  text "Ma do ciebie pytania" }
+        { key "mods.runs_script"  text "Uruchamia skrypt" }
+        { key "mods.runs_program"  text "Uruchamia własny kod programu" }
         { key "mods.winner"  text "{record}: działa {winner}, zamiast {others}" }
         { key "mods.conflicts_heading"  text "Konflikty" }
         { key "mods.problems_heading"  text "Problemy" }
@@ -590,6 +595,7 @@ foundry:string_table belfry:strings.pl {
         { key "mod.overrides"  text "Wygrywa {wins, integer}, przegrywa {loses, integer} z {provides, integer} rzeczy, które zawiera." }
         { key "mod.may"  text "Na co ma pozwolenie" }
         { key "mod.no_code"  text "Nie ma kodu, więc nie ma na co pozwalać." }
+        { key "mod.script"  text "Uruchamia skrypt, który może robić tylko to, na co tu pozwolisz." }
         { key "mod.native_on"  text "Własny kod programu: dozwolony" }
         { key "mod.native_off"  text "Własny kod programu: niedozwolony" }
         { key "mod.grant_on"  text "{what}: dozwolone" }

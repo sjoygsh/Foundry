@@ -196,3 +196,23 @@ test "belfry: a look record that is missing or out of range turns nothing" {
         try t.expectEqual(controls.Feel{}, controls.Feel.read(&store));
     }
 }
+
+test "belfry: Escape still pauses while somebody types in a mod's text field, and nothing else they type is heard" {
+    if (comptime !options.available) return error.SkipZigTest;
+    const d = try Driver.init(t.allocator);
+    defer d.deinit();
+    _ = controls.syncContexts(&d.actions, true);
+    var s: platform.InputSnapshot = .{};
+    press(&s, .e);
+    press(&s, .space);
+    try t.expect(controls.keyboardTaken(false, true, &s));
+    var f = d.actions.evaluate(&s, .{ .blocked = .{ .keyboard = controls.keyboardTaken(false, true, &s) } });
+    try t.expect(!f.state(ids.use).held and !f.state(ids.jump).held);
+    s = .{};
+    press(&s, .escape);
+    f = d.actions.evaluate(&s, .{ .blocked = .{ .keyboard = controls.keyboardTaken(false, true, &s) } });
+    try t.expect(f.state(ids.pause).pressed);
+    // A script's window hears no key at all, and nobody typing takes none.
+    try t.expect(controls.keyboardTaken(true, false, &s));
+    try t.expect(!controls.keyboardTaken(false, false, &.{}));
+}

@@ -206,6 +206,12 @@ fn sourceHeld(s: *const platform.InputSnapshot, b: input.Binding) bool {
 }
 
 /// The kernel's intents from the menus' actions, with a press the context change faked held back.
+/// Whether the actions hear no keyboard: a script plays, or somebody types in a mod's text field. Escape is let
+/// through to them, or a player who was typing could not pause.
+pub fn keyboardTaken(by_script: bool, typing: bool, in: *const platform.InputSnapshot) bool {
+    return by_script or (typing and !in.isHeld(.escape));
+}
+
 /// Pause is `back` too, in play and in a menu.
 ///
 /// `editing` is `Context.wantsKeyboard()` as of the last frame. While a name is typed, a key that

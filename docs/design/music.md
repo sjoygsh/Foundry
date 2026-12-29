@@ -390,13 +390,13 @@ All of them are presentation-side and none is visible to a tick.
 - `play` claims a stream and starts its first decode task at once, so the ring fills before a
   scheduled start arrives (§8.4's lookahead is one second).
 - **`update()`** starts another decode task for every stream whose ring is below half full
-  and has no task in flight. Each task decodes until the ring is full, or the sound ends and
+  (three quarters since M50) and has no task in flight. Each task decodes until the ring is full, or the sound ends and
   does not loop, then sets its `Done`.
 - **One producer at a time.** A stream never has two tasks in flight. The `Done` flag is the
   rule, and it keeps the ring single-producer and single-consumer, as `ring.zig`'s contract
   needs, even though successive producers may run on different pool threads. The handoff
   between them goes through the `Done` flag's release and acquire.
-- **The margin is half a second.** A game frame or a pool backlog shorter than that is absorbed
+- **The margin is half a second** (three quarters since M50, with a refill first in the background queue: `second3d.md`, Step 15). A game frame or a pool backlog shorter than that is absorbed
   without a gap. A longer stall underruns, and §6.3 says what is heard. M27's pool is shared
   with asset loads. Step 5 measures the margin against the gallery's load as the worst
   neighbour, and Step 7 against the court's own load.

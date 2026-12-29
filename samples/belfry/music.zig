@@ -111,6 +111,13 @@ pub fn MusicOf(comptime M: type) type {
             const s = set orelse return .{};
             return .{ .music = Sequencer.init(gpa, m, registry, .{}), .mixer = m, .set = s };
         }
+        /// After a reload. A track that plays is never cut: its list is read again when it ends (`music.md` §8.5),
+        /// and a mood that now has another list goes over to it at the next frame.
+        pub fn contentChanged(self: *Self, store: *const data.Store) void {
+            const music = if (self.music) |*m| m else return;
+            if (MusicSet.find(store)) |set| self.set = set;
+            music.contentChanged();
+        }
         /// Before the mixer, whose voices it fades.
         pub fn deinit(self: *Self) void {
             if (self.music) |*music| music.deinit();

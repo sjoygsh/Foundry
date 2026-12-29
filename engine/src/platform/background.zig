@@ -14,6 +14,9 @@
 //! oldest task, runs it outside the lock, then sets its `Done` — after the task's own writes,
 //! so whoever sees the flag sees them too.
 //!
+//! **An urgent task goes ahead of those that are not**, behind the urgent ones already there. A
+//! stream's refill is due in half a second, and a queue of picture decodes is not due at all.
+//!
 //! **With no threads**, because none were asked for or none would start, `start` runs the task
 //! on the caller. That is `core.tasks.immediate`'s behaviour, so an engine configured with
 //! zero background workers is exactly an engine handed `immediate`.
@@ -75,6 +78,8 @@ pub const Background = struct {
     ring: []Entry,
     head: u32 = 0,
     queued: u32 = 0,
+    /// How many of `queued`, from the head, are urgent.
+    urgent: u32 = 0,
     running: u32 = 0,
     stopping: bool = false,
 
@@ -150,9 +155,13 @@ pub const Background = struct {
             self.mutex.unlock(self.io);
             return error.Full;
         }
-        const tail = (self.head + self.queued) % @as(u32, @intCast(self.ring.len));
-        self.ring[tail] = .{ .task = task, .done = done };
+        const len: u32 = @intCast(self.ring.len);
+        const place = if (task.urgent) self.urgent else self.queued;
+        var i = self.queued;
+        while (i > place) : (i -= 1) self.ring[(self.head + i) % len] = self.ring[(self.head + i - 1) % len];
+        self.ring[(self.head + place) % len] = .{ .task = task, .done = done };
         self.queued += 1;
+        if (task.urgent) self.urgent += 1;
         self.mutex.unlock(self.io);
         self.work.signal(self.io);
     }
@@ -181,6 +190,7 @@ pub const Background = struct {
                 self.ring[(from + len - 1) % len] = self.ring[from];
             }
             self.queued -= 1;
+            if (entry.task.urgent) self.urgent -= 1;
             self.running += 1;
             self.mutex.unlock(self.io);
             entry.task.call(entry.task.context);
@@ -205,6 +215,7 @@ pub const Background = struct {
             const entry = self.ring[self.head];
             self.head = (self.head + 1) % @as(u32, @intCast(self.ring.len));
             self.queued -= 1;
+            if (entry.task.urgent) self.urgent -= 1;
             self.running += 1;
             self.mutex.unlock(self.io);
 
@@ -299,6 +310,57 @@ test "finish runs a queued task ahead of the queue, and waits for one a thread h
     try testing.expect(gate_done.isSet());
     t.wait();
     for (&counts) |*c| try testing.expectEqual(@as(u32, 1), c.hits.load(.monotonic));
+}
+
+test "an urgent task runs before the others, in its own order, however the ring lies" {
+    var pool: TestPool = undefined;
+    try pool.start(.{ .count = 1, .capacity = 6 });
+    defer pool.stop();
+    const Gate = struct {
+        entered: std.atomic.Value(bool) = .init(false),
+        open: std.atomic.Value(bool) = .init(false),
+        fn call(erased: *anyopaque) void {
+            const self: *@This() = @ptrCast(@alignCast(erased));
+            self.entered.store(true, .release);
+            while (!self.open.load(.acquire)) std.atomic.spinLoopHint();
+        }
+    };
+    const Order = struct {
+        said: [6]u8 = undefined,
+        len: usize = 0,
+        const Order = @This();
+        const Item = struct {
+            order: *Order,
+            name: u8,
+            fn call(erased: *anyopaque) void {
+                const self: *@This() = @ptrCast(@alignCast(erased));
+                self.order.said[self.order.len] = self.name;
+                self.order.len += 1;
+            }
+        };
+    };
+    const t = pool.pool.tasks();
+    // Each round leaves the ring's head somewhere else, so the shift crosses its end.
+    for (0..6) |_| {
+        var gate: Gate = .{};
+        defer gate.open.store(true, .release);
+        var gate_done: Done = .{};
+        try t.start(.{ .context = &gate, .call = Gate.call }, &gate_done);
+        while (!gate.entered.load(.acquire)) std.atomic.spinLoopHint();
+        var order: Order = .{};
+        var items: [6]Order.Item = undefined;
+        var done: [6]Done = @splat(.{});
+        for (&items, &done, "abXcYZ") |*item, *flag, name| {
+            item.* = .{ .order = &order, .name = name };
+            try t.start(.{ .context = item, .call = Order.Item.call, .urgent = std.ascii.isUpper(name) }, flag);
+        }
+        // Finished from the middle of the urgent ones, here, while the only thread is held.
+        t.finish(&done[4]);
+        gate.open.store(true, .release);
+        t.wait();
+        try testing.expectEqualStrings("YXZabc", order.said[0..order.len]);
+        try testing.expectEqual(@as(u32, 0), pool.pool.urgent);
+    }
 }
 
 test "a full queue refuses, and accepts again once a task is taken" {

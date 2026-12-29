@@ -9,6 +9,7 @@ const core = @import("core");
 const data = @import("data");
 const render3d = @import("render3d");
 const Event = @import("events.zig").Event;
+const figure = @import("figure.zig");
 const level_mod = @import("level.zig");
 const settings_mod = @import("settings.zig");
 const state = @import("state.zig");
@@ -65,6 +66,8 @@ pub const Effects = struct {
     standing_len: usize = 0,
     started: [max_events]Started = undefined,
     started_len: usize = 0,
+    /// While the records are read again: what stood, and which of it still does.
+    kept: ?struct { were: []const Standing, keep: []bool } = null,
     /// Its own, and never the game's: a load may set that one back, and this only goes on.
     ticks: u64 = 0,
     set: ?EffectSet = null,
@@ -78,12 +81,46 @@ pub const Effects = struct {
     pub fn init(gpa: std.mem.Allocator, renderer: *render3d.Renderer, content: *render3d.Content, store: *const data.Store) !Effects {
         var self: Effects = .{ .particles = try .init(gpa, renderer, content, .default) };
         errdefer self.particles.deinit();
+        try self.read(store);
+        return self;
+    }
+
+    /// The records again, in the same particles, where mods' own emitters are too. What stands is where it was if
+    /// its place did not change; what an event had started is gone.
+    pub fn contentChanged(self: *Effects, store: *const data.Store, view: *const View) !void {
+        try self.particles.contentChanged();
+        const before = self.standing;
+        const were = before[0..self.standing_len];
+        for (self.started[0..self.started_len]) |s| for (s.handles) |h| self.particles.destroy(h) catch {};
+        self.standing_len = 0;
+        self.started_len = 0;
+        self.missing = 0;
+        // Made after the old are gone, so that the two never need room together.
+        var kept: [max_placed]bool = @splat(false);
+        const set = EffectSet.find(store);
+        for (were, kept[0..were.len]) |s, *keep| {
+            keep.* = if (set) |n| for (n.placed.slice()) |p| {
+                if (std.meta.eql(p, s.place)) break true;
+            } else false else false;
+            if (!keep.*) self.particles.destroy(s.handle) catch {};
+        }
+        self.kept = .{ .were = were, .keep = kept[0..were.len] };
+        defer self.kept = null;
+        try self.read(store);
+        const water = view.rules.water;
+        for (self.standing[0..self.standing_len]) |*s| {
+            s.playing = water < (s.place.until orelse s.place.position.y);
+            if (!s.playing) self.particles.stop(s.handle) catch {};
+        }
+    }
+
+    fn read(self: *Effects, store: *const data.Store) !void {
         const Rules = struct { ring_seconds: f32 };
         if (settings_mod.lookup(Rules, store, "belfry:rules", .fromString("belfry:rules.main"))) |r| self.ring_seconds = @max(r.ring_seconds, 0.1) else |_| {}
         self.set = EffectSet.find(store);
-        const set = &(self.set orelse return self);
+        const set = &(self.set orelse return);
         for (set.placed.slice(), 0..) |p, i| {
-            const handle = try self.make(p.emitter, placeOf(p, 0), i) orelse continue;
+            const handle = self.standingAt(p) orelse try self.make(p.emitter, placeOf(p, 0), i) orelse continue;
             self.standing[self.standing_len] = .{ .handle = handle, .place = p };
             self.standing_len += 1;
         }
@@ -101,7 +138,15 @@ pub const Effects = struct {
             self.started[self.started_len] = made;
             self.started_len += 1;
         }
-        return self;
+    }
+    /// The emitter that already stands where `p` says, once: two may stand alike.
+    fn standingAt(self: *Effects, p: EffectSet.Placed) ?render3d.ParticleEmitterHandle {
+        const kept = &(self.kept orelse return null);
+        for (kept.were, kept.keep) |s, *keep| if (keep.* and std.meta.eql(p, s.place)) {
+            keep.* = false;
+            return s.handle;
+        };
+        return null;
     }
     /// `stream` keeps two of one record from being the same.
     fn make(self: *Effects, id: ContentId, transform: Mat4, stream: usize) !?render3d.ParticleEmitterHandle {
@@ -191,7 +236,7 @@ pub const Effects = struct {
     pub fn place(self: *const Effects, view: *const View, dt: f32, places: *level_mod.Places) void {
         const set = &(self.set orelse return);
         places.bell_swing = self.bell.angle(set);
-        places.rope_drop = ropeDrop(view.keeper, dt);
+        places.rope_drop = figure.haulDrop(view.keeper, dt);
     }
 
     pub fn report(self: *const Effects) void {
@@ -230,15 +275,3 @@ pub const Bell = struct {
         return set.swing * self.reach * @sin(turn * self.phase);
     }
 };
-
-/// How far down the rope is, from the ticks of a haul: `figure.zig`'s `haulHeight`, so that it
-/// goes with the hands that pull it.
-pub fn ropeDrop(k: state.Keeper, dt: f32) f32 {
-    if (k.mode != @intFromEnum(state.Mode.ring)) return 0;
-    const pull = 1.72 - 1.10;
-    const down = 0.55;
-    const lap = @as(f32, @floatFromInt(k.mode_ticks)) * dt / 1.2;
-    const at = lap - @floor(lap);
-    const u = if (at < down) at / down else 1 - (at - down) / (1 - down);
-    return pull * u * u * (3 - 2 * u);
-}

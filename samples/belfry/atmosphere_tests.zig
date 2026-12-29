@@ -400,3 +400,68 @@ test "belfry: lamps waver and the sun does not, and the bell swings while it is 
     effects.place(&view, dt, &places);
     try testing.expectEqual(@as(f32, 0), places.bell_swing);
 }
+
+test "belfry: a reload gives sound, sea and air their records again, and cuts off nothing that did not change" {
+    if (comptime !options.available) return error.SkipZigTest;
+    var rig: Rig = undefined;
+    try rig.init();
+    defer rig.deinit();
+    const store = &rig.engine.store;
+    var effects = try effects_mod.Effects.init(gpa, &rig.renderer, &rig.content, store);
+    defer effects.deinit();
+    var sea = try water_mod.Water.init(gpa, &rig.renderer, &rig.content, store);
+    defer sea.deinit(gpa);
+    var view: View = .{ .rules = playing(-1.8) };
+    view.keeper.feet = .init(8, 0, 0);
+    for (0..60) |_| {
+        effects.tick(&.{}, &view, dt, core.jobs.serial);
+        sea.update(dt);
+        try rig.hear(null, &view);
+    }
+    const s = &rig.sounds;
+    const loop = s.sea.voice;
+    const phases = sea.sheet.?.phases;
+    const emitter = effects.standing[0].handle;
+    const alive = effects.particles.stateHash(emitter);
+    // One that is a mod's, by its owner.
+    const theirs = try effects.particles.create(.{ .emitter = effects.standing[0].place.emitter, .transform = .identity, .stream = 9, .owner = 7 });
+
+    // The records are as they were: everything goes on.
+    s.contentChanged(rig.lifts.slice());
+    rig.music.contentChanged(store);
+    try sea.contentChanged(gpa, store);
+    try effects.contentChanged(store, &view);
+    try rig.hear(null, &view);
+    try testing.expect(s.sea.voice.eql(loop) and rig.mixer.isPlaying(loop) and s.mix != null and s.muffle_slot != null);
+    try testing.expect(rig.music.asked.?.eql(rig.music.set.calm) and rig.music.clean());
+    try testing.expectEqual(phases, sea.sheet.?.phases);
+    try testing.expect(!sea.mesh.isNone() and effects.standing[0].handle.eql(emitter));
+    try testing.expectEqual(alive, effects.particles.stateHash(emitter));
+    try testing.expect(effects.particles.liveCount(theirs) != null);
+    try testing.expectEqual(effects.set.?.placed.len, effects.standing_len);
+    try testing.expectEqual(effects.set.?.on.len, effects.started_len);
+
+    // They are not what the game had read: it now has what they say.
+    const set = s.set.?;
+    s.set.?.sea = set.click;
+    s.set.?.sea_gain = 0;
+    s.spaces.len = 0;
+    const calm = rig.music.set.calm;
+    rig.music.set.calm = rig.music.set.title;
+    sea.sheet.?.settings.waves.len = 0;
+    const moved = effects.standing[0].place;
+    effects.standing[0].place.position.x += 1;
+    view.rules.water = 40;
+    s.contentChanged(rig.lifts.slice());
+    rig.music.contentChanged(store);
+    try sea.contentChanged(gpa, store);
+    try effects.contentChanged(store, &view);
+    try testing.expect(std.meta.eql(set, s.set.?) and s.sea.voice.isNone() and s.spaces.len > 0);
+    try testing.expect(rig.music.set.calm.eql(calm));
+    try testing.expect(sea.sheet.?.settings.waves.len > 0);
+    try testing.expect(std.meta.eql(moved, effects.standing[0].place) and !effects.standing[0].handle.eql(emitter));
+    try testing.expect(effects.particles.liveCount(emitter) == null and effects.particles.liveCount(theirs) != null);
+    // Under water it is made and does not play.
+    for (effects.standing[0..effects.standing_len]) |e| try testing.expect(!e.playing);
+    try testing.expectEqual(@as(u32, 0), effects.missing);
+}

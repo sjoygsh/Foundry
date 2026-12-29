@@ -14,13 +14,15 @@ pub const Costs = struct {
 
     const capacity = 1 << 15;
     const Span = struct { name: []const u8, budget_ms: f64 };
+    /// §14.3 has a budget for each of the two computers this is measured on, and the PC's processor is the slower.
+    const slower = @import("builtin").os.tag == .windows;
     /// Open a scope by one of these names (`engine.beginScope`) and its line is printed.
     pub const spans = [_]Span{
         .{ .name = "belfry.tick", .budget_ms = 1 },
         .{ .name = "belfry.body", .budget_ms = 0.25 },
-        .{ .name = "belfry.figures", .budget_ms = 0.25 },
-        .{ .name = "belfry.corrections", .budget_ms = 0.05 },
-        .{ .name = "belfry.save", .budget_ms = 8 },
+        .{ .name = "belfry.figures", .budget_ms = if (slower) 0.5 else 0.25 },
+        .{ .name = "belfry.corrections", .budget_ms = if (slower) 0.10 else 0.05 },
+        .{ .name = "belfry.save", .budget_ms = if (slower) 12 else 8 },
         .{ .name = "audio", .budget_ms = 0.10 },
     };
 

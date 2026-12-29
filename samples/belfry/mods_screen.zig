@@ -160,7 +160,7 @@ pub const ModsScreen = struct {
             try s.textAt("mod_name", i, try env.fit(nameOf(set, row), flexible * 3 / 7 - pad));
             const wrong: []const u8 = for (problems) |p| {
                 if (p.id.eql(row.id)) break p.reason;
-            } else if (row.enabled and asksAbout(set, row)) try t.word("mods.wants_answer") else "";
+            } else if (row.enabled and asksAbout(set, row)) try t.word("mods.wants_answer") else if (codeWord(row.manifest)) |key| try t.word(key) else "";
             try s.textAt("mod_note", i, try env.fit(wrong, flexible * 4 / 7));
         }
         s.visible("none", total == 0);
@@ -388,7 +388,9 @@ pub const ModsScreen = struct {
         // What it may do: its own code, and each thing it wants, beside each other.
         const code = if (m) |x| x.hasCode() else false;
         const native = if (m) |x| x.native != null else false;
-        s.visible("no_code", m != null and !code);
+        // A program's own line says it, with what running one means.
+        s.visible("code", m != null and !native);
+        if (m) |x| if (!native) try s.text("code", try t.word(if (x.script != null) "mod.script" else "mod.no_code"));
         s.visible("may", m != null);
         s.visible("native", native);
         s.visible("native_words", native);
@@ -574,6 +576,12 @@ fn asksAbout(set: *const app.ModSet, row: Row) bool {
     return m.wants.differenceWith(given.allowed).differenceWith(given.refused).count() != 0;
 }
 
+/// What of a mod's runs, or null for one with content alone.
+fn codeWord(manifest: ?*const mod.Manifest) ?[]const u8 {
+    const m = manifest orelse return null;
+    return if (m.native != null) "mods.runs_program" else if (m.script != null) "mods.runs_script" else null;
+}
+
 fn manifestOf(set: *const app.ModSet, id: ContentId) ?*const mod.Manifest {
     for (set.installed()) |*i| if (i.candidate.manifest.id.eql(id)) return &i.candidate.manifest;
     return null;
@@ -595,4 +603,15 @@ pub fn unknownWords(t: Text, key: []const u8, names: []const []const u8) Allocat
         try out.appendSlice(t.arena, text_mod.cut(name, 40));
     }
     return t.with(key, &.{.string("names", out.items)});
+}
+
+test "belfry: a mod's row says what of it runs, and one of content alone says nothing" {
+    const t = std.testing;
+    var m: mod.Manifest = .{ .id = .fromString("t:content"), .id_name = "t:content", .name = "T", .version = 1, .license = "MIT" };
+    try t.expect(codeWord(null) == null and codeWord(&m) == null);
+    m.script = .{ .entry = .fromString("t:main"), .binding = 3 };
+    try t.expectEqualStrings("mods.runs_script", codeWord(&m).?);
+    m.script = null;
+    m.native = "t";
+    try t.expectEqualStrings("mods.runs_program", codeWord(&m).?);
 }
