@@ -15,22 +15,22 @@ The latest preview is on the [Releases page](https://github.com/sjoygsh/Foundry/
 It contains **Foundry Belfry**, a short third-person game: climb a bell tower ahead of a rising tide. It has
 saves, two languages and a mod screen.
 
-[0.17.2](https://github.com/sjoygsh/Foundry/releases/tag/v0.17.2-preview) contains:
+[0.17.2](https://github.com/sjoygsh/Foundry/releases/tag/v0.17.2-preview) contains, for Windows only:
 - **Foundry Editor**, the content editor, for authoring content packages and mods;
-- **Foundry Room**, a small game with a mod manager;
-- **Foundry Sandbox**, the engine's capabilities on display.
+- **Foundry Room**, a small game with a mod manager.
+
+On macOS both are built from source, below, as is **Foundry Sandbox**, the engine's capabilities on display.
 
 Foundry itself is an engine library, not an installer: a game is its own repository that
 depends on it. **[Getting started](docs/GETTING_STARTED.md)** goes from an empty folder to a
 window.
 
-They are built for **macOS on Apple Silicon** and **Windows x64**.
+Foundry Belfry is built for **macOS on Apple Silicon** and **Windows x64**.
 
 **These builds are unsigned previews.** Your system will warn before opening them the first
 time:
 - **macOS:** open the app once, then go to **System Settings → Privacy & Security** and choose
-  **Open Anyway**. The editor is a folder rather than an app: double-click
-  `bin/foundry-editor` inside it.
+  **Open Anyway**.
 - **Windows:** when "Windows protected your PC" appears, choose **More info → Run anyway**.
   Windows needs a GPU driver with Vulkan 1.3.
 
