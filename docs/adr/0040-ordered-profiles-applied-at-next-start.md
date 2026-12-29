@@ -136,3 +136,5 @@ loads no native code says so and never asks.
 - Saves need to record the package set they were made with, which is ADR-0027's per-save revisit.
 - A mod needs per-mod permissions beyond the host's single grant, which is `public-abi.md` §18 Q4.
 - The merge-by-field write loses a change in practice, which would be the evidence for locking.
+
+**Note, M50 (2026-12-29):** A changed selection is still applied at the next start; M121 owns doing it live. A profile now also keeps what the player allowed each mod (ADR-0114).

@@ -1,6 +1,6 @@
 # ADR-0116: A character has its own up, which only the game turns
 
-**Status:** Accepted 2026-12-25, when the owner accepted M50's design (proposed the same day)
+**Status:** Accepted 2026-12-25, when the owner accepted M50's design (proposed the same day); implemented in M50 (2026-12-29, tag `m50`)
 **Date:** 2026-12-25
 **Builds on:** [ADR-0051](0051-3d-collision-without-dynamics.md) and [ADR-0075](0075-platforms-and-pushing-without-dynamics.md)
 
@@ -37,3 +37,8 @@ shows that a tilted world gives the same answers.
 
 - Dynamics (M51) give a character a body with a rotation of its own.
 - Games keep writing the same outside-corner query.
+
+## Implementation note — M50 (2026-12-29)
+
+- **One controller was enough.** Every pin of a +Y character stayed bit for bit.
+- **Which surfaces hold, and the turn at a corner, are the belfry's,** in its content and its own code.

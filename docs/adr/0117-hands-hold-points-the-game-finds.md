@@ -1,6 +1,6 @@
 # ADR-0117: A figure's hands hold points the game finds
 
-**Status:** Accepted 2026-12-25, when the owner accepted M50's design (proposed the same day)
+**Status:** Accepted 2026-12-25, when the owner accepted M50's design (proposed the same day); implemented in M50 (2026-12-29, tag `m50`)
 **Date:** 2026-12-25
 **Builds on:** [ADR-0073](0073-inverse-kinematics-corrects-a-pose.md)
 
@@ -35,3 +35,7 @@ and tilts the foot.
 
 - A solver over more than two bones (M54) replaces the two-bone one.
 - Games need fingers that close on a shape.
+
+## Implementation note — M50 (2026-12-29)
+
+- **Hands go on after feet and aims,** and a rope's drop is worked out once, from the hands' own path.

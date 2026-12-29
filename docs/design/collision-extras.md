@@ -129,7 +129,7 @@ that says so. The court and the sandbox keep +Y.
 
 **Why one up per world, not per character.** A world whose up is not +Y is a level built on a
 tilted frame, or a ship, or a planet's patch. A character walking on walls needs an up that changes
-with every step it takes, and that is a different controller, not a field. Rendering's +Y
+with every step it takes, and that is a different controller, not a field. *(Corrected 2026-12-29: M50 found it is a field after all. A character has its own up, copied from its world and turned only by the game: ADR-0116.)* Rendering's +Y
 (ADR-0048) is untouched: this is the controller's notion of up, not the engine's convention.
 
 **The proof:** the whole course, rotated by a fixed tilt, with `up` turned the same way and the
@@ -557,8 +557,8 @@ Each item names the milestone that owns it (CLAUDE.md §2, rule 17).
 | Item | Owner | Note |
 | --- | --- | --- |
 | Mass, momentum, and chains of pushes | M51, M52 | Rigid bodies and contacts, then stacking: ADR-0051's first revisit. §8's push is the bounded kind |
-| Walking on walls: an up that changes with each step | M50 | Its third-person body's; §3's up is one a world. Proposed 2026-12-25: [`second3d.md`](second3d.md) §4 |
-| A friction or speed a surface sets in the controller | M50 | The controller moves what it is asked, and until then a game scales its own displacement by a surface. Proposed 2026-12-25: [`second3d.md`](second3d.md) §5 |
+| Walking on walls: an up that changes with each step | M50 | **Done in M50** (2026-12-29, tag `m50`): [`second3d.md`](second3d.md) §4, ADR-0116. A character has its own up, and the game turns it |
+| A friction or speed a surface sets in the controller | M50 | **Settled in M50** (2026-12-29, tag `m50`): it stays the game's, for good. `physics3d` reports a surface and never interprets it, and the belfry reads its speed and grip from its own content ([`second3d.md`](second3d.md) §5) |
 | Heightfield collision | M63 | Terrain II |
 | ~~The BVH baked into `.fcol`, a broadphase over bodies, hull assets, specialised pairs, a physics panel~~ | M38 | **Done in M38** (2026-11-11, tag `m38`; [`collision-scale.md`](collision-scale.md), ADR-0077/0078) |
 | All of this in the public table, and in Lua | M48, M49 | §15 **Lua done in M49 (2026-12-25)**, [`lua-3d.md`](lua-3d.md) |

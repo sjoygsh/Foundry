@@ -884,3 +884,10 @@ and a quarantine-preserving launch of the exact public archive on a genuinely cl
 Mac remain mandatory deferred release work. `docs/shipping/macos.md` records both the proven
 workflow and that release gate. No engine/build code changed in this step, so the successful
 Step 7 suite and full integration bar remain accepted under AGENTS.md §6.
+
+## Note — M50 (2026-12-29, tag `m50`)
+
+- **Each application's release finds its own content by name.** The editor's had come to stage `sandbox3d`'s package,
+  because the list was read by position; `zig build test` now checks all five descriptions ([`second3d.md`](second3d.md) §12).
+- **`belfry` is the fifth application `dist` stages,** and `v0.50.0-preview` publishes it for macOS and Windows, unsigned,
+  in ADR-0047's form. `foundry.h` is a file of its own there, since the belfry loads native mods.

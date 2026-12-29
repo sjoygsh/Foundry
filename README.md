@@ -6,13 +6,16 @@ A modular 2D-first game engine, written in Zig, built to grow into a general-pur
 2D/3D engine with modding as a first-class feature rather than an afterthought.
 
 Foundry is a long-term, incremental engineering project: **150 planned engine milestones and a final
-certified release, of which M0 to M48 are done**. It is a gradual ascent, not a sprint, and every milestone is required to
+certified release, of which M0 to M50 are done**. It is a gradual ascent, not a sprint, and every milestone is required to
 leave behind something that runs.
 
 ## Download
 
 The latest preview is on the [Releases page](https://github.com/sjoygsh/Foundry/releases).
-It contains:
+It contains **Foundry Belfry**, a short third-person game: climb a bell tower ahead of a rising tide. It has
+saves, two languages and a mod screen.
+
+[0.17.2](https://github.com/sjoygsh/Foundry/releases/tag/v0.17.2-preview) contains:
 - **Foundry Editor**, the content editor, for authoring content packages and mods;
 - **Foundry Room**, a small game with a mod manager;
 - **Foundry Sandbox**, the engine's capabilities on display.
@@ -41,7 +44,7 @@ zig build run  -Drhi=metal        # the sandbox, in a window (macOS)
 zig build room -Drhi=metal        # the room, a small game
 zig build sandbox3d -Drhi=metal   # the 3D sandbox
 zig build court -Drhi=metal       # M26's court: light three beacons, pass the gate
-zig build belfry -Drhi=metal      # M50's bell tower in a rising tide (in progress)
+zig build belfry -Drhi=metal      # M50's bell tower in a rising tide
 zig build test                    # about 2,070 headless tests
 ```
 
@@ -170,11 +173,11 @@ Decisions are recorded before they are built:
 
 ## Project status
 
-**M0 through M48 are complete: 49 of the 150 planned engine milestones, with
+**M0 through M50 are complete: 51 of the 150 planned engine milestones, with
 the certified release as M150 after them.** Foundry is a playable,
 moddable, networked 2D engine with an editor, and a 3D engine with lit, shadowed, animated
 models, collision, a public 3D modding API and a playable first-person sample, the court,
-played on all three desktop systems. Assets load in the background without stalling a
+played on all three desktop systems, and a third-person one, the belfry, on macOS and Windows. Assets load in the background without stalling a
 frame, the editor builds while it keeps drawing, and games make and change meshes, textures
 and materials at run time beside compiled content, draw
 content-defined particle effects, play streamed Ogg Vorbis music sequenced to the frame
@@ -197,9 +200,8 @@ stored and survives their next version, and a mod in C or in Lua reaches nearly 
 public table, within what the player grants it. It runs on macOS, Windows and Linux (X11
 and Wayland), and the first game built on it is finished in its own repository.
 
-**What comes next** is M50, the second 3D sample, not yet designed, on the long roadmap
-([ADR-0060](docs/adr/0060-a-150-milestone-roadmap.md)): a complete game toolkit, dynamics and
-large worlds, the renderer's upper tier, tools, and reach onto more platforms, ending in
+**What comes next** is M51, rigid bodies and contacts, not yet designed, on the long roadmap
+([ADR-0060](docs/adr/0060-a-150-milestone-roadmap.md)): dynamics and large worlds, the renderer's upper tier, tools, and reach onto more platforms, ending in
 Foundry 1.0 at M149. It is a gradual ascent, not a sprint: the count says how far there is to
 go, not how fast, and nothing is designed before its turn. Signed and notarized releases are
 the last milestone, M150 ([ADR-0047](docs/adr/0047-unsigned-github-preview-release.md)).

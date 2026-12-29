@@ -576,7 +576,7 @@ Then ADR-0105 to ADR-0109 to implemented and into `CLAUDE.md` §4.1; §4.3's `ab
 
 ## 16. What stays open, deliberately
 
-- **Asking the player for a grant:** M50. *(2026-12-25: M50's design is proposed, [`second3d.md`](second3d.md).)*
+- **Asking the player for a grant:** M50. *(2026-12-25: done in M50 (2026-12-29, tag `m50`): [`second3d.md`](second3d.md) §9, ADR-0114.)*
 - **Everything here in Lua:** done in M49 (2026-12-25, [`lua-3d.md`](lua-3d.md)): 265 calls for binding 3, and 100 withheld, each with its reason.
 - **A mod's work inside the frame's fork-join pool:** M99, which owns the pools. Its trigger is a mod with a
   measured per-frame load that a background job cannot serve.

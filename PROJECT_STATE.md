@@ -1,7 +1,14 @@
 # Foundry Project State
 
 **Last updated:** 2026-12-29
-**Current handoff: M50, the second 3D sample, has an accepted design ([`second3d.md`](docs/design/second3d.md), ADR-0114 to ADR-0117). Steps 1 to 14 of 16 are complete. Step 15, the play and the pre-release, has its play on both systems.** Publishing the pre-release in Step 15 needs the owner's separate yes, and M50's open fixes come before it. M49 is complete, and everything up to tag `m49` is pushed; nothing of M50 is. The PC holds no Foundry checkout.
+**Current handoff: M50 is complete (tag `m50`), and with it Phase 6. Stop before M51's design: rigid bodies and contacts, not yet designed.** Everything up to tag `m50` is pushed. `v0.50.0-preview` is published. The PC holds no Foundry checkout.
+
+**M50 closed (2026-12-29):**
+- **Every fix left open is done.** Music's refills go first in the background queue (115 ms where a busy PC took 509), a save's picture never costs more than 0.07 ms in play on the A750, and changed content reaches sounds, music, the sea and particles in a running game.
+- **`v0.50.0-preview` holds the belfry for macOS and Windows,** unsigned, with `foundry.h`. Both archives were run before publishing and as downloaded.
+- **Every document M50 owed names it done:** ADR-0114 to ADR-0117 are implemented, and `collision-extras.md` is corrected where M50 found it wrong.
+- **Left with an owner:** §17 of the design, in the roadmap's rows for M51, M115, M121 and M147; and the Mac program is built for macOS 27.3 though its bundle says 26.0 (M150). Nobody who speaks Polish has read the Polish (M145).
+- **Bar (Mac):** `zig build test` 4,163/4,173 (10 skips), null 4,145/4,155 (10), and `-Drhi=metal` 4,178/4,199 (21). The rest of the bar passes, with the Vulkan checks.
 
 **M50 Step 15, begun: the play (2026-12-29).** The owner played it after all, for about ten minutes on macOS and twenty on Windows, with saves and all three mods on both, and found it "All good". The music's stream ran short three times in the second start, on the Mac, and the PC drew about 97 frames for 100 ticks through Moonlight; both join the list of what M50 must still do. The archives and the publishing are left.
 

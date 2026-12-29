@@ -1,8 +1,8 @@
 # Foundry Roadmap
 
 Staged milestones from a minimal engine toward 2D, then 3D, then an industry-grade
-general-purpose engine: **150 engine milestones, M0 to M149, and M150, the certified release** (ADR-0060). M0–M48 are
-done; M26 closed Phase 5, and M27 opened Phase 6. The plan
+general-purpose engine: **150 engine milestones, M0 to M149, and M150, the certified release** (ADR-0060). M0–M50 are
+done; M26 closed Phase 5, and M50 closed Phase 6. The plan
 beyond M26 is [the long roadmap](#the-long-roadmap--m27-to-m150) at the end of this file. It is
 a gradual ascent, not a sprint.
 
@@ -1269,7 +1269,7 @@ What a real 3D game reaches for first. Ends in a second 3D sample that uses all 
 | M47 | Saves II | Saving component types registered by native mods; versioned migration; also script-defined components and saves, a mod's own storage, the package set and load order kept per save, settings migrations, and whether `f64` stays a field type. **Complete 2026-12-22 (tag `m47`): [`saves.md`](design/saves.md), ADR-0102–0104.** `.fsav` v2 carries the package set and each package's storage; components migrate by registered converters; a native mod's component is saved by its `offsetof` layout and a script's is a record component declared in content, published in `FoundryApi_v9` (293 calls); `f64` stays. sandbox3d's orbiter and the 2D sandbox's encounter survive a restart, and a save re-saves byte for byte on Metal and Windows/Vulkan |
 | M48 | Public API v10 | **Complete 2026-12-23 (tag `m48`): [`public-api-v10.md`](design/public-api-v10.md), ADR-0105–0109.** 152 calls, 445 in all, under a policy of grants, limits and holds per mod; `tinker`, one C99 mod in sandbox3d, uses every group with every grant and with none, on Metal and Windows/Vulkan, and its save crosses between them byte for byte. Published what M27–M47 built, with a granted camera write, per-mod quotas and jobs for native mods; also pointer capture by grant, frame-callback drawing, `render3d_stats`, hull and mesh shapes and contacts for mod bodies, the zero-cone light relaxation, per-mod tables and policy, what a mod may learn about its host, and M30's music: the mixer's clock, scheduled starts, fades and `audio.Music`; also M31's mix: the listener, positions and occlusion, buses and their effects, priorities and start offsets; also M32's navigation: a mesh built from a recipe, and `locate`; also M33's paths, crowds, areas and `nav.Report`; also M34's animation: `foundry:animator` on mod entities, event subscription and skinned instances; also M35's machines, parameters and layers; also M36's blend spaces, feet and aim chains, placed on what the host's world answers through M25's queries; also M37's moving bodies and pushing, surfaces and one-sided faces in hits, shape sweeps, body scale and the world's up; also M38's hulls by content ID and `physics3d.Report`; also mod lights that cast shadows, and a light's source radius (`shadows-local.md` §15); also choosing the frame's environment and placing a model's lights through the table (M41); also choosing the frame's tone and reading its exposure through the table (M42); also scalable text by content ID (M43); also M44's layouts, navigation, layers, the new widgets, editing, wrapping, distance text and motion; also M45's writes, each by grant: enabling input contexts, writing bindings, pointer capture, rumble, and audio outputs and their names; also M45's hardware check, a chosen output unplugged mid-music (**dropped by the owner, 2026-12-22**); also M46's string tables, locales and the language choice through the table |
 | M49 | 3D in Lua | **Complete 2026-12-25 (tag `m49`): [`lua-3d.md`](design/lua-3d.md), ADR-0110–0113.** Script binding 3 reaches 265 calls more, and every call of v10 is bound or has its reason; `gardener`, a mod in Lua alone, runs in sandbox3d on Metal and Windows/Vulkan, and `courier` plays over the network. The script host's binding over v6 to v10; also several script modules with imports, and Lua bindings for input, UI, collision, audio (M30's music among it) and networking; also string tables and formatted messages in Lua (M46); also the script host marking its caller, so that a script has a policy as a native mod does (M48) |
-| M50 | The second 3D sample | **Design accepted 2026-12-25: [`second3d.md`](design/second3d.md), ADR-0114–0117.** A game slice built only from the above, played by someone who did not build it; also a third-person body, a save game, the mod screen and profiles, and the sample published as a labelled pre-release; also a save's package set applied as a profile, and save slots, thumbnails and a save screen (M47); also the screen that asks the player for what a mod `wants` (M48) |
+| M50 | The second 3D sample | **Complete 2026-12-29 (tag `m50`), closing Phase 6: [`second3d.md`](design/second3d.md), ADR-0114–0117.** `samples/belfry`, published as `v0.50.0-preview`. A game slice built only from the above, played by someone who did not build it; also a third-person body, a save game, the mod screen and profiles, and the sample published as a labelled pre-release; also a save's package set applied as a profile, and save slots, thumbnails and a save screen (M47); also the screen that asks the player for what a mod `wants` (M48) |
 
 ### Phase 7 — Dynamics and worlds (M51–M68)
 
@@ -1277,7 +1277,7 @@ Things that move by themselves, and worlds larger than a room. Ends in an open-w
 
 | # | Milestone | Intent |
 | --- | --- | --- |
-| M51 | Dynamics I | Rigid bodies and contacts; own solver or a library is an ADR (ADR-0051's trigger); also pair finding between bodies over M38's broadphase, and compounds of several shapes (M38) |
+| M51 | Dynamics I | Rigid bodies and contacts; own solver or a library is an ADR (ADR-0051's trigger); also pair finding between bodies over M38's broadphase, and compounds of several shapes (M38); also whether the PC's tests are built on the Mac, from M50's times (`second3d.md` §15) |
 | M52 | Dynamics II | Stacking, sleeping and continuous collision |
 | M53 | Dynamics III | Joints and constraints |
 | M54 | Dynamics IV | Ragdolls, joining `anim` and physics |
@@ -1355,7 +1355,7 @@ Every tool stays a client of the public API (I4). Ends with the whole product re
 | M112 | Sequencer | Timelines and cinematics |
 | M113 | World tools | Terrain, foliage and voxel editing |
 | M114 | UI editor | Laying out M44's game UI; also the editor's own words in string tables (M46) |
-| M115 | Import breadth I | More model formats; each is a license and dependency decision; also stable names for generated meshes and textures; also asset loaders registered by native mods, through the table (M27, M48) |
+| M115 | Import breadth I | More model formats; each is a license and dependency decision; also stable names for generated meshes and textures; also asset loaders registered by native mods, through the table (M27, M48); also save slots, pictures, hands and a character's own up in the table and in Lua, unless a version before it has them (M50) |
 | M116 | Import breadth II | More image formats, including HDR, and `foundry:environment`'s HDR `image` source (M41) |
 | M117 | Video | Video playback |
 | M118 | Visual scripting I | A node graph that compiles to the script host |
@@ -1392,9 +1392,9 @@ More players, more languages, more machines. Ends in 1.0.
 | M142 | Web I | A WebGPU backend |
 | M143 | Web II | The browser runtime: storage, audio and input |
 | M144 | VR and XR | Head-mounted displays through OpenXR; also HRTF and binaural rendering with front–back cues, for a tracked head (M31); also UI depth-tested in the 3D world (M44) |
-| M145 | Text II | Complex shaping, right-to-left text and input methods; also IME preedit; also CFF/CFF2, variable and colour fonts and ligatures (M43); also justified and bidirectional text, dictionary hyphenation and breaking without spaces (M44); also shaping, right-to-left and lines without spaces for string tables' languages (M46) |
+| M145 | Text II | Complex shaping, right-to-left text and input methods; also IME preedit; also CFF/CFF2, variable and colour fonts and ligatures (M43); also the samples' Polish read by somebody who speaks it (M50); also justified and bidirectional text, dictionary hyphenation and breaking without spaces (M44); also shaping, right-to-left and lines without spaces for string tables' languages (M46) |
 | M146 | Accessibility | Screen-reader hooks, subtitles, colour-blind modes and full remapping; also reading the UI's focus list aloud (M44); also hold-or-toggle per action, chords, remapping unknown joysticks with mapping strings, wheels and flight sticks, gyro aiming, touchpads and light bars (M45); also speech, subtitle timing and audio per language (M46) |
-| M147 | Services | Crash reporting, opt-in telemetry and store integration behind a host interface; also a crash dump of the log ring, and storefront signing; also date, time and currency formatting, compact numbers, secondary grouping and a locale's own percent pattern (M46); also cloud and platform saves (M47) |
+| M147 | Services | Crash reporting, opt-in telemetry and store integration behind a host interface; also a crash dump of the log ring, and storefront signing; also date, time and currency formatting, compact numbers, secondary grouping and a locale's own percent pattern (M46); also cloud and platform saves (M47); also the date a save was made, as a player reads it (M50) |
 | M148 | Hardening II | Fuzzing every format, performance regression gates, long soaks and a security review; also process isolation for scripts and native code, and anti-cheat claims |
 | M149 | Foundry 1.0 | A complete game shipped by someone else on every supported platform, and the stability promise written down |
 
@@ -1402,4 +1402,4 @@ More players, more languages, more machines. Ends in 1.0.
 
 | | Milestone | Intent |
 | --- | --- | --- |
-| M150 | Certified releases | Developer ID signing and notarization verified on a genuinely clean recipient Mac, and Windows code signing: the first Foundry release published as verified |
+| M150 | Certified releases | Developer ID signing and notarization verified on a genuinely clean recipient Mac, and Windows code signing: the first Foundry release published as verified. A Mac program built for the oldest macOS its bundle names, and run there (M50 Step 15: the bundle says 26.0, the program is built for the Mac it was built on) |

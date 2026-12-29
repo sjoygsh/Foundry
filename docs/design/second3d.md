@@ -1,6 +1,6 @@
 # Design: M50 — The second 3D sample: `samples/belfry`, a third-person body, save slots, and mods a player manages
 
-**Status:** Accepted 2026-12-25 as written (§18), when the owner asked to begin. Where a Resolution below differs from §§1–18, the Resolution holds.
+**Status:** Complete 2026-12-29 (tag `m50`). Accepted 2026-12-25 as written (§18), when the owner asked to begin. Where a Resolution below differs from §§1–18, the Resolution holds.
 **Date:** 2026-12-25
 **Baseline:** `8150a73`, tag `m49`. M0–M49 are complete.
 **Decisions:**
@@ -1261,4 +1261,65 @@ again answered "All good". The logs have no error, no frame given up and no musi
 content, so it was not the archive either. **Frames were lost there that the scripts did not lose:** 64,438 for 66,680 ticks in the long start, 6,541 for 6,603 and 3,463 for 3,560
 in the others. The cause was not looked into; Moonlight was running, as it may not have been for the scripts.
 
-**Still to do in Step 15:** the archives and their notes, run before publishing and as downloaded, and the owner's separate yes to publish.
+**Still to do in Step 15:** the archives and their notes, run before publishing and as downloaded, and the owner's separate yes to publish. *(All done, below.)*
+
+## Resolution — Step 15, closed: the open fixes and the pre-release (2026-12-29)
+
+**The fixes Steps 13, 14 and the play had left:**
+
+| Left open | What was done |
+| --- | --- |
+| Music's refill waits behind other background work: 509 ms on a busy A750 against a margin of 500, and three underruns in the owner's play | `core.Task.urgent`: a task with a deadline is taken before all that have none. Refills are urgent, and start at three quarters full. The same test on the same PC reads **115 ms**, with no underrun. The belfry now logs an underrun with the length of the frame it came on |
+| A session's first picture, 0.74 ms on the A750 against 0.40 | The host takes one of its first frame and throws it away. In three windowed runs that one cost 0.38 to 0.86 ms, and the 63 taken in play **at most 0.062 ms** |
+| Changed content did not reach sounds, music, the sea or particles | `Atmosphere.contentChanged`. What did not change goes on: loops, waves, standing emitters and mods' emitters. Four reloads during one play were followed, each with its new navigation mesh |
+| The bell rope's drop repeated `figure.zig`'s constants | `figure.haulDrop` |
+| The Mods screen did not say whether a mod runs code | The list and the mod's page say a script, a program, or neither, in both languages |
+| Escape did not pause while typing in a mod's field | `controls.keyboardTaken` |
+| `win` ended four ticks later in a Mac window | Not a fault. That run saved, and taking a save rebuilds the running game (§3.3). Headless with a folder to save in, `win` ends at the same tick 9,616 with the same hash `fdbd92d6a0132961`, as it does on the A750; without one, at 9,612 |
+| The figures' line in `win`, 0.31 ms on the A750 against 0.25 | The line is the host's own and not one of §14.3's. It is 0.5 on Windows now. The runs below read 0.17 to 0.31, so it is the target that moved and not the cost |
+| The PC drew 97 frames for 100 ticks in the owner's play | Not reproduced. At normal priority `win` drew 9,614 for 9,631, and the title, the menus and the saves came within 10 to 15 ticks of every one. Moonlight is what differs, and it was not measured |
+| One lamp loses its shadow when the whole tower is seen | As ADR-0080 decides: five lamps and the sun's cascades want 34 tiles of 32, and the farthest gives way |
+| `docs/modding`'s examples not rebuilt since `policy.md` changed | Rebuilt: 151 checks, none failed |
+
+**Each new guard was broken once and its test failed:** the urgent lane, Escape, and in the reload the loops, the muffle, the
+music's set, the sea's phases and the emitters kept.
+
+**Left as it is:** nobody who speaks Polish has read the Polish, which joins M145's text work, and `belfry:weight_move` keeps its name.
+
+**The pre-release.** The owner said yes to publishing on 2026-12-29. Two faults were found in the archives before that, and fixed:
+- **The Mac's zip held a metadata file beside every real one,** since macOS now marks what a program writes. Unpacked with
+  `unzip`, they broke the application's seal. `ditto` is now told to leave them out.
+- **Both programs carried their builder's home folder in their source paths.** Both are now built in a folder outside any
+  home (`AGENTS.md`, "Staging a release"). The Mac archives of 0.17 have the same fault, and were left as they are.
+
+**Where this differs from §14.4.** The owner played a build of the commit before these fixes, from its folder and not from the
+archive. The archives themselves were run by script, before publishing and as downloaded, and the release's notes say so.
+
+**The archives,** built from `5f84c62` and published as `v0.50.0-preview` with `foundry.h` and `SHA256SUMS.txt`:
+
+| File | Bytes | SHA-256 |
+| --- | --- | --- |
+| `Foundry-Belfry-macos-arm64.zip` | 8,943,262 | `22545d17d124751c0cb68943a59f2934d66e82f47650ddb0ed026ac86d311c26` |
+| `Foundry-Belfry-windows-x64.zip` | 7,749,378 | `9d529929c04fb70bee4a572457e73233fb007cf4dab4faf7b3aeb4f071a2741c` |
+
+- **Before publishing,** unpacked in a new folder and run by script in a window: `caught` and `saves` on the M5, and `caught`,
+  `saves` and `win` on the A750. All ended as they should; `caught` has the hash `27671132a0696199` on both, and `win`
+  `fdbd92d6a0132961`. The Mac application's seal verifies.
+- **As downloaded from GitHub,** the checksums match, and `caught` and `saves` pass again on both.
+- **Two runs on the Mac before those were not clean.** `saves` failed once, since the script had not let the simulated pad be heard
+  without the focus; with that set it passed. `caught` in the same try drew 457 frames for 1,259 ticks, and 1,177 and 1,257 in the
+  two after it. The cause was not looked into.
+- **The Mac's archive was built twice.** The first still named a home folder in two places, the compiler's own folder and its cache,
+  so both were moved outside too.
+- **The Mac program is built for macOS 27.3,** the system it was built on, though its bundle says 26.0. The notes say 27.3 or
+  later. Building for the oldest system the bundle names joins M150.
+
+**Bar (Mac):** `zig build test` 4,163/4,173 (10 skips), null 4,145/4,155 (10), and `-Drhi=metal` 4,178/4,199 (21). The rest of the
+bar passes, with the Vulkan checks. On the PC, the release suites pass 395/400 (5).
+
+## Resolution — Step 16: M50 closed, and Phase 6 (2026-12-29)
+
+Every document §16 lists has its dated note. Two of them named contracts the code does not have, and are corrected where they
+stand: `collision-extras.md` §3's "a different controller, not a field" (ADR-0116), and its §18's friction in the controller, which
+stays the game's. ADR-0114 to ADR-0117 are implemented, each with what the building showed. What §17 leaves open is in its
+owner's row of the roadmap. Tagged `m50`.

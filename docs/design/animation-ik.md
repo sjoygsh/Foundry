@@ -772,7 +772,7 @@ Each item names the milestone that owns it (CLAUDE.md §2, rule 17).
 
 | Item | Owner | Note |
 | --- | --- | --- |
-| A hand placed on a point: a rung, a ledge, a door | M50 | `twoBone` serves an arm unchanged; what needs it is a third-person body that climbs and holds, which M50 brings. Proposed 2026-12-25: [`second3d.md`](second3d.md) §6 |
+| A hand placed on a point: a rung, a ledge, a door | M50 | `twoBone` serves an arm unchanged; **done in M50** (2026-12-29, tag `m50`) as `anim.Hands` and set v4's `arms`: [`second3d.md`](second3d.md) §6, ADR-0117 |
 | Chains longer than two bones solved together, and full-body solving | M54 | An iterative solver, with ragdolls, where `anim` and physics join |
 | A blend space of scattered points, triangulated | M111 | A triangulation a person can see and correct is an authoring view's |
 | Contacts marked by hand, and a mirrored clip | M111 | Contacts are read from the clip until then; mirroring stays M111's, as M35 had it |

@@ -817,7 +817,9 @@ zig build dist-developer-id -Dapp=room -Dplatform=sdl3 -Drhi=metal \
 
 **Build what will be published outside any home folder,** from a clean clone such as `/Users/Shared/foundry-release` or
 `C:\Users\Public\foundry-release`. Compilers put source paths in the program, and a clone in a home folder publishes its
-owner's user name (M50 Step 15). Look for `Users` in the unpacked program before publishing.
+owner's user name (M50 Step 15). On macOS the compiler and its cache leave their own folders too, so copy the pinned Zig
+beside the clone and build with that copy, `ZIG_GLOBAL_CACHE_DIR` and `--cache-dir` all outside a home folder. Look for
+`Users` in the unpacked program before publishing.
 
 `dist-developer-id` signs with hardened runtime and Apple's timestamp, submits and waits,
 staples and validates the accepted ticket, verifies codesign and Gatekeeper assessment, and

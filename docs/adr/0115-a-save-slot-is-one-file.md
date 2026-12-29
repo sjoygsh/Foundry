@@ -1,6 +1,6 @@
 # ADR-0115: A save slot is one file, holding its label, its picture and the save
 
-**Status:** Accepted 2026-12-25, when the owner accepted M50's design (proposed the same day)
+**Status:** Accepted 2026-12-25, when the owner accepted M50's design (proposed the same day); implemented in M50 (2026-12-29, tag `m50`)
 **Date:** 2026-12-25
 **Builds on:** [ADR-0102](0102-a-save-carries-its-package-set-and-each-mods-storage.md)
 
@@ -37,3 +37,10 @@ cannot be read without the whole file. Players copy saves and send them to each 
 
 - Slots are measured past a few megabytes, or a platform's cloud save (M147) limits their size.
 - A game needs the engine to understand something between the header and the save.
+
+## Implementation note — M50 (2026-12-29)
+
+- **The belfry has eight slots and an autosave.** A picture is asked of the renderer and arrives some frames later, so a save
+  waits a few frames to be written, and one whose picture never comes is written without it.
+- **Taking a save rebuilds the running game's derived state,** so that a saver and a loader go on as the same run. It is why
+  a run that saves ends on other ticks than one that does not.

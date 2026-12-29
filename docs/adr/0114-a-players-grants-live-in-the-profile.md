@@ -1,6 +1,6 @@
 # ADR-0114: What a player allows a mod is kept in the profile, per version, and a save never brings it
 
-**Status:** Accepted 2026-12-25, when the owner accepted M50's design (proposed the same day)
+**Status:** Accepted 2026-12-25, when the owner accepted M50's design (proposed the same day); implemented in M50 (2026-12-29, tag `m50`)
 **Date:** 2026-12-25
 **Builds on:** [ADR-0040](0040-ordered-profiles-applied-at-next-start.md) and [ADR-0105](0105-one-table-with-a-policy-per-mod.md)
 
@@ -42,3 +42,8 @@ written by whoever made that save.
 
 - Players are asked so often that they stop reading.
 - A package repository (M123) can vouch for an update, so that asking again adds nothing.
+
+## Implementation note — M50 (2026-12-29)
+
+- **Profiles are version 2,** and a version 1 file is read as having allowed nothing.
+- **Players do load a save with its mods.** The new profile starts at the next launch, and asks again for everything.

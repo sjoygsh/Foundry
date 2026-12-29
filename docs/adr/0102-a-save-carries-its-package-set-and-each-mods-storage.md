@@ -63,3 +63,5 @@ save is shared.
 - A shipped game needs a missing package's components kept, not just its storage.
 - 64 KiB proves too small for a real mod's storage, rather than a mod storing what belongs in
   content or on entities.
+
+**Note, M50 (2026-12-29):** A save's package set is now offered back to the player as a profile, which is a new selection and never a consent (ADR-0114).

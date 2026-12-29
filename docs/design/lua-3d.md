@@ -52,7 +52,7 @@ audio with music, and networking; string tables and formatted messages; a policy
 
 **Not in, each with its owner (rule 17):**
 - **A Lua debugger and profiler:** M120. This milestone keeps today's diagnostics, with the module's name added.
-- **The screen that asks the player to grant something:** M50.
+- **The screen that asks the player to grant something:** M50. *(Done (2026-12-29, tag `m50`): [`second3d.md`](second3d.md) §9.)*
 - **Shaders from a script:** M71.
 - **Running a script in its own process:** M148.
 - **A network grant for each mod:** M125 (§12).

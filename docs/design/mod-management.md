@@ -1301,3 +1301,8 @@ The target was the Intel Arc machine M13 proved.
 
 **M14 is complete.** A player, not an environment variable, turned a mod on in a packaged
 sample on both platforms, and their choices survived a schema change. §14's questions stay open.
+
+**What M50 added (2026-12-29, tag `m50`).** A profile is version 2: beside native consent it keeps what the player allowed
+each mod, by package and version, and it is asked before any mod's code is opened (ADR-0114). A save's package set can be
+applied as a profile, which takes no consent and no grant from the save. Version 1 files are still read. See
+[`second3d.md`](second3d.md) §§9 and 10.

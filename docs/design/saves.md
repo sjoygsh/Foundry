@@ -501,7 +501,7 @@ Then:
 ## 14. What stays open, deliberately
 
 - **Merging a save into a live world:** M60 (§1).
-- **A save's package set applied as a profile, and a save screen:** M50. *(2026-12-25: M50's design is proposed, [`second3d.md`](second3d.md).)*
+- **A save's package set applied as a profile, and a save screen:** M50. *(2026-12-25: done in M50 (2026-12-29, tag `m50`): [`second3d.md`](second3d.md) §§7–10, ADR-0114 and ADR-0115.)*
 - **Cloud saves:** M147.
 - **Variable-size fields in a layout component:** not planned (§5). A component holds what a
   struct holds. Its trigger would be a mod that cannot express its state as fixed fields plus

@@ -506,7 +506,7 @@ complete, and nothing names a contract the code does not have.
 | More than one skin per model; more than four influences; more than 256 joints | A real asset is refused for it |
 | Inverse-transpose normals for non-uniformly scaled joints | A visible shading error on a real asset |
 | Clip compression and key reduction | A shipped package's clip size, or sampling cost, measured as a problem |
-| A third-person player body | M26's sample, if it is third-person. **M26 did not fire it**: the court is first person. It is M50's |
+| A third-person player body | M26's sample, if it is third-person. **M26 did not fire it**: the court is first person. **Done in M50** (2026-12-29, tag `m50`): [`second3d.md`](second3d.md) |
 | An animation panel in the overlay | Debugging a game's animation needs one; M34 |
 
 > **2026-10-31:** M34's proposed design for this table's component, root motion, events and panel is [`animation-logic.md`](animation-logic.md).
