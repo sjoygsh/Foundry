@@ -3,6 +3,14 @@
 **Last updated:** 2026-12-29
 **Current handoff: M50 is complete (tag `m50`), and with it Phase 6. Stop before M51's design: rigid bodies and contacts, not yet designed.** Everything up to tag `m50` is pushed. `v0.50.0-preview` is published. The PC holds no Foundry checkout.
 
+**Paused (2026-12-29), for some time, at the owner's word.** Nothing is half done and nothing is unpushed. To pick it up:
+1. **Tools:** `scripts/install-zig.sh` fetches the pinned Zig if it is gone. `AGENTS.md` has the Vulkan SDK's pin. Do not move to a
+   newer Zig on the way in: an upgrade is its own work, between milestones.
+2. **Check before building on it:** run `AGENTS.md` §3's bar and compare it with M50's numbers below. The build caches were cleared, so
+   the first build is slow. macOS, Xcode and the PC's graphics driver may have moved; suspect them first if a number has changed.
+3. **Windows:** make a new clone on the PC. The Vulkan SDK, RenderDoc and Zig were left there.
+4. **Then M51's design,** and stop for the owner to accept it.
+
 **M50 closed (2026-12-29):**
 - **Every fix left open is done.** Music's refills go first in the background queue (115 ms where a busy PC took 509), a save's picture never costs more than 0.07 ms in play on the A750, and changed content reaches sounds, music, the sea and particles in a running game.
 - **`v0.50.0-preview` holds the belfry for macOS and Windows,** unsigned, with `foundry.h`. Both archives were run before publishing and as downloaded.

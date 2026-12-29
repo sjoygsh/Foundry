@@ -201,9 +201,8 @@ blue; the log says which backend it chose.
   complete game (a walker, collision, lamps, audio, a HUD, settings and a mod screen), and
   [`samples/sandbox`](../samples/sandbox) shows every capability, scripting and networking
   included. Copy from them; they are written to be copied.
-* **Content without code:** the editor. Download `Foundry-Editor` from the
-  [releases page](https://github.com/sjoygsh/Foundry/releases), or run `zig build editor`
-  in a Foundry checkout. See [modding/editor.md](modding/editor.md).
+* **Content without code:** the editor. Run `zig build editor` in a Foundry checkout, or on
+  Windows download it from [0.17.2](https://github.com/sjoygsh/Foundry/releases/tag/v0.17.2-preview). See [modding/editor.md](modding/editor.md).
 * **Mods:** [modding/](modding/) documents content, script and native mods, which a game
   gets without extra work.
 * **Multiplayer:** [modding/networking.md](modding/networking.md).

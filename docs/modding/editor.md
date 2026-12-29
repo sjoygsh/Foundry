@@ -33,7 +33,8 @@ zig build editor -- --source <package-dir> --output <work-dir> \
     [--preview]
 ```
 
-The downloaded editor (`Foundry-Editor-<system>.zip` on the releases page) is the same
+The downloaded editor (`Foundry-Editor-windows-x64.zip` in
+[0.17.2](https://github.com/sjoygsh/Foundry/releases/tag/v0.17.2-preview), for Windows only) is the same
 program with `bin/`, `content/core.fpk` and `include/foundry.h` beside it. **Started with no
 arguments at all**, for example by a double-click, it grants itself one workspace beside the
 release and creates it:
