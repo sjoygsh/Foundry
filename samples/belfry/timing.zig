@@ -2,6 +2,7 @@
 //! Measurement only: nothing in a tick reads it.
 const std = @import("std");
 const core = @import("core");
+const platform = @import("platform");
 const log = core.log.scoped(.belfry);
 
 /// About nine minutes at 60 Hz. Large, so the host allocates it.
@@ -18,6 +19,7 @@ pub const Costs = struct {
         .{ .name = "belfry.tick", .budget_ms = 1 },
         .{ .name = "belfry.body", .budget_ms = 0.25 },
         .{ .name = "belfry.figures", .budget_ms = 0.25 },
+        .{ .name = "belfry.corrections", .budget_ms = 0.05 },
         .{ .name = "belfry.save", .budget_ms = 8 },
         .{ .name = "audio", .budget_ms = 0.10 },
     };
@@ -39,6 +41,16 @@ pub const Costs = struct {
         for (sums, 1..) |sum, i| if (sum) |ns| self.push(i, ns);
     }
 
+    /// What `meter` read in the frame, which is then forgotten.
+    pub fn take(self: *Costs, meter: *Meter) void {
+        inline for (spans, 1..) |span, row| {
+            if (comptime std.mem.eql(u8, span.name, "belfry.body")) if (meter.body) |ns| self.push(row, ns);
+            if (comptime std.mem.eql(u8, span.name, "belfry.corrections")) if (meter.corrections) |ns| self.push(row, ns);
+        }
+        meter.body = null;
+        meter.corrections = null;
+    }
+
     fn push(self: *Costs, row: usize, ns: i64) void {
         if (self.lens[row] == capacity) {
             self.omitted += 1;
@@ -57,6 +69,26 @@ pub const Costs = struct {
     fn line(self: *Costs, row: usize, span: Span) void {
         const s = core.profile.summarise(self.rows[row][0..self.lens[row]], &self.scratch);
         log.info("cost {s}: {d} frames, median {d:.4}ms p95 {d:.4}ms; budget {d:.2}ms", .{ span.name, s.count, ms(s.median_ns), ms(s.p95_ns), span.budget_ms });
+    }
+};
+
+/// Times what is too deep in a tick for the engine's scopes. The host gives one to a game that is played
+/// in a window; no other game has one, and what it reads goes nowhere but the report.
+pub const Meter = struct {
+    os: *platform.Os,
+    /// The keeper's move, over the frame's ticks.
+    body: ?i64 = null,
+    /// Feet, aims and hands, of the frame's costliest figure.
+    corrections: ?i64 = null,
+
+    pub fn start(meter: ?*const Meter) u64 {
+        return if (meter) |m| m.os.monotonicNanos() else 0;
+    }
+    pub fn stopBody(meter: ?*Meter, started: u64) void {
+        if (meter) |m| m.body = (m.body orelse 0) + @as(i64, @intCast(m.os.monotonicNanos() -| started));
+    }
+    pub fn stopCorrections(meter: ?*Meter, started: u64) void {
+        if (meter) |m| m.corrections = @max(m.corrections orelse 0, @as(i64, @intCast(m.os.monotonicNanos() -| started)));
     }
 };
 

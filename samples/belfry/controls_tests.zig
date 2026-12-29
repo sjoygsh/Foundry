@@ -119,6 +119,31 @@ test "belfry: the button that chose New game does not jump" {
     i = controls.intentOf(frame, .{ .feel = feel });
     guard.apply(frame, &i);
     try t.expect(i.jump);
+    // Let go again before any tick has run: the tick that comes still finds the press, and is not to jump.
+    _ = controls.syncContexts(&d.actions, false);
+    _ = d.actions.evaluate(&s, .{});
+    _ = controls.syncContexts(&d.actions, true);
+    guard.arm(&d.map, &s);
+    frame = d.actions.evaluate(&s, .{});
+    guard.update(frame);
+    var ticks: input.TickView = .{};
+    ticks.feed(frame, &s);
+    s = .{};
+    frame = d.actions.evaluate(&s, .{});
+    guard.update(frame);
+    ticks.feed(frame, &s);
+    const seen = ticks.take().actions;
+    try t.expect(seen.state(ids.jump).pressed);
+    i = controls.intentOf(seen, .{ .feel = feel });
+    guard.apply(seen, &i);
+    try t.expect(!i.jump);
+    // And the next press is one.
+    pad(&s, .south, true);
+    frame = d.actions.evaluate(&s, .{});
+    guard.update(frame);
+    i = controls.intentOf(frame, .{ .feel = feel });
+    guard.apply(frame, &i);
+    try t.expect(i.jump);
 }
 
 test "belfry: a prompt names the button on the device in use, as that pad prints it" {

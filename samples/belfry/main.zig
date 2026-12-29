@@ -11,9 +11,12 @@
 //! need a `FOUNDRY_BELFRY_SAVE_DIR`, and in a window nobody clicks also
 //! `SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS=1`. `mods_choose`, `mods_play`, `mods_leave`, `mods_return` and
 //! `mods_back` are five starts of one player with the three test mods: `scripts/m50/play_mods.py`.
+//! `carried` loads slot 1, perhaps from another system, and saves it again as the same bytes.
 //!
 //! `FOUNDRY_BELFRY_MUTE=1` keeps the master volume at nothing whatever the player chose, and
 //! `FOUNDRY_BELFRY_BARE=1` leaves out sound, sea and particles, which must change no run.
+//!
+//! `FOUNDRY_BELFRY_UNEVEN=<n>`, headless, gives frames none, one or several ticks, by the number.
 //!
 //! `FOUNDRY_BELFRY_CLIPS=<ticks>` plays every clip by the door, each for that many ticks.
 //!

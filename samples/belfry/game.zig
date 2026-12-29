@@ -28,6 +28,7 @@ const nav = @import("nav");
 const physics = @import("physics3d");
 const scene = @import("scene");
 const state = @import("state.zig");
+const Meter = @import("timing.zig").Meter;
 const records = @import("game_records.zig");
 const tide = @import("tide.zig");
 const lift_mod = @import("lift.zig");
@@ -80,6 +81,8 @@ pub const Game = struct {
     world: scene.World,
     types: state.Types,
     collision: physics.World = .{},
+    /// Measurement only: no tick reads it.
+    meter: ?*Meter = null,
     records: records.Records = .{},
     body: body_mod.Body,
     /// Solid things beside what the rules' `collision` names, for a test's level. Set before
@@ -599,11 +602,13 @@ pub const Game = struct {
             const body = self.collision.body(self.blocks[slot]) orelse continue;
             if (!body.pose.position.eql(block.position)) _ = self.collision.setPose(self.gpa, self.blocks[slot], .at(block.position)) catch {};
         };
+        const started = Meter.start(self.meter);
         try self.body.step(&self.collision, keeper, .{
             .block = self.nearestBlock(now, keeper.feet),
             .rope = if (offered == .ring or keeper.mode == @intFromEnum(state.Mode.ring)) if (self.records.hoist) |h| h.rope else null else null,
             .can_ring = self.records.hoist != null and self.allFitted(now),
         }, intent, &self.events, dt);
+        Meter.stopBody(self.meter, started);
         for (self.records.blocks.slice(), 0..) |_, slot| if (now.blocks[slot]) |block| {
             if (self.collision.body(self.blocks[slot])) |body| block.position = body.pose.position;
         };

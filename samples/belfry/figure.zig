@@ -34,6 +34,7 @@ const core = @import("core");
 const physics = @import("physics3d");
 const scene = @import("scene");
 const state = @import("state.zig");
+const Meter = @import("timing.zig").Meter;
 const ContentId = core.ContentId;
 const Entity = scene.Entity;
 const Mat4 = core.math.Mat4;
@@ -167,6 +168,8 @@ pub const Figure = struct {
     resting: bool = true,
     to_world: Mat4 = .identity,
     joint_count: usize = 0,
+    /// Measurement only.
+    meter: ?*Meter = null,
     scratch: [3 * max_joints]Transform = undefined,
     pose: [max_joints]Transform = undefined,
     matrices: [max_joints]Mat4 = undefined,
@@ -309,7 +312,12 @@ pub const Figure = struct {
             corrections.gazes = &gazes;
             break;
         };
-        self.joint_count = figure.present(corrections, &self.scratch, &self.pose, &self.matrices) orelse 0;
+        const pose = figure.evaluate(&self.scratch, &self.pose) orelse return;
+        const started = Meter.start(self.meter);
+        figure.correct(pose, corrections);
+        Meter.stopCorrections(self.meter, started);
+        self.joint_count = figure.jointCount();
+        anim.skinMatrices(figure.rig.skeleton, pose, self.matrices[0..self.joint_count]);
     }
 
     /// The matrices to draw the model with, `to_world` beside them. Empty when there is nothing to draw.

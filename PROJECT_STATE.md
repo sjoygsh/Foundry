@@ -1,7 +1,17 @@
 # Foundry Project State
 
 **Last updated:** 2026-12-29
-**Current handoff: M50, the second 3D sample, has an accepted design ([`second3d.md`](docs/design/second3d.md), ADR-0114 to ADR-0117). Steps 1 to 13 of 16 are complete. Stop before Step 14, Windows/Vulkan on the PC.** Publishing the pre-release in Step 15 needs the owner's separate yes, and they will not play the belfry again. M49 is complete, and everything up to tag `m49` is pushed; nothing of M50 is. The PC holds no Foundry checkout.
+**Current handoff: M50, the second 3D sample, has an accepted design ([`second3d.md`](docs/design/second3d.md), ADR-0114 to ADR-0117). Steps 1 to 14 of 16 are complete. Stop before Step 15, the play and the pre-release.** Publishing the pre-release in Step 15 needs the owner's separate yes, and they will not play the belfry again. M49 is complete, and everything up to tag `m49` is pushed; nothing of M50 is. The PC holds no Foundry checkout.
+
+**M50 Step 14, Windows/Vulkan on the A750 (2026-12-29):**
+- **Every windowed run passes on the PC,** 18 with validation, which stays silent, and 18 without, from a moved, read-only install with `gull` as a DLL.
+- **The three endings have the Mac's headless hashes, and saves cross both ways as the same bytes,** with mods and without.
+- **Two faults found and fixed:** a mod could lose its panel for a session, and a menu's button could make the keeper jump. The court had the second too.
+- **Every budget holds on the A750 but one:** a session's first picture costs up to 0.74 ms against 0.40.
+- **The release suite failed once, on a full PC, on the audio stream's 500 ms margin** (509 ms), and passed alone at 492.
+- **Suites on the PC:** Vulkan Debug 4,431/4,465 (34 skips), null 4,128/4,151 (23), release 1,031/1,037 (6), `courier`, and `vulkan-window-test` 10/11 (1). The time of every part is in the Resolution, for M51.
+- **Still to do in M50:** that picture, that margin, the figures' own line in `win` (0.31 ms against 0.25), and Step 13's list below without its `belfry.body` timer.
+- **Bar (Mac):** `zig build test` 4,159/4,169 (10 skips), null 4,141/4,151 (10), and `-Drhi=metal` 4,174/4,195 (21). The rest of the bar passes, with the Vulkan checks.
 
 **M50 Step 13, closed: the lost frames and the picture's cost (2026-12-29):**
 - **`drowned` now draws 20,354 frames for 20,363 ticks,** where it drew 18,909 for 20,365. The sea filled the view just as the Mac grew warm, and the GPU had no time to spare.

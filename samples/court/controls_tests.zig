@@ -201,6 +201,33 @@ test "court: a button held across a change of context is not pressed by it" {
     try testing.expect(intent.jump);
 }
 
+test "court: a button let go before any tick has run does not jump at the tick that comes" {
+    if (comptime !options.available) return error.SkipZigTest;
+    const gpa = testing.allocator;
+    var env = try Actions.init(gpa, false);
+    defer env.deinit(gpa);
+    var guard: controls.Guard = .{};
+    _ = controls.syncContexts(env.actions, false);
+    var s: platform.InputSnapshot = .{};
+    pad(&s, .south, true);
+    _ = env.actions.evaluate(&s, .{});
+    try testing.expect(controls.syncContexts(env.actions, true));
+    guard.arm(env.map, &s);
+    var ticks: input.TickView = .{};
+    for ([_]?platform.GamepadButton{ .south, null }) |down| {
+        s = .{};
+        pad(&s, down, false);
+        const frame = env.actions.evaluate(&s, .{});
+        guard.update(frame);
+        ticks.feed(frame, &s);
+    }
+    const seen = ticks.take().actions;
+    try testing.expect(seen.state(ids.jump).pressed);
+    var intent = walk_mod.actionIntent(seen, .{});
+    guard.apply(seen, &intent);
+    try testing.expect(!intent.jump);
+}
+
 test "court: the kernel's menu intents are the guarded menu keys, so a held jump does not choose Restart" {
     if (comptime !options.available) return error.SkipZigTest;
     const gpa = testing.allocator;

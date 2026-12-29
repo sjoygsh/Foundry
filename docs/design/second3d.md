@@ -1179,3 +1179,68 @@ allocations refused; a light skipped while it still lights; a light skipped whil
 Vulkan has the same shader changes, which compile and validate; Step 14 runs them.
 
 **Bar:** `zig build test` 4,157/4,167 (10 skips), null 4,139/4,149 (10), `-Drhi=metal` 4,172/4,193 (21). The checks, the five Vulkan checks, the samples and the rest pass.
+
+## Resolution — Step 14: Windows/Vulkan on the A750 (2026-12-29)
+
+**What ran:** the release, moved and made read-only, and the staging with the three test mods, `gull` as a DLL, played every script in a window on the owner's PC
+(Arc A750, i3-10105F), with synchronization validation and without. The sandbox, the room, sandbox3d with its tour, and the court's two scripts ran the same way.
+All 36 runs pass, and validation has nothing to say.
+
+**The two systems agree.** `win`, `caught` and `drowned` end on the PC with the Mac's headless hashes: tick 9,612 `ad31aaa7e6b097c9`, 1,248 `27671132a0696199` and
+20,354 `d452b37d4e18d729`. Step 13's Mac window ended `win` four ticks later; the PC's window does not, and the Mac's window was not run again after the fixes below.
+
+**A save crosses both ways as the same bytes.** A new script, `carried`, loads slot 1 and saves it again before any tick. The Mac's two saves do so on the PC, and the PC's two on the
+Mac (headless): 13,969 bytes without mods and 14,796 with the three.
+
+**Two faults, found by frames of uneven length, both fixed:**
+- **A mod could lose its panel for the whole session.** With two ticks in the frame where play begins, a script started while the host had frames switched off, and its frame side was
+  never asked again. The host now leaves that switch alone, and says each frame whether it is the mods' turn.
+- **A menu's button could make the keeper jump.** `Guard` let go of a button in a frame that ran no tick, before the next tick read the false press. It now waits until a tick has
+  read it. The court had the same fault and the same fix.
+
+`FOUNDRY_BELFRY_UNEVEN=<n>` repeats such frames headless: 12 seeds of seven scripts, 84 runs, all pass, and with both fixes taken out the same failures return.
+A script's window also no longer hears the real keyboard.
+
+**§14.3's budgets on the A750,** from the runs without validation, alone on the PC:
+
+| What | Read | Budget |
+| --- | --- | --- |
+| Frame work, p95, the three endings | 10.93, 11.26 and 7.95 ms, no skipped frame | 16.67 ms |
+| The keeper's move, p95, at worst | 0.095 ms | 0.25 ms |
+| Feet, aims and hands, the costliest figure, p95, at worst | 0.087 ms | 0.10 ms |
+| The tick that takes a save | 0.64 ms, and 1.84 ms p95 with an autosave every 57 frames | 12 ms |
+| A picture's frame, after the first, at worst | 0.022 ms | 0.40 ms |
+| **The first picture of a session** | **0.68 to 0.74 ms: missed** | 0.40 ms |
+
+- **The first picture misses.** Which part of it is slow was not looked into. The frame has room for it, so none is lost. Reading a picture back later takes 0.08 ms at worst.
+- **The host's own line for all figures** is 0.25 ms, and `win` reads 0.31 p95, `caught` 0.28 and `carried` with mods 0.27. It is not one of §14.3's. The report prints the Mac's
+  0.05 beside the corrections on both systems.
+- **Frames for ticks:** `win` 9,609 for 9,628, `caught` 1,249 for 1,263, `drowned` 20,352 for 20,369.
+- The picture was timed by clocks in a build thrown away afterwards: three runs of 23 pictures.
+
+**The time of every part on the PC,** for M51's design (§15). At High priority, by the owner's word:
+
+| Part | Time | Result, and what ran beside it |
+| --- | --- | --- |
+| Install, from nothing (below normal, `-j2`) | 955 s | passes |
+| Install again, after the fixes | 631 s | passes |
+| 18 windowed runs with validation, in three groups at once | 6 min; 743 s in sum | pass; beside the release suite |
+| Release suite | 1,277 s | one failure, below; beside the runs above and the null suite |
+| Release suite again, alone, most of it cached | 99 s | 1,031 of 1,037, 6 skipped |
+| Full null Debug suite, this phase's one time (`-j2`) | 860 s | 4,128 of 4,151, 23 skipped; beside the release and Vulkan suites |
+| Vulkan Debug suite | 667 s | 4,431 of 4,465, 34 skipped; beside the null suite |
+| `courier` | 143 s | passes |
+| 18 windowed runs without validation, one at a time | 12 min; 702 s in sum | pass |
+| `vulkan-window-test` | not timed apart | 10 pass, and one that needs a person skips |
+
+`drowned` is almost half of each windowed pass: 340 s played in real time.
+
+**The release suite's one failure was a time limit.** The stream queued behind the whole gallery (`music.md` §6.2) had its first frames after 509 ms against 500 on a full PC, and after
+492 alone. M30 read 440 there. It has almost no room left, and is on M50's list.
+
+**Guards broken and caught:** the mods' turn and the belfry's guard (their two tests, and the uneven runs), the court's guard, and `carried`'s comparison, by one tick between the load and the save.
+
+**Left for M50 before it closes,** beside what earlier steps left: the first picture's cost, the stream's margin on the PC, and the figures' line in `win`.
+The body and corrections timers are done.
+
+**Bar (Mac):** `zig build test` 4,159/4,169 (10 skips), null 4,141/4,151 (10), `-Drhi=metal` 4,174/4,195 (21). The checks, the five Vulkan checks, the samples and the rest pass.

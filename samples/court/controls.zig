@@ -37,6 +37,8 @@ const guarded = [_]ContentId{
     ids.jump,      ids.use,        ids.menu_up,     ids.menu_down,
     ids.menu_left, ids.menu_right, ids.menu_accept, ids.menu_back,
 };
+/// How many of them, from the first, a tick reads. A frame reads the rest.
+const ticked = 2;
 
 /// **A button held across a change of context is not pressed by it.** An action in no enabled
 /// context reads as rest, so one enabled while its key is still down reads as pressed: the pad's
@@ -45,6 +47,11 @@ const guarded = [_]ContentId{
 /// actions' sources are down when the context changes, and each stays silent until it is let go.
 pub const Guard = struct {
     armed: [guarded.len]bool = @splat(false),
+    /// No tick has read the actions since `arm`. A frame may run none, and the tick after it still finds the
+    /// false press, even with the button let go by then: so a tick's action is freed only once one has.
+    unread: bool = false,
+    /// Let go before that tick.
+    let_go: [ticked]bool = @splat(false),
 
     pub fn arm(self: *Guard, map: *const input.Map, snapshot: *const platform.InputSnapshot) void {
         for (guarded, &self.armed) |id, *armed| {
@@ -56,12 +63,15 @@ pub const Guard = struct {
                 if (sourceHeld(snapshot, b)) break true;
             } else false;
         }
+        self.unread = true;
+        self.let_go = @splat(false);
     }
 
     /// Once a frame, from the frame's actions: a guarded action that is no longer held is free.
     pub fn update(self: *Guard, frame: *const input.Frame) void {
-        for (guarded, &self.armed) |id, *armed| {
-            if (armed.* and !frame.state(id).held) armed.* = false;
+        for (guarded, &self.armed, 0..) |id, *armed, i| {
+            if (!armed.* or frame.state(id).held) continue;
+            if (self.unread and i < ticked) self.let_go[i] = true else armed.* = false;
         }
     }
 
@@ -71,9 +81,14 @@ pub const Guard = struct {
     }
 
     /// The tick's intent, with a held-over jump or use taken out.
-    pub fn apply(self: *const Guard, frame: *const input.Frame, intent: *walk_mod.Intent) void {
+    pub fn apply(self: *Guard, frame: *const input.Frame, intent: *walk_mod.Intent) void {
         intent.jump = intent.jump and self.pressed(frame, ids.jump);
         intent.use = intent.use and self.pressed(frame, ids.use);
+        self.unread = false;
+        for (&self.let_go, self.armed[0..ticked]) |*gone, *armed| {
+            if (gone.*) armed.* = false;
+            gone.* = false;
+        }
     }
 };
 

@@ -222,6 +222,8 @@ pub const ModHost = struct {
         dt: f32,
         /// How far between the last two ticks the frame is.
         alpha: f32 = 0,
+        /// Whether mods draw and are pressed in it: not in a menu.
+        turn: bool = true,
     };
 
     /// Mods' turn in the frame, **once a frame, before the 3D frame begins,** with the game's 2D
@@ -231,7 +233,9 @@ pub const ModHost = struct {
         var budget: core.tasks.Budget = .{ .bytes = 4 << 20 };
         self.geometry.pump(&budget);
         self.lendCamera(self.host.heldCamera() orelse view.camera, view.pixels);
-        if (self.host.calls_frames)
+        // Not by `calls_frames`, which says whether a mod may ask for frames at all: one that starts between
+        // a menu and the first frame of play is to have them.
+        if (self.host.calls_frames and view.turn)
             self.host.frame(.{ .extent = .{ .x = view.size.x, .y = view.size.y }, .delta = view.dt, .alpha = view.alpha, .index = self.engine.frame_index });
         self.host.prepareFrame(view.alpha);
         const camera = self.host.heldCamera() orelse view.camera;

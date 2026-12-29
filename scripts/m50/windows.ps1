@@ -1,7 +1,10 @@
 # M50 on Windows/Vulkan (second3d.md §15), from M49's.
-# `install` stages a relocated, read-only ReleaseSafe install.
+# `install` stages a relocated, read-only ReleaseSafe install, with the belfry's release and the belfry
+# with its three test mods beside it.
 # `desktop` runs the samples from that install, in the desktop session, from a scheduled task, each
-# with and without synchronization validation. Its list is `$runs`, below: a new sample's go there.
+# with and without synchronization validation. Its list is `$runs`, below: a new sample's go there. The
+# belfry plays every script from its release, and its mods from their own staging, `gull` as a DLL. The
+# Mac's saves are loaded and saved again, which must give the same bytes.
 # `suites` runs the tests a PC step owes: ReleaseSafe with the real DLLs, the Vulkan Debug suite under
 # validation, and `courier` as separate processes over loopback. The null suite is the Mac's, on every
 # commit; -PhaseEnd adds it here, once, at a phase's last milestone.
@@ -14,6 +17,8 @@ param(
     # Where a run writes its logs, if not beside the install in $Output: so a second attempt keeps
     # the first's evidence and reuses its install.
     [string]$Evidence = '',
+    # The Mac's players: `plain` after the script `saves`, and `mods` after `mods_play` without its mods.
+    [string]$Mac = '',
     # Only these parts (by name), for a second attempt at one that was interrupted.
     [string[]]$Only = @(),
     # The full suite on the null backends too: Step 14 of M50, and each phase's last milestone.
@@ -133,7 +138,7 @@ $env:DISABLE_VK_LAYER_VALVE_steam_overlay_1 = '1'
 $env:DISABLE_VK_LAYER_VALVE_steam_fossilize_1 = '1'
 $j = "-j$Jobs"
 if ($Mode -eq 'install') {
-    Run-Child 'install' $Zig @('build','install','-Drhi=vulkan','-Doptimize=ReleaseSafe',$j,'--summary','line','--prefix',(Join-Path $Output 'stage')) $Repo 120
+    Run-Child 'install' $Zig @('build','install','belfry-mods','dist','-Dapp=belfry','-Dplatform=sdl3','-Drhi=vulkan','-Doptimize=ReleaseSafe',$j,'--summary','line','--prefix',(Join-Path $Output 'stage')) $Repo 120
     $relocated = Join-Path $Output 'relocated'
     if (Test-Path $relocated) { throw 'Stale relocated install' }
     Move-Item (Join-Path $Output 'stage') $relocated
@@ -146,7 +151,7 @@ if ($Mode -eq 'install') {
 }
 if ($Mode -eq 'suites') {
     $suites = @(
-        @{ name='release'; minutes=120; steps=@('sandbox3d-test','sandbox3d-gardener-test','sandbox3d-tinker-test','script-test','script-engine-test','script-hostile-test','script-integration-test','abi-test','abi-v10-test','integration-test','-Drhi=vulkan','-Doptimize=ReleaseSafe') },
+        @{ name='release'; minutes=120; steps=@('sandbox3d-test','sandbox3d-gardener-test','sandbox3d-tinker-test','script-test','script-engine-test','script-hostile-test','script-integration-test','abi-test','abi-v10-test','integration-test','belfry-test','-Drhi=vulkan','-Doptimize=ReleaseSafe') },
         # The Vulkan test binaries require validation, synchronization included, themselves (AGENTS.md).
         # `test` here is the whole suite but for the tests that need the null renderer.
         @{ name='vulkan-debug'; minutes=120; steps=@('test','vulkan-test','-Drhi=vulkan') },
@@ -168,11 +173,28 @@ $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
 $env:APPDATA = Join-Path $Output 'user'
 [IO.Directory]::CreateDirectory($env:APPDATA) | Out-Null
 Clear-Foundry
+# The belfry's pad is SDL's virtual one, in a window nobody clicks.
+$env:SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS = '1'
+$release = 'dist\belfry\Foundry Belfry\bin\belfry.exe'
+$modded = 'belfry-mods\bin\belfry.exe'
+foreach ($needed in @($release, $modded, 'belfry-mods\mods\gull\gull.dll')) {
+    if (-not (Test-Path (Join-Path $relocated $needed))) { throw "Missing from the install: $needed" }
+}
+if (-not $Mac -or -not (Test-Path (Join-Path $Mac 'plain')) -or -not (Test-Path (Join-Path $Mac 'mods'))) { throw "The Mac's saves are missing" }
+# Copies a player's directory, and gives it this system's mods if it is to have any.
+function Make-Player([string]$Dir, [string]$From, [bool]$Mods) {
+    if (Test-Path $Dir) { throw "Stale evidence: $Dir" }
+    [IO.Directory]::CreateDirectory($Dir) | Out-Null
+    if ($From) { Get-ChildItem $From | Copy-Item -Destination $Dir -Recurse }
+    if ($Mods) { Copy-Item (Join-Path $relocated 'belfry-mods\mods') (Join-Path $Dir 'mods') -Recurse }
+}
+$notes = @()
 $failed = @()
 foreach ($layers in @('validation','off')) {
     $suffix = if ($layers -eq 'validation') { '-validation' } else { '' }
     # Each run: its program, its environment without the FOUNDRY_ prefix, and the lines its log must
-    # hold. `saves` names a variable that is given a directory of the run's own.
+    # hold. `saves` names a variable that is given a directory of the run's own, or `player`'s, which
+    # runs share in their order; `from` is a player it starts as, and `mods` puts the three mods there.
     $runs = @(
         @{ name='sandbox'; exe='sandbox'; set=@{ SANDBOX_FRAMES='600' }; want=@() },
         @{ name='room'; exe='room'; set=@{ ROOM_FRAMES='600' }; want=@() },
@@ -182,6 +204,18 @@ foreach ($layers in @('validation','off')) {
         @{ name='court-menus'; exe='court'; set=@{ COURT_PLAY='menus' }; saves='COURT_SAVE_DIR'; want=@("play 'menus': (\d+) of \1 step") }
         # A new sample's runs go here, one line each.
     )
+    foreach ($play in 'win','caught','drowned') {
+        $runs += @{ name="belfry-$play"; path=$release; set=@{ BELFRY_PLAY=$play; BELFRY_MUTE='1' }; want=@("play '$play': done"); minutes=25 }
+    }
+    foreach ($play in 'menus','saves') {
+        $runs += @{ name="belfry-$play"; path=$release; set=@{ BELFRY_PLAY=$play; BELFRY_MUTE='1' }; saves='BELFRY_SAVE_DIR'; want=@("play '$play': done") }
+    }
+    foreach ($play in 'mods_choose','mods_play','mods_leave','mods_return','mods_back') {
+        $runs += @{ name="belfry-$play"; path=$modded; set=@{ BELFRY_PLAY=$play; BELFRY_MUTE='1' }; saves='BELFRY_SAVE_DIR'; player='belfry-player'; mods=($play -eq 'mods_choose'); want=@("play '$play': done") }
+    }
+    $again = 'the save of (\d+) bytes, (\w+), saved again as \1, \2'
+    $runs += @{ name='belfry-mac'; path=$release; set=@{ BELFRY_PLAY='carried'; BELFRY_MUTE='1' }; saves='BELFRY_SAVE_DIR'; from='plain'; want=@("play 'carried': done", $again) }
+    $runs += @{ name='belfry-mac-mods'; path=$modded; set=@{ BELFRY_PLAY='carried'; BELFRY_MUTE='1' }; saves='BELFRY_SAVE_DIR'; from='mods'; mods=$true; want=@("play 'carried': done", $again) }
     foreach ($run in $runs) {
         $name = "$($run.name)$suffix"
         if ($Only -and ($Only -notcontains $name)) { continue }
@@ -191,15 +225,22 @@ foreach ($layers in @('validation','off')) {
             Clear-Foundry
             foreach ($entry in $run.set.GetEnumerator()) { Set-Item "Env:FOUNDRY_$($entry.Key)" $entry.Value }
             if ($run.saves) {
-                $dir = Join-Path $Output "$name.saves"
+                $dir = Join-Path $Output $(if ($run.player) { "$($run.player)$suffix" } else { "$name.saves" })
+                if ($run.from -or $run.mods) { Make-Player $dir $(if ($run.from) { Join-Path $Mac $run.from } else { '' }) ([bool]$run.mods) }
                 [IO.Directory]::CreateDirectory($dir) | Out-Null
                 Set-Item "Env:FOUNDRY_$($run.saves)" $dir
             }
-            Run-Child $name (Join-Path $relocated "bin\$($run.exe).exe") $null $relocated 10
+            $program = Join-Path $relocated $(if ($run.path) { $run.path } else { "bin\$($run.exe).exe" })
+            Run-Child $name $program $null $relocated $(if ($run.minutes) { $run.minutes } else { 10 })
             Expect-Lines $name $run.want
             $bad = Select-String -Path (Join-Path $Output "$name.err.log") -Pattern '^error' | Select-Object -First 1
             if ($bad) { throw "Errors in ${name}: $($bad.Line)" }
             Assert-Clean $layers $name
+            # What `mods_play` left is taken to the Mac, before the later starts change it.
+            if ($run.name -eq 'belfry-mods_play') { Copy-Item $dir (Join-Path $Output "for-mac$suffix") -Recurse }
+            if ($run.path) {
+                $notes += Select-String -Path (Join-Path $Output "$name.err.log") -Pattern ': (cost .*budget|stopped after|play .* at tick|the save of)' | ForEach-Object { "${name}: $($_.Line)" }
+            }
         } catch {
             Write-Output "FAILED $name : $_"
             $failed += $name
@@ -208,5 +249,6 @@ foreach ($layers in @('validation','off')) {
 }
 Clear-Foundry
 if (Compare-Object (Get-Content (Join-Path $Install 'installed.sha256')) (Hash-Tree $relocated)) { throw 'Install changed' }
+$notes | Set-Content (Join-Path $Output "desktop.$([DateTime]::UtcNow.ToString('HHmmss')).notes.txt")
 if ($failed) { throw "Desktop runs failed: $($failed -join ', ')" }
 Write-Output 'Desktop proofs passed.'

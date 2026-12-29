@@ -135,6 +135,8 @@ pub const Play = struct {
 
     /// Reads the world and changes nothing in it.
     fn present(self: *Play, dt: f32) void {
+        self.keeper.meter = self.game.meter;
+        for (self.sextons[0..self.sexton_count]) |*f| f.meter = self.game.meter;
         const s = &self.after;
         const world = &self.game.world;
         // After `advance`, which may have moved what these name.

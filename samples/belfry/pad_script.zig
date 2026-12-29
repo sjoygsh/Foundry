@@ -191,6 +191,25 @@ pub const saves_script = [_]Step{
     .yes,
 };
 
+/// A save made elsewhere, loaded. The host compares the bytes.
+pub const carried_script = [_]Step{
+    .{ .at = .title },
+    .{ .pick = "saves" },
+    .{ .slot = 1 },
+    .{ .pick = "load" },
+    .maybe,
+    .{ .phase = .playing },
+    .{ .near = .{ 0, 9 } },
+    .{ .wait = 60 },
+    .{ .press = .start },
+    .{ .phase = .paused },
+    .{ .pick = "to_title" },
+    .yes,
+    .{ .phase = .title },
+    .{ .pick = "quit" },
+    .yes,
+};
+
 // The three mods of `testdata/mods` as one player has them over five evenings: Step 12's exit.
 
 const three_mods = [_]Step{ .{ .turn = "neap:content" }, .{ .turn = "wisp:content" }, .{ .turn = "gull:content" } };
@@ -466,6 +485,7 @@ pub const Script = struct {
                 const now = &play.after;
                 // A few ticks may have run since the load.
                 if (now.rules.tick < noted.tick or now.rules.tick > noted.tick + 30) self.fail("the save is of another time");
+                log.info("same: {d} tick(s) on, {d:.3} m away, {d:.3} m/s", .{ now.rules.tick -% noted.tick, now.keeper.feet.sub(noted.feet).length(), now.keeper.velocity.length() });
                 if (now.keeper.feet.sub(noted.feet).length() > 0.3) self.fail("the save is of another place");
                 return true;
             },

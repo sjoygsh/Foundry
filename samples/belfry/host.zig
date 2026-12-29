@@ -40,6 +40,7 @@ const state = @import("state.zig");
 const text_mod = @import("text.zig");
 const tower_play = @import("testdata/tower_play.zig");
 const Costs = @import("timing.zig").Costs;
+const Meter = @import("timing.zig").Meter;
 const Intent = @import("intent.zig").Intent;
 const Navigation = @import("navigation.zig").Navigation;
 const Outputs = @import("outputs.zig").Outputs;
@@ -72,6 +73,9 @@ pub const Options = struct {
 const Script = enum {
     menus,
     saves,
+    /// Loads slot 1, and before a tick runs saves it again, which must give the bytes it loaded: a save
+    /// from another system (`second3d.md` §14.2).
+    carried,
     win,
     caught,
     drowned,
@@ -88,6 +92,7 @@ const Script = enum {
         return switch (self) {
             .menus => &pad_script.menus_script,
             .saves => &pad_script.saves_script,
+            .carried => &pad_script.carried_script,
             .mods_choose => &pad_script.mods_choose,
             .mods_play => &pad_script.mods_play,
             .mods_leave => &pad_script.mods_leave,
@@ -340,6 +345,7 @@ pub fn run(gpa: Allocator, env: []const platform.os.EnvVar, options: Options) !v
         .parade = if (parade) |*p| p else null,
         .pad = &pad,
         .hand = if (hand) |*h| h else null,
+        .compares = script == .carried,
         .driver = if (driver) |*d| d else null,
         .twin = if (twin) |*t| t else null,
         .arena = .init(gpa),
@@ -361,11 +367,20 @@ pub fn run(gpa: Allocator, env: []const platform.os.EnvVar, options: Options) !v
     // Headless with neither a budget nor a script would run for ever.
     const limit: ?u64 = frame_budget orelse if (headless and script == null) @as(u64, 120) else null;
     if (headless) engine.platform.setClockStep(engine.step_delta);
+    const uneven = try number(u64, os, "FOUNDRY_BELFRY_UNEVEN");
+    var meter: Meter = .{ .os = engine.os };
+    if (!headless) play.game.meter = &meter;
     var pace_next: u64 = 0;
     while (!engine.shouldQuit()) {
+        // Frames of no tick, one or several, as a busy computer's are, and the same for the same number.
+        if (headless) if (uneven) |seed| {
+            const halves: i64 = ([_]i64{ 0, 0, 1, 2, 2, 3, 6, 12 })[@intCast(std.hash.int(seed +% engine.frame_index *% 0x9E3779B97F4A7C15) % 8)];
+            engine.platform.setClockStep(.{ .ns = @divTrunc(engine.step_delta.ns * halves, 2) });
+        };
         const started = if (!headless) engine.os.monotonicNanos() else 0;
         const drew = try host.frame();
         if (engine.profiler()) |recorder| costs.add(recorder);
+        if (play.game.meter) |m| costs.take(m);
         if (!drew) {
             host.skipped += 1;
             engine.os.sleep(engine.step_delta);
@@ -433,6 +448,9 @@ const Host = struct {
 
     pad: *pad_script.Pad,
     hand: ?*pad_script.Script,
+    /// A load is saved again at once, and `same_bytes` says how that went.
+    compares: bool = false,
+    same_bytes: bool = false,
     driver: ?*scripted.Driver,
     twin: ?*Game,
     /// The first tick at which the twin was another game.
@@ -520,8 +538,9 @@ const Host = struct {
 
         // -- the screens --
         const actions = engine.actionFrame();
-        // A mod's text field takes the keys while somebody types in it.
-        engine.setInputBlocked(.{ .keyboard = self.modsTurn() and self.mods_ui.wantsKeyboard() });
+        // A mod's text field takes the keys while somebody types in it. A script's window may have the focus
+        // while a person types elsewhere, and hears none of it.
+        engine.setInputBlocked(.{ .keyboard = self.byScript() or (self.modsTurn() and self.mods_ui.wantsKeyboard()) });
         self.guard.update(actions);
         self.device.note(&engine.input);
         if (actions.state(controls.ids.panels).pressed or engine.input.wasPressed(.f1)) self.panels.open = !self.panels.open;
@@ -691,7 +710,7 @@ const Host = struct {
         else
             "";
         const in: ui.Input = .{
-            .keys = engine.input,
+            .keys = if (self.byScript()) .{} else engine.input,
             // A captured pointer has no position, and a mouse resting on the window must not steer a script.
             .pointer = if (engine.input.mouse.captured or self.byScript()) .init(-1, -1) else engine.input.mouse.position,
             .wheel = engine.input.mouse.wheel,
@@ -938,9 +957,20 @@ const Host = struct {
             return self.menus.saveFailed(try self.view(self.logicalSize()), err);
         };
         _ = try self.mod_host.loaded(&saved);
+        if (self.compares) try self.saveAgain(slot.save);
         // It was saved from a pause, and is loaded to be played.
         self.owed = if (self.play.phase() == .paused) .unpause else .none;
         self.autosave = false;
+    }
+
+    fn saveAgain(self: *Host, loaded: []const u8) !void {
+        var arena: std.heap.ArenaAllocator = .init(self.gpa);
+        defer arena.deinit();
+        var again: std.ArrayList(u8) = .empty;
+        defer again.deinit(self.gpa);
+        try self.play.save(try self.mod_host.extras(arena.allocator()), &again);
+        self.same_bytes = std.mem.eql(u8, loaded, again.items);
+        log.info("the save of {d} bytes, {x}, saved again as {d}, {x}", .{ loaded.len, std.hash.Wyhash.hash(0, loaded), again.items.len, std.hash.Wyhash.hash(0, again.items) });
     }
 
     fn madeWithOthers(self: *Host, bytes: []const u8) !bool {
@@ -1035,7 +1065,7 @@ const Host = struct {
         const size: Vec2 = .init(@floatFromInt(logical.width), @floatFromInt(logical.height));
         const in = &engine.input;
         const shift = in.modifiers.shift;
-        const free = !(self.panels.open and self.panels.ctx.wantsKeyboard());
+        const free = !self.byScript() and !(self.panels.open and self.panels.ctx.wantsKeyboard());
         const nav: ui.Nav = if (!turn) .{} else .{
             .next = (free and in.wasPressed(.tab) and !shift) or padPressed(in, .dpad_down),
             .previous = (free and in.wasPressed(.tab) and shift) or padPressed(in, .dpad_up),
@@ -1051,11 +1081,10 @@ const Host = struct {
             .dt = seconds,
             .nav = nav,
         }, .init(0, 0, size.x, size.y));
-        self.mod_host.host.calls_frames = turn;
         const seen = blk: {
             const scope = engine.beginScope("belfry.mod_frames");
             defer scope.end();
-            break :blk self.mod_host.frame(.{ .camera = camera, .pixels = pixels, .size = size, .dt = seconds, .alpha = alpha });
+            break :blk self.mod_host.frame(.{ .camera = camera, .pixels = pixels, .size = size, .dt = seconds, .alpha = alpha, .turn = turn });
         };
         ctx.end();
         try self.screens.drawFor(ctx);
@@ -1092,6 +1121,10 @@ const Host = struct {
                 log.err("play '{t}' stopped before it quit through the menu", .{script});
                 wrong = true;
             }
+        }
+        if (self.compares and !self.same_bytes) {
+            log.err("play '{t}': the save was not saved again as the same bytes", .{script});
+            wrong = true;
         }
         if (self.driver) |d| {
             const k = &self.play.after.keeper;

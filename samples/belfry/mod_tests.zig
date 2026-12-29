@@ -198,9 +198,12 @@ const Tower = struct {
 
     const own_camera: render3d.Camera = .{ .position = .init(1, 2, 3), .vertical_fov = 1, .near = 0.1, .far = 100 };
     fn frame(self: *Tower, nav: ui.Nav) render3d.Camera {
+        return self.frameIn(nav, true);
+    }
+    fn frameIn(self: *Tower, nav: ui.Nav, turn: bool) render3d.Camera {
         const size: core.math.Vec2 = .init(1280, 720);
         self.ctx.begin(.{ .nav = nav, .dt = 1.0 / 60.0, .frame = self.ticks }, .init(0, 0, size.x, size.y));
-        const camera = self.host.frame(.{ .camera = own_camera, .pixels = .{ .width = 1280, .height = 720 }, .size = size, .dt = 1.0 / 60.0 });
+        const camera = self.host.frame(.{ .camera = own_camera, .pixels = .{ .width = 1280, .height = 720 }, .size = size, .dt = 1.0 / 60.0, .turn = turn });
         self.ctx.end();
         return camera;
     }
@@ -518,6 +521,19 @@ test "belfry mods: a script that fails stops alone" {
     try testing.expect(!t.host.running(wisp_id));
     try testing.expect(t.host.running(gull_id));
     try t.runToTheft();
+}
+
+test "belfry mods: a mod that starts between a menu and the first frame of play still draws" {
+    if (comptime !(options.available and scripting.available)) return error.SkipZigTest;
+    var t: Tower = undefined;
+    try t.init(.{ .mods = &.{"wisp:content"} });
+    defer t.deinit();
+    // A menu's frame, and then a slow one: its ticks run before it is drawn.
+    _ = t.frameIn(.{}, false);
+    try testing.expect(!t.says("The wisp"));
+    t.run(2);
+    _ = t.frame(.{});
+    try testing.expect(t.says("The wisp"));
 }
 
 test "belfry mods: the wisp rests when it is told to" {
