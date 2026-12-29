@@ -1245,12 +1245,20 @@ The body and corrections timers are done.
 
 **Bar (Mac):** `zig build test` 4,159/4,169 (10 skips), null 4,141/4,151 (10), `-Drhi=metal` 4,174/4,195 (21). The checks, the five Vulkan checks, the samples and the rest pass.
 
-## Step 15, begun: the play on macOS (2026-12-29)
+## Step 15, begun: the play on both systems (2026-12-29)
 
 The owner played the release application of Step 14's commit, with the three test mods in the player's folder, in two starts of about four and six minutes on the M5. Asked §14.4's
 questions (the goal, the ending, the save, the mods, what confused them), they answered "All good" and nothing more, so how it ended is not on record.
 
 The logs show what they do not say: a save in the first start; `wisp`, `neap` and `gull` turned on, and `wisp`'s shadows and `gull`'s camera allowed, for the second; no error, and
 no frame given up. **The music's stream ran short three times in the second start,** and never in the first. Why is not known, and it joins M50's list.
+The owner says they muted the game towards the end, which has not been tied to it.
 
-It was started from its build folder, not from a downloaded archive. **Still to do in Step 15:** the same play on Windows, the archives and their notes, and the owner's separate yes to publish.
+It was started from its build folder, not from a downloaded archive.
+
+**On Windows** they played on the A750 through Moonlight, in three starts of about eighteen, two and one minutes, the last with the three mods on and allowed as on the Mac. They saved, and
+again answered "All good". The logs have no error, no frame given up and no music underrun. That build was made on the Mac for Windows from the same commit, with the Mac build's
+content, so it was not the archive either. **Frames were lost there that the scripts did not lose:** 64,438 for 66,680 ticks in the long start, 6,541 for 6,603 and 3,463 for 3,560
+in the others. The cause was not looked into; Moonlight was running, as it may not have been for the scripts.
+
+**Still to do in Step 15:** the archives and their notes, run before publishing and as downloaded, and the owner's separate yes to publish.

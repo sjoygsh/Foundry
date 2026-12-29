@@ -1,9 +1,9 @@
 # Foundry Project State
 
 **Last updated:** 2026-12-29
-**Current handoff: M50, the second 3D sample, has an accepted design ([`second3d.md`](docs/design/second3d.md), ADR-0114 to ADR-0117). Steps 1 to 14 of 16 are complete. Step 15, the play and the pre-release, has only its play on macOS.** Publishing the pre-release in Step 15 needs the owner's separate yes, and the play on Windows is still to do. M49 is complete, and everything up to tag `m49` is pushed; nothing of M50 is. The PC holds no Foundry checkout.
+**Current handoff: M50, the second 3D sample, has an accepted design ([`second3d.md`](docs/design/second3d.md), ADR-0114 to ADR-0117). Steps 1 to 14 of 16 are complete. Step 15, the play and the pre-release, has its play on both systems.** Publishing the pre-release in Step 15 needs the owner's separate yes, and M50's open fixes come before it. M49 is complete, and everything up to tag `m49` is pushed; nothing of M50 is. The PC holds no Foundry checkout.
 
-**M50 Step 15, begun: the play on macOS (2026-12-29).** The owner played it after all, in two starts of about ten minutes together, with a save and all three mods, and found it "All good". The music's stream ran short three times in the second start, which joins the list of what M50 must still do. The play on Windows, the archives and the publishing are left.
+**M50 Step 15, begun: the play (2026-12-29).** The owner played it after all, for about ten minutes on macOS and twenty on Windows, with saves and all three mods on both, and found it "All good". The music's stream ran short three times in the second start, on the Mac, and the PC drew about 97 frames for 100 ticks through Moonlight; both join the list of what M50 must still do. The archives and the publishing are left.
 
 **M50 Step 14, Windows/Vulkan on the A750 (2026-12-29):**
 - **Every windowed run passes on the PC,** 18 with validation, which stays silent, and 18 without, from a moved, read-only install with `gull` as a DLL.
