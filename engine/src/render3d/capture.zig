@@ -5,16 +5,15 @@
 //! reduced on the GPU, toned into a small target of its own, copied into a buffer, and read when
 //! the frame's slot comes round. No frame waits for it.
 //!
-//! **Reduced first, then toned.** Toning one pixel in thirty would shimmer, so the frame is halved
-//! by the bloom chain's downsample until one more halving would leave fewer texels than the
-//! picture has, and the tone pass reads that. A frame's bloom is halved the same way beside it, so
-//! the picture mixes the glow its frame did.
+//! **Averaged first, then toned, in one pass.** Toning one pixel in thirty would shimmer, so each
+//! of the picture's pixels averages a grid of linear reads over the frame's texels under it, and the
+//! frame's bloom the same way beside it, before the tone. One pass rather than a halving each:
+//! what a pass costs the CPU is what a picture costs its frame (`second3d.md` §14.3).
 
 const std = @import("std");
 const rhi = @import("rhi");
 const asset = @import("asset");
 
-const tone_mod = @import("tone.zig");
 /// `render3d`'s own, since a request names one: no RHI type is in this file's public answers.
 const Extent2D = @import("renderer.zig").Extent2D;
 
@@ -69,12 +68,18 @@ pub const Capture = union(enum) {
     no_picture: NoPicture,
 };
 
-/// How a frame becomes a picture: how often it is halved, and where the whole frame lies when
-/// the middle of it fills the picture.
+/// How a frame becomes a picture: how many reads each pixel averages, and where the whole frame
+/// lies when the middle of it fills the picture.
 pub const Plan = struct {
-    halvings: u32,
+    /// Reads to a side of each pixel's grid. A linear read midway between texels averages two a
+    /// side, so half as many as the frame's texels to one of the picture's miss none.
+    taps: u32,
     /// The whole frame in the picture's pixels, its origin at or before the picture's corner.
     viewport: rhi.command.Viewport,
+
+    /// 32 texels to a pixel: a 4K frame in a picture 68 rows high. Past it a pixel reads its
+    /// texels evenly and skips some, which bounds what a picture costs the GPU.
+    pub const max_taps: u32 = 16;
 
     /// Null when the frame's shape makes the viewport wider or taller than `max_viewport`.
     pub fn of(frame: Extent2D, picture: Extent2D, max_viewport: u32) ?Plan {
@@ -88,76 +93,10 @@ pub const Plan = struct {
         const height = fh / scale;
         const most: f32 = @floatFromInt(max_viewport);
         if (width > most or height > most) return null;
-        var halvings: u32 = 0;
-        var left = scale;
-        while (left >= 2 and halvings < Reduction.max_levels) : (left /= 2) halvings += 1;
         return .{
-            .halvings = halvings,
+            .taps = @intFromFloat(std.math.clamp(@ceil(scale / 2), 1, @as(f32, @floatFromInt(max_taps)))),
             .viewport = .{ .x = (pw - width) / 2, .y = (ph - height) / 2, .width = width, .height = height },
         };
-    }
-};
-
-/// Half-size `rgba16_float` levels down from a source, each written once from undefined and then
-/// only sampled, as `BloomChain`'s are, and without Karis's average, which is bloom's alone.
-pub const Reduction = struct {
-    /// A 16384-texel side down to `min_side`.
-    pub const max_levels = 10;
-
-    /// The source as the tone and downsample passes bind it, read linearly.
-    source: rhi.BindGroupHandle = .none,
-    size: Extent2D = .{ .width = 0, .height = 0 },
-    count: u32 = 0,
-    levels: [max_levels]rhi.TextureHandle = @splat(.none),
-    groups: [max_levels]rhi.BindGroupHandle = @splat(.none),
-
-    fn init(device: *rhi.Device, layout: rhi.BindGroupLayoutHandle, sampler: rhi.SamplerHandle, source: rhi.TextureHandle, size: Extent2D, count: u32) rhi.ResourceError!Reduction {
-        var self: Reduction = .{ .size = size };
-        errdefer self.deinit(device);
-        self.source = try bind(device, layout, sampler, source);
-        while (self.count < count) {
-            const side = self.levelSize(self.count);
-            const texture = try device.createTexture(.{
-                .label = "render3d picture reduction",
-                .size = .{ .width = side.width, .height = side.height },
-                .format = .rgba16_float,
-                .usage = .{ .render_target = true, .sampled = true },
-            });
-            errdefer device.destroyTexture(texture);
-            self.groups[self.count] = try bind(device, layout, sampler, texture);
-            self.levels[self.count] = texture;
-            self.count += 1;
-        }
-        return self;
-    }
-
-    fn bind(device: *rhi.Device, layout: rhi.BindGroupLayoutHandle, sampler: rhi.SamplerHandle, texture: rhi.TextureHandle) rhi.ResourceError!rhi.BindGroupHandle {
-        return device.createBindGroup(.{ .label = "render3d picture reduction", .layout = layout, .entries = &.{
-            .{ .binding = 0, .resource = .{ .sampled_texture = texture } },
-            .{ .binding = 1, .resource = .{ .sampler = sampler } },
-        } });
-    }
-
-    pub fn levelSize(self: Reduction, i: u32) Extent2D {
-        const side = tone_mod.bloomSize(self.size.width, self.size.height, i + 1);
-        return .{ .width = @max(side[0], 1), .height = @max(side[1], 1) };
-    }
-
-    /// What level `i` is drawn from.
-    pub fn input(self: Reduction, i: u32) rhi.BindGroupHandle {
-        return if (i == 0) self.source else self.groups[i - 1];
-    }
-
-    /// The smallest level, or the source when there is none.
-    pub fn result(self: Reduction) rhi.BindGroupHandle {
-        return self.input(self.count);
-    }
-
-    fn deinit(self: *Reduction, device: *rhi.Device) void {
-        for (self.groups[0..self.count]) |g| device.destroyBindGroup(g);
-        for (self.levels[0..self.count]) |t| device.destroyTexture(t);
-        if (!self.source.isNone()) device.destroyBindGroup(self.source);
-        self.* = .{};
     }
 };
 
@@ -197,9 +136,8 @@ pub const State = struct {
     /// never be answered with an older picture's bytes.
     ticket: rhi.BufferHandle = .none,
     plan: Plan = undefined,
-    /// The frame, and the frame's bloom, halved; dropped with the HDR target.
-    lit: Reduction = .{},
-    glow: Reduction = .{},
+    /// The HDR target read linearly, where the tone pass reads it texel for texel; dropped with it.
+    lit: rhi.BindGroupHandle = .none,
 
     pub fn bytes(self: State) u64 {
         return @as(u64, self.size.width) * self.size.height * asset.Image.channels;
@@ -230,25 +168,17 @@ pub const State = struct {
         self.made = self.size;
     }
 
-    /// The reductions this frame needs, `glow` only when it blooms.
-    pub fn makeReductions(self: *State, device: *rhi.Device, layout: rhi.BindGroupLayoutHandle, sampler: rhi.SamplerHandle, hdr: rhi.TextureHandle, frame: Extent2D, bloom: ?rhi.TextureHandle) rhi.ResourceError!void {
-        const n = self.plan.halvings;
-        if (self.lit.source.isNone() or self.lit.count != n) {
-            self.lit.deinit(device);
-            self.lit = try .init(device, layout, sampler, hdr, frame, n);
-        }
-        // The chain's result is the frame's first half already.
-        const texture = bloom orelse return;
-        if (self.glow.source.isNone() or self.glow.count != n -| 1) {
-            const side = tone_mod.bloomSize(frame.width, frame.height, 1);
-            self.glow.deinit(device);
-            self.glow = try .init(device, layout, sampler, texture, .{ .width = side[0], .height = side[1] }, n -| 1);
-        }
+    pub fn makeSource(self: *State, device: *rhi.Device, layout: rhi.BindGroupLayoutHandle, sampler: rhi.SamplerHandle, hdr: rhi.TextureHandle) rhi.ResourceError!void {
+        if (!self.lit.isNone()) return;
+        self.lit = try device.createBindGroup(.{ .label = "render3d picture source", .layout = layout, .entries = &.{
+            .{ .binding = 0, .resource = .{ .sampled_texture = hdr } },
+            .{ .binding = 1, .resource = .{ .sampler = sampler } },
+        } });
     }
 
-    pub fn dropReductions(self: *State, device: *rhi.Device) void {
-        self.lit.deinit(device);
-        self.glow.deinit(device);
+    pub fn dropSource(self: *State, device: *rhi.Device) void {
+        if (!self.lit.isNone()) device.destroyBindGroup(self.lit);
+        self.lit = .none;
     }
 
     /// Legal with the GPU still reading them: the device keeps what a submission uses (ADR-0035).
@@ -263,7 +193,7 @@ pub const State = struct {
     }
 
     pub fn deinit(self: *State, device: *rhi.Device) void {
-        self.dropReductions(device);
+        self.dropSource(device);
         self.dropTargets(device);
         self.* = .{};
     }
@@ -273,26 +203,27 @@ pub const State = struct {
 
 const testing = std.testing;
 
-test "a picture's plan halves while two texels are left for each of its own, and crops from the middle" {
+test "a picture's plan reads every texel under a pixel, up to a bound, and crops from the middle" {
     const wide: Extent2D = .{ .width = 320, .height = 180 };
-    const cases = [_]struct { frame: Extent2D, halvings: u32, viewport: [4]f32 }{
-        // The same shape: the whole frame, at a half, a quarter and a twelfth.
-        .{ .frame = .{ .width = 1280, .height = 720 }, .halvings = 2, .viewport = .{ 0, 0, 320, 180 } },
-        .{ .frame = .{ .width = 639, .height = 360 }, .halvings = 0, .viewport = .{ 0, 0, 320, 180 } },
-        .{ .frame = .{ .width = 3840, .height = 2160 }, .halvings = 3, .viewport = .{ 0, 0, 320, 180 } },
+    const cases = [_]struct { frame: Extent2D, taps: u32, viewport: [4]f32 }{
+        // The same shape: the whole frame, at a quarter, a half and a twelfth.
+        .{ .frame = .{ .width = 1280, .height = 720 }, .taps = 2, .viewport = .{ 0, 0, 320, 180 } },
+        .{ .frame = .{ .width = 639, .height = 360 }, .taps = 1, .viewport = .{ 0, 0, 320, 180 } },
+        .{ .frame = .{ .width = 3840, .height = 2160 }, .taps = 6, .viewport = .{ 0, 0, 320, 180 } },
         // Twice as wide: half the frame lies outside, a quarter each side.
-        .{ .frame = .{ .width = 2560, .height = 720 }, .halvings = 2, .viewport = .{ -160, 0, 640, 180 } },
+        .{ .frame = .{ .width = 2560, .height = 720 }, .taps = 2, .viewport = .{ -160, 0, 640, 180 } },
         // Four by three: rows go, above and below.
-        .{ .frame = .{ .width = 1280, .height = 960 }, .halvings = 2, .viewport = .{ 0, -30, 320, 240 } },
-        // Smaller than the picture: magnified, never halved.
-        .{ .frame = .{ .width = 160, .height = 90 }, .halvings = 0, .viewport = .{ 0, 0, 320, 180 } },
+        .{ .frame = .{ .width = 1280, .height = 960 }, .taps = 2, .viewport = .{ 0, -30, 320, 240 } },
+        // Smaller than the picture: magnified.
+        .{ .frame = .{ .width = 160, .height = 90 }, .taps = 1, .viewport = .{ 0, 0, 320, 180 } },
     };
     for (cases) |case| {
         const plan = Plan.of(case.frame, wide, 16384).?;
-        try testing.expectEqual(case.halvings, plan.halvings);
+        try testing.expectEqual(case.taps, plan.taps);
         const v = plan.viewport;
         for (case.viewport, [_]f32{ v.x, v.y, v.width, v.height }) |want, got| try testing.expectApproxEqAbs(want, got, 0.3);
     }
+    try testing.expectEqual(Plan.max_taps, Plan.of(.{ .width = 16384, .height = 16384 }, .{ .width = 16, .height = 16 }, 16384).?.taps);
     // A sliver's whole length would be a viewport no device draws.
     try testing.expect(Plan.of(.{ .width = 16384, .height = 16 }, wide, 16384) == null);
     try testing.expect(Plan.of(.{ .width = 16, .height = 16384 }, wide, 16384) == null);

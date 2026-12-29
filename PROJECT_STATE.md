@@ -1,9 +1,18 @@
 # Foundry Project State
 
-**Last updated:** 2026-12-26
-**Current handoff: M50, the second 3D sample, has an accepted design ([`second3d.md`](docs/design/second3d.md), ADR-0114 to ADR-0117). Steps 1 to 12 of 16 are complete. Step 13, Metal from a relocated install, has been run and is not closed.** Two things are left: `drowned` drew 93 of 100 refreshes, for a reason not known, and a save's picture costs 0.42 to 0.60 ms against 0.20. Work stopped here at the owner's word. Publishing the pre-release in Step 15 needs the owner's separate yes, and they will not play the belfry again. M49 is complete, and everything up to tag `m49` is pushed; nothing of M50 is. The PC holds no Foundry checkout.
+**Last updated:** 2026-12-29
+**Current handoff: M50, the second 3D sample, has an accepted design ([`second3d.md`](docs/design/second3d.md), ADR-0114 to ADR-0117). Steps 1 to 13 of 16 are complete. Stop before Step 14, Windows/Vulkan on the PC.** Publishing the pre-release in Step 15 needs the owner's separate yes, and they will not play the belfry again. M49 is complete, and everything up to tag `m49` is pushed; nothing of M50 is. The PC holds no Foundry checkout.
 
-**M50 Step 13, the belfry on Metal from a relocated install (2026-12-26), not closed:**
+**M50 Step 13, closed: the lost frames and the picture's cost (2026-12-29):**
+- **`drowned` now draws 20,354 frames for 20,363 ticks,** where it drew 18,909 for 20,365. The sea filled the view just as the Mac grew warm, and the GPU had no time to spare.
+- **The lit shader skips a light that adds nothing,** in Metal and GLSL. Deep water costs the GPU a third less, and no readback moved.
+- **A save's picture is one pass in place of six:** 0.18 ms at worst against 0.20, where it was 0.60.
+- **Every script passes again** on a new package, moved and read-only, with the same three endings.
+- **Not run on Vulkan yet,** where the same shaders compile and validate. That is Step 14's.
+- **Still to do in M50** is the list under the first run, below.
+- **Bar (Mac):** `zig build test` 4,157/4,167 (10 skips), null 4,139/4,149 (10), and `-Drhi=metal` 4,172/4,193 (21). The rest of the bar passes, with the Vulkan checks.
+
+**M50 Step 13, the belfry on Metal from a relocated install (2026-12-26), its first run:**
 - **The packaged application plays every script correctly** from a read-only copy in a window. All five mod starts pass, from the test staging.
 - **Frames are still lost, at times.** `win` drew 9,624 frames for 9,627 ticks and `caught` 1,256 for 1,259, but `drowned` 18,909 for 20,365. Turning shadows down gained `caught` nothing, so no setting changed.
 - **Missed too:** a save's picture, above. The other budgets of §14.3 hold, but the keeper's feet, aims and hands were timed only with the whole pose, 0.06 ms against 0.05.

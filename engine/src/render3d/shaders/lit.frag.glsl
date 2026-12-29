@@ -199,6 +199,9 @@ void main() {
                 falloff*=cone*cone;
             }
         }
+        // A light out of range, outside its cone or behind the surface adds exactly nothing (brdf's
+        // own test), so its shadow, which costs more than the rest of it, is not read.
+        if (falloff <= 0 || dot(n,l) <= 0 || dot(n,v) <= 0) continue;
         // A light's tiles start at cone_shadow.z - 1, cone_shadow.w of them (shadows-local.md §8).
         uint first=uint(light.cone_shadow.z)-1;
         vec3 tint=vec3(1);

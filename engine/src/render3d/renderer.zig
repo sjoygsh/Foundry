@@ -775,7 +775,8 @@ const ToneState = struct {
 /// the white balance's rows with contrast and saturation in their fourth components, ASC CDL's
 /// three, `mode`: the curve (0 Neutral, 1 AgX), whether to grade, and the table's size (0
 /// for none), and `bloom`: the strength and, filled when a frame is recorded, one over the
-/// chain's level count. All zero is M41's pass.
+/// chain's level count. `mode`'s last is a picture's reads to a side (`capture.Plan.taps`), 0 for
+/// the surface's one. All zero is M41's pass.
 pub const ToneConstants = extern struct {
     white_balance: [3][4]f32 = @splat(@splat(0)),
     slope: [4]f32 = @splat(0),
@@ -3173,12 +3174,12 @@ pub const Renderer = struct {
         defer tone.end();
         tone.setViewport(.{ .width = @floatFromInt(self.view.target_size.width), .height = @floatFromInt(self.view.target_size.height) });
         tone.setScissor(.{ .width = self.view.target_size.width, .height = self.view.target_size.height });
-        self.drawTone(tone, self.tone_pipeline, self.tone_group, if (bloom) self.bloom.resultGroup() else null);
+        self.drawTone(tone, self.tone_pipeline, self.tone_group, if (bloom) self.bloom.resultGroup() else null, 0);
     }
 
     /// The tone pass's one draw: the frame's tone over `hdr`, mixed with `glow`, the bloom
     /// chain's result, when the frame blooms. The surface and a picture of it are both this.
-    fn drawTone(self: *Self, pass: *rhi.RenderPass, pipeline: rhi.RenderPipelineHandle, hdr: rhi.BindGroupHandle, glow: ?rhi.BindGroupHandle) void {
+    fn drawTone(self: *Self, pass: *rhi.RenderPass, pipeline: rhi.RenderPipelineHandle, hdr: rhi.BindGroupHandle, glow: ?rhi.BindGroupHandle, taps: u32) void {
         pass.setPipeline(pipeline);
         pass.setBindGroup(0, hdr);
         const named = if (self.view.tone) |handle| self.tones.getConst(handle) else null;
@@ -3187,6 +3188,7 @@ pub const Renderer = struct {
         pass.setBindGroup(2, glow orelse self.bloom_fallback_group);
         var constants = if (named) |t| t.constants else ToneConstants.none;
         if (glow != null) constants.bloom[1] = 1 / @as(f32, @floatFromInt(self.bloom.count)) else constants.bloom[0] = 0;
+        constants.mode[3] = taps;
         pass.setInlineConstants(std.mem.asBytes(&constants));
         pass.draw(.{ .vertex_count = 3 });
     }
@@ -3310,11 +3312,26 @@ pub const Renderer = struct {
         defer self.device.unmapBuffer(c.readback);
         // The null backend's copies move no bytes, a ticket's included.
         if (rhi.backend != .null and std.mem.readInt(u64, mapped[len..][0..8], .little) != c.frame) return .{ .no_picture = .frame_failed };
-        const image = asset.Image.alloc(gpa, c.size.width, c.size.height) catch return .{ .no_picture = .no_memory };
-        @memcpy(image.pixels, mapped[0..len]);
-        // The tone pass passes on the frame's alpha, which is the clear colour's or a blend's.
-        for (std.mem.bytesAsSlice(u32, image.pixels)) |*texel| texel.* |= comptime std.mem.nativeToLittle(u32, 0xff000000);
+        // Not `Image.alloc`: a safe build fills what that returns, which here took longer than the
+        // copy that writes over every byte of it.
+        const pixels = gpa.rawAlloc(len, .of(u8), @returnAddress()) orelse return .{ .no_picture = .no_memory };
+        const image: asset.Image = .{ .width = c.size.width, .height = c.size.height, .pixels = pixels[0..len] };
+        copyOpaque(image.pixels, mapped[0..len]);
         return .{ .picture = .{ .frame = c.frame, .image = image } };
+    }
+
+    /// Copies whole texels, each made opaque: the tone pass passes on the frame's alpha, which is
+    /// the clear colour's or a blend's. Sixteen texels at a time, since a texel at a time took
+    /// longer than drawing the picture did.
+    fn copyOpaque(out: []u8, in: []const u8) void {
+        const wide = 64;
+        const alpha: [wide]u8 = comptime @bitCast(@as([wide / 4][4]u8, @splat(.{ 0, 0, 0, 255 })));
+        var at: usize = 0;
+        while (at + wide <= in.len) : (at += wide) {
+            const texels: @Vector(wide, u8) = in[at..][0..wide].*;
+            out[at..][0..wide].* = texels | @as(@Vector(wide, u8), alpha);
+        }
+        while (at < in.len) : (at += 4) out[at..][0..4].* = .{ in[at], in[at + 1], in[at + 2], 255 };
     }
 
     /// Makes what the picture asked for needs, before its frame records. A picture that cannot
@@ -3333,17 +3350,14 @@ pub const Renderer = struct {
     fn makeCapture(self: *Self) Error!void {
         const c = &self.capture;
         try c.makeTargets(self.device);
-        const bloom = self.bloomStrength() > 0 and self.bloom.count != 0;
-        try c.makeReductions(self.device, self.tone_layout, self.bloom_sampler, self.hdr_target, self.target_size, if (bloom) self.bloom.resultTexture() else null);
+        try c.makeSource(self.device, self.tone_layout, self.bloom_sampler, self.hdr_target);
     }
 
-    /// The picture's passes and its copies, after the frame's bloom and before its tone pass. An
+    /// The picture's pass and its copies, after the frame's bloom and before its tone pass. An
     /// error here is the frame's, as any recording error is, and ends the request too.
     fn recordCapture(self: *Self, cmd: *rhi.CommandBuffer, frame: rhi.FrameContext, bloom: bool) Error!void {
         const c = &self.capture;
         errdefer c.fail(.frame_failed);
-        try self.recordReduction(cmd, &c.lit);
-        if (bloom) try self.recordReduction(cmd, &c.glow);
         {
             const pass = try cmd.beginRenderPass(.{
                 .label = "render3d picture",
@@ -3353,7 +3367,7 @@ pub const Renderer = struct {
             // The whole frame over a picture that shows its middle: the crop is the viewport's.
             pass.setViewport(c.plan.viewport);
             pass.setScissor(.{ .width = c.size.width, .height = c.size.height });
-            self.drawTone(pass, self.picture_pipeline, c.lit.result(), if (bloom) c.glow.result() else null);
+            self.drawTone(pass, self.picture_pipeline, c.lit, if (bloom) self.bloom.resultGroup() else null, c.plan.taps);
         }
         const mapped = try self.device.mapBuffer(c.ticket);
         std.mem.writeInt(u64, mapped[0..8], frame.index, .little);
@@ -3363,13 +3377,6 @@ pub const Renderer = struct {
         c.phase = .drawn;
         c.slot = frame.slot;
         c.frame = frame.index;
-    }
-
-    fn recordReduction(self: *Self, cmd: *rhi.CommandBuffer, reduction: *const capture_mod.Reduction) Error!void {
-        for (0..reduction.count) |i| {
-            const level: u32 = @intCast(i);
-            try self.recordDown(cmd, "render3d picture reduction", reduction.levels[i], reduction.levelSize(level), reduction.input(level), false);
-        }
     }
 
     /// `chain`'s passes over its source (`tone.md` §6): each level from the one above it, the
@@ -3927,7 +3934,7 @@ pub const Renderer = struct {
         // The chain read the old target; the next frame that blooms remakes it (`tone.md` §6).
         self.bloom.deinit(self.device);
         // A picture already drawn is in a buffer of its own, and survives the change.
-        self.capture.dropReductions(self.device);
+        self.capture.dropSource(self.device);
         self.hdr_target = hdr;
         self.tone_group = tone_group;
         self.color_target = color;
@@ -8517,8 +8524,8 @@ test "a picture comes when its frame's slot does, and only the frame it is of re
     glowing.tone = bloom;
 
     try testing.expect(fx.renderer.takeCapture(testing.allocator) == .idle);
-    // Two halvings and the toned target; then the frame's bloom halved once more beside them.
-    for ([_]FrameView{ view, glowing }, [_]u64{ 3, 4 }) |v, extra| {
+    // One pass, whether the frame blooms or not.
+    for ([_]FrameView{ view, glowing }) |v| {
         const before = if (rhi.backend == .null) fx.device.recorded else {};
         _ = try pictureFrame(&fx, v, scene);
         const plain = if (rhi.backend == .null) fx.device.recorded.since(before) else {};
@@ -8531,8 +8538,8 @@ test "a picture comes when its frame's slot does, and only the frame it is of re
         const asked = try pictureFrame(&fx, v, scene);
         if (rhi.backend == .null) {
             const drawn = fx.device.recorded.since(start);
-            try testing.expectEqual(plain.passes + extra, drawn.passes);
-            try testing.expectEqual(plain.draws + extra, drawn.draws);
+            try testing.expectEqual(plain.passes + 1, drawn.passes);
+            try testing.expectEqual(plain.draws + 1, drawn.draws);
             // The picture's rows, and its ticket.
             try testing.expectEqual(plain.copies + 2, drawn.copies);
         }
@@ -8558,7 +8565,7 @@ test "a frame no picture is asked of makes no target for one, the first makes no
     const view = pictureView(256, 144);
     _ = try pictureFrame(&fx, view, scene);
     const c = &fx.renderer.capture;
-    try testing.expect(c.target.isNone() and c.readback.isNone() and c.ticket.isNone() and c.lit.source.isNone());
+    try testing.expect(c.target.isNone() and c.readback.isNone() and c.ticket.isNone() and c.lit.isNone());
     const size: Extent2D = .{ .width = 64, .height = 36 };
     // Compiling one in a frame can hold it for tens of milliseconds, so `init` did.
     const pipelines = if (rhi.backend == .null) fx.device.pipelines.count() else {};
@@ -8568,7 +8575,7 @@ test "a frame no picture is asked of makes no target for one, the first makes no
         const asked = try pictureFrame(&fx, view, scene);
         for (0..2) |_| _ = try pictureFrame(&fx, view, scene);
         try expectPicture(&fx, asked, size);
-        const now = [3]u64{ c.target.bits(), c.readback.bits(), c.lit.levels[0].bits() };
+        const now = [3]u64{ c.target.bits(), c.readback.bits(), c.lit.bits() };
         if (n == 0) made = now else try testing.expectEqual(made, now);
     }
     if (rhi.backend == .null) try testing.expectEqual(pipelines, fx.device.pipelines.count());
@@ -8639,10 +8646,10 @@ test "a frame prepared and never recorded leaves its picture to the next, and a 
     cmd.discard();
     try fx.device.endFrame();
     // The window changes size before the picture's frame, and again before its slot returns: as
-    // many halvings as before, of a new target.
-    try testing.expectEqual(@as(u32, 1), fx.renderer.capture.plan.halvings);
+    // many reads as before, of a new target.
+    try testing.expectEqual(@as(u32, 2), fx.renderer.capture.plan.taps);
     const asked = try pictureFrame(&fx, pictureView(180, 150), scene);
-    try testing.expectEqual(@as(u32, 1), fx.renderer.capture.plan.halvings);
+    try testing.expectEqual(@as(u32, 2), fx.renderer.capture.plan.taps);
     try testing.expect(asked > abandoned.index);
     for (0..2) |_| _ = try pictureFrame(&fx, pictureView(128, 256), scene);
     try expectPicture(&fx, asked, size);
@@ -8745,7 +8752,8 @@ test "a picture whose targets cannot be made leaves its frame whole, at every al
         try testing.expectEqual(textures, device.textures.count());
         try testing.expectEqual(groups, device.bind_groups.count());
     }
-    try testing.expect(refused > 5);
+    // Its target, its two buffers and its source, less what a pool already had room for.
+    try testing.expect(refused >= 3);
     try testing.expectEqual(@as(usize, 0), fx.device.violationCount());
 }
 
@@ -8788,37 +8796,43 @@ fn readHdr(fx: *TestFixture, width: u32, height: u32) !tone_mod.Image {
     return out;
 }
 
-/// `source` halved `times` by the CPU's downsample. Consumes `source`.
-fn halvedReference(source: tone_mod.Image, times: u32) !tone_mod.Image {
-    var image = source;
-    errdefer image.deinit(testing.allocator);
-    for (0..times) |_| {
-        const next = try tone_mod.Image.init(testing.allocator, image.width / 2, image.height / 2);
-        for (0..next.height) |y| for (0..next.width) |x| {
-            next.texels[y * next.width + x] = tone_mod.bloomDownTexel(image, (@as(f32, @floatFromInt(x)) + 0.5) / @as(f32, @floatFromInt(next.width)), (@as(f32, @floatFromInt(y)) + 0.5) / @as(f32, @floatFromInt(next.height)), false);
-        };
-        image.deinit(testing.allocator);
-        image = next;
-    }
-    return image;
+/// The mean of `taps` by `taps` linear reads of `image`, spread evenly over `span` about (u, v).
+fn averaged(image: tone_mod.Image, u: f32, v: f32, span: [2]f32, taps: u32) [3]f32 {
+    const n: f32 = @floatFromInt(taps);
+    var sum: @Vector(3, f32) = @splat(0);
+    for (0..taps) |y| for (0..taps) |x| {
+        sum += image.sample(u + ((@as(f32, @floatFromInt(x)) + 0.5) / n - 0.5) * span[0], v + ((@as(f32, @floatFromInt(y)) + 0.5) / n - 0.5) * span[1]);
+    };
+    return sum / @as(@Vector(3, f32), @splat(n * n));
 }
 
-// The reference is the frame at its full size, read back before any tone, then reduced, cropped
+test "a picture's bytes are its texels, every one opaque, at any length" {
+    var in: [4 * 37]u8 = undefined;
+    for (&in, 0..) |*b, i| b.* = @truncate(i * 7 + 1);
+    for (0..38) |texels| {
+        var out: [4 * 37 + 1]u8 = @splat(0xaa);
+        Renderer.copyOpaque(out[0 .. texels * 4], in[0 .. texels * 4]);
+        for (out[0 .. texels * 4], in[0 .. texels * 4], 0..) |got, want, i| try testing.expectEqual(if (i % 4 == 3) 255 else want, got);
+        try testing.expectEqual(@as(u8, 0xaa), out[texels * 4]);
+    }
+}
+
+// The reference is the frame at its full size, read back before any tone, then averaged, cropped
 // and toned on the CPU by `tone.zig`, whose every function the tone readbacks already hold.
-test "a lit frame's picture is the frame reduced, cropped and toned as its CPU reference, at 1x and 4x" {
+test "a lit frame's picture is the frame averaged, cropped and toned as its CPU reference, at 1x and 4x" {
     if (rhi.backend == .null) return;
     const gpa = testing.allocator;
     var lut = try makeTestLut(gpa, 17);
     defer lut.deinit(gpa);
     const graded = tone_mod.fold(.{ .temperature = 5200, .tint = 0.1, .contrast = 1.1, .saturation = 0.9, .slope = .{ 1.1, 1, 0.9 }, .offset = .{ 0.01, 0, 0 }, .power = .{ 1, 1.1, 0.9 } });
-    const cases = [_]struct { frame: Extent2D, size: Extent2D, halvings: u32, ev: ?f32 = null, tone: ?ToneDesc = null }{
-        .{ .frame = .{ .width = 256, .height = 144 }, .size = .{ .width = 64, .height = 36 }, .halvings = 2 },
+    const cases = [_]struct { frame: Extent2D, size: Extent2D, taps: u32, ev: ?f32 = null, tone: ?ToneDesc = null }{
+        .{ .frame = .{ .width = 256, .height = 144 }, .size = .{ .width = 64, .height = 36 }, .taps = 2 },
         // Cropped at the sides, at no whole number of texels, with everything a tone has.
-        .{ .frame = .{ .width = 250, .height = 100 }, .size = .{ .width = 64, .height = 36 }, .halvings = 1, .ev = 0.5, .tone = .{ .curve = .agx, .grade = graded, .lut = &lut, .bloom = .{ .strength = 0.3, .radius = 1.5 } } },
-        // Cropped above and below, and its bloom reduced twice.
-        .{ .frame = .{ .width = 200, .height = 256 }, .size = .{ .width = 24, .height = 16 }, .halvings = 3, .ev = -0.5, .tone = .{ .bloom = .{ .strength = 0.4 } } },
-        // Nothing to halve.
-        .{ .frame = .{ .width = 96, .height = 96 }, .size = .{ .width = 80, .height = 45 }, .halvings = 0, .tone = .{ .curve = .agx, .bloom = .{ .strength = 0.2 } } },
+        .{ .frame = .{ .width = 250, .height = 100 }, .size = .{ .width = 64, .height = 36 }, .taps = 2, .ev = 0.5, .tone = .{ .curve = .agx, .grade = graded, .lut = &lut, .bloom = .{ .strength = 0.3, .radius = 1.5 } } },
+        // Cropped above and below, and more reads than two.
+        .{ .frame = .{ .width = 200, .height = 256 }, .size = .{ .width = 24, .height = 16 }, .taps = 5, .ev = -0.5, .tone = .{ .bloom = .{ .strength = 0.4 } } },
+        // Nothing to average.
+        .{ .frame = .{ .width = 96, .height = 96 }, .size = .{ .width = 80, .height = 45 }, .taps = 1, .tone = .{ .curve = .agx, .bloom = .{ .strength = 0.2 } } },
     };
     for ([_]u32{ 1, 4 }) |samples| for (cases) |case| {
         var fx = try TestFixture.init(samples, 256);
@@ -8829,7 +8843,7 @@ test "a lit frame's picture is the frame reduced, cropped and toned as its CPU r
         if (case.tone) |desc| view.tone = try fx.renderer.createTone(desc);
         try fx.renderer.requestCapture(case.size);
         const asked = try pictureFrame(&fx, view, scene);
-        try testing.expectEqual(case.halvings, fx.renderer.capture.plan.halvings);
+        try testing.expectEqual(case.taps, fx.renderer.capture.plan.taps);
         const full = try readHdr(&fx, case.frame.width, case.frame.height);
         // The lit scene is in it: a picture of an empty frame would prove nothing.
         var low: f32 = 1e9;
@@ -8839,14 +8853,9 @@ test "a lit frame's picture is the frame reduced, cropped and toned as its CPU r
             high = @max(high, t[1]);
         }
         try testing.expect(high > 5 * low);
-        const glow: ?tone_mod.Image = if (case.tone != null and case.tone.?.bloom != null) glow: {
-            errdefer full.deinit(gpa);
-            const chain = (try tone_mod.bloomChain(gpa, full, case.tone.?.bloom.?.radius, true)).?;
-            break :glow try halvedReference(chain, case.halvings -| 1);
-        } else null;
+        defer full.deinit(gpa);
+        const glow: ?tone_mod.Image = if (case.tone != null and case.tone.?.bloom != null) (try tone_mod.bloomChain(gpa, full, case.tone.?.bloom.?.radius, true)).? else null;
         defer if (glow) |g| g.deinit(gpa);
-        const lit = try halvedReference(full, case.halvings);
-        defer lit.deinit(gpa);
 
         for (0..2) |_| _ = try pictureFrame(&fx, view, scene);
         var got = fx.renderer.takeCapture(gpa);
@@ -8862,8 +8871,9 @@ test "a lit frame's picture is the frame reduced, cropped and toned as its CPU r
         for (0..case.size.height) |y| for (0..case.size.width) |x| {
             const u = 0.5 + (@as(f32, @floatFromInt(x)) + 0.5 - pw / 2) * scale / fw;
             const v = 0.5 + (@as(f32, @floatFromInt(y)) + 0.5 - ph / 2) * scale / fh;
-            var color = lit.sample(u, v);
-            if (glow) |g| color = tone_mod.bloomMix(color, g.sample(u, v), case.tone.?.bloom.?.strength);
+            const span = [2]f32{ scale / fw, scale / fh };
+            var color = averaged(full, u, v, span, case.taps);
+            if (glow) |g| color = tone_mod.bloomMix(color, averaged(g, u, v, span, case.taps), case.tone.?.bloom.?.strength);
             const desc = case.tone orelse ToneDesc{};
             const expected = displayToned(.rgba8_unorm_srgb, tone_mod.tonePixel(desc.curve, desc.grade, if (desc.lut) |l| l.* else null, color));
             const read = got.picture.image.pixel(@intCast(x), @intCast(y)).*;

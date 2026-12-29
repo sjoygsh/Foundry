@@ -90,10 +90,22 @@ vec3 applyLut(vec3 linear, uint size) {
     vec3 looked = mix(lower, upper, b - slice);
     return vec3(srgbDecode(looked.r), srgbDecode(looked.g), srgbDecode(looked.b));
 }
+vec4 averaged(texture2D source, sampler linear_sampler, vec2 uv, vec2 span, uint taps) {
+    vec4 sum = vec4(0.0);
+    for (uint y = 0u; y < taps; y++)
+        for (uint x = 0u; x < taps; x++)
+            sum += textureLod(sampler2D(source, linear_sampler), uv + ((vec2(x, y) + 0.5) / float(taps) - 0.5) * span, 0.0);
+    return sum / float(taps * taps);
+}
 void main() {
-    vec4 value = texture(sampler2D(hdr, hdr_sampler), in_uv);
+    uint taps = tone.mode.w;
+    vec2 span = vec2(dFdx(in_uv.x), dFdy(in_uv.y));
+    vec4 value = taps == 0u ? texture(sampler2D(hdr, hdr_sampler), in_uv) : averaged(hdr, hdr_sampler, in_uv, span, taps);
     vec3 color = value.rgb;
-    if (tone.bloom.x > 0.0) color = mix(color, texture(sampler2D(bloom, bloom_sampler), in_uv).rgb * tone.bloom.y, tone.bloom.x);
+    if (tone.bloom.x > 0.0) {
+        vec3 glow = taps == 0u ? texture(sampler2D(bloom, bloom_sampler), in_uv).rgb : averaged(bloom, bloom_sampler, in_uv, span, taps).rgb;
+        color = mix(color, glow * tone.bloom.y, tone.bloom.x);
+    }
     if (tone.mode.y != 0u) color = grade(color);
     color = tone.mode.x == 1u ? agx(color) : neutral(color);
     if (tone.mode.z != 0u) color = applyLut(color, tone.mode.z);

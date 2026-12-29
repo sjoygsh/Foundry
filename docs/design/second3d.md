@@ -220,7 +220,7 @@ are M147's. The row shows the picture, the place, the time played and the mods.
   frames later, as sRGB bytes with its frame's number, or nothing yet.
 - **It takes the path exposure already takes:** reduce the lit image on the GPU, tone it into a small target of its own,
   copy that into the frame slot's buffer, and read the buffer when the slot comes round. No frame waits for it, and no
-  RHI type appears. Reducing first matters, since toning one pixel in thirty would shimmer.
+  RHI type appears. Reducing first matters, since toning one pixel in thirty would shimmer. (Since Step 13 one pass does both.)
 - **The picture has no menu in it,** since 2D is drawn afterwards. It is cropped to 16:9 from the middle, at 320 × 180.
 - **A device that is lost, or a window that is minimised,** gives no picture. The save is written without one after
   thirty frames, and its row shows the place's icon.
@@ -1129,3 +1129,53 @@ once a save. Keeping the targets between saves would remove most of the first. E
 
 **Two smaller readings.** `win`'s audio is 0.1004 ms p95 against the host's own 0.10. And `win` in this window ended at tick 9,616 with hash `fdbd92d6a0132961`, where the headless run ends at
 9,612 with `ad31aaa7e6b097c9`; its twin matched it on every tick, and why the two runs differ was not looked into. `caught` has the headless hash.
+
+## Resolution — Step 13, closed: the two limits it missed (2026-12-29)
+
+**The lost frames were the GPU's, and only a long run showed them.** `drowned` was run again with each frame's GPU time and macOS's thermal state
+written down. For four minutes a frame took the GPU about 14 ms. Then it took 30 to 37 ms, and frames were lost until the end: 19,966 for 20,365 ticks. Two things meet there:
+- **The sea fills the view** once it reaches the camera. It is seen through, so almost every pixel is lit twice.
+- **The Mac has warmed up.** macOS had left its nominal thermal state by then, which is taken to mean a slower GPU clock; the clock itself was not read. The same scenes
+  reached in 34 seconds, by a tide ten times as fast, lost nothing.
+
+**The lit shader now skips a light that adds nothing** (`lit.metal`, `lit.frag.glsl`): one out of range, outside its cone, or behind the surface. Such a light's
+shadow was still filtered, with up to 32 reads, and then multiplied by zero. Every readback in the Metal suite still holds, with none changed.
+With no frame limit, deep water went from 15.5 to 10.1 ms a frame and the yard from 9.9 to 8.4, the new shader run second, on the warmer machine.
+At 60 Hz the GPU slows its clock to fit the work, so its times there do not show the saving.
+
+**A picture is one pass** (`capture.zig`, `tone.metal`, `tone.frag.glsl`), in place of up to six. Each of its pixels averages a grid of up to 16 by 16 linear reads
+of the frame, and of its bloom, and is then toned. This replaces Step 5's chain of halvings, its targets, and its "no new shader". A picture 32 or more times smaller than its
+frame skips some texels. The surface's own path is unchanged.
+
+**The record above was wrong about the picture's cost.** Its targets were already kept between saves. The time went on recording six passes and two copies, and,
+in the later frame, on a safe build filling the picture's memory before the copy wrote over it. That fill is skipped, and the copy takes sixteen texels at a time.
+
+| A picture, paced, ReleaseSafe | Before | Now | Budget |
+| --- | --- | --- | --- |
+| The frame that makes it, the first of a run, at worst | 0.60 ms | 0.18 ms | 0.20 ms |
+| The frame that makes it, afterwards, at worst | 0.29 ms | 0.06 ms | 0.20 ms |
+| The later frame that reads it, at worst | 0.42 ms | 0.08 ms | |
+
+"Now" is three starts of 21 pictures each.
+
+**The package was made again and every script played** from a read-only copy, as before, with no timers in it:
+
+| Script | Frames for ticks | Frame work, p95 | Tick, p95 | All figures, p95 | Audio, p95 |
+| --- | --- | --- | --- | --- | --- |
+| `win` | 9,616 for 9,625 | 4.76 ms | 0.132 ms | 0.121 ms | 0.066 ms |
+| `caught` | 1,245 for 1,259 | 5.16 ms | 0.133 ms | 0.133 ms | 0.033 ms |
+| `drowned` | 20,354 for 20,363 | 3.28 ms | 0.108 ms | 0.099 ms | 0.037 ms |
+| `menus` | 743 for 750 | 5.59 ms | 0.143 ms | 0.138 ms | 0.035 ms |
+| `saves` | 1,395 for 1,401 | 5.03 ms | 0.121 ms | 0.109 ms | 0.027 ms |
+| `mods_play`, three mods running | 371 for 382 | 5.62 ms | 0.208 ms | 0.183 ms | 0.031 ms |
+
+The other four `mods_` starts pass. The engine gave up no frame. Each run is 4 to 14 frames short of its ticks, `drowned` no more than the short ones, so the loss does not grow with
+the run; it is taken to be the start's, and was not traced. The three endings have the hashes they had on 2026-12-26. A save takes 1.3 ms at most. For part of the timed runs another window covered the game's.
+
+**Guards broken and caught, eight:** too few reads; a grid too wide; the bloom not averaged; a texel left transparent; a source kept past a resize (null backend); a target's
+allocations refused; a light skipped while it still lights; a light skipped while the surface still faces it. No test notices if the skip is removed, since only its cost would change.
+
+**Left open here:** the feet, aims and hands are still timed only inside the whole pose, and `win` still ends four ticks later in a window than headless. Both stay on M50's list.
+Vulkan has the same shader changes, which compile and validate; Step 14 runs them.
+
+**Bar:** `zig build test` 4,157/4,167 (10 skips), null 4,139/4,149 (10), `-Drhi=metal` 4,172/4,193 (21). The checks, the five Vulkan checks, the samples and the rest pass.

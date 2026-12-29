@@ -91,6 +91,15 @@ static float3 applyLut(float3 linear, texture2d<float> lut, sampler lut_sampler,
     float3 looked = mix(lower, upper, b - slice);
     return float3(srgbDecode(looked.r), srgbDecode(looked.g), srgbDecode(looked.b));
 }
+// A picture's pixel (capture.zig's Plan): the mean of taps by taps linear reads, spread evenly over
+// the texels under it.
+static float4 averaged(texture2d<float> source, sampler linear_sampler, float2 uv, float2 span, uint taps) {
+    float4 sum = 0.0;
+    for (uint y = 0; y < taps; y++)
+        for (uint x = 0; x < taps; x++)
+            sum += source.sample(linear_sampler, uv + ((float2(x, y) + 0.5) / float(taps) - 0.5) * span, level(0.0));
+    return sum / float(taps * taps);
+}
 fragment float4 toneFragment(ToneOut in [[stage_in]],
                              texture2d<float> hdr [[texture(0)]],
                              sampler hdr_sampler [[sampler(0)]],
@@ -99,10 +108,15 @@ fragment float4 toneFragment(ToneOut in [[stage_in]],
                              texture2d<float> bloom [[texture(2)]],
                              sampler bloom_sampler [[sampler(2)]],
                              constant ToneConstants &tone [[buffer(8)]]) {
-    float4 value = hdr.sample(hdr_sampler, in.uv);
+    uint taps = tone.mode.w;
+    float2 span = float2(dfdx(in.uv.x), dfdy(in.uv.y));
+    float4 value = taps == 0 ? hdr.sample(hdr_sampler, in.uv) : averaged(hdr, hdr_sampler, in.uv, span, taps);
     float3 color = value.rgb;
     // tone.zig's bloomMix: the chain's level 1, divided by its level count, moved in.
-    if (tone.bloom.x > 0.0) color = mix(color, bloom.sample(bloom_sampler, in.uv).rgb * tone.bloom.y, tone.bloom.x);
+    if (tone.bloom.x > 0.0) {
+        float3 glow = taps == 0 ? bloom.sample(bloom_sampler, in.uv).rgb : averaged(bloom, bloom_sampler, in.uv, span, taps).rgb;
+        color = mix(color, glow * tone.bloom.y, tone.bloom.x);
+    }
     if (tone.mode.y != 0) color = grade(color, tone);
     color = tone.mode.x == 1 ? agx(color) : neutral(color);
     if (tone.mode.z != 0) color = applyLut(color, lut, lut_sampler, tone.mode.z);
