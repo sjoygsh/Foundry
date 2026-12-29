@@ -1244,3 +1244,13 @@ A script's window also no longer hears the real keyboard.
 The body and corrections timers are done.
 
 **Bar (Mac):** `zig build test` 4,159/4,169 (10 skips), null 4,141/4,151 (10), `-Drhi=metal` 4,174/4,195 (21). The checks, the five Vulkan checks, the samples and the rest pass.
+
+## Step 15, begun: the play on macOS (2026-12-29)
+
+The owner played the release application of Step 14's commit, with the three test mods in the player's folder, in two starts of about four and six minutes on the M5. Asked §14.4's
+questions (the goal, the ending, the save, the mods, what confused them), they answered "All good" and nothing more, so how it ended is not on record.
+
+The logs show what they do not say: a save in the first start; `wisp`, `neap` and `gull` turned on, and `wisp`'s shadows and `gull`'s camera allowed, for the second; no error, and
+no frame given up. **The music's stream ran short three times in the second start,** and never in the first. Why is not known, and it joins M50's list.
+
+It was started from its build folder, not from a downloaded archive. **Still to do in Step 15:** the same play on Windows, the archives and their notes, and the owner's separate yes to publish.

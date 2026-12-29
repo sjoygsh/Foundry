@@ -1,7 +1,9 @@
 # Foundry Project State
 
 **Last updated:** 2026-12-29
-**Current handoff: M50, the second 3D sample, has an accepted design ([`second3d.md`](docs/design/second3d.md), ADR-0114 to ADR-0117). Steps 1 to 14 of 16 are complete. Stop before Step 15, the play and the pre-release.** Publishing the pre-release in Step 15 needs the owner's separate yes, and they will not play the belfry again. M49 is complete, and everything up to tag `m49` is pushed; nothing of M50 is. The PC holds no Foundry checkout.
+**Current handoff: M50, the second 3D sample, has an accepted design ([`second3d.md`](docs/design/second3d.md), ADR-0114 to ADR-0117). Steps 1 to 14 of 16 are complete. Step 15, the play and the pre-release, has only its play on macOS.** Publishing the pre-release in Step 15 needs the owner's separate yes, and the play on Windows is still to do. M49 is complete, and everything up to tag `m49` is pushed; nothing of M50 is. The PC holds no Foundry checkout.
+
+**M50 Step 15, begun: the play on macOS (2026-12-29).** The owner played it after all, in two starts of about ten minutes together, with a save and all three mods, and found it "All good". The music's stream ran short three times in the second start, which joins the list of what M50 must still do. The play on Windows, the archives and the publishing are left.
 
 **M50 Step 14, Windows/Vulkan on the A750 (2026-12-29):**
 - **Every windowed run passes on the PC,** 18 with validation, which stays silent, and 18 without, from a moved, read-only install with `gull` as a DLL.
