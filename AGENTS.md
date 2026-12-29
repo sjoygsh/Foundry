@@ -815,6 +815,10 @@ zig build dist-developer-id -Dapp=room -Dplatform=sdl3 -Drhi=metal \
   -Dnotary-profile="<profile>"
 ```
 
+**Build what will be published outside any home folder,** from a clean clone such as `/Users/Shared/foundry-release` or
+`C:\Users\Public\foundry-release`. Compilers put source paths in the program, and a clone in a home folder publishes its
+owner's user name (M50 Step 15). Look for `Users` in the unpacked program before publishing.
+
 `dist-developer-id` signs with hardened runtime and Apple's timestamp, submits and waits,
 staples and validates the accepted ticket, verifies codesign and Gatekeeper assessment, and
 then creates the final zip under `zig-out/dist/<app>-developer-id/`. Never run it without the

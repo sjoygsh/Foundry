@@ -1379,7 +1379,7 @@ pub fn build(b: *std.Build) void {
             const zip = if (target.result.os.tag == .windows)
                 b.addSystemCommand(&.{ "tar", "-a", "-c", "-f" })
             else
-                b.addSystemCommand(&.{ "/usr/bin/ditto", "-c", "-k", "--keepParent" });
+                b.addSystemCommand(&.{ "/usr/bin/ditto", "-c", "-k", "--norsrc", "--noextattr", "--keepParent" });
             const archive_name = b.fmt("Foundry-Editor-{s}.zip", .{system});
             if (target.result.os.tag == .windows) {
                 const archive = zip.addOutputFileArg(archive_name);

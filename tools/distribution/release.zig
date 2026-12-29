@@ -357,7 +357,7 @@ pub fn macosApplication(
     describe_signature.step.dependOn(&verify_signature.step);
     _ = describe_signature.captureStdErr(.{ .basename = "codesign-details.txt" });
 
-    const zip = b.addSystemCommand(&.{ "/usr/bin/ditto", "-c", "-k", "--keepParent" });
+    const zip = b.addSystemCommand(&.{ "/usr/bin/ditto", "-c", "-k", "--norsrc", "--noextattr", "--keepParent" });
     zip.addDirectoryArg(app);
     const suffix = switch (profile) {
         .local => "local",
@@ -432,7 +432,7 @@ pub fn notarizeMacos(
     _ = assess.captureStdErr(.{ .basename = "gatekeeper-assessment.txt" });
 
     // The submission zip predates the ticket. Nothing mutates the app after this final zip.
-    const final_zip = b.addSystemCommand(&.{ "/usr/bin/ditto", "-c", "-k", "--keepParent" });
+    const final_zip = b.addSystemCommand(&.{ "/usr/bin/ditto", "-c", "-k", "--norsrc", "--noextattr", "--keepParent" });
     final_zip.addDirectoryArg(signed.app);
     const archive = final_zip.addOutputFileArg(b.fmt("{s}.zip", .{description.product_name}));
     final_zip.step.dependOn(&assess.step);
